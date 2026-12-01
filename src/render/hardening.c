@@ -155,26 +155,19 @@ static void hr_print_bypassed(const struct hardening_report *r, int bypassed,
  * carries metadata, and what it discloses is an address rather than a fact
  * about the target.
  *
- * `discloses` is the field that answers this, and `method` is not. `method`
- * says how a technique works, so a component that parses a declared source
- * for a configuration value reads `parsed` exactly as one that parses a leaked
- * address does, and `detection` covers four components that do disclose an
- * address. Keying on `method` therefore both admitted every fact-only
- * component whose method is not literally `detection` and excluded address
- * leaks whose method is.
+ * Keyed on `discloses`, not `method`. `method` says how a technique works, so
+ * a component that parses a configuration value reads `parsed` just as one
+ * that parses a leaked address does, and four `detection` components do
+ * disclose an address. Keying on `method` admitted fact-only components and
+ * excluded those four.
  *
- * Only an explicit `facts` takes a component out. The guards make `discloses`
- * mandatory, so its absence means a component whose metadata is missing it --
- * and unknown is not the same answer as `facts`. Leaving it out would
- * understate the exposure every figure here is a share of, which is the one
- * direction this report must not err in, so it counts.
+ * Only an explicit `facts` excludes a component. `discloses` is mandatory, so
+ * its absence means metadata missing a required field; counting it keeps the
+ * exposure from being understated.
  *
- * Named once because several figures are stated as shares of that exposure:
- * the headline's count, the part of it reached through a privilege this
- * account holds, the hardware and unmitigated-leak listings, and every
- * silenced set a projection measures against it. Each is drawn from this
- * population or it is a share of one it does not belong to, which can exceed
- * the whole it qualifies. */
+ * Named once because these figures are shares of it: the headline count, the
+ * part reached through a privilege this account holds, the unmitigated-leak
+ * listing, and each silenced set a projection measures against it. */
 static int hr_in_exposure(const struct component_log *cl) {
   const char *method = meta_get(&cl->meta, "method");
   const char *discloses = meta_get(&cl->meta, "discloses");
@@ -937,18 +930,16 @@ void build_hardening_report(struct hardening_report *r) {
     }
   }
 
-  /* Patched vulnerabilities: the vuln-tagged components that ran, split into
-   * the three things their outcomes license saying about the target.
+  /* Patched vulnerabilities: the vuln-tagged components that ran, split by
+   * what their outcome says about the target.
    *
-   * Not leaking is evidence about the target only where the technique actually
-   * reached it. A component whose CPU feature, device or mount point is absent
-   * on this host, one killed at its timeout, and one that ran without a clean
-   * signal and says so, each produced nothing for a reason that lies on this
-   * side of the boundary. A confirmed mitigation is the opposite case: the
-   * control is on the target and conclusively fired, which is what the claim's
-   * "or blocked" names, and it arrives as either exit class depending on
-   * whether the control denied the source or merely defeated the technique --
-   * so the disposition decides it and the outcome does not. */
+   * Not leaking is evidence about the target only where the technique reached
+   * it. An absent CPU feature, device or mount point, a timeout, and a run
+   * that cannot say why it found nothing are all facts about this host.
+   * A confirmed mitigation is a fact about the target, and is what the claim's
+   * "or blocked" covers; it arrives as either exit class depending on whether
+   * the control denied the source or defeated the technique, so the
+   * disposition decides it rather than the outcome. */
   for (int i = 0; i < num_components; i++) {
     if (!comp_logs[i].ran)
       continue;
