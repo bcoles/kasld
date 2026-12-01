@@ -339,9 +339,12 @@ fi
 CV="$WORK/vantage-ctr"; mkdir -p "$CV/proc/self"
 printf '0::/docker/deadbeefcafe\n' >"$CV/proc/self/cgroup"
 # CapEff bit 17 = CAP_SYS_RAWIO — so the vantage must also flag /proc/kcore as a
-# cap-reachable leak.
+# cap-reachable leak. That claim holds only for a capability effective in the
+# initial user namespace, which is where /proc/kcore's check resolves, so the
+# whole-range uid_map a rootful container shares with the host is staged too.
 printf 'Name:\tx\nSeccomp:\t2\nCapEff:\t0000000000020000\nCapBnd:\t000001ffffffffff\nNoNewPrivs:\t1\n' \
   >"$CV/proc/self/status"
+printf '         0          0 4294967295\n' >"$CV/proc/self/uid_map"
 KASLD_SYSROOT="$CV" "$HOSTBIN" -v -f -s "$SKIP" >"$WORK/vantage.fx.txt" 2>&1 || true
 if grep -qE '^Container:[[:space:]]+docker' "$WORK/vantage.fx.txt" &&
    grep -qE '^Seccomp:[[:space:]]+filter' "$WORK/vantage.fx.txt"; then
