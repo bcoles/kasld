@@ -4872,22 +4872,29 @@ static void test_build_hardening_report(void) {
   kasld_env.hardening.perf_event_paranoid = 0; /* inactive (threshold 2) */
   kasld_env.hardening.lockdown = LOCKDOWN_NONE;
 
+  /* Every component carries `discloses`: the guards make it mandatory, so a
+   * seeded component without one describes a state no real run produces, and
+   * it is the field the exposure is drawn from. */
   struct component_log *c;
   c = hr_seed_comp("c_kptr_blocked", OUTCOME_ACCESS_DENIED);
   hr_seed_meta(c, "method", "parsed");
+  hr_seed_meta(c, "discloses", "virtual");
   hr_seed_meta(c, "sysctl", "kptr_restrict>=1");
 
   c = hr_seed_comp("c_dmesg_bypass", OUTCOME_SUCCESS);
   hr_seed_meta(c, "method", "parsed");
+  hr_seed_meta(c, "discloses", "virtual");
   hr_seed_meta(c, "sysctl", "dmesg_restrict>=1");
   hr_seed_meta(c, "fallback", "yes");
 
   c = hr_seed_comp("c_perf_bypass", OUTCOME_SUCCESS);
   hr_seed_meta(c, "method", "parsed");
+  hr_seed_meta(c, "discloses", "virtual");
   hr_seed_meta(c, "sysctl", "perf_event_paranoid>=2");
 
   c = hr_seed_comp("c_vuln", OUTCOME_SUCCESS);
   hr_seed_meta(c, "method", "parsed");
+  hr_seed_meta(c, "discloses", "virtual");
   hr_seed_meta(c, "cve", "CVE-2021-1234");
   hr_seed_meta(c, "patch", "v5.10");
 
@@ -4903,13 +4910,27 @@ static void test_build_hardening_report(void) {
 
   c = hr_seed_comp("c_nomit", OUTCOME_SUCCESS);
   hr_seed_meta(c, "method", "parsed");
+  hr_seed_meta(c, "discloses", "virtual");
 
   c = hr_seed_comp("c_lockdown", OUTCOME_SUCCESS);
   hr_seed_meta(c, "method", "parsed");
+  hr_seed_meta(c, "discloses", "virtual");
   hr_seed_meta(c, "lockdown", "yes");
 
+  /* Out of the exposure because it discloses a fact rather than an address --
+   * which is what excludes it, not its method. */
   c = hr_seed_comp("c_detection", OUTCOME_SUCCESS);
   hr_seed_meta(c, "method", "detection");
+  hr_seed_meta(c, "discloses", "facts");
+
+  /* The converse, and the real case this pair pins: four shipped components
+   * report a configuration fact by parsing a declared source AND disclose an
+   * address off it. `method:detection` must not take such a component out of
+   * the exposure. Seeded without a result so it moves `total` alone, leaving
+   * every other list in this test untouched. */
+  c = hr_seed_comp("c_detection_addr", OUTCOME_NO_RESULT);
+  hr_seed_meta(c, "method", "detection");
+  hr_seed_meta(c, "discloses", "virtual");
 
   scalar_facts[num_scalar_facts].fact = SF_VIRT_KASLR_RANDOMIZATION_FAILED;
   scalar_facts[num_scalar_facts].value = 1;
@@ -4920,9 +4941,11 @@ static void test_build_hardening_report(void) {
   struct hardening_report rep;
   build_hardening_report(&rep);
 
-  /* Exposure: 8 non-detection components, 7 succeeded (the blocked one did
-   * not); the detection-only component is excluded. */
-  TH_CHECK(rep.total == 8);
+  /* Exposure: the 9 address-disclosing components, 7 succeeded (the blocked
+   * one and the one with no result did not); the fact-only component is
+   * excluded. 9 rather than 8 is what separates this from a `method`-keyed
+   * exposure, which would drop `c_detection_addr` and keep `c_detection`. */
+  TH_CHECK(rep.total == 9);
   TH_CHECK(rep.succeeded == 7);
 
   /* Posture: the randomization-failure witness is always collected, but the
@@ -6011,9 +6034,12 @@ static void test_render_hardening_headline_and_vuln_lines(void) {
   hr_seed_meta(c, "sysctl", "dmesg_restrict>=1");
   hr_seed_meta(c, "bypass", "CAP_SYSLOG");
   hr_seed_meta(c, "fallback", "/var/log/dmesg");
-  /* Exempt by the same gate, but no part of the exposure. */
+  /* Exempt by the same gate, but no part of the exposure -- because it
+   * discloses a fact rather than an address, which is what a shipped
+   * detection component that leaks nothing looks like. */
   c = hr_seed_comp("c_detect", OUTCOME_SUCCESS);
   hr_seed_meta(c, "method", "detection");
+  hr_seed_meta(c, "discloses", "facts");
   hr_seed_meta(c, "sysctl", "dmesg_restrict>=1");
   hr_seed_meta(c, "bypass", "CAP_SYSLOG");
   hr_seed_meta(c, "fallback", "/var/log/dmesg");

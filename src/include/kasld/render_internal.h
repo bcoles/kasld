@@ -293,9 +293,20 @@ struct hardening_report {
   int world_log_has_projection, world_log_silences;
   int world_log_skip_vbits, world_log_skip_pbits;
 
+  /* Vulnerability-based components that ran, partitioned by what their outcome
+   * licenses saying about the TARGET. `vuln_quiet` is the only subset the
+   * "likely patched or blocked" claim covers: the technique was exercised
+   * against this kernel and came back empty, or a control was confirmed to
+   * stop it. `vuln_na` ran but never reached the target -- an absent
+   * prerequisite, a denial, a crash, a timeout, or an inconclusive run -- so
+   * neither patched nor vulnerable follows. The three subsets sum to
+   * `vuln_total`. `vuln_succeeded` is the uncapped tally; `vulns[]` holds the
+   * first HR_VULNS_MAX of them for display, so the two differ where the cap
+   * binds and the arithmetic must not be done from the array length. */
   int vuln_total;
   struct hr_vuln vulns[HR_VULNS_MAX]; /* succeeded (possibly unpatched) */
-  int n_vulns;
+  int n_vulns;                        /* entries in vulns[], capped */
+  int vuln_succeeded, vuln_quiet, vuln_na;
 
   struct hr_surface surface[HR_SURFACE_MAX];
   int n_surface;

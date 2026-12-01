@@ -30,7 +30,7 @@
   "properties": {
     "schema_version": {
       "description": "Format version of this document, MAJOR.MINOR. Not the tool's version.",
-      "const": "1.3"
+      "const": "1.4"
     },
     "version": {
       "description": "The kasld binary's version. A `-dev` suffix is not unique to a commit.",
@@ -753,10 +753,25 @@
         "patched_vulnerabilities": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["total", "likely_patched", "possibly_unpatched"],
+          "required": [
+            "total",
+            "likely_patched",
+            "did_not_apply",
+            "possibly_unpatched"
+          ],
           "properties": {
-            "total": { "type": "integer" },
-            "likely_patched": { "type": "integer" },
+            "total": {
+              "description": "Vulnerability-based components that ran. The three counts partition it, so the succeeded tally is total - likely_patched - did_not_apply; possibly_unpatched is capped for display and its length is not that tally.",
+              "type": "integer"
+            },
+            "likely_patched": {
+              "description": "Components whose technique reached this kernel and did not leak: it was exercised and came back empty, or a control on the target was confirmed to stop it. The only subset that is evidence about the target.",
+              "type": "integer"
+            },
+            "did_not_apply": {
+              "description": "Components that ran but never reached the target - an absent prerequisite on this host, a denial, a crash, a timeout, or a run that could not prove why it found nothing. Neither patched nor vulnerable follows for these.",
+              "type": "integer"
+            },
             "possibly_unpatched": {
               "type": "array",
               "items": {

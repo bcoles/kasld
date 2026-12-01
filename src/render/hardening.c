@@ -152,17 +152,34 @@ static void hr_print_bypassed(const struct hardening_report *r, int bypassed,
 }
 
 /* Whether a component counts toward the exposure the report measures: it
- * carries metadata, and it is not a detection component -- one that reports a
- * fact about the target rather than leaking an address.
+ * carries metadata, and what it discloses is an address rather than a fact
+ * about the target.
+ *
+ * `discloses` is the field that answers this, and `method` is not. `method`
+ * says how a technique works, so a component that parses a declared source
+ * for a configuration value reads `parsed` exactly as one that parses a leaked
+ * address does, and `detection` covers four components that do disclose an
+ * address. Keying on `method` therefore both admitted every fact-only
+ * component whose method is not literally `detection` and excluded address
+ * leaks whose method is.
+ *
+ * Only an explicit `facts` takes a component out. The guards make `discloses`
+ * mandatory, so its absence means a component whose metadata is missing it --
+ * and unknown is not the same answer as `facts`. Leaving it out would
+ * understate the exposure every figure here is a share of, which is the one
+ * direction this report must not err in, so it counts.
  *
  * Named once because several figures are stated as shares of that exposure:
  * the headline's count, the part of it reached through a privilege this
- * account holds, and every silenced set a projection measures against it. Each
- * is drawn from this population or it is a share of one it does not belong to,
- * which can exceed the whole it qualifies. */
+ * account holds, the hardware and unmitigated-leak listings, and every
+ * silenced set a projection measures against it. Each is drawn from this
+ * population or it is a share of one it does not belong to, which can exceed
+ * the whole it qualifies. */
 static int hr_in_exposure(const struct component_log *cl) {
   const char *method = meta_get(&cl->meta, "method");
-  return method != NULL && strcmp(method, "detection") != 0;
+  const char *discloses = meta_get(&cl->meta, "discloses");
+  return method != NULL &&
+         (discloses == NULL || strcmp(discloses, "facts") != 0);
 }
 
 /* The component-name column the text renderer's listings align to, and the
@@ -920,8 +937,18 @@ void build_hardening_report(struct hardening_report *r) {
     }
   }
 
-  /* Patched vulnerabilities: total vuln-tagged components + the succeeded
-   * (possibly unpatched) subset. */
+  /* Patched vulnerabilities: the vuln-tagged components that ran, split into
+   * the three things their outcomes license saying about the target.
+   *
+   * Not leaking is evidence about the target only where the technique actually
+   * reached it. A component whose CPU feature, device or mount point is absent
+   * on this host, one killed at its timeout, and one that ran without a clean
+   * signal and says so, each produced nothing for a reason that lies on this
+   * side of the boundary. A confirmed mitigation is the opposite case: the
+   * control is on the target and conclusively fired, which is what the claim's
+   * "or blocked" names, and it arrives as either exit class depending on
+   * whether the control denied the source or merely defeated the technique --
+   * so the disposition decides it and the outcome does not. */
   for (int i = 0; i < num_components; i++) {
     if (!comp_logs[i].ran)
       continue;
@@ -930,12 +957,23 @@ void build_hardening_report(struct hardening_report *r) {
     if (!patch && !cve)
       continue;
     r->vuln_total++;
-    if (comp_logs[i].outcome == OUTCOME_SUCCESS && r->n_vulns < HR_VULNS_MAX) {
-      r->vulns[r->n_vulns].name = comp_logs[i].name;
-      r->vulns[r->n_vulns].cve = cve;
-      r->vulns[r->n_vulns].patch = patch;
-      r->n_vulns++;
+    if (comp_logs[i].outcome == OUTCOME_SUCCESS) {
+      r->vuln_succeeded++;
+      if (r->n_vulns < HR_VULNS_MAX) {
+        r->vulns[r->n_vulns].name = comp_logs[i].name;
+        r->vulns[r->n_vulns].cve = cve;
+        r->vulns[r->n_vulns].patch = patch;
+        r->n_vulns++;
+      }
+      continue;
     }
+    if (comp_logs[i].disposition.category == DISP_MITIGATION)
+      r->vuln_quiet++;
+    else if (comp_logs[i].outcome == OUTCOME_NO_RESULT &&
+             comp_logs[i].disposition.category != DISP_INCONCLUSIVE)
+      r->vuln_quiet++;
+    else
+      r->vuln_na++;
   }
 
   /* Compile-time attack surface: succeeded components with config= keys. */
@@ -963,7 +1001,10 @@ void build_hardening_report(struct hardening_report *r) {
     }
   }
 
-  /* Hardware side-channels: non-detection components with a hardware= key. */
+  /* Hardware side-channels: non-detection components with a hardware= key.
+   * Scoped by method on purpose, NOT by the exposure: this section is about
+   * techniques that need a hardware feature, so one that reports only a fact
+   * about the CPU belongs in it and carries its declared disclosure. */
   for (int i = 0; i < num_components; i++) {
     if (!comp_logs[i].ran)
       continue;
@@ -989,15 +1030,14 @@ void build_hardening_report(struct hardening_report *r) {
     }
   }
 
-  /* No known mitigation: succeeded non-detection components with no
+  /* No known mitigation: succeeded components in the exposure with no
    * mitigation key. */
   for (int i = 0; i < num_components; i++) {
     if (!comp_logs[i].ran)
       continue;
     if (comp_logs[i].outcome != OUTCOME_SUCCESS)
       continue;
-    const char *method = meta_get(&comp_logs[i].meta, "method");
-    if (!method || strcmp(method, "detection") == 0)
+    if (!hr_in_exposure(&comp_logs[i]))
       continue;
     if (has_mitigation_keys(&comp_logs[i].meta))
       continue;
@@ -1557,10 +1597,15 @@ void render_hardening_text(void) {
   } else {
     printf("  %d of %d vulnerability-based components did not leak "
            "(likely patched or blocked).\n",
-           rep.vuln_total - rep.n_vulns, rep.vuln_total);
-    if (rep.n_vulns > 0) {
+           rep.vuln_quiet, rep.vuln_total);
+    if (rep.vuln_na > 0)
+      printf("  %d did not apply on this host, so nothing follows about the "
+             "target for %s.\n",
+             rep.vuln_na, rep.vuln_na == 1 ? "it" : "them");
+    if (rep.vuln_succeeded > 0) {
       printf("  %s%d component%s succeeded%s - kernel may lack fixes for:\n",
-             c(C_YELLOW), rep.n_vulns, rep.n_vulns == 1 ? "" : "s", c(C_RESET));
+             c(C_YELLOW), rep.vuln_succeeded,
+             rep.vuln_succeeded == 1 ? "" : "s", c(C_RESET));
       for (int i = 0; i < rep.n_vulns; i++) {
         printf("    %s", rep.vulns[i].name);
         if (rep.vulns[i].cve)
@@ -1572,6 +1617,8 @@ void render_hardening_text(void) {
           printf(")");
         printf("\n");
       }
+      if (rep.vuln_succeeded > rep.n_vulns)
+        printf("    (%d more not listed)\n", rep.vuln_succeeded - rep.n_vulns);
     }
   }
 
@@ -1959,10 +2006,13 @@ void render_hardening_json(void) {
     printf("    },\n");
   }
 
-  /* Patched vulnerabilities */
+  /* Patched vulnerabilities. The three counts partition `total`, so a consumer
+   * derives the succeeded tally exactly; `possibly_unpatched` is capped for
+   * display and its length is not that tally. */
   printf("    \"patched_vulnerabilities\": {\n");
   printf("      \"total\": %d,\n", rep.vuln_total);
-  printf("      \"likely_patched\": %d,\n", rep.vuln_total - rep.n_vulns);
+  printf("      \"likely_patched\": %d,\n", rep.vuln_quiet);
+  printf("      \"did_not_apply\": %d,\n", rep.vuln_na);
   printf("      \"possibly_unpatched\": [\n");
   for (int i = 0; i < rep.n_vulns; i++) {
     if (i > 0)
@@ -2237,10 +2287,14 @@ void render_hardening_markdown(void) {
   } else {
     printf("%d of %d vulnerability-based components did not leak (likely "
            "patched or blocked).\n\n",
-           rep.vuln_total - rep.n_vulns, rep.vuln_total);
-    if (rep.n_vulns > 0) {
+           rep.vuln_quiet, rep.vuln_total);
+    if (rep.vuln_na > 0)
+      printf("%d did not apply on this host, so nothing follows about the "
+             "target for %s.\n\n",
+             rep.vuln_na, rep.vuln_na == 1 ? "it" : "them");
+    if (rep.vuln_succeeded > 0) {
       printf("**%d component%s succeeded** - kernel may lack fixes for:\n\n",
-             rep.n_vulns, rep.n_vulns == 1 ? "" : "s");
+             rep.vuln_succeeded, rep.vuln_succeeded == 1 ? "" : "s");
       for (int i = 0; i < rep.n_vulns; i++) {
         printf("- %s", rep.vulns[i].name);
         if (rep.vulns[i].cve)
@@ -2252,6 +2306,8 @@ void render_hardening_markdown(void) {
           printf(")");
         printf("\n");
       }
+      if (rep.vuln_succeeded > rep.n_vulns)
+        printf("- (%d more not listed)\n", rep.vuln_succeeded - rep.n_vulns);
       printf("\n");
     }
   }
