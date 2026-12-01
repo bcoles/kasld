@@ -49,9 +49,10 @@ mechanics of adding a component or rule, see
 
 One concrete example, traced through every stage, to make the rest of this
 document legible. It uses a classic leak: the `free_reserved_area()` kernel-log
-message that pre-v4.10 kernels printed when freeing init memory. Upstream removed
-the message in v4.10, so it appears here for clarity, not because it still fires
-on a current kernel — but every stage after the first is leak-agnostic, so a live
+message that pre-v4.10 kernels printed when freeing init memory. Upstream dropped
+the addresses from that message in v4.10 — it still reports how much memory was
+freed, and no longer where it was — so the leak appears here for clarity, not
+because it still fires on a current kernel — but every stage after the first is leak-agnostic, so a live
 leak on a modern kernel (`perf_event_open`, a side-channel probe, …) travels the
 identical path. Only the front-end component differs.
 
@@ -225,13 +226,19 @@ The fixpoint earns its keep when one quantity's estimate is *input* to another
 rule. A worked example on x86_64, where the `vmalloc` base floor depends on the
 direct-map base (`Q_PAGE_OFFSET`):
 
-**Pass 1** — `randomize_memory_page_offset` reads a direct-map leak and a RAM
-base record and resolves `Q_PAGE_OFFSET`:
+**Pass 1** — `randomize_memory_page_offset` reads a virtual and a physical
+observation of one object, from the same origin and under the same name, and
+resolves `Q_PAGE_OFFSET` from the difference:
 
 ```
 Q_PAGE_OFFSET    full VAS window  ->  0xffff8a0000000000
-Q_VMALLOC_BASE   unchanged — its rule has no tight PAGE_OFFSET to read yet
+Q_VMALLOC_BASE   weak floor, computed from the still-wide PAGE_OFFSET edge
 ```
+
+That same-origin pair is the rule's sound path. Its fallback reconstructs the
+same quantity from a direct-map sample and a RAM base across origins, which can
+mispair, so the fallback emits below the sound floor and moves the likely window
+only.
 
 **Pass 2** — `x86_64_vmalloc_base_bound` now reads the tightened `Q_PAGE_OFFSET`
 plus `max_pfn` (the direct-map span, from physical memory size) and raises the
@@ -244,12 +251,13 @@ Q_VMALLOC_BASE   >= 0xffff8a0000000000 + 0x10000000000 + 0x40000000
 
 **Pass 3** — every rule re-runs; nothing narrows further, so the engine stops.
 
-The `vmalloc` floor could not have been computed in pass 1: its rule reads
-`est[Q_PAGE_OFFSET]`, which was still the full window until pass 1 tightened it.
-That is why the resolver iterates — and why rule order is irrelevant. Had the
-`vmalloc` rule run first, it would have read the wide `PAGE_OFFSET`, emitted a
-weak bound, and re-emitted the tight one on the next pass once `PAGE_OFFSET`
-resolved. Because estimates only narrow, re-emission can never undo progress.
+The tight `vmalloc` floor could not have been computed in pass 1: its rule reads
+`est[Q_PAGE_OFFSET]`, which stayed the full window for the whole of that pass.
+Every rule in a pass reads the estimates as they stood when the pass began, so
+rule order within a pass is irrelevant: the `vmalloc` rule derives its weak
+bound from the wide `PAGE_OFFSET` whether it runs before or after
+`randomize_memory_page_offset`, and re-emits the tight one on the next pass.
+Because estimates only narrow, re-emission can never undo progress.
 
 ### Soundness, monotonicity, and termination
 
@@ -571,12 +579,17 @@ Key rules for cross-region derivation:
   (`SF_KASAN_ENABLED`) or KASLR is off (`SF_VIRT_KASLR_DISABLED`) the direct-map
   randomization is suppressed (`kaslr_memory_enabled() = kaslr_enabled() &&
   !CONFIG_KASAN`), so `Q_PAGE_OFFSET` / `Q_VMALLOC_BASE` / `Q_VMEMMAP_BASE` are
-  pinned to their compile-time L4/L5 defaults — the paging level from a
-  resolved `Q_VA_BITS`, which on x86_64 rests on the `mmap` probe that observes
-  which level is ACTIVE. The `/proc/cpuinfo` virtual-width figure is the CPU's
-  capability rather than the booted level — an LA57-capable part reports 57
-  either way — so it is emitted below the sound floor and shapes the likely
-  window only. Kernel TEXT KASLR is independent and stays randomized.
+  bounded by their compile-time L4/L5 layouts. At 4-level paging the guaranteed
+  claim is the span the layout admits — `PAGE_OFFSET_BASE_MIN_L4`
+  (`0xffff880000000000`) to `PAGE_OFFSET_BASE_L4` (`0xffff888000000000`) — and
+  the single exact value is emitted below the sound floor, so it shapes the
+  likely window only. The paging level comes from `SF_VIRT_ADDR_BITS` where a
+  component published it, and from a resolved `Q_VA_BITS` otherwise; on x86_64
+  the trustworthy source is the `mmap` probe that observes which level is
+  ACTIVE. `/proc/cpuinfo` reports the CPU's capability rather than the booted
+  level, so it publishes the width only where it reads 48 — a value a 5-level
+  kernel cannot be running under — and stays silent on 57. Kernel TEXT KASLR is
+  independent and stays randomized.
 
 ### Coupled vs decoupled architectures
 
@@ -617,11 +630,21 @@ start rather than past its end.
 AArch64 relates its module region to kernel text differently. The region is not
 at a fixed offset from the image; instead the allocator draws a window that is
 guaranteed to contain `[_text, _end]` and serves every module allocation from
-inside it (`module_init_limits()` calls `random_bounding_box()` on v6.9+;
+inside it (`module_init_limits()` calls `random_bounding_box()` since v6.5;
 earlier kernels derive `module_alloc_base` from `_etext`/`_end`). Every module
 address therefore lies within `MODULES_BRACKET_TEXT` (2 GiB) of the image base,
-which `module_text_bracket` turns into a two-sided bound — narrowing the
-guaranteed window to 4 GiB, or roughly 16 bits at the 64 KiB granule.
+which `module_text_bracket` turns into a two-sided bound — narrowing the window
+to 4 GiB, or roughly 16 bits at the 64 KiB granule.
+
+That width bounds the allocator only on the modern VA layout. An older arm64
+layout randomized the module region across the whole vmalloc span, deliberately
+decoupled from the image, and an intermediate generation drew the window at
+twice this width; a module address on either can sit further from `_text` than
+the bracket allows. No version string separates them, so the layout is
+established from evidence — the lowest module address is the witness, and it
+must lie above every `PAGE_OFFSET` still admitted. Until that holds the bounds
+are emitted below the sound floor, refining the likely window and leaving the
+guaranteed one untouched.
 
 Because the relation is relative, it holds regardless of where the region sits
 absolutely — which matters, as the region moves with KASLR and so has no fixed
@@ -642,8 +665,8 @@ they have different implications for the inference engine:
 
 | State | Scalar fact(s) | Kernel position | Engine action |
 |---|---|---|---|
-| **Disabled** (user/build opt-out) | `SF_VIRT_KASLR_DISABLED` + `SF_PHYS_KASLR_DISABLED` | Compile-time default on each axis, except where `SF_BOOT_HEADER_SYNTHESIZED` shows the physical placement was the loader's | `virt_kaslr_disabled_pin` pins `Q_VIRT_IMAGE_BASE` on arches that set `KASLR_DISABLED_PINS_VIRT_TEXT`; `phys_kaslr_disabled_pin` pins `Q_PHYS_IMAGE_BASE` on arches that set `KASLR_DISABLED_PINS_PHYS`; on x86_64 `directmap_kaslr_disabled_pin` also pins the direct-map bases. `SF_BOOT_HEADER_SYNTHESIZED` holds the physical pin below the sound floor, leaving the guaranteed physical window to the rest of the evidence |
-| **Direct map unrandomized** (x86_64 `CONFIG_KASAN`) | `SF_KASAN_ENABLED` | TEXT still randomized; `page_offset` / `vmalloc` / `vmemmap` at their L4/L5 defaults | `directmap_kaslr_disabled_pin` pins the three direct-map quantities — `kaslr_memory_enabled() = kaslr_enabled() && !CONFIG_KASAN`, so KASAN suppresses `RANDOMIZE_MEMORY` even when it is configured |
+| **Disabled** (user/build opt-out) | `SF_VIRT_KASLR_DISABLED` + `SF_PHYS_KASLR_DISABLED` | Compile-time default on each axis, except where `SF_BOOT_HEADER_SYNTHESIZED` shows the physical placement was the loader's | `virt_kaslr_disabled_pin` pins `Q_VIRT_IMAGE_BASE` on arches that set `KASLR_DISABLED_PINS_VIRT_TEXT`; `phys_kaslr_disabled_pin` pins `Q_PHYS_IMAGE_BASE` on arches that set `KASLR_DISABLED_PINS_PHYS` — each at `CONF_INFERRED` where `CONFIG_PHYSICAL_START` and `CONFIG_PHYSICAL_ALIGN` are both parsed, and at `CONF_HEURISTIC` (likely window only) where the compile-time default has to stand in; on x86_64 `directmap_kaslr_disabled_pin` also pins the direct-map bases. `SF_BOOT_HEADER_SYNTHESIZED` holds the physical pin below the sound floor, leaving the guaranteed physical window to the rest of the evidence |
+| **Direct map unrandomized** (x86_64 `CONFIG_KASAN`) | `SF_KASAN_ENABLED` | TEXT still randomized; `page_offset` / `vmalloc` / `vmemmap` at their L4/L5 defaults | `directmap_kaslr_disabled_pin` bounds the three direct-map quantities, exactly at L5 and to a two-address span at L4 — `kaslr_memory_enabled() = kaslr_enabled() && !CONFIG_KASAN`, so KASAN suppresses `RANDOMIZE_MEMORY` even when it is configured |
 | **Unsupported** (arch never had KASLR) | both `SF_*_KASLR_DISABLED` synthesized with origin `arch-no-kaslr` | Bootloader-determined | Inert for inference (these arches set neither pin flag); lights the renderer's "KASLR not supported" banner |
 | **Randomization failed** (boot stub tried, no entropy) | `SF_VIRT_KASLR_RANDOMIZATION_FAILED` + `SF_PHYS_KASLR_RANDOMIZATION_FAILED` | Firmware-/boot-stub-deterministic, NOT the link-time default | Does not pin. Drives the hardening-report entropy downgrade, `efi_loader_kernel_pick` lowest-survivor disambiguation, and the `s390_text_no_random` upper bound |
 
@@ -676,9 +699,18 @@ built — so falling back to the image would report "KASLR did not run"
 universally. The orchestrator reads
 `SF_VIRT_KASLR_DISABLED` to set the summary's `kaslr.disabled` flag (driving the
 "kernel sits at default text base" banner and `slide`/`slot` zeroing). The
-engine's `virt_kaslr_disabled_pin` pins `Q_VIRT_IMAGE_BASE` to the compile-time
-default on arches that set `KASLR_DISABLED_PINS_VIRT_TEXT` (x86_64, loongarch64),
-gated by a window-containment soundness check. The other randomized arches set it
+engine's `virt_kaslr_disabled_pin` pins `Q_VIRT_IMAGE_BASE` on arches that set
+`KASLR_DISABLED_PINS_VIRT_TEXT` (x86_64, loongarch64), gated by a
+window-containment soundness check. Which value it pins, and how far that pin
+reaches, depends on whether the base was read or assumed. With both
+`CONFIG_PHYSICAL_START` and `CONFIG_PHYSICAL_ALIGN` parsed, the base follows
+exactly from `ALIGN(CONFIG_PHYSICAL_START, CONFIG_PHYSICAL_ALIGN)` and the pin
+lands at `CONF_INFERRED` — inside the guaranteed window, and correct for a
+non-default build as well. Without that pair the compile-time default is an
+assumed standard-config value, pinned at `CONF_HEURISTIC` so that a build which
+chose otherwise never has its true base excluded from the guaranteed window.
+
+The other randomized arches set `KASLR_DISABLED_PINS_VIRT_TEXT`
 to 0 and own their no-KASLR base in a bespoke rule, because it is layout-dependent
 there: `arm64_text_base`, `riscv64_text_base`, and `s390_image_base_from_config`
 (which pins the parsed `CONFIG_KERNEL_IMAGE_BASE` on a KASLR-off signal).

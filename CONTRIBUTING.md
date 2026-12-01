@@ -487,7 +487,11 @@ for the full picture.
 
 ### Component metadata
 
-Each component embeds two optional pieces of metadata via dedicated macros:
+Each component embeds two pieces of metadata via dedicated macros. Both are
+mandatory: `check-component-sections` fails a component whose `.kasld_explain`
+section is absent or empty, and `check-component-meta` fails one without a
+`KASLD_META` block or with a block missing any of `method:`, `discloses:` or
+`source:`.
 
 **`KASLD_EXPLAIN(text)`** — a plain-text explanation of the technique,
 stored in a `.kasld_explain` ELF section. Displayed by `--explain` mode.
@@ -507,6 +511,7 @@ KASLD_META(
     "method:parsed\n"
     "phase:inference\n"
     "discloses:virtual\n"
+    "source:files\n"
     "sysctl:dmesg_restrict>=1\n"
     "bypass:CAP_SYSLOG\n"
     "fallback:/var/log/dmesg\n"
@@ -595,9 +600,18 @@ running the real binary over captured real systems:
 - `extra/validate-bundle` runs offline against a captured bundle and asserts the
   engine's resolved ranges contain the ground truth (soundness).
 
-A component therefore does **not** get its own unit test by default. Add a
-hermetic parser test **only when the component is fixture-unreachable** — when
-its input cannot appear in a captured tree:
+Those two layers cover a component whose input a capture carries, but they do
+not excuse it from a test. `check-component-tests` fails `make lint` for any
+component that reads a file and states something at or above the sound floor —
+every `method:parsed` component, and any other that calls a `kasld_*` read
+wrapper and emits at `CONF_PARSED`, `CONF_DERIVED` or `CONF_INFERRED` — unless
+some test in `tests/` `#include`s it. The guard carries an `UNTESTED` allowlist
+of the parsers that predate it; that list is a debt record rather than a
+permission, and nothing may be added to it without review. So a new parsing
+component needs a hermetic test that drives its parser.
+
+A test is all the more necessary when the component is fixture-unreachable —
+when its input cannot appear in a captured tree at all:
 
 - it requires specific hardware or firmware a normal capture will not have
   (CXL, coreboot, an active IOMMU, NVDIMM, UIO, a Qualcomm modem, …), or
@@ -663,8 +677,10 @@ single registry line:
    constraints into `out[0..out_max)` and return the count. A rule does no I/O
    and has no side effects. For curation, write a verdict rule that emits
    `V_INVALID` to drop an observation from the effective set.
-2. Register it: add the prototype and one entry to `k_rules[]` (or `k_vrules[]`
-   for a verdict rule) in `src/engine_rules.c` — the single registry shared by
+2. Register it in two places: declare it in `src/include/kasld/engine_rules.h`
+   as `R(<name>);` (or `V(<name>);` for a verdict rule), which is what gives the
+   rule file its prototype, and add one entry to `k_rules[]` (or `k_vrules[]`)
+   in `src/engine_rules.c` — the single registry shared by
    the orchestrator and the test suite.
 3. Add unit tests in `tests/test_engine.c` proving soundness: truth stays inside
    the estimate, and an adversarial observation cannot push it past truth. The
@@ -1025,9 +1041,9 @@ All return `1` on emit, `0` on rejection (stderr warning is written).
 |---|---|
 | `KERNEL_VIRT_TEXT_DEFAULT` | Default (non-randomized) kernel text base |
 | `KERNEL_VIRT_VAS_START`, `KERNEL_VIRT_VAS_END` | Kernel virtual address space bounds |
-| `KERNEL_VIRT_TEXT_MIN`, `KERNEL_VIRT_TEXT_MAX` | Plausible kernel text range (validation) |
-| `KASLR_VIRT_TEXT_MIN`, `KASLR_VIRT_TEXT_MAX` | KASLR randomization window (slot counting) |
-| `KASLR_VIRT_TEXT_MIN_WIDE` | Conservative widened floor (admits non-default Kconfigs) |
+| `VIRT_TEXT_PLAUSIBLE_MIN`, `VIRT_TEXT_PLAUSIBLE_MAX` | Validation range: is this address absurd for the arch? A heuristic, deliberately tighter than the architecture allows, and never an architectural limit |
+| `VIRT_TEXT_MIN_ANY_CONFIG`, `VIRT_TEXT_MAX_ANY_CONFIG` | The widest placement ANY build admits — the only family a bound may be derived from |
+| `VIRT_TEXT_MIN_DEFAULT_CONFIG`, `VIRT_TEXT_MAX_DEFAULT_CONFIG` | Where a DEFAULT build puts the image; bakes a Kconfig value, so compare against it and never derive a bound from it |
 | `PAGE_OFFSET` | Direct-map base (compile-time default) |
 | `PHYS_OFFSET` | Physical RAM base address |
 | `TEXT_TRACKS_DIRECTMAP` | 1 on arches where text + directmap move together |

@@ -196,8 +196,9 @@ static inline int arm64_modern_layout_proven(unsigned long witness,
 //
 // Those are the STATIC bands: they describe the module region only when KASLR
 // is off. With KASLR on the region is placed around the kernel image and moves
-// with it — pre-v6.9 module_alloc_base is derived from _etext/_end, v6.9+
-// module_init_limits() draws a random_bounding_box() containing [_text, _end]
+// with it — before v6.5 module_alloc_base is derived from _etext/_end, and
+// since v6.5 module_init_limits() draws a random_bounding_box() containing
+// [_text, _end]
 // — so modules sit wherever _text sits, not in the static band. A module on a
 // KASLR kernel is routinely tens of TiB above the highest static ceiling.
 //
@@ -241,19 +242,19 @@ static inline int arm64_modern_layout_proven(unsigned long witness,
 // brackets _text to +/-2GiB. That holds across every arm64 allocator
 // generation:
 //
-//   v6.9+ (module VA range rework): module_init_limits() sets
+//   v6.5+ (module VA range rework): module_init_limits() sets
 //     module_direct_base = random_bounding_box(SZ_128M, _text, _end) and/or
 //     module_plt_base = random_bounding_box(SZ_2G, _text, _end); both boxes
 //     contain [_text, _end] by construction. execmem_arch_setup() serves from
 //     [direct_base, +SZ_128M) with fallback [plt_base, +SZ_2G). When the image
 //     is too large to randomize, or KASLR is off, module_direct_base = _text
 //     and the range is [_text, _text + SZ_128M).
-//   pre-v6.9 with ARM64_MODULE_PLTS (MODULES_VSIZE == SZ_2G):
+//   pre-v6.5 with ARM64_MODULE_PLTS (MODULES_VSIZE == SZ_2G):
 //     RANDOMIZE_MODULE_REGION_FULL puts module_alloc_base in
 //     [_end - SZ_2G, _text] and allocates up to base + SZ_2G.
 //     Without FULL, base is in [_etext - MODULES_VSIZE, _stext], which is
 //     tighter still.
-//   pre-v6.9 without PLTs (MODULES_VSIZE == SZ_128M): tighter again.
+//   pre-v6.5 without PLTs (MODULES_VSIZE == SZ_128M): tighter again.
 //
 // SZ_2G is therefore the widest path, and bounds all of them.
 // https://elixir.bootlin.com/linux/v6.9/source/arch/arm64/kernel/module.c#L32

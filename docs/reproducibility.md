@@ -62,10 +62,13 @@ is reported rather than failed; it is reported at all because its absence is
 silent in the analysis, where an unread source and an empty answer both present
 as "unknown".
 
-`--kallsyms` can only record the ground truth when kallsyms is readable
-(`kptr_restrict=0`, or root). Without it the bundle carries no truth and the
-checks report `N/A` rather than `PASS` — still not a failure, just nothing to
-compare against.
+`--kallsyms` can only record the ground truth where kallsyms is readable, which
+takes `kptr_restrict=0` together with `perf_event_paranoid<=1`, or root with
+`kptr_restrict<=1`. Neither half stands alone: at the upstream
+`perf_event_paranoid=2` an unprivileged reader sees zeroed addresses even at
+`kptr_restrict=0`, and `kptr_restrict=2` withholds the values from root as well.
+Where it is not readable the bundle carries no truth and the checks report `N/A`
+rather than `PASS` — still not a failure, just nothing to compare against.
 
 ## 2. Live, across architectures
 
@@ -208,11 +211,14 @@ Reading the result cells in the tables below:
 
 This is the core soundness result — the virtual kernel-text base and, on
 decoupled architectures, the physical image base. Every cell is sound: the true
-base lies inside the **guaranteed** window on *both* axes, and a cell whose
-window excludes the truth is withheld, never published. Every boot appends a
-record to the harness's ledger and the snapshot is rendered from those records:
-`REPEATS=<n> tests/vm/run all <scenario>` for each scenario, then
-`tests/vm/run table`.
+base lies inside the **guaranteed** window on *both* axes. A single boot whose
+window excludes the truth withholds the entire matrix rather than dropping a row
+out of it, so the published matrix is never a surviving subset. Every boot
+appends a record to the harness's ledger and the snapshot is rendered from those
+records: `SWEEP=<id> REPEATS=<n> tests/vm/run all <scenario>` for each scenario,
+then `tests/vm/run table`. One sweep id across the invocations is what lets the
+matrix read them as a single sweep, which is what the footer below it states;
+left unset, every invocation stamps its own.
 
 The guaranteed window is resolved purely from signals at or above the sound floor
 and **never depends on a timing or microarchitectural side channel** — that is
@@ -221,9 +227,10 @@ machine: every cell contains the truth on every boot, on any host.
 
 The shape of the result, one bar per architecture. `tests/vm/run chart` renders
 it from the same rows as the table below, so the two cannot disagree. Where the
-table varies every axis, the chart holds all but one still: a single kernel
-line, each architecture on its own upstream defconfig, every figure read at the
-default vantage. What is left differing between the bars is the architecture:
+table varies every axis, the chart holds all but one still: a single kernel line
+(`CHART_BASELINE`, 7.0.0 unless set), each architecture on its own upstream
+defconfig, every figure read at the default vantage. What is left differing
+between the bars is the architecture:
 
 ![How much kernel address entropy survives, by architecture - one horizontal bar per architecture giving the sound residual in the kernel image base on a single kernel line, each architecture built from its own upstream defconfig and read by an unprivileged user at the default vantage: aarch64 30.6 bits, s390x 28.0, loongarch64 15.4, mips64el 14.0, ppc32 11.5 to 14.0, mips and mipsel 13.0, riscv64 9.0, x86_64 8.9, i686 7.9. Five further architectures - armeb, armv7, powerpc64, ppc64le and riscv32 - do not randomise the kernel image in this configuration and are listed beneath the bars rather than plotted, there being nothing to measure. The axis is scaled in bits along the top and in the slot counts those bits stand for along the bottom, from 1 slot to 1Gi. Bars and figures are unrounded, and the matrix states the same windows rounded up to whole bits. Each bar covers the same boots as its matrix row; where the boots of one disagreed the bar reaches the highest figure any of them left, drawn solid for what survived every boot and faint for what survived some](diagrams/residual-entropy-by-arch.svg)
 
@@ -356,13 +363,16 @@ carrying a configuration in the release column (`7.0.0 (va39)`,
 
 Two conventions explain rows that would otherwise look like gaps. An
 architecture predating a kernel line has no row for it (LoongArch, mainlined in
-6.1, has no 5.15 row). And a cell may show `KASLR: off` where its neighbours on
-the same architecture show `on`: the three MIPS cells on the 6.6 line are built
-without `CONFIG_RANDOMIZE_BASE`, because on that line MIPS Oopses in the
-exception path once the kernel actually relocates. Those cells still test
-soundness — an unprivileged process cannot read `CONFIG_RANDOMIZE_BASE`, so
-KASLD reports the conservative KASLR-possible window, which must contain the
-fixed base like any other.
+5.19, has no 5.15 row). And the `KASLR` column reports what KASLD infers from an
+unprivileged vantage, not what the build configured: the three MIPS cells on the
+6.6 line are built without `CONFIG_RANDOMIZE_BASE`, because on that line MIPS
+Oopses in the exception path once the kernel actually relocates, yet they read
+`on` alongside their randomized neighbours. An unprivileged process cannot read
+`CONFIG_RANDOMIZE_BASE`, so KASLD reports the conservative KASLR-possible
+window, which must contain the fixed base like any other — those cells test
+soundness exactly as the rest do, and the counts of KASLR-on cells below include
+all three. A cell reads `off` only where the posture is established from
+evidence the vantage does reach.
 
 The summary names the two scenarios that carry the result: `default` is the
 ordinary unprivileged vantage, and `perf-open` is the one that moves the answer
@@ -954,17 +964,23 @@ tree, while 5.15 (predating riscv KASLR) and the Alpine kernel stay honestly
 On x86_64, `CONFIG_RANDOMIZE_MEMORY` randomizes the direct-map
 (`page_offset_base`), vmalloc (`vmalloc_base`) and vmemmap (`vmemmap_base`)
 region bases independently of the kernel text. Each live boot captures their true
-values from `/proc/kcore` — the resolved variable's word, never the
-terabyte-sparse whole — as ground truth, and gates the engine's resolved window
-for each against it. A cell whose region window excludes the true base is withheld
-exactly like a text-base violation; this gate runs in the live matrix and offline
-via `validate-bundle`, and every gated cell is sound.
+values from `/proc/kcore` where it can — the resolved variable's word, never the
+terabyte-sparse whole — and gates the engine's resolved window for each against
+that truth. The capture takes the variable's address from `/proc/kallsyms` and
+needs root, `kptr_restrict=0` and `CONFIG_PROC_KCORE`; where any of those is
+missing the boot records no region truth and its row carries no region verdict,
+as on two of the five x86_64 cells — Alpine 6.12 and mainline 4.19, which
+resolve none of the three. A cell whose region window excludes the true base is
+withheld exactly like a text-base violation; this gate runs in the live matrix
+and offline via `validate-bundle`, and every gated cell is sound.
 
 The module region base is gated the same way on the two architectures that
 publish its value rather than computing it: s390 assigns `MODULES_VADDR` in the
 boot decompressor, and loongarch derives the address from the exported
 `vm_map_base`. Elsewhere it is a compile-time expression, so there is no runtime
-value to read.
+value to read. The loongarch rows in this snapshot carry that gate; the s390x
+rows do not, because the s390 route postdates the sweep they were booted in, so
+every one of their records reads `N/A` on the region axis.
 
 The per-region *residual entropy* is not tabulated here, though every run
 publishes a region's candidate count and residual bits beside its window. On the
@@ -1043,7 +1059,8 @@ paging-mode variants and appear only on the architectures that offer them.
 
 The matrix covers this axis in part. A kernel's paging mode and virtual-address
 width — x86_64 4- vs 5-level paging, `aarch64` VA36 / VA39 / VA42 / VA47
-alongside the default VA48, the 32-bit VMSPLIT variants — shift the layout
+alongside VA48 on the 4.19 to 6.6 cells and VA52 on the 7.0 cells, the 32-bit
+VMSPLIT variants — shift the layout
 windows and are a distinct axis from the kernel line. This axis is a direct test
 of the engine's *structural* soundness: a wrong paging assumption or an
 over-coarse alignment moves the image-base window, which is exactly the window
@@ -1051,9 +1068,11 @@ the soundness gate already checks (it is how past VA-bits and alignment bugs
 surfaced), so each configuration cell is another soundness data point.
 
 On `aarch64` the width fixes the page size, so those four cells also span all
-three granules — VA39 at 4K, VA36 and VA47 at 16K, VA42 at 64K. VA52 is the one
-width left uncovered. `x86_64` and `riscv64` reach the same axis from a single
-image through the `no5lvl` / `no4lvl` / `la57` boot parameters, and `armv7` and
+three granules — VA39 at 4K, VA36 and VA47 at 16K, VA42 at 64K. VA52 needs no
+cell of its own: the 7.0 line is built `CONFIG_ARM64_VA_BITS=52` at 4K, so every
+7.0 cell that does not name a width carries it, and its boots place the linear
+map at `0xfff0000000000000`. `x86_64` and `riscv64` reach the same axis from a
+single image through the `no5lvl` / `no4lvl` / `la57` modes, and `armv7` and
 `i686` carry a purpose-built 2G/2G split against the default 3G/1G. The
 configuration axes still outside the matrix are listed under [Scope](#scope).
 
@@ -1221,15 +1240,19 @@ text base. A user namespace reaches only `ns_capable`-gated leaks through create
 virtual devices (a third-party-driver ioctl surface), which the minimal
 initramfs does not expose.
 
-eBPF does not help either. Where it is enabled
-(`kernel.unprivileged_bpf_disabled=0`; the upstream default flipped to disabled
-in 5.16), the disclosure KASLD does exploit is the verifier log printing an
-unmasked `struct bpf_map *` — a *direct-map* virtual address, not the text base.
-Like a `%pK` `/proc/net` socket pointer, it bounds `page_offset` / the direct map
-— a memory-KASLR region this matrix does not score — so it leaves the
-text-image-base residual unchanged (the relevant verifier-log hole is
-version-specific and was masked in 7.2). Both are disclosure channels in their
-own right, but of kernel *data* addresses, not the text base measured here.
+eBPF is the exception, and it is scored as a scenario of its own — the
+`bpf-open` rows. Where it is enabled (`kernel.unprivileged_bpf_disabled=0`; the
+upstream default flipped to disabled in 5.16), the verifier log prints two
+distinct unmasked pseudo-pointer kinds, and they bound different quantities. A
+`struct bpf_map *` is a *direct-map* virtual address: like a `%pK` `/proc/net`
+socket pointer it bounds `page_offset` and the direct map, a memory-KASLR region
+this matrix does not score, and it leaves the text-image-base residual
+unchanged. A `BPF_PSEUDO_BTF_ID` immediate is different — it is the symbol
+address the verifier resolved for a BTF function, an interior *kernel-text*
+address, which bounds the image base directly. Both kinds were masked together
+in 7.2, so a kernel carrying that fix exposes neither; every cell in this matrix
+predates it, which is why the `bpf-open` rows narrow the text base on the cells
+that reach the log at all.
 
 These are limits on what the checks here *verify*. For what a KASLD result means
 when it is run against a target — in particular why a failure to recover the base

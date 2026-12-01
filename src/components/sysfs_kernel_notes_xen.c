@@ -100,11 +100,16 @@
 #define XEN_ELFNOTE_HYPERCALL_PAGE 2
 #define XEN_ELFNOTE_PHYS32_ENTRY 18
 
-KASLD_EXPLAIN("On Xen PV and PVH guests, /sys/kernel/notes contains ELF notes "
-              "that embed KASLR-adjusted virtual addresses of startup_xen and "
-              "the hypercall page. These notes are world-readable and were not "
-              "updated after KASLR relocation until v6.9. Parsing the ELF note "
-              "structures reveals the kernel text virtual base.");
+KASLD_EXPLAIN("On x86 kernels built with CONFIG_XEN_PV or CONFIG_PVH, whether "
+              "or not running under Xen, /sys/kernel/notes contains ELF notes "
+              "recording the virtual addresses of startup_xen and the "
+              "hypercall page. These notes are world-readable, and until v6.9 "
+              "the build relocated them along with the rest of the image, so "
+              "the published values are KASLR-adjusted live addresses; v6.9 "
+              "skips relocation in .notes and leaves them at their link-time "
+              "values. A generic scan also reports any other note whose "
+              "payload is a plausible kernel text address. Parsing the ELF "
+              "note structures reveals the kernel text virtual base.");
 
 KASLD_META("method:parsed\n"
            "phase:inference\n"
@@ -112,7 +117,8 @@ KASLD_META("method:parsed\n"
            "source:files\n"
            "cve:CVE-2024-26816\n"
            "patch:v6.9\n"
-           "config:CONFIG_XEN_PV\n");
+           "config:CONFIG_XEN_PV\n"
+           "config:CONFIG_PVH\n");
 
 /* Check if /proc/kallsyms contains xen_elfnote_* global symbols,
  * indicating v6.13+ place-relative encoding where Xen ELF note values
