@@ -1,5 +1,152 @@
 # Changelog
 
+## [0.4.2] — 2026-12-01
+
+Most of this release concerns values the guaranteed window could exclude. An
+exclusion carves a hole inside a window without moving either edge, and both the
+boot harness and `extra/check-results` tested the true base against the edges
+alone, so a base carved out of the candidate set still passed. Both now test
+membership of the set itself, and the producers that made such a carve on a
+premise that does not hold are corrected. The hardening report also changes how
+it counts: a technique the account was never subject to is no longer reported as
+having got around a control, and a capability counts only where the kernel's own
+check would honour it.
+
+### Results
+
+Output differs from `0.4.1` in the following ways. Where a guaranteed window
+widened, the earlier one could exclude the true value; where one narrowed, the
+new bound is one the kernel's own placement code enforces.
+
+- **An address the kernel placed in System RAM is no longer labelled MMIO.** A
+  PCI BAR the kernel refused for overlapping RAM, and a framebuffer's
+  `smem_start`, were both reported as device windows, and the exclusion an MMIO
+  label licenses carved a band out of real RAM. `sysfs_pci_resource` now takes
+  only the BARs the kernel calls live, `ioctl_mmio_phys` checks the address
+  against `/proc/iomem` first, and a new rule invalidates any never-RAM region
+  that a System RAM range contains, whichever component reported it.
+- **DRAM set aside at a fixed address no longer bars the image.** Device-tree
+  reservations, UIO maps, framebuffer and serial addresses from ioctls, coreboot
+  CBMEM, Qualcomm rmtfs and IOMMU regions all name addresses the allocator did
+  not choose, so they can overlap the loaded image; they now bound DRAM only.
+  Reservations the allocator refuses to overlap — crashkernel, SWIOTLB, a CMA
+  area that printed its reservation — still exclude, and a persistent-memory
+  region is excluded as its whole extent rather than its base.
+- **The x86 `init_size` field is an upper bound on the image, not its size.** It
+  exceeds `_end - _text` by up to 10.5% on x86_64, so the ceiling derived from
+  it excluded reachable high bases. Every image-size source now names the end
+  it bounds and is clamped to one plausibility band; `_text` and `_end` come
+  from the symbol table rather than the `PT_LOAD` span, and an arm64, riscv64
+  or loongarch64 EFI zboot image is sized from the header inside its payload.
+- **Ceilings sit a whole image below the limit they derive from.** Two s390
+  rules capped the base at the limit itself, one slot past anything the
+  placement code produces, and on a window spanning a power of two that slot
+  cost a whole bit: 29 → 28 on a 3-level kernel, 17 → 16 identity-mapped under
+  1 GiB. The x86-32 ceiling and the bound below the lowest MMIO window subtract
+  the image the same way. The assumed minimum image size falls from 4 MiB to
+  1 MiB; no published bit count changes.
+- **s390 establishes where the module region sits before bounding it.** On
+  kernels predating the uncoupling of the physical and virtual address spaces
+  the region sits at the top of the address space rather than beside the image,
+  and the band derived from the image excluded the true `MODULES_VADDR`. The
+  arrangement now comes from `CONFIG_KERNEL_IMAGE_BASE` or a known module
+  address, and nothing is emitted where neither settles it. A new bound holds
+  under both: the base lies at least `MODULES_LEN` below the top of the address
+  space, worth twelve bits on a 3-level kernel.
+- **arm64: a base no seed placed is a 2 MiB window, not the link-time edge.**
+  The low bits of the displacement come from the physical load address, so the
+  no-KASLR ceiling now admits that offset and the gap between the two layout
+  bands is no longer excluded. An EFI boot no longer has to be ruled out to take
+  that ceiling: on one with neither `EFI_RNG_PROTOCOL` nor `RNDR`, 32 bits fall
+  to 16. riscv64 applies the same reasoning to the virtual base only, since the
+  stub randomises the physical placement separately.
+- **arm64 reads a non-zero `/chosen/kaslr-seed` as KASLR off.** The kernel
+  zeroes the seed as it consumes it, so a cell still holding a value was never
+  used. On an aarch64 guest without FEAT_RNG the guaranteed window falls from
+  3,758,127,105 slots to 536,903,714, and the likely window from 1,610,643,457
+  to 30,721.
+- **x86: the KASLR-off physical pin is held to the likely window on PVH and
+  EFI-stub boots.** Both synthesise `boot_params` and leave the physical
+  placement to the loader, so the decompressor premise behind the pin does not
+  hold. On a PVH guest the guaranteed physical window widens from a single
+  address to `[0x1000000, 0x7e200000]`, with the truth inside it.
+- **The `CONFIG_RANDOMIZE_BASE_MAX_OFFSET` ceiling is retired** on MIPS and
+  LoongArch. The option bounds the slide from wherever the image was loaded, not
+  from the link address the rule measured from, and a recorded mips64el boot
+  drew `_text` above the ceiling it would have emitted. No published window
+  moves.
+
+### Techniques
+
+One component added, leaving 121; two inference rules added and one retired
+(99 → 100).
+
+- `sysfs_kernel_notes_phys32_reloc` — the x86_64 PVH note in
+  `/sys/kernel/notes`, carrying `CONFIG_PHYSICAL_ALIGN`, `LOAD_PHYSICAL_ADDR`
+  and a `KERNEL_IMAGE_SIZE` that states whether `CONFIG_RANDOMIZE_BASE` is
+  built in. The file is world-readable and no sysctl gates it, so the constants
+  survive `kptr_restrict`, `dmesg_restrict` and `perf_event_paranoid` alike.
+- `ram_map_nonram_conflict` and `s390_module_ceiling_from_va_bits` are added;
+  `config_max_offset_ceiling` is retired.
+- Timing components pin to the core they already run on rather than a fixed
+  core 0 or 1, which moved the thread off a warm cache immediately before
+  measuring. `kernelsnitch` restores the caller's affinity mask after its pinned
+  phase rather than rebuilding one from a CPU count.
+
+### Hardening report
+
+- **A privileged read of the kernel log is reported as exempt, not as a
+  bypass.** `dmesg_restrict` governs reads of the ring buffer; the copies on
+  disk answer to their own modes and ACLs. A read through `CAP_SYSLOG`, a
+  log-reader group or the account's own access is counted exempt, and the gate
+  states which. Only a copy every account can read is a way around the sysctl,
+  and the suggestion names every such copy, the systemd journal trees included.
+- **A capability is credited only where the kernel's check accepts it.**
+  `CAP_SYSLOG` lifts `kptr_restrict` at 1 but not at 2; `CAP_PERFMON` or
+  `CAP_SYS_ADMIN` lift `perf_event_paranoid`; `CAP_BPF` or `CAP_SYS_ADMIN` lift
+  `unprivileged_bpf_disabled`. Capabilities held in a nested user namespace
+  count for nothing, since each check resolves against the initial one: a
+  rootless container reports every capability and holds none that count.
+- The `wheel` group gate is dropped, gid 10 being `uucp` on the Debian family,
+  and the confirmed-mitigations list is no longer coloured.
+
+### Interface
+
+- **JSON `schema_version` moves from `1.0` to `1.3`, and every change is
+  additive.** Region and module windows carry `excluded_total` and `excluded`,
+  as the image base already did; gates carry `components_exempt` and
+  `exemption`; the vantage reports `user_namespace`; and each component reports
+  `elapsed_ms`, wall time over the span its timeout bounds.
+- The readout and markdown list the carved sub-ranges of every windowed
+  quantity, not only the image base.
+
+### Tooling and build
+
+- **`extra/prepare-bundle` and `extra/validate-bundle` treat a captured bundle
+  as untrusted input.** A crafted `sizes.txt` row could truncate or create a
+  file outside the destination directory, through a `..` component or a
+  symlink in the mirror, and a crafted `MemTotal` reached shell arithmetic,
+  which runs a command substitution where `/bin/sh` is bash. Both are now
+  validated. A bundle from a machine outside the analyst's control should not
+  be prepared with an earlier release.
+- Release binaries link zlib 1.4, up from 1.3.1. The tree builds under
+  `-Werror` with newer glibc, whose `_GNU_SOURCE` profile selects a different
+  `_POSIX_C_SOURCE`, and with clang, to which recent glibc declares the string
+  functions through C11 `_Generic`.
+- `make cross TRIPLE=<triple>` builds that triple alone and fails where its
+  toolchain is absent; `tests/test-cross` and `tests/replay` refuse a target or
+  fixture name that matches nothing, and `tests/test-cross` fails a run in which
+  every target skipped, rather than exiting 0 having tested nothing. A qemu-user
+  binary that is found but does not start is skipped and named as such.
+
+### Reproducibility
+
+- The VM harness builds once and boots cells in parallel, records every boot,
+  and renders the matrix from those records. Where a cell's boots disagree, the
+  matrix states the span they covered rather than whichever boot ran last.
+- The chart is drawn from the unrounded candidate count, so a bar no longer
+  runs up to a whole bit long.
+
 ## [0.4.1] — 2026-09-22
 
 The kernel's virtual address width was already resolved where the direct map or
@@ -540,6 +687,7 @@ what the kernel was actually doing:
 - `tsx-rtm` — whether the CPU offers TSX/RTM, and so whether a timing approach
   was worth attempting.
 
+[0.4.2]: https://github.com/bcoles/kasld/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/bcoles/kasld/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/bcoles/kasld/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/bcoles/kasld/compare/v0.2.0...v0.3.0
