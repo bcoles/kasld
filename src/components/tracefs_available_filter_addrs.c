@@ -46,7 +46,11 @@
 // Mitigations:
 //   Mount tracefs root-only (omit gid=) to deny unprivileged reads. There is no
 //   kptr_restrict gate on the printed address, so kptr_restrict does not help.
-//   Kernel lockdown (LOCKDOWN_TRACEFS) blocks the open under Secure Boot.
+//   Kernel lockdown closes it in confidentiality mode only. LOCKDOWN_TRACEFS
+//   is ordered after LOCKDOWN_INTEGRITY_MAX in enum lockdown_reason, so
+//   integrity mode permits the read, and Secure Boot selects integrity. Under
+//   confidentiality, tracing_check_open_get_tr() fails the open and
+//   tracefs_create_file() does not create the node.
 //
 // A future enhancement could pin the text base exactly by resolving a named
 // function's offset, but that needs a per-build table of symbol offsets; this
@@ -79,6 +83,7 @@ KASLD_META("method:parsed\n"
            "phase:inference\n"
            "discloses:virtual\n"
            "source:files\n"
+           "lockdown:confidentiality\n"
            "note:bypasses_kptr_restrict\n");
 
 /* Does this row's symbol field carry ftrace's module tag?

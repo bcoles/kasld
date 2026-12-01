@@ -34,6 +34,9 @@
 // Mitigations:
 //   Mount tracefs root-only (omit gid=) to deny unprivileged reads. There is no
 //   kptr_restrict gate on the printed address, so kptr_restrict does not help.
+//   Kernel lockdown closes it in confidentiality mode only. LOCKDOWN_TRACEFS
+//   is ordered after LOCKDOWN_INTEGRITY_MAX in enum lockdown_reason, so
+//   integrity mode permits the read, and Secure Boot selects integrity.
 // ---
 // <bcoles@gmail.com>
 
@@ -59,6 +62,7 @@ KASLD_META("method:parsed\n"
            "phase:inference\n"
            "discloses:virtual\n"
            "source:files\n"
+           "lockdown:confidentiality\n"
            "note:bypasses_kptr_restrict\n");
 
 static const char *const PATHS[] = {
