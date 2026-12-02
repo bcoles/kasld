@@ -472,11 +472,21 @@ int main(int argc, char **argv) {
    * mappings disappear on AMD. The sweep would spend seconds to report no
    * signal, which is true but says nothing about why. What does stay mapped
    * under KPTI is the entry trampoline, and locating that is a different
-   * technique with its own instrument. */
-  if (detect_kpti()) {
+   * technique with its own instrument.
+   *
+   * An unestablished state sweeps anyway: the sweep cannot report a band that
+   * an unmapped image does not produce, so being wrong costs the seconds and
+   * nothing else. */
+  switch (detect_kpti_state()) {
+  case KPTI_ON:
     kasld_err("KPTI is active: the kernel image is absent from this process's "
               "page tables and its translation cannot be timed");
     return kasld_disp_mitigation("kpti", "KPTI active");
+  case KPTI_UNKNOWN:
+    kasld_err("KPTI state not established; sweeping anyway");
+    break;
+  case KPTI_OFF:
+    break;
   }
 
   pin_cpu_current();

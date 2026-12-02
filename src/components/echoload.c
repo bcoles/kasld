@@ -322,11 +322,26 @@ int main(void) {
 
   /* The leaked address is the start of the kernel entry trampoline if
    * KPTI is active (__entry_text_start, the cpu_entry_area trampoline)
-   * or _stext otherwise — both are well-known kernel text symbols. */
-  bool pti = detect_kpti();
-  const char *symbol = pti ? "__entry_text_start" : "_stext";
+   * or _stext otherwise — both are well-known kernel text symbols. Which one
+   * this is follows from the KPTI state, so where that is unestablished the
+   * address is emitted unnamed: the measurement is sound either way, and a
+   * symbol guessed from a state nothing established would name the wrong
+   * landmark half the time. */
+  const char *symbol = NULL;
+  switch (detect_kpti_state()) {
+  case KPTI_ON:
+    symbol = "__entry_text_start";
+    break;
+  case KPTI_OFF:
+    symbol = "_stext";
+    break;
+  case KPTI_UNKNOWN:
+    kasld_err("KPTI state not established: reporting the address without a "
+              "symbol, since KPTI decides which landmark it is");
+    break;
+  }
 
-  kasld_found("echoload: %s = 0x%016lx", symbol, addr);
+  kasld_found("echoload: %s = 0x%016lx", symbol ? symbol : "kernel text", addr);
   kasld_result_sample(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, addr, symbol,
                       CONF_TIMING);
 

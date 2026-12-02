@@ -97,12 +97,12 @@ static int debug_mode; /* KASLD_PREFETCH_DIRECTMAP_DEBUG: every pass */
 // The direct-map KASLR window: candidate page_offset_base positions of DM_STEP
 // bytes, from the compile-time base up to where vmalloc would begin (the direct
 // map is the lowest of the randomized regions, so it never reaches vmalloc).
-// Returns the slot count and sets *win_base, or 0 on 5-level paging (out of
-// scope: the L5 window is too large for a flat scan).
+// Returns the slot count and sets *win_base. These constants are the 4-level
+// layout's, so the caller establishes the paging depth before asking: the depth
+// is what gives them their meaning, and scanning them on a 5-level kernel would
+// be probing a window whose contents are something else entirely.
 // ---------------------------------------------------------------------------
 static size_t directmap_window(uint64_t *win_base) {
-  if (detect_la57())
-    return 0;
   *win_base = PAGE_OFFSET_BASE_L4;
   return (size_t)((VMALLOC_BASE_L4 - PAGE_OFFSET_BASE_L4) / DM_STEP);
 }
@@ -126,12 +126,28 @@ static unsigned long get_directmap_base_prefetch(void) {
     break;
   }
 
-  n = directmap_window(&win.base);
-  if (n == 0) {
+  switch (detect_paging_levels()) {
+  case PAGING_L4:
+    break;
+  case PAGING_L5:
     kasld_err("5-level paging (la57) is active; the direct-map KASLR window is "
               "too large for a flat scan (unsupported)");
     exit(kasld_disp_absent("5-level paging (la57) window too large to scan"));
+  case PAGING_UNKNOWN:
+    /* Not an absence: the depth decides WHICH window the direct map lies in,
+     * and nothing here showed that either window is out of scope. Scanning the
+     * 4-level one regardless would probe an address range whose meaning is
+     * unknown and report whatever happened to be mapped in it. */
+    kasld_err("paging depth not established (%s): the 4- and 5-level layouts "
+              "put the direct map in different places, so there is no window "
+              "to scan until the depth is known",
+              cpuinfo_access_phrase());
+    exit(kasld_disp_inconclusive(
+        "paging depth not established; the direct-map window cannot be "
+        "selected"));
   }
+
+  n = directmap_window(&win.base);
 
   win.step = DM_STEP;
   win.slots = n;

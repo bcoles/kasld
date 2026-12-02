@@ -247,10 +247,13 @@ static unsigned long get_kernel_addr_entrybleed(void) {
     exit(kasld_disp_absent("unknown CPU vendor"));
   }
 
-  bool pti = detect_kpti();
+  enum kpti_state kpti = detect_kpti_state();
+  const char *kpti_word = kpti == KPTI_ON    ? "enabled"
+                          : kpti == KPTI_OFF ? "disabled"
+                                             : "in an unestablished state";
 
   kasld_info("%s CPU with KPTI %s", (cpu == CPU_VENDOR_AMD ? "AMD" : "Intel"),
-             (pti ? "enabled" : "disabled"));
+             kpti_word);
 
   // EntryBleed is a KPTI-specific bypass: it relies on the entry trampoline
   // being the one kernel page KPTI leaves mapped in the user page tables.
@@ -258,12 +261,28 @@ static unsigned long get_kernel_addr_entrybleed(void) {
   // and the scan locks onto the mapped region's left edge and reports a base an
   // offset too low. Recovering a KPTI-off base is the general prefetch scan's
   // job, so decline rather than emit a systematically wrong base.
-  if (!pti) {
+  //
+  // An unestablished state licenses nothing either: it is not an absence, since
+  // nothing showed the entry page is not exposed, and not a confirmed control,
+  // since no control was identified. A refused read is the target's policy and
+  // a missing file is how it was built, so reporting either as an absence would
+  // make this run evidence about the target that it is not.
+  switch (kpti) {
+  case KPTI_ON:
+    break;
+  case KPTI_OFF:
     kasld_err("no KPTI: EntryBleed does not apply; the general prefetch scan "
               "recovers KPTI-off bases");
     exit(kasld_disp_absent("no KPTI: EntryBleed's entry-page exposure requires "
                            "KPTI; the general prefetch scan recovers KPTI-off "
                            "bases"));
+  case KPTI_UNKNOWN:
+    kasld_err("KPTI state not established (%s): EntryBleed's entry-page "
+              "exposure requires KPTI, and a state nothing established does "
+              "not license the scan",
+              cpuinfo_access_phrase());
+    exit(kasld_disp_inconclusive(
+        "KPTI state not established; EntryBleed requires KPTI"));
   }
 
   // AMD was never Meltdown-vulnerable and so never enables KPTI; reaching here

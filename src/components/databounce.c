@@ -245,12 +245,25 @@ int main(void) {
         "no kernel mapping (CPU may not be vulnerable)");
   }
 
-  /* Same trampoline-vs-stext distinction as echoload: KPTI changes
-   * which symbol this primitive actually finds. */
-  bool pti = detect_kpti();
-  const char *symbol = pti ? "__entry_text_start" : "_stext";
+  /* Same trampoline-vs-stext distinction as echoload: KPTI changes which
+   * symbol this primitive actually finds, so an unestablished state emits the
+   * address unnamed rather than naming one of the two at random. */
+  const char *symbol = NULL;
+  switch (detect_kpti_state()) {
+  case KPTI_ON:
+    symbol = "__entry_text_start";
+    break;
+  case KPTI_OFF:
+    symbol = "_stext";
+    break;
+  case KPTI_UNKNOWN:
+    kasld_err("KPTI state not established: reporting the address without a "
+              "symbol, since KPTI decides which landmark it is");
+    break;
+  }
 
-  kasld_found("databounce: %s = 0x%016lx", symbol, addr);
+  kasld_found("databounce: %s = 0x%016lx", symbol ? symbol : "kernel text",
+              addr);
   kasld_result_sample(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, addr, symbol,
                       CONF_TIMING);
 

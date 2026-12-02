@@ -45,6 +45,13 @@
 // there is no differential to measure. Neither is recoverable at runtime, and
 // neither is a fault, so each is reported as its own reason rather than as a
 // failed scan.
+//
+// An unestablished KPTI state does not gate the scan. Declining on it would
+// cost a host whose KPTI is in fact off, and buys nothing: the scan cannot
+// manufacture a base out of a differential that is not there -- an absent
+// mapping reads flat, no edge is located, and the pass votes refuse to commit.
+// So the unknown state proceeds and is narrated, and the price of being wrong
+// is the time the scan takes.
 // ---------------------------------------------------------------------------
 enum prefetch_gate {
   PREFETCH_GATE_OK = 0,
@@ -54,13 +61,19 @@ enum prefetch_gate {
 
 /* Classify the preconditions. Kept separate from reading them so the ordering
  * — an unusable timer is reported ahead of an unmeasurable mapping — holds
- * without a CPU that exhibits either. */
+ * without a CPU that exhibits either, and so the unknown state's answer is
+ * stated in one place rather than per caller. */
 __attribute__((unused)) static enum prefetch_gate
-prefetch_gate_classify(int have_rdtscp, int kpti) {
+prefetch_gate_classify(int have_rdtscp, enum kpti_state kpti) {
   if (!have_rdtscp)
     return PREFETCH_GATE_NO_RDTSCP;
-  if (kpti)
+  switch (kpti) {
+  case KPTI_ON:
     return PREFETCH_GATE_KPTI;
+  case KPTI_OFF:
+  case KPTI_UNKNOWN:
+    break;
+  }
   return PREFETCH_GATE_OK;
 }
 
@@ -72,8 +85,8 @@ prefetch_gate_classify(int have_rdtscp, int kpti) {
 __attribute__((unused)) static enum prefetch_gate
 prefetch_probe_gate(int *vendor) {
   int cpu = detect_cpu_vendor();
-  bool pti = detect_kpti();
-  enum prefetch_gate gate = prefetch_gate_classify(has_rdtscp(), pti);
+  enum kpti_state kpti = detect_kpti_state();
+  enum prefetch_gate gate = prefetch_gate_classify(has_rdtscp(), kpti);
 
   if (vendor)
     *vendor = cpu;
@@ -92,7 +105,10 @@ prefetch_probe_gate(int *vendor) {
               "    (kernel pages unmapped from userspace page tables)");
     break;
   case PREFETCH_GATE_OK:
-    kasld_info("KPTI is not detected");
+    if (kpti == KPTI_UNKNOWN)
+      kasld_info("KPTI state not established; scanning anyway");
+    else
+      kasld_info("KPTI is not detected");
     break;
   }
 
@@ -258,13 +274,13 @@ static unsigned long prefetch_text_vote(const struct prefetch_window *w,
                          : vendor == CPU_VENDOR_AMD ? "sum_cycles"
                                                     : "min_cycles");
 
-    long edge = use_batched ? prefetch_scan_find_edge_batched(
-                                  w->times, w->slots, PREFETCH_TEXT_CONFIRM_K,
-                                  PREFETCH_TEXT_CONFIRM_M)
-                            : prefetch_scan_find_edge(
-                                  w->times, w->slots, vendor,
-                                  PREFETCH_TEXT_CONFIRM_K,
-                                  PREFETCH_TEXT_CONFIRM_M);
+    long edge = use_batched
+                    ? prefetch_scan_find_edge_batched(w->times, w->slots,
+                                                      PREFETCH_TEXT_CONFIRM_K,
+                                                      PREFETCH_TEXT_CONFIRM_M)
+                    : prefetch_scan_find_edge(w->times, w->slots, vendor,
+                                              PREFETCH_TEXT_CONFIRM_K,
+                                              PREFETCH_TEXT_CONFIRM_M);
     results[i] =
         edge < 0 ? 0 : (unsigned long)(w->base + (uint64_t)edge * w->step);
     npasses = i + 1;

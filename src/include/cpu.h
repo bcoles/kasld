@@ -17,12 +17,93 @@
 #include "include/kasld/sysroot.h"
 
 #include <cpuid.h>
+#include <errno.h>
 #include <sched.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* =========================================================================
+ * /proc/cpuinfo availability
+ * =========================================================================
+ */
+
+/* Why /proc/cpuinfo cannot answer. The three facts below are read from that
+ * one file, and a site that declines because a fact is unestablished must say
+ * which of two different things happened: a refused read is the target's
+ * policy, a missing file is how it was built, and reporting a denial as an
+ * absence records a configuration as a build. open() reports both by failing,
+ * so errno is what separates them (see kasld_exit_for_errno).
+ *
+ * The file is opened here rather than a reason being carried out of one of the
+ * detectors, so the errno this reads belongs to this open and to nothing
+ * in between. */
+enum cpuinfo_access {
+  CPUINFO_READABLE = 0,
+  CPUINFO_ABSENT, /* not there to read */
+  CPUINFO_DENIED, /* present, and access was refused */
+};
+
+__attribute__((unused)) static enum cpuinfo_access detect_cpuinfo_access(void) {
+  FILE *f = kasld_fopen("/proc/cpuinfo", "r");
+  if (f) {
+    fclose(f);
+    return CPUINFO_READABLE;
+  }
+  return (errno == EACCES || errno == EPERM) ? CPUINFO_DENIED : CPUINFO_ABSENT;
+}
+
+/* One phrase naming why a fact from that file is unestablished, for a message
+ * that has to say which of the three it was. A readable file that carries no
+ * flags line is the third: it is present and permitted, and still states
+ * nothing, so a message calling it unreadable would name the wrong cause. */
+__attribute__((unused)) static const char *cpuinfo_access_phrase(void) {
+  switch (detect_cpuinfo_access()) {
+  case CPUINFO_DENIED:
+    return "/proc/cpuinfo read refused";
+  case CPUINFO_ABSENT:
+    return "/proc/cpuinfo not readable";
+  case CPUINFO_READABLE:
+    break;
+  }
+  return "/proc/cpuinfo carries no flags line";
+}
+
+/* Does this line's field name -- the text before the colon, less trailing
+ * whitespace -- equal `name`? /proc/cpuinfo carries a "vmx flags" line beside
+ * the "flags" line, and a substring test accepts the first for the second.
+ * Which line was seen decides whether an absent capability flag means the
+ * capability is off or means nothing was read, so the wrong line is not a
+ * cosmetic mismatch. */
+__attribute__((unused)) static bool cpuinfo_field_is(const char *line,
+                                                     const char *name) {
+  const char *end = strchr(line, ':');
+  size_t n = strlen(name);
+  if (!end)
+    return false;
+  while (end > line && (end[-1] == ' ' || end[-1] == '\t'))
+    end--;
+  return (size_t)(end - line) == n && strncmp(line, name, n) == 0;
+}
+
+/* Is `flag` one of the whole words in a flags line? A plain substring test also
+ * matches a longer flag that merely begins with it. */
+__attribute__((unused)) static bool cpuinfo_has_flag(const char *line,
+                                                     const char *flag) {
+  size_t n = strlen(flag);
+  const char *p = line;
+  while ((p = strstr(p, flag)) != NULL) {
+    char before = (p == line) ? ' ' : p[-1];
+    char after = p[n];
+    if ((before == ' ' || before == '\t' || before == ':') &&
+        (after == ' ' || after == '\t' || after == '\n' || after == '\0'))
+      return true;
+    p += n;
+  }
+  return false;
+}
 
 /* =========================================================================
  * CPU vendor detection
@@ -53,10 +134,25 @@ __attribute__((unused)) static bool is_amd_cpu(void) {
   return ebx == 0x68747541 && edx == 0x69746e65 && ecx == 0x444d4163;
 }
 
+/* The vendor straight from CPUID, for a read that cannot reach
+ * /proc/cpuinfo. CPUID is where the kernel's own vendor_id comes from, so the
+ * two agree -- but only about the machine this process is executing on. Under
+ * a capture the facts describe another system, and this part's answer is not
+ * that system's, so there the vendor stays unknown. */
+__attribute__((unused)) static int cpu_vendor_cpuid(void) {
+  if (kasld_fact_source() != KASLD_FACTS_LIVE)
+    return CPU_VENDOR_UNKNOWN;
+  if (is_amd_cpu())
+    return CPU_VENDOR_AMD;
+  if (is_intel_cpu())
+    return CPU_VENDOR_INTEL;
+  return CPU_VENDOR_UNKNOWN;
+}
+
 __attribute__((unused)) static int detect_cpu_vendor(void) {
   FILE *f = kasld_fopen("/proc/cpuinfo", "r");
   if (!f)
-    return CPU_VENDOR_UNKNOWN;
+    return cpu_vendor_cpuid();
 
   char *line = NULL;
   size_t len = 0;
@@ -75,6 +171,8 @@ __attribute__((unused)) static int detect_cpu_vendor(void) {
   }
   free(line);
   fclose(f);
+  if (cpu == CPU_VENDOR_UNKNOWN)
+    return cpu_vendor_cpuid();
   return cpu;
 }
 
@@ -83,25 +181,46 @@ __attribute__((unused)) static int detect_cpu_vendor(void) {
  * =========================================================================
  */
 
-__attribute__((unused)) static bool detect_kpti(void) {
+/* KPTI state. The three values are alternatives, not a yes/no with a failure
+ * mode: UNKNOWN is the zero value, so a /proc/cpuinfo that could not be read
+ * never reads as "KPTI off". The safe answer to UNKNOWN is not the same at
+ * every call site -- a scan that cannot work under KPTI loses nothing by
+ * running, while a technique that requires KPTI cannot be licensed by a state
+ * nothing established -- so each caller states its own, and -Werror=switch is
+ * what makes it answer. */
+enum kpti_state {
+  KPTI_UNKNOWN = 0,
+  KPTI_OFF,
+  KPTI_ON,
+};
+
+/* The "pti" flag is set by the kernel when page-table isolation is in force,
+ * so a flags line that lacks it is a statement that KPTI is off. A readable
+ * file with no flags line at all states nothing, and is reported as unknown
+ * rather than as off. */
+__attribute__((unused)) static enum kpti_state detect_kpti_state(void) {
   FILE *f = kasld_fopen("/proc/cpuinfo", "r");
   if (!f)
-    return false;
+    return KPTI_UNKNOWN;
 
   char *line = NULL;
   size_t len = 0;
+  bool seen_flags = false;
   bool pti = false;
   while (getline(&line, &len, f) != -1) {
-    if (strstr(line, "flags") == NULL)
+    if (!cpuinfo_field_is(line, "flags"))
       continue;
-    if (strstr(line, " pti") != NULL) {
+    seen_flags = true;
+    if (cpuinfo_has_flag(line, "pti")) {
       pti = true;
       break;
     }
   }
   free(line);
   fclose(f);
-  return pti;
+  if (!seen_flags)
+    return KPTI_UNKNOWN;
+  return pti ? KPTI_ON : KPTI_OFF;
 }
 
 /* =========================================================================
@@ -109,29 +228,44 @@ __attribute__((unused)) static bool detect_kpti(void) {
  * =========================================================================
  */
 
-/* 5-level paging (LA57) active. The kernel exports the "la57" flag in
- * /proc/cpuinfo only when it is actually using 5-level paging (it clears the
- * feature otherwise, even on capable CPUs), so this reflects the live VA layout
- * — which selects between the L4 and L5 kernel region bases. */
-__attribute__((unused)) static bool detect_la57(void) {
+/* Paging depth in force, which selects between the L4 and L5 kernel region
+ * bases. One axis with a mandatory value: the depth decides which address
+ * space a probe walks, so a caller that cannot establish it is scanning a
+ * window whose meaning it does not know, and UNKNOWN as the zero value is what
+ * stops that reading as 4-level. */
+enum paging_levels {
+  PAGING_UNKNOWN = 0,
+  PAGING_L4,
+  PAGING_L5,
+};
+
+/* The kernel exports the "la57" flag in /proc/cpuinfo only when it is actually
+ * using 5-level paging (it clears the feature otherwise, even on capable CPUs),
+ * so a flags line carrying it states the live VA layout. As with the KPTI
+ * flag, a readable file with no flags line states nothing. */
+__attribute__((unused)) static enum paging_levels detect_paging_levels(void) {
   FILE *f = kasld_fopen("/proc/cpuinfo", "r");
   if (!f)
-    return false;
+    return PAGING_UNKNOWN;
 
   char *line = NULL;
   size_t len = 0;
+  bool seen_flags = false;
   bool la57 = false;
   while (getline(&line, &len, f) != -1) {
-    if (strstr(line, "flags") == NULL)
+    if (!cpuinfo_field_is(line, "flags"))
       continue;
-    if (strstr(line, " la57") != NULL) {
+    seen_flags = true;
+    if (cpuinfo_has_flag(line, "la57")) {
       la57 = true;
       break;
     }
   }
   free(line);
   fclose(f);
-  return la57;
+  if (!seen_flags)
+    return PAGING_UNKNOWN;
+  return la57 ? PAGING_L5 : PAGING_L4;
 }
 
 /* =========================================================================

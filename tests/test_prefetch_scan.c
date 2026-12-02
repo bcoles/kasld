@@ -209,21 +209,37 @@ static void test_intel_edge_at_zero(void) {
  * mapping, so a CPU with neither rdtscp nor a visible mapping reports the
  * timer. Each refusal is its own reason, which is what lets a caller that
  * cannot exit tell them apart.
+ *
+ * The KPTI argument is a three-valued state, and the cases pin all three by
+ * name: an unestablished state is not a quieter way of saying "off", and
+ * passing a bare 0 here would assert the wrong one of the two while still
+ * reading as a pass.
  * ------------------------------------------------------------------------ */
 static void test_gate_ok(void) {
-  TH_CHECK(prefetch_gate_classify(1, 0) == PREFETCH_GATE_OK);
+  TH_CHECK(prefetch_gate_classify(1, KPTI_OFF) == PREFETCH_GATE_OK);
 }
 
 static void test_gate_kpti(void) {
-  TH_CHECK(prefetch_gate_classify(1, 1) == PREFETCH_GATE_KPTI);
+  TH_CHECK(prefetch_gate_classify(1, KPTI_ON) == PREFETCH_GATE_KPTI);
+}
+
+/* An unestablished state proceeds. Declining would cost a host whose KPTI is
+ * in fact off, and the scan cannot report a base that an unmapped image does
+ * not produce, so the only price of being wrong is the time it takes. */
+static void test_gate_unknown_kpti_proceeds(void) {
+  TH_CHECK(prefetch_gate_classify(1, KPTI_UNKNOWN) == PREFETCH_GATE_OK);
 }
 
 static void test_gate_no_rdtscp(void) {
-  TH_CHECK(prefetch_gate_classify(0, 0) == PREFETCH_GATE_NO_RDTSCP);
+  TH_CHECK(prefetch_gate_classify(0, KPTI_OFF) == PREFETCH_GATE_NO_RDTSCP);
 }
 
 static void test_gate_no_rdtscp_precedes_kpti(void) {
-  TH_CHECK(prefetch_gate_classify(0, 1) == PREFETCH_GATE_NO_RDTSCP);
+  TH_CHECK(prefetch_gate_classify(0, KPTI_ON) == PREFETCH_GATE_NO_RDTSCP);
+}
+
+static void test_gate_no_rdtscp_precedes_unknown(void) {
+  TH_CHECK(prefetch_gate_classify(0, KPTI_UNKNOWN) == PREFETCH_GATE_NO_RDTSCP);
 }
 
 /* ---------------------------------------------------------------------------
@@ -377,8 +393,10 @@ int main(void) {
   BEGIN_CATEGORY("Preconditions");
   RUN(test_gate_ok);
   RUN(test_gate_kpti);
+  RUN(test_gate_unknown_kpti_proceeds);
   RUN(test_gate_no_rdtscp);
   RUN(test_gate_no_rdtscp_precedes_kpti);
+  RUN(test_gate_no_rdtscp_precedes_unknown);
   BEGIN_CATEGORY("Majority vote (kernel text)");
   RUN(test_majority_commits_on_majority);
   RUN(test_majority_rejects_plurality);
