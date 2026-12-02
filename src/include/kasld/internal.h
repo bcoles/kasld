@@ -675,9 +675,20 @@ extern int kasld_test_projection;
  * silently the first time one of them is split. */
 extern int verbose;
 extern int quiet;
-extern int json_output;
-extern int oneline_output;
-extern int markdown_output;
+/* The output format. One axis carrying one value, because the formats are
+ * alternatives: as three independent booleans every setter had to clear its
+ * siblings and every reader had to test all of them, so the invariant that
+ * exactly one is set lived in the setters rather than in the type, and a
+ * fourth format would have made it six pairwise cases. OUT_TEXT is the zero
+ * value, so an unset format is plain text. */
+enum out_format {
+  OUT_TEXT = 0,
+  OUT_JSON,
+  OUT_ONELINE,
+  OUT_MARKDOWN,
+  OUT_BASE, /* --base: the bare address, nothing else */
+};
+extern enum out_format out_format;
 extern int explain_mode;
 extern int hardening_mode;
 extern int map_mode; /* --map: draw the address-space diagram */
@@ -1087,6 +1098,10 @@ void compute_kaslr_info(struct summary *s, const struct engine *auth,
 /* Pure consumer: render an already-resolved summary. The orchestrator runs
  * the engine (compute_kaslr_info) before calling this, so the renderer never
  * triggers inference. */
-void render_summary(const struct summary *s, const struct kasld_report *rep);
+/* Renders in the selected format. Returns 1 only in OUT_BASE mode and only
+ * when an address was printed, so --base's exit status comes from the same act
+ * that produced the output rather than from a second test of the model. Every
+ * other format returns 0, having nothing to say about the status. */
+int render_summary(const struct summary *s, const struct kasld_report *rep);
 
 #endif /* KASLD_INTERNAL_H */

@@ -60,6 +60,44 @@ Single-line summary output.
 .TP
 .BR \-m ", " \-\-markdown
 Markdown table output.
+.TP
+.BR \-b ", " \-\-base
+Print the best-guess kernel image base as one bare address
+.RI ( 0x "\&" ...)
+and nothing else, for a consumer that should not have to parse anything. This
+is the best-guess channel: the value is the all-signals answer and
+.IR "it may be wrong" .
+The proven claim is the guaranteed window, which on most hosts is not a single
+address. It is the same value the one-line output
+.RB ( \-\-oneline )
+reports as its
+.B text=
+field, so the two cannot disagree about a run.
+.IP
+Nothing is printed when no single base resolved \(em not a window edge, which
+bounds the base rather than placing it, and not a raw leak sample, which is an
+address inside the image rather than its base. A placeholder would flow onward
+into whatever consumed it, so the exit status reports the outcome instead:
+.B 0
+an address was printed,
+.B 1
+none was. This is the one mode where the status answers the same question as
+the output.
+.IP
+It does not imply
+.BR \-f .
+A fast scan drops the side channels, which on a hardened host can be the only
+route to a base at all.
+.IP
+Nor does it imply
+.BR \-q .
+Warnings still reach standard error, which keeps
+.B $(kasld \-\-base)
+clean while leaving them visible \(em and they are the only account of a
+degraded scan when the output is empty because the components a base depended
+on were the ones killed. Pair it with
+.B \-q
+for a silent single token.
 .SS Output detail
 .TP
 .BR \-v ", " \-\-verbose
@@ -138,7 +176,9 @@ may appear only last in a bundle, taking the next argument.
 .SH EXIT STATUS
 .TP
 .B 0
-Ran to completion and recovered at least one leak result.
+Ran to completion and recovered at least one leak result. Under
+.BR \-\-base ,
+an address was printed.
 .TP
 .B 1
 Ran to completion but no leak produced a result. This is a valid outcome, not
@@ -146,6 +186,15 @@ an error: a hardened host that yields nothing is the success case. The KASLR
 window analysis and, with
 .BR \-H ,
 the hardening assessment are still reported.
+.IP
+Under
+.B \-\-base
+this status is narrowed to
+.IR "no single base resolved" .
+The two questions are not the same one: a run can carry a hundred address
+results and still resolve only a window, and a base can be pinned from
+configuration facts with no address result behind it. Only in this mode does
+the status describe the output rather than the scan.
 .TP
 .B 2
 Usage error, conflicting output-format flags, or the component directory could
@@ -329,6 +378,14 @@ to resolve a symbol at its runtime address:
 .RS
 .EX
 kasld \-1 | ksymoff \-s System.map commit_creds
+.EE
+.RE
+.PP
+Capture the base for a script, branching on the exit status:
+.PP
+.RS
+.EX
+BASE=$(kasld \-\-base) || { echo "no base recovered" >&2; exit 1; }
 .EE
 .RE
 .SH SEE ALSO

@@ -1112,14 +1112,23 @@ static const struct kasld_report *g_render_report;
 
 const struct kasld_report *render_report(void) { return g_render_report; }
 
-void render_summary(const struct summary *s, const struct kasld_report *rep) {
+int render_summary(const struct summary *s, const struct kasld_report *rep) {
   g_render_report = rep;
-  if (json_output)
+  switch (out_format) {
+  case OUT_JSON:
     render_json(s);
-  else if (oneline_output)
+    break;
+  case OUT_ONELINE:
     render_oneline(s);
-  else if (markdown_output)
+    break;
+  case OUT_MARKDOWN:
     render_markdown(s);
-  else
+    break;
+  case OUT_BASE:
+    return render_base();
+  case OUT_TEXT:
     render_text(s);
+    break;
+  }
+  return 0;
 }

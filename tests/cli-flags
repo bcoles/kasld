@@ -10,6 +10,12 @@
 # actually takes effect, driven with all components skipped (-s '*') for
 # determinism, so it needs no fixture.
 #
+# --base is also exercised here, because its exit status IS its contract: a
+# consumer writes `BASE=$(kasld --base) || ...` and has nothing else to test.
+# The positive branch replays a fixture rather than reading this host, so the
+# expected address is a property of the fixture and not of wherever the suite
+# happens to run.
+#
 # x86_64 host only (runs the native binary); soft-skips when the host is not
 # x86_64 or the binary is not built, matching the other optional guards.
 # ---
@@ -80,6 +86,56 @@ first=$("$BIN" -q -s '*' -vj 2>/dev/null | head -c1)
 if [ "$first" != "{" ]; then
   printf '    FAIL: -vj did not select JSON (first byte %s)\n' "'$first'"
   fail=1
+fi
+
+# Output formats are alternatives, and the parser enforces it: naming two is a
+# usage error, while naming one format twice -- in either spelling -- asks for
+# what is already set and is not. The trailing early-exit flag keeps a scan out
+# of the accepted cases.
+expect 2 --json --oneline
+expect 2 --oneline --markdown
+expect 2 --markdown --json
+expect 0 --json --json -V
+expect 0 --oneline -1 -V
+
+# --base, status bands. The pair rule above covers it too.
+expect 2 --base --json
+expect 2 --json --base
+expect 2 --base --nonexistent-flag
+
+# --base, negative branch: every component skipped resolves nothing, so stdout
+# must be empty and the status 1. Empty-and-0 is the outcome that would hand a
+# caller an empty string it believed was an address.
+out=$("$BIN" -q -s '*' --base 2>/dev/null)
+rc=$?
+if [ -n "$out" ] || [ "$rc" -ne 1 ]; then
+  printf '    FAIL: --base with nothing resolved -> "%s" exit %s, expected "" exit 1\n' \
+    "$out" "$rc"
+  fail=1
+fi
+
+# --base, positive branch and parity, against a fixture so the assertion does
+# not depend on this host. Parity is the case that actually prevents drift: the
+# flag must print the same value --oneline puts in text= for the same run, or
+# the two formats have begun to disagree about one model.
+FIX=$ROOT/tests/fixtures/x86_64/mainline-7.0.0/sysroot
+if [ -d "$FIX" ]; then
+  out=$(KASLD_SYSROOT="$FIX" "$BIN" -q --base 2>/dev/null)
+  rc=$?
+  if [ "$out" != "0xffffffff8ea00000" ] || [ "$rc" -ne 0 ]; then
+    printf '    FAIL: --base on mainline-7.0.0 -> "%s" exit %s, expected 0xffffffff8ea00000 exit 0\n' \
+      "$out" "$rc"
+    fail=1
+  fi
+  one=$(KASLD_SYSROOT="$FIX" "$BIN" -q -1 2>/dev/null |
+    head -1 | tr ' ' '\n' | sed -n 's/^text=//p' | head -1)
+  if [ "$out" != "$one" ]; then
+    printf '    FAIL: --base "%s" disagrees with --oneline text= "%s"\n' \
+      "$out" "$one"
+    fail=1
+  fi
+else
+  printf '    note: fixture mainline-7.0.0 absent; --base positive branch skipped\n'
 fi
 
 if [ "$fail" -ne 0 ]; then

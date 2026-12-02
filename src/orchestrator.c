@@ -61,9 +61,7 @@
 
 int verbose;
 int quiet;
-int json_output;
-int oneline_output;
-int markdown_output;
+enum out_format out_format;
 int color_output;
 int unicode_output = 1; /* Unicode glyphs on by default; main() lowers it for a
                          * non-UTF-8 locale, --ascii forces it off. */
@@ -85,7 +83,7 @@ static int num_skip_patterns;
 struct kasld_environment kasld_env = KASLD_ENV_UNKNOWN;
 
 /* True when no structured output format is selected (plain text mode) */
-#define plain_output() (!json_output && !oneline_output && !markdown_output)
+#define plain_output() (out_format == OUT_TEXT)
 
 /* =========================================================================
  * Runtime memory layout (initialized from compile-time defaults, may be
@@ -303,7 +301,7 @@ __attribute__((format(printf, 1, 2))) void progress_note(const char *fmt, ...) {
  * component completes. Snapshots the counters under result_mutex and releases
  * it before taking output_mutex, preserving the one-way lock order. */
 static void progress_tick(void) {
-  if (quiet || json_output || oneline_output || markdown_output || verbose)
+  if (quiet || !plain_output() || verbose)
     return;
   if (!isatty(STDERR_FILENO))
     return;
@@ -1036,7 +1034,7 @@ static int run_component(const struct component *c) {
 
   /* Extract explain string before execution (if --explain active or JSON) */
   char *explain_str = NULL;
-  if (explain_mode || json_output)
+  if (explain_mode || out_format == OUT_JSON)
     explain_str = extract_elf_section(cp, ".kasld_explain");
 
   /* One log slot per component, addressed by its discovery slot rather than
@@ -1271,7 +1269,7 @@ static void progress_update(void) {
   int inflight = progress_inflight;
   RESULT_UNLOCK();
 
-  if (quiet || json_output || oneline_output || markdown_output)
+  if (quiet || !plain_output())
     return;
   if (verbose) {
     printf("\n");
@@ -3244,26 +3242,40 @@ static const char *const opt_section_titles[OPT_SECT__COUNT] = {
 };
 
 /* Handlers. Each sets one or more globals, optionally consuming `val`. */
+
+/* Take the format axis for `f`, or refuse if a different one already holds it.
+ * Repeating the same flag is not a conflict -- it asks for what is already
+ * set. Naming two formats is a usage error rather than a silent last-one-wins,
+ * which is what the single axis makes expressible: the old booleans could not
+ * tell "set twice" from "set once" after the fact. */
+static int set_out_format(enum out_format f, const char *const *names) {
+  if (out_format != OUT_TEXT && out_format != f) {
+    fprintf(stderr, "conflicting output format flags: %s after %s; pick one\n",
+            names[f], names[out_format]);
+    return 2;
+  }
+  out_format = f;
+  return 0;
+}
+
+static const char *const out_format_names[] = {
+    "plain text", "--json", "--oneline", "--markdown", "--base"};
+
 static int set_json(const char *val) {
   (void)val;
-  json_output = 1;
-  oneline_output = 0;
-  markdown_output = 0;
-  return 0;
+  return set_out_format(OUT_JSON, out_format_names);
 }
 static int set_oneline(const char *val) {
   (void)val;
-  oneline_output = 1;
-  json_output = 0;
-  markdown_output = 0;
-  return 0;
+  return set_out_format(OUT_ONELINE, out_format_names);
 }
 static int set_markdown(const char *val) {
   (void)val;
-  markdown_output = 1;
-  json_output = 0;
-  oneline_output = 0;
-  return 0;
+  return set_out_format(OUT_MARKDOWN, out_format_names);
+}
+static int set_base(const char *val) {
+  (void)val;
+  return set_out_format(OUT_BASE, out_format_names);
 }
 static int set_color(const char *val) {
   (void)val;
@@ -3388,6 +3400,8 @@ static const struct opt opts[] = {
      "Single-line summary output", 0, 0},
     {"-m", "--markdown", 0, NULL, OPT_SECT_FORMAT, set_markdown,
      "Markdown table output", 0, 0},
+    {"-b", "--base", 0, NULL, OPT_SECT_FORMAT, set_base,
+     "Best-guess kernel base as one bare address (may be wrong)", 0, 0},
 
     /* ── Output detail ───────────────────────────────────────────────── */
     {"-v", "--verbose", 0, NULL, OPT_SECT_DETAIL, set_verbose,
@@ -3631,7 +3645,7 @@ static int report_not_started_components(void) {
  * defaults, then the engine via compute_kaslr_info), and hand the finished
  * summary to the renderer. Resolution lives here, not in render.c — the
  * renderer is a pure consumer. */
-static void emit_summary(void) {
+static int emit_summary(void) {
   struct summary s = {0};
   compute_component_stats(&s);
   summarize_kaslr_state(&s);
@@ -3651,9 +3665,9 @@ static void emit_summary(void) {
   /* cross-region derivations arrive as ordinary CONF_DERIVED component results;
    * there is no separate derive pass. */
 #ifndef KASLD_TESTING
-  render_summary(&s, &g_report);
+  return render_summary(&s, &g_report);
 #else
-  render_summary(&s, NULL);
+  return render_summary(&s, NULL);
 #endif
 }
 
@@ -3736,18 +3750,10 @@ int main(int argc, char *argv[]) {
     return 0;
   }
 
-  /* Conflict check: at most one of the OPT_SECT_FORMAT flags may be
-   * effective. Each format setter already clears its siblings, so this is
-   * a courtesy diagnostic — surfacing that two formats were asked for before
-   * silently going with whichever came last. */
-  if (json_output + oneline_output + markdown_output > 1) {
-    /* Unreachable today because setters clear siblings, but kept as a
-     * forward-compatible guard: if format flags ever become additive
-     * (or get other modifiers stacked on), the check fires here. */
-    fprintf(stderr, "conflicting output format flags: pick one of "
-                    "--json / --oneline / --markdown\n");
-    return 2;
-  }
+  /* The format conflict is caught in set_out_format() as the second flag is
+   * parsed, where both names are still in hand and the message can say which
+   * two disagreed. The old check here could only count booleans after the
+   * fact, and was unreachable because each setter cleared its siblings. */
 
   /* Ensure line-buffered stdout so output appears in real-time */
   setvbuf(stdout, NULL, _IOLBF, 0);
@@ -4013,7 +4019,20 @@ int main(int argc, char *argv[]) {
    * are meaningful even with zero leaks — a hardened host that yields nothing
    * is the success case, not an error — so every format renders the summary.
    * The exit code still distinguishes "found leaks" (0) from "none" (1). */
-  emit_summary();
+  int printed_base = emit_summary();
+
+  /* --base is the one mode whose status answers the question its output
+   * answers. Everywhere else the status reports whether any component emitted
+   * an address, which is a different question from whether a base resolved:
+   * num_results counts address results only, so a run can carry a hundred of
+   * them and no base, and a base can be pinned from scalar facts and rules
+   * with no address result behind it. Inheriting that here would let
+   * `BASE=$(kasld --base)` hand an empty string to a caller that believed it
+   * had succeeded. Exit 1 keeps its band -- 0 and 1 both mean the scan is
+   * valid -- narrowed in this mode from "no leak produced a result" to "no
+   * single base". */
+  if (out_format == OUT_BASE)
+    return printed_base ? 0 : 1;
   return num_results > 0 ? 0 : 1;
 }
 #endif /* !KASLD_TESTING */

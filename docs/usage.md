@@ -27,6 +27,7 @@ together see [architecture.md](architecture.md).
   - [Oneline (`-1`)](#oneline--1)
   - [JSON (`-j`)](#json--j)
   - [Markdown (`-m`)](#markdown--m)
+  - [Base (`--base`)](#base---base)
 - [Explain mode](#explain-mode)
 - [Hardening assessment](#hardening-assessment)
 - [Continuous integration](#continuous-integration)
@@ -85,6 +86,7 @@ the vantage. See [limitations.md](limitations.md).
 -j, --json          Machine-readable JSON output
 -1, --oneline       Single-line summary output (shell-pipeable)
 -m, --markdown      Markdown table output (for issue trackers)
+-b, --base          Best-guess kernel base as one bare address (may be wrong)
 -c, --color         Colorize text output (auto-detected for TTYs)
 -a, --ascii         ASCII-only output: no Unicode glyphs or banner
                     (auto-enabled in a non-UTF-8 locale)
@@ -707,6 +709,49 @@ block (the same diagrams the text readout draws). An `## Environment`
 section reports the recon vantage (container / confinement / readable
 oracles). With `-H` it also appends the hardening assessment (see below).
 
+### Base (`--base`)
+
+`-b` (`--base`) prints one bare address and nothing else, for a consumer that
+should not have to parse anything:
+
+```sh
+$ kasld --base
+0xffffffff8ea00000
+```
+
+```sh
+BASE=$(kasld --base) || { echo "no base recovered" >&2; exit 1; }
+```
+
+This is the **best-guess** channel. What it prints is the all-signals estimate
+and **it may be wrong** — the same value the one-line (`-1`) output reports as
+its `text=` field, so the two cannot disagree about a run. The proven claim is
+the `guaranteed` window, which on most hosts is not a single address and so
+cannot be printed as one; a gate that needs the sound answer reads the JSON.
+
+When no single base resolves, it prints **nothing** and exits `1`. It does not
+print a window's floor, which bounds the base rather than placing it, and it
+does not print a raw leak sample, which is an address *inside* the image rather
+than its base — rebasing a symbol map off one gives a map that is wrong
+everywhere rather than approximately right. Nor does it print a placeholder: a
+`BASE=na` flows onward into whatever consumed it. The exit status reports the
+outcome instead: this is the one mode whose status describes the output rather
+than the scan.
+
+It does not imply `-f`. A fast scan drops the side channels, which on a
+hardened host can be the only route to a base at all.
+
+Nor does it imply `-q`. Progress is already suppressed, but warnings — a
+component killed at its timeout, say — still reach **stderr**, which leaves
+`BASE=$(kasld --base)` clean while keeping them visible. If the components a
+base depended on were the ones killed, stdout is empty and those lines are the
+only record of why. Pair it with `-q` for a silent single token:
+
+```sh
+$ kasld --base -f -q
+0xffffffff8ea00000
+```
+
 ## Explain mode
 
 The `--explain` (`-e`) flag prints a brief technique explanation before
@@ -959,6 +1004,14 @@ The exit status reports whether the scan *ran*, not whether the host passed:
 - `3` — the target kernel addresses memory more widely than this build can
   represent, which is a 32-bit build against a 64-bit kernel. No analysis is
   attempted, and the output carries no layout or KASLR fields.
+
+`--base` is the one mode where the status is the answer rather than metadata
+about the scan: there `0` means an address was printed and `1` means no single
+base resolved. The two questions are not the same one — a run can carry a
+hundred address results and still resolve only a window, and a base can be
+pinned from configuration facts with no address result behind it — so in every
+other mode the status is about the scan, and in this one it is about the
+output. The band rule is unchanged: `1` is narrowed, not moved.
 
 So `0` and `1` both mean the scan is valid, and `2` and `3` mean there is no
 scan. A gate takes its verdict from the JSON and reads the status only to tell

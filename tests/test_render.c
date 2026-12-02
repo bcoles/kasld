@@ -39,6 +39,7 @@
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "../src/render.c"
 #pragma GCC diagnostic pop
+#include "../src/render/base.c"
 #include "../src/render/hardening.c"
 #include "../src/render/json.c"
 #include "../src/render/map.c"
@@ -393,17 +394,21 @@ static int evidence_sources(const char *cap, const char *label,
   return -1;
 }
 
+/* The report outlives the call deliberately. render_summary() parks the pointer
+ * in a file-scope slot that render_report() hands to the format modules, so a
+ * report built on this frame would be dangling the moment the call returned --
+ * harmless only for as long as nothing read it afterwards, which is not a
+ * property a test should rely on. Static storage makes the lifetime match the
+ * one the renderer assumes. */
+static struct kasld_report wrap_render_rep;
+
 static void wrap_render_summary(void *arg) {
-  struct kasld_report rep;
-  test_build_report((const struct summary *)arg, &rep);
-  render_summary((const struct summary *)arg, &rep);
+  memset(&wrap_render_rep, 0, sizeof(wrap_render_rep));
+  test_build_report((const struct summary *)arg, &wrap_render_rep);
+  render_summary((const struct summary *)arg, &wrap_render_rep);
 }
 
-static void set_render_mode(int json, int oneline, int markdown) {
-  json_output = json;
-  oneline_output = oneline;
-  markdown_output = markdown;
-}
+static void set_render_mode(enum out_format f) { out_format = f; }
 
 static void test_render_summary_text_mode_minimal(void) {
   reset_results();
@@ -413,7 +418,7 @@ static void test_render_summary_text_mode_minimal(void) {
   struct summary s;
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
-  set_render_mode(0, 0, 0); /* default text mode */
+  set_render_mode(OUT_TEXT); /* default text mode */
   capture_stdout(wrap_render_summary, &s);
   /* Text mode prints a section header somewhere; the exact wording is the
    * renderer's, but a non-empty output is the minimum invariant. */
@@ -428,12 +433,12 @@ static void test_render_summary_json_mode_minimal(void) {
   struct summary s;
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_summary, &s);
   /* JSON mode produces a top-level object. */
   TH_CHECK(render_cap[0] == '{');
   /* Restore default for subsequent tests. */
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 }
 
 static void test_render_summary_oneline_mode_minimal(void) {
@@ -444,7 +449,7 @@ static void test_render_summary_oneline_mode_minimal(void) {
   struct summary s;
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
-  set_render_mode(0, 1, 0);
+  set_render_mode(OUT_ONELINE);
   capture_stdout(wrap_render_summary, &s);
   /* Oneline output is one line; no embedded newlines except optional
    * trailing one. */
@@ -453,7 +458,7 @@ static void test_render_summary_oneline_mode_minimal(void) {
     if (render_cap[i] == '\n')
       newlines++;
   TH_CHECK(newlines <= 1);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 }
 
 static void test_render_summary_markdown_mode_minimal(void) {
@@ -464,11 +469,11 @@ static void test_render_summary_markdown_mode_minimal(void) {
   struct summary s;
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
-  set_render_mode(0, 0, 1);
+  set_render_mode(OUT_MARKDOWN);
   capture_stdout(wrap_render_summary, &s);
   /* Markdown mode emits at least one # heading. */
   TH_CHECK(strchr(render_cap, '#') != NULL);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 }
 
 /* Build a content-rich synthetic state for the heavier render branches:
@@ -540,7 +545,7 @@ static void set_rich_render_state(struct summary *s) {
 static void test_render_text_with_rich_content(void) {
   struct summary s;
   set_rich_render_state(&s);
-  set_render_mode(0, 0, 0); /* text */
+  set_render_mode(OUT_TEXT); /* text */
   capture_stdout(wrap_render_summary, &s);
   /* Text output should mention the section ("text") and a hex address from the
    * VIRT/KERNEL_TEXT record. */
@@ -588,9 +593,9 @@ static void test_render_oneline_dmap_not_asserted_when_unpinned(void) {
   add_origin(dm, "synthetic_directmap");
   dm->method_set = 1u << KM_PARSED;
 
-  set_render_mode(0, 1, 0);
+  set_render_mode(OUT_ONELINE);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   /* On an arch where the compile-time value is guaranteed, naming it is sound
    * and the field may carry it. Where it is not, the value must not be a BARE
@@ -612,7 +617,7 @@ static void test_render_oneline_dmap_not_asserted_when_unpinned(void) {
 static void test_render_json_with_rich_content(void) {
   struct summary s;
   set_rich_render_state(&s);
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_summary, &s);
   /* JSON object with a results array — confirms render_json_group ran. */
   TH_CHECK(render_cap[0] == '{');
@@ -620,7 +625,7 @@ static void test_render_json_with_rich_content(void) {
            strstr(render_cap, "\"groups\"") != NULL);
   /* Each leak result discloses its extent-position. */
   TH_CHECK(strstr(render_cap, "\"pos\": \"base\"") != NULL);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 }
 
 /* Plain -j (no --hardening, no --verbose) is the complete posture snapshot a
@@ -638,7 +643,7 @@ static void test_render_json_posture_always_present(void) {
    * row and a hardening suggestion), so the enforcement surface is emitted. */
   int saved_kptr = kasld_env.hardening.kptr_restrict;
   kasld_env.hardening.kptr_restrict = 0;
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_summary, &s);
   kasld_env.hardening.kptr_restrict = saved_kptr;
 
@@ -655,7 +660,7 @@ static void test_render_json_posture_always_present(void) {
   /* Raw stdout lines stay behind --verbose. */
   TH_CHECK(strstr(render_cap, "\"output\": [") == NULL);
 
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 }
 
 /* The speculative "likely" window renders as a sub-line under the guaranteed
@@ -680,7 +685,7 @@ static void test_render_likely_window(void) {
   t_vlikely_slots = 1;
 
   verbose = 1; /* the KASLR analysis block shows in the verbose text flow */
-  set_render_mode(0, 0, 0); /* text */
+  set_render_mode(OUT_TEXT); /* text */
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, GRADE_LIKELY) != NULL);
   /* A single surviving slot is one address, not a degenerate "0xX - 0xX"
@@ -696,7 +701,7 @@ static void test_render_likely_window(void) {
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, GRADE_LIKELY) != NULL);
 
-  set_render_mode(1, 0, 0); /* json */
+  set_render_mode(OUT_JSON); /* json */
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "\"likely\"") != NULL);
   TH_CHECK(strstr(render_cap, "\"speculative\": true") != NULL);
@@ -704,11 +709,11 @@ static void test_render_likely_window(void) {
   /* Markdown carries the same likely window, as a row of the same Layout
      table the readout draws — both are rendered from one row model, so the
      grade word is the one the readout uses. */
-  set_render_mode(0, 0, 1);
+  set_render_mode(OUT_MARKDOWN);
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, GRADE_LIKELY) != NULL);
   TH_CHECK(strstr(render_cap, "## Layout") != NULL);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 }
 
 /* A concrete vtext while the guaranteed window is a RANGE is a speculative
@@ -754,7 +759,7 @@ static void test_render_vtext_speculative(void) {
   layout.virt_kaslr_align = 0x1000000ul;
 
   verbose = 1;
-  set_render_mode(0, 0, 0); /* text */
+  set_render_mode(OUT_TEXT); /* text */
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, GRADE_LIKELY) != NULL);
   /* -v draws the same Layout table as the readout, so the proven window is
@@ -779,16 +784,16 @@ static void test_render_vtext_speculative(void) {
     TH_CHECK(strstr(render_cap, base_hex) != NULL);
   }
 
-  set_render_mode(1, 0,
-                  0); /* json: virtual marked speculative + inferred range */
+  set_render_mode(
+      OUT_JSON); /* json: virtual marked speculative + inferred range */
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "\"speculative\": true") != NULL);
   TH_CHECK(strstr(render_cap, "\"inferred\"") != NULL);
 
-  set_render_mode(0, 0, 1); /* markdown: concrete base graded likely */
+  set_render_mode(OUT_MARKDOWN); /* markdown: concrete base graded likely */
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, GRADE_LIKELY) != NULL);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   layout.virt_kaslr_text_min = sv_lo;
   layout.virt_kaslr_text_max = sv_hi;
@@ -830,7 +835,7 @@ static void test_render_windowed_base_likely_order(void) {
   t_plikely_lo = 0x01000000ul;
   t_plikely_hi = 0x2a447000ul;
 
-  set_render_mode(0, 0, 0); /* default compact readout */
+  set_render_mode(OUT_TEXT); /* default compact readout */
   capture_stdout(wrap_render_summary, &s);
   /* A graded residual, not a binary verdict: both windows are narrowings, so
    * "not derandomized" would contradict them. The residual is the candidate
@@ -895,7 +900,7 @@ static void test_render_directmap_entropy_denominator(void) {
   t_stage.virt_page_offset_bits_top = 14;
   s.kaslr.virt_page_offset_top_slots = 16384;
 
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   /* The residual is stated on the guaranteed window row, beside the slot count
    * it restates -- not on the block header, which carries no grade and so
@@ -961,8 +966,8 @@ static void test_render_memory_likely_window(void) {
       (unsigned long)PAGE_OFFSET + 0x03000000ul;
   s.kaslr.virt_page_offset_likely_max = s.kaslr.virt_page_offset_likely_min;
 
-  verbose = 1;              /* verbose Memory KASLR block */
-  set_render_mode(0, 0, 0); /* text */
+  verbose = 1;               /* verbose Memory KASLR block */
+  set_render_mode(OUT_TEXT); /* text */
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, GRADE_LIKELY) != NULL);
 
@@ -970,15 +975,15 @@ static void test_render_memory_likely_window(void) {
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, GRADE_LIKELY) != NULL);
 
-  set_render_mode(1, 0, 0); /* json */
+  set_render_mode(OUT_JSON); /* json */
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "\"likely\"") != NULL);
   TH_CHECK(strstr(render_cap, "\"speculative\": true") != NULL);
 
-  set_render_mode(0, 0, 1); /* markdown */
+  set_render_mode(OUT_MARKDOWN); /* markdown */
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, GRADE_LIKELY) != NULL);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 #endif
 }
 
@@ -1022,7 +1027,7 @@ static void test_render_directmap_base_promoted(void) {
   s.kaslr.virt_page_offset_likely_max = base;
   t_stage.virt_page_offset_likely_slots = 1;
 
-  set_render_mode(0, 0, 0); /* default text readout */
+  set_render_mode(OUT_TEXT); /* default text readout */
   capture_stdout(wrap_render_summary, &s);
   char hex[32], off[32];
   snprintf(hex, sizeof(hex), "0x%lx", base);
@@ -1031,7 +1036,7 @@ static void test_render_directmap_base_promoted(void) {
   TH_CHECK(strstr(render_cap, off) != NULL);              /* RM offset */
   TH_CHECK(strstr(render_cap, GRADE_LIKELY) != NULL);     /* graded */
   TH_CHECK(strstr(render_cap, GRADE_GUARANTEED) != NULL); /* window beneath */
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   layout.virt_page_offset_unrandomized = sv_ref;
 #endif
 }
@@ -1069,7 +1074,7 @@ static void test_render_directmap_base_promoted_unbounded(void) {
   s.kaslr.virt_page_offset_likely_max = base;
   t_stage.virt_page_offset_likely_slots = 1;
 
-  set_render_mode(0, 0, 0); /* default text readout */
+  set_render_mode(OUT_TEXT); /* default text readout */
   capture_stdout(wrap_render_summary, &s);
   char hex[32], off[32];
   snprintf(hex, sizeof(hex), "0x%lx", base);
@@ -1079,7 +1084,7 @@ static void test_render_directmap_base_promoted_unbounded(void) {
   TH_CHECK(strstr(render_cap, GRADE_LIKELY) != NULL); /* graded */
   TH_CHECK(strstr(render_cap, GRADE_GUARANTEED) !=
            NULL); /* floor beneath, labelled */
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   layout.virt_page_offset_unrandomized = sv_ref;
 #endif
 }
@@ -1125,7 +1130,7 @@ static void test_render_directmap_offset_follows_paging_level(void) {
     s.kaslr.virt_page_offset_likely_max = base;
     t_stage.virt_page_offset_likely_slots = 1;
 
-    set_render_mode(0, 0, 0);
+    set_render_mode(OUT_TEXT);
     capture_stdout(wrap_render_summary, &s);
     char off[32], wrong[48];
     snprintf(off, sizeof(off), "off +0x%lx", 20ul * align);
@@ -1135,7 +1140,7 @@ static void test_render_directmap_offset_follows_paging_level(void) {
              (unsigned long)(bad < 0 ? -bad : bad));
     TH_CHECK(strstr(render_cap, off) != NULL);
     TH_CHECK(strstr(render_cap, wrong) == NULL);
-    set_render_mode(0, 0, 0);
+    set_render_mode(OUT_TEXT);
   }
 
   /* Level unresolved: the base is still known and still headlined, but there
@@ -1162,13 +1167,13 @@ static void test_render_directmap_offset_follows_paging_level(void) {
     s.kaslr.virt_page_offset_likely_max = base;
     t_stage.virt_page_offset_likely_slots = 1;
 
-    set_render_mode(0, 0, 0);
+    set_render_mode(OUT_TEXT);
     capture_stdout(wrap_render_summary, &s);
     char hex[32];
     snprintf(hex, sizeof(hex), "0x%lx", base);
     TH_CHECK(strstr(render_cap, hex) != NULL);
     TH_CHECK(strstr(render_cap, "off ") == NULL);
-    set_render_mode(0, 0, 0);
+    set_render_mode(OUT_TEXT);
   }
 
   layout.virt_page_offset_unrandomized = sv_ref;
@@ -1202,7 +1207,7 @@ static void test_render_json_publishes_unrandomized_directmap_base(void) {
     memset(&t_stage, 0, sizeof(t_stage));
 
     layout.virt_page_offset_unrandomized = refs[i];
-    set_render_mode(1, 0, 0);
+    set_render_mode(OUT_JSON);
     capture_stdout(wrap_render_summary, &s);
 
     char want[80];
@@ -1211,7 +1216,7 @@ static void test_render_json_publishes_unrandomized_directmap_base(void) {
     TH_CHECK(strstr(render_cap, want) != NULL);
     /* The minuend the slide is taken from, in the same object. */
     TH_CHECK(strstr(render_cap, "\"virt_page_offset\":") != NULL);
-    set_render_mode(0, 0, 0);
+    set_render_mode(OUT_TEXT);
   }
 
   layout.virt_page_offset_unrandomized = sv_ref;
@@ -1235,7 +1240,7 @@ static void test_render_entropy_states_its_baseline(void) {
   t_stage.vslots = 24;
   t_stage.vtop_slots = 512;
 
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "24 of 512") != NULL);
 
@@ -1243,7 +1248,7 @@ static void test_render_entropy_states_its_baseline(void) {
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "24") != NULL);
   TH_CHECK(strstr(render_cap, "of 512") == NULL);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 }
 
 /* Every window row states its grade, including one with no speculative line
@@ -1271,7 +1276,7 @@ static void test_render_window_row_always_graded(void) {
   s.kaslr.virt_page_offset_likely_min = 0;
   s.kaslr.virt_page_offset_likely_max = 0;
 
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "Direct Map Base") != NULL);
   TH_CHECK(strstr(render_cap, GRADE_LIKELY) == NULL); /* none to show */
@@ -1280,7 +1285,7 @@ static void test_render_window_row_always_graded(void) {
   /* The count reconciles with the window it is printed beside: a closed
    * 12-slot span holds 13 candidates. */
   TH_CHECK(strstr(render_cap, "13") != NULL);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 #endif
 }
 
@@ -1307,34 +1312,34 @@ static void test_render_coupling_note(void) {
   t_stage.vslots = 60; /* keep the regular KASLR readout path */
 
   /* KASLR live: stated by both formats that carry it. */
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "physical and virtual text") != NULL);
-  set_render_mode(0, 0, 1);
+  set_render_mode(OUT_MARKDOWN);
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "Phys/Virt coupling") != NULL);
 
   /* Unsupported: the banner is the whole answer, and no coupling follows it. */
   s.kaslr.unsupported = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "physical and virtual text") == NULL);
-  set_render_mode(0, 0, 1);
+  set_render_mode(OUT_MARKDOWN);
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "Phys/Virt coupling") == NULL);
   s.kaslr.unsupported = 0;
 
   /* Disabled: likewise. */
   s.kaslr.disabled = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "physical and virtual text") == NULL);
-  set_render_mode(0, 0, 1);
+  set_render_mode(OUT_MARKDOWN);
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "Phys/Virt coupling") == NULL);
   s.kaslr.disabled = 0;
 
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 }
 
 /* A reordered (non-canonical) kernel-text function order surfaces a Caution in
@@ -1357,7 +1362,7 @@ static void test_render_markdown_text_order_caution(void) {
   scalar_facts[num_scalar_facts].origin = test_origin("fingerprint");
   num_scalar_facts++;
 
-  set_render_mode(0, 0, 1); /* markdown */
+  set_render_mode(OUT_MARKDOWN); /* markdown */
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "**Caution:**") != NULL);
   TH_CHECK(strstr(render_cap, "non-canonical") != NULL);
@@ -1372,7 +1377,7 @@ static void test_render_markdown_text_order_caution(void) {
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "**Caution:**") == NULL);
 
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   num_scalar_facts = 0;
 }
 
@@ -1397,10 +1402,10 @@ static void test_render_memory_kaslr_uses_stored_slots(void) {
   s.kaslr.virt_page_offset_slots = 7; /* engine-supplied; naive width gives 0 */
 
   verbose = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   /* The engine-supplied count is used verbatim in the row's Candidates
      cell; a naive (max-min)/align would give a different number. */
@@ -1634,9 +1639,9 @@ static void test_render_markdown_evidence_names_the_edge(void) {
     r->method_set = 1u << KM_PARSED;
   }
 
-  set_render_mode(0, 0, 1);
+  set_render_mode(OUT_MARKDOWN);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   snprintf(addr, sizeof addr, "`0x%016lx`", base);
   TH_CHECK(strstr(render_cap, addr) != NULL);
@@ -1661,9 +1666,10 @@ static void test_render_grain_states_a_floor_as_one(void) {
   t_stage.vslots = 60;
   s.kaslr.vtext = (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG;
 
-  set_render_mode(0, 0, 1); /* markdown: one row per line, no width budget */
+  set_render_mode(
+      OUT_MARKDOWN); /* markdown: one row per line, no width budget */
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   /* An image base whose alignment nothing resolved is a floor on every arch:
    * the architectural minimum is a bound, not the granularity the kernel was
@@ -1678,9 +1684,9 @@ static void test_render_grain_states_a_floor_as_one(void) {
   }
 
   /* json publishes the same judgement as a field rather than a glyph. */
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   TH_CHECK(strstr(render_cap, "\"slots_upper_bound\": true") != NULL);
   TH_CHECK(q_grain_exact(Q_VIRT_IMAGE_BASE, NULL,
                          (unsigned long)KASLR_VIRT_ALIGN) == 0);
@@ -1703,7 +1709,7 @@ static void test_render_memory_kaslr_slots_reach_machine_formats(void) {
   s.kaslr.virt_page_offset_slots = 7; /* engine value; a naive width gives 9 */
   t_stage.virt_page_offset_bits = 3;
 
-  set_render_mode(1, 0, 0); /* json */
+  set_render_mode(OUT_JSON); /* json */
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "\"slots\": 7") != NULL);
   TH_CHECK(strstr(render_cap, "\"entropy_bits\": 3") != NULL);
@@ -1711,10 +1717,10 @@ static void test_render_memory_kaslr_slots_reach_machine_formats(void) {
   /* Markdown reports the same hole-aware count in the Layout table's search
      space column. Bits stay a machine-format figure: the human table states
      the candidate count itself, which is the same fact without the log. */
-  set_render_mode(0, 0, 1); /* markdown */
+  set_render_mode(OUT_MARKDOWN); /* markdown */
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "| 7 | 1 GiB |") != NULL);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 #endif
 }
 
@@ -1760,9 +1766,9 @@ static void check_static_base_case(int posture_disabled, unsigned long lo,
   s.kaslr.default_addr = dflt;
 
   verbose = want_verbose;
-  set_render_mode(json_mode, 0, md_mode);
+  set_render_mode(json_mode ? OUT_JSON : md_mode ? OUT_MARKDOWN : OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   verbose = 0;
 
   layout.virt_kaslr_text_min = sv_lo;
@@ -1941,7 +1947,7 @@ static void test_render_map_directmap_extent_derived(void) {
   layout.virt_image_base_max = layout.virt_image_base_min;
   t_stage.vslots = 60;
   verbose = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "extent derived") != NULL);
   TH_CHECK(strstr(render_cap, abuf) != NULL);
@@ -1971,7 +1977,7 @@ static void test_render_map_directmap_extent_derived(void) {
 #endif
 
   verbose = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   num_scalar_facts = 0;
   layout.virt_page_offset = sv_po;
   layout.virt_page_offset_min = sv_min;
@@ -2014,10 +2020,10 @@ static void test_render_map_directmap_base_from_engine(void) {
 
   t_stage.vslots = 60;
   verbose = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   layout.virt_page_offset = sv_po;
   layout.virt_page_offset_min = sv_min;
@@ -2100,10 +2106,10 @@ static void test_render_map_overlapped_band_states_its_ceiling(void) {
 
   t_stage.vslots = 60;
   verbose = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   unsigned long mod_end = layout.modules_end;
   layout.modules_start = sv_ms;
@@ -2159,7 +2165,7 @@ static void test_render_footer_hint_is_last(void) {
 
   /* No --map: the hint stands alone and offers the map. */
   map_mode = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   const char *hint = strstr(render_cap, "[-v:");
   TH_CHECK(hint != NULL);
@@ -2240,7 +2246,7 @@ static void test_render_phys_map_descends_strictly(void) {
   layout.phys_kaslr_text_min = 0x200000ul;
   layout.phys_kaslr_text_max = ULONG_MAX / 2;
 
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   map_mode = 0;
   layout.phys_kaslr_text_min = sv_pmin;
@@ -2337,7 +2343,7 @@ static void test_render_map_bar_rounds_holes_inward(void) {
   t_stage.vslots = 60;
   verbose = 0;
   map_mode = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   /* Narrower than one cell: nothing carved, and the omission is stated. */
   t_excl_total = 1;
@@ -2384,7 +2390,7 @@ static void test_render_map_bar_likely_is_a_span(void) {
   t_stage.vtop_slots = 500;
   verbose = 0;
   map_mode = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   /* A range: bracketed, and the edges stay out of the annotation. */
   t_vlikely_lo = lo + span / 4;
@@ -2428,7 +2434,7 @@ static void test_render_map_unobserved_band_is_not_solid(void) {
   t_stage.vslots = 60;
   verbose = 0;
   map_mode = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   /* Nothing observed anywhere: every band is admissible extent only, so no
    * band may be filled solid. */
@@ -2498,7 +2504,7 @@ static void test_render_map_flag(void) {
   /* Default readout: no diagram. */
   verbose = 0;
   map_mode = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "address space") == NULL);
 
@@ -2508,7 +2514,7 @@ static void test_render_map_flag(void) {
   TH_CHECK(strstr(render_cap, "Virtual address space") != NULL);
 
   /* markdown honours it too, as its own section. */
-  set_render_mode(0, 0, 1);
+  set_render_mode(OUT_MARKDOWN);
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "## Address space") != NULL);
 
@@ -2516,13 +2522,13 @@ static void test_render_map_flag(void) {
    * anyone relying on it today. */
   map_mode = 0;
   verbose = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "Virtual address space") != NULL);
 
   verbose = 0;
   map_mode = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 }
 
 /* A virtual map band must contain the region it names, and therefore every
@@ -2576,10 +2582,10 @@ static void test_render_map_band_contains_its_leaks(void) {
 
   t_stage.vslots = 60;
   verbose = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   layout.virt_image_base_max = sv_max;
 
   /* Assert the property directly: the ceiling the map gives kernel text must
@@ -2664,10 +2670,10 @@ static void test_render_map_ceiling_covers_high_mmio(void) {
 
   t_stage.vslots = 60;
   verbose = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   const char *blk = strstr(render_cap, "Physical address space");
   TH_CHECK(blk != NULL);
@@ -2745,10 +2751,10 @@ static void test_render_map_phys_buckets_partition(void) {
 
   t_stage.vslots = 60;
   verbose = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   layout.phys_kaslr_text_min = sv_min;
   layout.phys_kaslr_text_max = sv_max;
@@ -2794,10 +2800,10 @@ static void test_render_map_directmap_contains_text(void) {
 
   t_stage.vslots = 60;
   verbose = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   layout.virt_page_offset = sv_po;
 
   const char *map = strstr(render_cap, "Virtual address space");
@@ -2867,10 +2873,10 @@ static void test_render_map_draws_topmost_band_ceiling(void) {
 
   t_stage.vslots = 60;
   verbose = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   layout.virt_page_offset = sv_po;
   layout.virt_image_base_min = sv_tmin;
@@ -2975,10 +2981,10 @@ static void test_render_phys_ceiling_covers_bucket_footers(void) {
 
   t_stage.vslots = 60;
   verbose = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   layout.phys_kaslr_text_min = sv_min;
   layout.phys_kaslr_text_max = sv_max;
@@ -3017,7 +3023,7 @@ static void test_render_disabled_base_not_labeled_likely(void) {
   layout.virt_kaslr_text_max = vt;
 
   verbose = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
   /* The static postures render from the shared row model, so the quantity
@@ -3030,9 +3036,9 @@ static void test_render_disabled_base_not_labeled_likely(void) {
    * "KASLR is disabled" banner) — the base IS the answer when there is no
    * slide. The address itself is the assertion: the pin is an engine result,
    * and it is reported without a qualifier naming where it happens to land. */
-  set_render_mode(0, 0, 1);
+  set_render_mode(OUT_MARKDOWN);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   /* The static postures render from the shared row model, so the quantity
    * wears the same name it does in the table -- not a second label for the
    * same thing. */
@@ -3071,7 +3077,7 @@ static void test_render_leak_discloses_interior(void) {
   add_origin(r, "synthetic_test");
   r->method_set = 1u << KM_PARSED;
 
-  set_render_mode(0, 0, 0); /* readout */
+  set_render_mode(OUT_TEXT); /* readout */
   capture_stdout(wrap_render_summary, &s);
 
   /* The row states the position in its own column, so a reader cannot take the
@@ -3086,7 +3092,7 @@ static void test_render_markdown_with_rich_content(void) {
   struct summary s;
   set_rich_render_state(&s);
   verbose = 1; /* per-record Evidence table (with the Pos column) */
-  set_render_mode(0, 0, 1);
+  set_render_mode(OUT_MARKDOWN);
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
   /* Markdown produces a table and discloses each leak's extent-position. */
@@ -3098,17 +3104,17 @@ static void test_render_markdown_with_rich_content(void) {
   TH_CHECK(strstr(render_cap, "## Address space") != NULL);
   TH_CHECK(strstr(render_cap, "```") != NULL);
   TH_CHECK(strstr(render_cap, "address space") != NULL); /* map heading text */
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 }
 
 static void test_render_oneline_with_rich_content(void) {
   struct summary s;
   set_rich_render_state(&s);
-  set_render_mode(0, 1, 0);
+  set_render_mode(OUT_ONELINE);
   capture_stdout(wrap_render_summary, &s);
   /* Oneline output should contain the vtext address. */
   TH_CHECK(strstr(render_cap, "0x") != NULL);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 }
 
 /* The oneline `dmap=` field reports the direct-map BASE (PAGE_OFFSET, from the
@@ -3194,10 +3200,10 @@ static void render_map_with_memtotal(struct summary *s,
   }
 
   verbose = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, s);
   verbose = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 }
 
 static void test_render_map_ceiling_from_target_not_host(void) {
@@ -3239,10 +3245,10 @@ static void test_render_excluded_ranges_are_disclosed(void) {
   t_excl_total = 3;
 
   verbose = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   {
     char hex[40];
     TH_CHECK(strstr(render_cap, "excludes 3 ranges") != NULL);
@@ -3253,15 +3259,15 @@ static void test_render_excluded_ranges_are_disclosed(void) {
   /* The default readout has no room for the ranges, but must still say why its
    * Window and Candidates cells disagree -- that reconciliation gap is the
    * whole complaint, and it is the format most people see. */
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "sub-range") != NULL);
   TH_CHECK(strstr(render_cap, "3") != NULL);
 
   /* Markdown is a document with room, so it lists them like -v does. */
-  set_render_mode(0, 0, 1);
+  set_render_mode(OUT_MARKDOWN);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   {
     char hex[48];
     TH_CHECK(strstr(render_cap, "excludes 3 ranges") != NULL);
@@ -3276,9 +3282,9 @@ static void test_render_excluded_ranges_are_disclosed(void) {
    * the figure it rested on is container-fakeable -- and no capture has reached
    * this path since. A machine-readable field with no test and no corpus is one
    * a rename would silently delete, so the format is asserted here directly. */
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   {
     char pair[96];
     TH_CHECK(strstr(render_cap, "\"excluded_total\"") != NULL);
@@ -3328,10 +3334,10 @@ static void test_render_region_excluded_ranges_are_disclosed(void) {
   t_excl_total = 2;
 
   verbose = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   {
     char hex[40];
     TH_CHECK(strstr(render_cap, "Module region base excludes 2 ranges") !=
@@ -3340,9 +3346,9 @@ static void test_render_region_excluded_ranges_are_disclosed(void) {
     TH_CHECK(strstr(render_cap, hex) != NULL);
   }
 
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   {
     const char *obj = strstr(render_cap, "\"module_base\"");
     char pair[96];
@@ -3372,15 +3378,15 @@ static void test_render_region_excluded_ranges_are_disclosed(void) {
   t_excl_total = 1;
 
   verbose = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   TH_CHECK(strstr(render_cap, "Vmalloc base excludes 1 range") != NULL);
 
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   {
     const char *own = strstr(render_cap, "\"virt_vmalloc_base\"");
     const char *next = own ? strstr(own, "\"virt_vmemmap_base\"") : NULL;
@@ -3404,10 +3410,10 @@ static void test_render_directmap_residual_has_a_denominator(void) {
   s.kaslr.virt_page_offset_top_slots = 16384;
 
   verbose = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   /* The phrase carries both figures: "~N of M bits", never the bare residual.
    */
@@ -3429,9 +3435,9 @@ static void test_render_oneline_set_value_is_not_hex(void) {
   if (quantities[Q_VA_BITS].n_candidates <= 1)
     return;
   set_rich_render_state(&s);
-  set_render_mode(0, 1, 0);
+  set_render_mode(OUT_ONELINE);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   {
     const char *v = strstr(render_cap, " vabits=");
     TH_CHECK(v != NULL);
@@ -3448,9 +3454,9 @@ static void test_render_oneline_set_value_is_not_hex(void) {
 static void test_render_oneline_page_geometry_present(void) {
   struct summary s;
   set_rich_render_state(&s);
-  set_render_mode(0, 1, 0);
+  set_render_mode(OUT_ONELINE);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   const char *keys[] = {" pagesize=", " structpage="};
   for (int k = 0; k < 2; k++) {
@@ -3470,9 +3476,9 @@ static void test_render_oneline_page_size_from_the_axis(void) {
   struct summary s;
   char want[32];
   set_rich_render_state(&s);
-  set_render_mode(0, 1, 0);
+  set_render_mode(OUT_ONELINE);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   snprintf(want, sizeof want, " pagesize=%lu", (unsigned long)PAGE_SIZE_MIN);
   TH_CHECK(strstr(render_cap, want) != NULL);
@@ -3484,9 +3490,9 @@ static void test_render_oneline_tokens_are_key_value(void) {
   char *tok, *save, buf[RENDER_CAP_BUF];
 
   set_rich_render_state(&s);
-  set_render_mode(0, 1, 0);
+  set_render_mode(OUT_ONELINE);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   snprintf(buf, sizeof buf, "%s", render_cap);
   for (tok = strtok_r(buf, " \t\n", &save); tok;
@@ -3511,7 +3517,7 @@ static void test_render_oneline_region_key_needs_one_candidate(void) {
   s.kaslr.virt_module_min = base;
   s.kaslr.virt_module_max = base + 0x400000ul;
   s.kaslr.virt_module_slots = 1025;
-  set_render_mode(0, 1, 0);
+  set_render_mode(OUT_ONELINE);
   capture_stdout(wrap_render_summary, &s);
   {
     char want[64];
@@ -3527,7 +3533,7 @@ static void test_render_oneline_region_key_needs_one_candidate(void) {
   s.kaslr.virt_module_max = base;
   s.kaslr.virt_module_slots = 1;
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   {
     char hex[32];
     snprintf(hex, sizeof hex, "module=0x%lx", base);
@@ -3562,9 +3568,9 @@ static void test_render_oneline_dmap_is_base_not_interior(void) {
   unsigned long saved = layout.virt_page_offset;
   layout.virt_page_offset = base;
 
-  set_render_mode(0, 1, 0);
+  set_render_mode(OUT_ONELINE);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   layout.virt_page_offset = saved;
 
   TH_CHECK(strstr(render_cap, "dmap=0xc0000000") != NULL);
@@ -3586,9 +3592,9 @@ static void test_render_oneline_text_na_when_engine_unresolved(void) {
   s.kaslr.vtext = 0; /* engine resolved no concrete base */
   s.kaslr.vstext = 0;
 
-  set_render_mode(0, 1, 0);
+  set_render_mode(OUT_ONELINE);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   /* The key is present, and its value is not a bare address: the bare form
    * means "resolved", and nothing resolved a base here. What it may carry is
@@ -3632,9 +3638,9 @@ static void test_render_oneline_schema_is_stable(void) {
   layout.phys_kaslr_text_min = layout.phys_kaslr_text_max = 0;
   layout.virt_page_offset_min = layout.virt_page_offset_max = 0;
 
-  set_render_mode(0, 1, 0);
+  set_render_mode(OUT_ONELINE);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   layout.virt_kaslr_text_min = sv[0];
   layout.virt_kaslr_text_max = sv[1];
@@ -3678,7 +3684,7 @@ static void test_render_oneline_slots_and_failed(void) {
   memset(&t_stage, 0, sizeof(t_stage));
   t_stage.vslots = 512;
   t_stage.pslots = 64;
-  set_render_mode(0, 1, 0);
+  set_render_mode(OUT_ONELINE);
   capture_stdout(wrap_render_summary, &s);
   {
     /* No concrete base: not a bare address. The window may be reported in its
@@ -3714,7 +3720,7 @@ static void test_render_oneline_slots_and_failed(void) {
   TH_CHECK(strstr(render_cap, " kaslr=off") == NULL);
   TH_CHECK(strstr(render_cap, " slots=512") != NULL);
 
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 }
 
 /* The randomization-failed posture is stated in every format, and is never
@@ -3758,9 +3764,11 @@ static void test_render_randomization_failed_posture(void) {
     t_stage.vslots = 7;
 
     verbose = modes[i].verb;
-    set_render_mode(modes[i].json, 0, modes[i].md);
+    set_render_mode(modes[i].json ? OUT_JSON
+                    : modes[i].md ? OUT_MARKDOWN
+                                  : OUT_TEXT);
     capture_stdout(wrap_render_summary, &s);
-    set_render_mode(0, 0, 0);
+    set_render_mode(OUT_TEXT);
     verbose = 0;
 
     TH_CHECK(strstr(render_cap, modes[i].want) != NULL);
@@ -3797,7 +3805,7 @@ static void seed_multi_origin_text_result(struct summary *s) {
 static void test_render_text_lists_all_origins(void) {
   struct summary s;
   seed_multi_origin_text_result(&s);
-  set_render_mode(0, 0, 0); /* text */
+  set_render_mode(OUT_TEXT); /* text */
   capture_stdout(wrap_render_summary, &s);
 
   /* The evidence table counts contributors rather than naming them, so what the
@@ -3842,7 +3850,7 @@ static void test_render_text_leaks_aggregates_across_records(void) {
       break;
     }
   /* The Sources count before the second record exists. */
-  set_render_mode(0, 0, 0); /* text */
+  set_render_mode(OUT_TEXT); /* text */
   capture_stdout(wrap_render_summary, &s);
   int before = evidence_sources(render_cap, "virt kernel text", NULL);
   TH_CHECK(before > 0);
@@ -3879,7 +3887,7 @@ static void test_render_text_leaks_aggregates_across_records(void) {
 static void test_render_json_emits_origins_array(void) {
   struct summary s;
   seed_multi_origin_text_result(&s);
-  set_render_mode(1, 0, 0); /* json */
+  set_render_mode(OUT_JSON); /* json */
   capture_stdout(wrap_render_summary, &s);
   /* JSON must carry "origins": [...] with all three names. The deprecated
    * single-value "origin": string field must NOT reappear. */
@@ -3893,7 +3901,7 @@ static void test_render_json_emits_origins_array(void) {
   TH_CHECK(strstr(render_cap, "\"methods\":") != NULL);
   TH_CHECK(strstr(render_cap, "\"timing\"") != NULL);
   TH_CHECK(strstr(render_cap, "\"parsed\"") != NULL);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 }
 
 /* result_method returns the strongest method in the record's set (consistent
@@ -3911,14 +3919,15 @@ static void test_result_method_returns_strongest(void) {
 static void test_render_markdown_lists_all_origins(void) {
   struct summary s;
   seed_multi_origin_text_result(&s);
-  set_render_mode(0, 0, 1); /* markdown verbose to reach the detail table */
+  set_render_mode(
+      OUT_MARKDOWN); /* markdown verbose to reach the detail table */
   verbose = 1;
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
   TH_CHECK(strstr(render_cap, "prefetch") != NULL);
   TH_CHECK(strstr(render_cap, "perf_event_open") != NULL);
   TH_CHECK(strstr(render_cap, "perf_lbr_sampling") != NULL);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 }
 
 /* Defensive: when a record has no contributors recorded, the
@@ -3940,7 +3949,7 @@ static void seed_no_provenance_text_result(struct summary *s) {
 static void test_render_text_leaks_no_provenance(void) {
   struct summary s;
   seed_no_provenance_text_result(&s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   /* Address must still appear, and a record with no origins gets no
    * provenance line at all. */
@@ -3957,13 +3966,13 @@ static void test_render_text_leaks_no_provenance(void) {
 static void test_render_json_emits_empty_origins_array(void) {
   struct summary s;
   seed_no_provenance_text_result(&s);
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_summary, &s);
   /* Empty array is the well-formed shape. The deprecated single-value
    * "origin": string must not reappear. */
   TH_CHECK(strstr(render_cap, "\"origins\": []") != NULL);
   TH_CHECK(strstr(render_cap, "\"origin\":") == NULL);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 }
 
 /* Leaks-section count is the number of distinct (type, region) groups with
@@ -4004,7 +4013,7 @@ static void seed_two_region_groups(struct summary *s) {
 static void test_render_text_leaks_count_is_groups_not_contributors(void) {
   struct summary s;
   seed_two_region_groups(&s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   /* Two groups (virt kernel text + virt directmap), regardless of how many
    * origins contribute to each. The heading now states findings and
@@ -4084,7 +4093,7 @@ static void test_render_text_with_memory_kaslr_bound(void) {
 #if RANDOMIZE_MEMORY_ALIGN > 0
   struct summary s;
   set_richer_render_state(&s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   /* The default (no-verbose) readout surfaces the direct-map base as its own
    * table row. The richer-render-state setup pins virt_page_offset_min ==
@@ -4110,7 +4119,7 @@ static void test_render_text_with_memory_kaslr_bound(void) {
 static void test_render_derived_text(void) {
   struct summary s;
   set_richer_render_state(&s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   verbose = 1; /* "Derived addresses:" lives in the verbose render path */
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
@@ -4179,9 +4188,9 @@ static void assert_group_key_hex(const char *from, const char *key,
 static void test_render_json_group_aggregate_is_per_region(void) {
   struct summary s;
   seed_two_regions_one_section(&s);
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   const char *ram = json_group_at_region("ram");
   const char *cmdline = json_group_at_region("cmdline");
@@ -4202,9 +4211,9 @@ static void test_render_json_group_aggregate_is_per_region(void) {
 static void test_render_json_groups_split_by_region(void) {
   struct summary s;
   seed_two_regions_one_section(&s);
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   /* Count by a group-only key: "region" also appears on every record inside a
    * group, so it cannot stand in for the group count. */
@@ -4229,7 +4238,7 @@ static void test_render_json_groups_split_by_region(void) {
 static void test_render_text_kernel_region_promotion(void) {
   struct summary s;
   set_richer_render_state(&s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   verbose = 1; /* per-region promotion lives in the verbose render path */
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
@@ -4307,9 +4316,9 @@ static void test_render_evidence_distinct_interior_samples_span(void) {
   add_origin(b, "prefetch_synth");
   b->method_set = 1u << KM_PARSED;
 
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_readout_leaks, NULL);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   /* Span form: the higher interior sample's address appears only when the
    * finding renders as a span [lo, hi]; the pre-fix single-address form would
@@ -4470,12 +4479,12 @@ static void test_section_consensus_per_subgroup_scope(void) {
 static void test_render_json_with_memory_kaslr(void) {
   struct summary s;
   set_richer_render_state(&s);
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_summary, &s);
   /* memory_kaslr block emitted when at least one of virt_page_offset/vmalloc/
    * vmemmap min or max is set. */
   TH_CHECK(strstr(render_cap, "memory_kaslr") != NULL);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 }
 
 /* render_text + a CONF_DERIVED record with both LO and HI set — exercises the
@@ -4500,7 +4509,7 @@ static void test_render_derived_text_range_form(void) {
   add_origin(r, "synth");
   r->method_set = 1u << KM_DERIVED;
   s.stats.total = 1;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   verbose = 1; /* Derived addresses are surfaced in the verbose render path */
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
@@ -4531,7 +4540,7 @@ static void test_render_readout_disabled_range_no_entropy(void) {
   unsigned long saved_max = layout.virt_kaslr_text_max;
   layout.virt_kaslr_text_min = vt;
   layout.virt_kaslr_text_max = vt + 0x402000ul; /* range, min != max */
-  set_render_mode(0, 0, 0);                     /* default text (readout) */
+  set_render_mode(OUT_TEXT);                    /* default text (readout) */
   capture_stdout(wrap_render_summary, &s);
   layout.virt_kaslr_text_min = saved_min;
   layout.virt_kaslr_text_max = saved_max;
@@ -4553,7 +4562,7 @@ static void test_render_readout_disabled_range_no_entropy(void) {
 static void test_render_hardening_text(void) {
   struct summary s;
   set_rich_render_state(&s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   hardening_mode = 1;
   capture_stdout(wrap_render_summary, &s);
   hardening_mode = 0;
@@ -4567,11 +4576,11 @@ static void test_render_hardening_text(void) {
 static void test_render_hardening_json(void) {
   struct summary s;
   set_rich_render_state(&s);
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   hardening_mode = 1;
   capture_stdout(wrap_render_summary, &s);
   hardening_mode = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   /* JSON output gains a hardening object/key when -H is on. */
   TH_CHECK(strstr(render_cap, "ardening") != NULL ||
            strstr(render_cap, "itigation") != NULL ||
@@ -4583,11 +4592,11 @@ static void test_render_hardening_json(void) {
 static void test_render_hardening_markdown(void) {
   struct summary s;
   set_rich_render_state(&s);
-  set_render_mode(0, 0, 1);
+  set_render_mode(OUT_MARKDOWN);
   hardening_mode = 1;
   capture_stdout(wrap_render_summary, &s);
   hardening_mode = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   TH_CHECK(strstr(render_cap, "## Hardening Assessment") != NULL);
   TH_CHECK(strstr(render_cap, "### Active defenses") != NULL);
   TH_CHECK(strstr(render_cap, "### Available hardening") != NULL);
@@ -5025,9 +5034,9 @@ static void test_render_json_disposition(void) {
   a->disposition.category = DISP_ABSENT;
   snprintf(a->disposition.message, DISP_MSG_LEN, "not an Intel CPU");
 
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   TH_CHECK(strstr(render_cap, "\"disposition\"") != NULL);
   TH_CHECK(strstr(render_cap, "\"category\": \"mitigation\"") != NULL);
@@ -5141,11 +5150,11 @@ static void test_render_hardening_confirmed_mitigations(void) {
            strcmp(rep.confirmed[0].message, "KPTI enabled") == 0);
 
   /* Rendered JSON hardening object carries the array. */
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   hardening_mode = 1;
   capture_stdout(wrap_render_summary, &s);
   hardening_mode = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   TH_CHECK(strstr(render_cap, "\"confirmed_mitigations\"") != NULL);
   TH_CHECK(strstr(render_cap, "\"gate\": \"kpti\"") != NULL);
 
@@ -5231,9 +5240,9 @@ static void test_render_hardening_surface_multi_config(void) {
   check_surface_block_width(render_cap);
 
   /* JSON keeps one object per (component, option) pair. */
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   TH_CHECK(
       strstr(render_cap,
              "{\"component\": \"c_two_opts\", \"config\": \"CONFIG_OF\"") !=
@@ -5307,15 +5316,15 @@ static void test_render_hardening_no_confirmed_mitigations(void) {
   TH_CHECK(strstr(render_cap, "Confirmed active mitigations") != NULL);
   TH_CHECK(strstr(render_cap, "None observed") != NULL);
 
-  set_render_mode(0, 0, 1);
+  set_render_mode(OUT_MARKDOWN);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   TH_CHECK(strstr(render_cap, "### Confirmed active mitigations") != NULL);
   TH_CHECK(strstr(render_cap, "None observed") != NULL);
 
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   TH_CHECK(strstr(render_cap, "\"confirmed_mitigations\": []") != NULL);
 
   hardening_mode = 0;
@@ -5405,9 +5414,9 @@ static void test_render_interior_only_surface(void) {
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
 
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   TH_CHECK(strstr(render_cap, "\"interior_only\": true") != NULL);
   TH_CHECK(strstr(render_cap, "\"conflicts\": 0") != NULL);
 
@@ -5612,11 +5621,11 @@ static void test_hardening_dmesg_restrict_attribution(void) {
   build_hardening_report(&rep);
   g = hr_dmesg_gate(&rep);
   TH_CHECK(g && g->bypassed == 3 && g->fallback == 1 && g->exempt == 0);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
   TH_CHECK(strstr(render_cap, "3 bypassed (1 by a route not established)") !=
            NULL);
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_hardening_json, NULL);
   TH_CHECK(strstr(render_cap, "\"exemption\": null") != NULL);
 
@@ -5627,13 +5636,13 @@ static void test_hardening_dmesg_restrict_attribution(void) {
   g = hr_dmesg_gate(&rep);
   TH_CHECK(rep.log_route == HR_LOG_CAPABILITY);
   TH_CHECK(g && g->exempt == 2 && g->bypassed == 1);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
   TH_CHECK(strstr(render_cap, "1 bypassed; 2 exempt: read the ring buffer "
                               "with CAP_SYSLOG\n") != NULL);
   /* One component did get around the gate, so the row stays marked. */
   TH_CHECK(strstr(render_cap, "\xe2\x9a\xa0  1 bypassed") != NULL); /* warn */
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_hardening_json, NULL);
   TH_CHECK(strstr(render_cap, "\"components_exempt\": [\"c_dmesg_file\", "
                               "\"c_dmesg_ring\"]") != NULL);
@@ -5651,15 +5660,15 @@ static void test_hardening_dmesg_restrict_attribution(void) {
   g = hr_dmesg_gate(&rep);
   TH_CHECK(rep.log_route == HR_LOG_GROUP);
   TH_CHECK(g && g->exempt == 1 && g->bypassed == 2 && g->fallback == 0);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
   TH_CHECK(strstr(render_cap, "2 bypassed; 1 exempt: read /var/log/dmesg as a "
                               "member of adm\n") != NULL);
-  set_render_mode(0, 0, 1);
+  set_render_mode(OUT_MARKDOWN);
   capture_stdout(wrap_render_hardening_markdown, NULL);
   TH_CHECK(strstr(render_cap, "1 exempt: read /var/log/dmesg as a member of "
                               "adm |") != NULL);
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_hardening_json, NULL);
   TH_CHECK(strstr(render_cap, "\"exemption\": {\"kind\": \"group\", "
                               "\"groups\": [{\"gid\": 4, \"name\": "
@@ -5671,11 +5680,11 @@ static void test_hardening_dmesg_restrict_attribution(void) {
   kasld_env.vantage.groups[1] = 4242;
   hr_set_reach(dm, ORACLE_ROUTE_GROUP, 0, 4242);
   build_hardening_report(&rep);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
   TH_CHECK(strstr(render_cap, "1 exempt: read /var/log/dmesg as a member of "
                               "gid 4242\n") != NULL);
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_hardening_json, NULL);
   TH_CHECK(strstr(render_cap, "\"groups\": [{\"gid\": 4242, \"name\": "
                               "null}]") != NULL);
@@ -5684,11 +5693,11 @@ static void test_hardening_dmesg_restrict_attribution(void) {
   hr_set_reach(dm, ORACLE_ROUTE_SELF, 0, 0);
   build_hardening_report(&rep);
   TH_CHECK(rep.log_route == HR_LOG_SELF);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
   TH_CHECK(strstr(render_cap, "1 exempt: read /var/log/dmesg by this "
                               "account's own access\n") != NULL);
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_hardening_json, NULL);
   TH_CHECK(strstr(render_cap, "\"exemption\": {\"kind\": \"account\"}") !=
            NULL);
@@ -5699,7 +5708,7 @@ static void test_hardening_dmesg_restrict_attribution(void) {
   g = hr_dmesg_gate(&rep);
   TH_CHECK(rep.log_route == HR_LOG_WORLD);
   TH_CHECK(g && g->exempt == 0 && g->bypassed == 3 && g->fallback == 1);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
   TH_CHECK(strstr(render_cap, "3 bypassed (1 read /var/log/dmesg, which any "
                               "account can read)") != NULL);
@@ -5738,7 +5747,7 @@ static void test_hardening_dmesg_restrict_attribution(void) {
   g = hr_dmesg_gate(&rep);
   TH_CHECK(g && !g->active && g->exempt == 0 && g->bypassed == 3);
 
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   hr_reset_state();
 }
 
@@ -5827,7 +5836,7 @@ static void test_hardening_capability_exemption_per_gate(void) {
 
   /* A gate with nothing left bypassing it reads as satisfied, and names what
    * its own check accepted. */
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
   TH_CHECK(strstr(render_cap, "\xe2\x9c\x93  1 exempt: this account holds "
                               "CAP_PERFMON\n") != NULL); /* ✓ */
@@ -5835,7 +5844,7 @@ static void test_hardening_capability_exemption_per_gate(void) {
            NULL);
   TH_CHECK(strstr(render_cap, "1 bypassed; 1 exempt: this account holds "
                               "CAP_SYSLOG\n") != NULL);
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_hardening_json, NULL);
   TH_CHECK(strstr(render_cap, "\"exemption\": {\"kind\": \"capability\", "
                               "\"capability\": \"CAP_PERFMON\"}") != NULL);
@@ -5910,7 +5919,7 @@ static void test_hardening_capability_exemption_per_gate(void) {
   g = hr_named_gate(&rep, "kernel.perf_event_paranoid");
   TH_CHECK(g && g->exempt == 0 && g->bypassed == 1);
 
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   hr_reset_state();
   kasld_env.hardening.kptr_restrict = 0;
   kasld_env.hardening.perf_event_paranoid = 0;
@@ -5957,7 +5966,7 @@ static void test_hardening_world_log_suggestion(void) {
   build_hardening_report(&rep);
   TH_CHECK(rep.suggest_world_log == 1 && rep.n_world_log_copies == 1 &&
            rep.world_log_copy[0] == kl && rep.world_log_silences == 0);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
   TH_CHECK(strstr(render_cap, "Remove world read from kernel log copies  "
                               "[file_permissions]\n") != NULL);
@@ -5966,7 +5975,7 @@ static void test_hardening_world_log_suggestion(void) {
   TH_CHECK(strstr(render_cap, "dmesg_restrict does not govern log files; set "
                               "each mode where the file is written\n") != NULL);
   TH_CHECK(strstr(render_cap, "read the log through it") == NULL);
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_hardening_json, NULL);
   TH_CHECK(strstr(render_cap, "\"impact\": 0,") != NULL);
 
@@ -5978,13 +5987,13 @@ static void test_hardening_world_log_suggestion(void) {
   build_hardening_report(&rep);
   TH_CHECK(rep.n_world_log_copies == 2 && rep.world_log_copy[0] == dm &&
            rep.world_log_copy[1] == jv && rep.world_log_silences == 1);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
   TH_CHECK(strstr(render_cap, "readable by any account: /var/log/dmesg, "
                               "/var/log/journal\n") != NULL);
   TH_CHECK(strstr(render_cap, "1 dmesg component read the log through it\n") !=
            NULL);
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_hardening_json, NULL);
   TH_CHECK(strstr(render_cap, "\"action\": \"Remove world read from kernel "
                               "log copies\"") != NULL);
@@ -5993,7 +6002,7 @@ static void test_hardening_world_log_suggestion(void) {
                   "/var/log/dmesg, /var/log/journal; "
                   "dmesg_restrict does not govern log files; 1 "
                   "dmesg component read the log through it\"") != NULL);
-  set_render_mode(0, 0, 1);
+  set_render_mode(OUT_MARKDOWN);
   capture_stdout(wrap_render_hardening_markdown, NULL);
   TH_CHECK(strstr(render_cap, "- Remove world read from kernel log copies - "
                               "readable by any account: `/var/log/dmesg`, "
@@ -6005,7 +6014,7 @@ static void test_hardening_world_log_suggestion(void) {
   build_hardening_report(&rep);
   TH_CHECK(rep.suggest_world_log == 1 && rep.world_log_silences == 0);
 
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   hr_reset_state();
 }
 
@@ -6061,7 +6070,7 @@ static void test_render_hardening_headline_and_vuln_lines(void) {
   const struct hr_gate *g = hr_dmesg_gate(&rep);
   TH_CHECK(g && g->exempt == 2 && g->bypassed == 0);
 
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
   TH_CHECK(strstr(render_cap,
                   "3 of 3 leak techniques succeeded, 1 of them "
@@ -6072,7 +6081,7 @@ static void test_render_hardening_headline_and_vuln_lines(void) {
   TH_CHECK(strstr(render_cap, "    c_vuln_bare (fixed v6.1)\n") != NULL);
   TH_CHECK(strstr(render_cap,
                   "    c_vuln_cve (CVE-2021-1234, fixed v5.10)\n") != NULL);
-  set_render_mode(0, 0, 1);
+  set_render_mode(OUT_MARKDOWN);
   capture_stdout(wrap_render_hardening_markdown, NULL);
   TH_CHECK(strstr(render_cap,
                   "**3 of 3** leak techniques succeeded, 1 of them "
@@ -6083,16 +6092,16 @@ static void test_render_hardening_headline_and_vuln_lines(void) {
 
   /* Nothing exempt: every success got past a defense, as the headline says. */
   hr_stage_vantage(0, 0);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
   TH_CHECK(strstr(render_cap, " leak techniques succeeded against current "
                               "defenses.\n") != NULL);
-  set_render_mode(0, 0, 1);
+  set_render_mode(OUT_MARKDOWN);
   capture_stdout(wrap_render_hardening_markdown, NULL);
   TH_CHECK(strstr(render_cap, "** leak techniques succeeded against current "
                               "defenses.\n") != NULL);
 
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   hr_reset_state();
 }
 
@@ -6176,7 +6185,7 @@ static void test_hardening_projection(void) {
 
   /* Text: the current-vs-hardened anchor + a load-bearing verdict per
    * suggestion (each forfeits 1 bit). */
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
   TH_CHECK(strstr(render_cap,
                   "base recoverable: 4 bits now \xe2\x86\x92 7 bits") != NULL);
@@ -6185,7 +6194,7 @@ static void test_hardening_projection(void) {
 
   /* JSON: each suggestion carries silences + the leave-one-out projection;
    * top-level projected_posture reports current and the all-applied ceiling. */
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_hardening_json, NULL);
   TH_CHECK(strstr(render_cap, "\"silences\": 1") != NULL);
   TH_CHECK(strstr(render_cap, "\"virt_base_entropy_forfeited\": 1") != NULL);
@@ -6194,7 +6203,7 @@ static void test_hardening_projection(void) {
   /* Markdown: the inline load-bearing verdict on the suggestion bullets, plus
    * each suggestion's enforcement surface as a trailing [`lever`] tag — the
    * three suggestions here sit on three distinct levers. */
-  set_render_mode(0, 0, 1);
+  set_render_mode(OUT_MARKDOWN);
   capture_stdout(wrap_render_hardening_markdown, NULL);
   TH_CHECK(strstr(render_cap,
                   "load-bearing - omitting forfeits 1 virtual bits") != NULL);
@@ -6208,15 +6217,15 @@ static void test_hardening_projection(void) {
   build_hardening_report(&rep);
   TH_CHECK(rep.has_projection == 0 && rep.lockdown_has_projection == 0 &&
            rep.world_log_has_projection == 0);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
   TH_CHECK(strstr(render_cap, "load-bearing") == NULL &&
            strstr(render_cap, "base recoverable") == NULL);
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_hardening_json, NULL);
   TH_CHECK(strstr(render_cap, "projected_posture") == NULL);
 
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   kasld_env.hardening.perf_event_paranoid = 0;
   kasld_env.hardening.dmesg_restrict = 0;
   reset_comp_logs();
@@ -6256,20 +6265,20 @@ static void test_hardening_projection_no_exposure(void) {
   TH_CHECK(rep.suggest_lockdown && rep.lockdown_has_projection &&
            rep.lockdown_silences == 1 && rep.lockdown_skip_vbits == 9);
 
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
   TH_CHECK(strstr(render_cap, "guaranteed base already at 9 bits") != NULL);
   TH_CHECK(strstr(render_cap, "speculative window only, no guaranteed bits") !=
            NULL);
   TH_CHECK(strstr(render_cap, "load-bearing") == NULL);
 
-  set_render_mode(0, 0, 1);
+  set_render_mode(OUT_MARKDOWN);
   capture_stdout(wrap_render_hardening_markdown, NULL);
   TH_CHECK(strstr(render_cap, "speculative window only (no guaranteed bits)") !=
            NULL);
 
   kasld_test_projection = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   kasld_env.hardening.lockdown = LOCKDOWN_NONE;
   reset_comp_logs();
   stage_likely_reset();
@@ -6348,7 +6357,7 @@ static void test_hardening_projection_redundant(void) {
       none = &rep.gate_suggestions[i];
   TH_CHECK(none && none->silences == 0);
 
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
   TH_CHECK(strstr(render_cap,
                   "base recoverable: 0 bits now \xe2\x86\x92 9 bits") != NULL);
@@ -6359,13 +6368,13 @@ static void test_hardening_projection_redundant(void) {
   TH_CHECK(strstr(render_cap, "no base-leak behind this - recovers "
                               "nothing") != NULL);
 
-  set_render_mode(0, 0, 1);
+  set_render_mode(OUT_MARKDOWN);
   capture_stdout(wrap_render_hardening_markdown, NULL);
   TH_CHECK(strstr(render_cap,
                   "not required - the rest reach the same posture") != NULL);
 
   kasld_test_projection = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   kasld_env.hardening.kptr_restrict = 0;
   kasld_env.hardening.dmesg_restrict = 0;
   kasld_env.hardening.lockdown = LOCKDOWN_NONE;
@@ -6468,9 +6477,9 @@ static void test_vantage_group_gate_needs_the_resolved_name(void) {
   /* Unnamed by the tree: the gate table is what named it, as on Android. */
   snprintf(v->group_names[2], sizeof(v->group_names[2]), "readtracefs");
 
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   capture_stdout(wrap_render_summary, &s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
 
   /* The two the tree agrees with are claimed. */
   TH_CHECK(strstr(render_cap, "\"gid\": 4, \"name\": \"adm\"") != NULL);
@@ -6654,7 +6663,7 @@ static void test_render_hardening_text_rand_failed_surfaces(void) {
   scalar_facts[num_scalar_facts].conf = CONF_PARSED;
   scalar_facts[num_scalar_facts].origin = test_origin("dmesg_kaslr_disabled");
   num_scalar_facts++;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   hardening_mode = 1;
   capture_stdout(wrap_render_summary, &s);
   hardening_mode = 0;
@@ -6678,11 +6687,11 @@ static void test_render_hardening_json_rand_failed_state(void) {
   scalar_facts[num_scalar_facts].conf = CONF_PARSED;
   scalar_facts[num_scalar_facts].origin = test_origin("dmesg_kaslr_disabled");
   num_scalar_facts++;
-  set_render_mode(1, 0, 0);
+  set_render_mode(OUT_JSON);
   hardening_mode = 1;
   capture_stdout(wrap_render_summary, &s);
   hardening_mode = 0;
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   TH_CHECK(strstr(render_cap, "\"kaslr_posture\"") != NULL);
   /* The JSON posture state is mutually exclusive and prioritises capability:
    * on arches without KASLR support it is "unsupported" regardless of the
@@ -6706,7 +6715,7 @@ static void test_render_hardening_text_no_rand_failed_silent(void) {
   num_scalar_facts = 0;
   struct summary s;
   set_rich_render_state(&s);
-  set_render_mode(0, 0, 0);
+  set_render_mode(OUT_TEXT);
   hardening_mode = 1;
   capture_stdout(wrap_render_summary, &s);
   hardening_mode = 0;

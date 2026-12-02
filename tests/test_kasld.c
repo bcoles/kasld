@@ -38,6 +38,7 @@
 #include "../src/quantities.c"
 #include "../src/region_info.c"
 #include "../src/render.c"
+#include "../src/render/base.c"
 #include "../src/render/hardening.c"
 #include "../src/render/json.c"
 #include "../src/render/map.c"

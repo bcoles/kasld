@@ -105,6 +105,9 @@ void render_text(const struct summary *s);
 void render_json(const struct summary *s);
 void render_oneline(const struct summary *s);
 void render_markdown(const struct summary *s);
+/* Takes no summary: it prints one quantity read from the report, and returns
+ * whether it printed, which is what --base's exit status is derived from. */
+int render_base(void);
 
 /* -------------------------------------------------------------------------
  * Hardening assessment model.
