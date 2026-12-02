@@ -206,4 +206,39 @@ __attribute__((unused)) static int pin_cpu_current(void) {
   return pin_cpu(sched_getcpu());
 }
 
+/* Paired narrow-and-restore around a timing measurement. pin_cpu() narrows the
+ * affinity mask and leaves it narrowed, which is right for a component that
+ * exits immediately afterwards and wrong for anything that keeps running: a
+ * measurement that needs one core for its own duration must not decide where
+ * the rest of the thread's work runs. pin_cpu_scoped() records the mask it
+ * found before narrowing it and unpin_cpu() puts that mask back; `restore` is
+ * set only when both the read and the pin succeeded, so a failed pin leaves the
+ * mask untouched and unpin_cpu() does nothing. Returns the CPU pinned to, or
+ * -1. */
+struct cpu_pin {
+  cpu_set_t saved;
+  int restore;
+};
+
+__attribute__((unused)) static int pin_cpu_scoped(struct cpu_pin *p) {
+  int cpu;
+
+  p->restore = 0;
+  CPU_ZERO(&p->saved);
+  if (sched_getaffinity(0, sizeof(p->saved), &p->saved) != 0)
+    return pin_cpu_current(); /* nothing to hand back: pin without a restore */
+
+  cpu = pin_cpu_current();
+  if (cpu >= 0)
+    p->restore = 1;
+  return cpu;
+}
+
+__attribute__((unused)) static void unpin_cpu(struct cpu_pin *p) {
+  if (!p->restore)
+    return;
+  p->restore = 0;
+  (void)sched_setaffinity(0, sizeof(p->saved), &p->saved);
+}
+
 #endif /* KASLD_CPU_H */

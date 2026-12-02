@@ -1,6 +1,7 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Unit tests for the prefetch scan left-edge finder (prefetch_scan.h).
+// Unit tests for the prefetch scan left-edge finder (prefetch_scan.h) and the
+// probe decisions built on it (prefetch_probe.h).
 //
 // prefetch_scan_find_edge() locates the LEFT EDGE (base slot) of a contiguous
 // mapped region in a per-slot timing array. These tests drive it with SYNTHETIC
@@ -8,15 +9,23 @@
 // checked deterministically on any host. They pin the property the live scan
 // depends on: the base slot carries a weaker signal than the region body, and
 // the edge walk must still recover it rather than reporting the base one slot
-// high. prefetch_scan.h is x86_64-only, so the suite is inert elsewhere.
+// high.
+//
+// The same approach covers the layer above it, which a host that does not
+// exhibit the side-channel cannot exercise at all: the precondition ordering,
+// the two corroboration rules that decide whether a located edge is committed,
+// and the density verification that separates a real linear map from a scatter
+// of noise the passes happen to agree on. Those are the decisions a false base
+// comes through. prefetch_scan.h is x86_64-only, so the suite is inert
+// elsewhere.
 // ---
 // <bcoles@gmail.com>
 
 #if defined(__x86_64__) || defined(__amd64__)
 
-#define _GNU_SOURCE /* cpu.h (via prefetch_scan.h) uses getline / sched        \
+#define _GNU_SOURCE /* cpu.h (via prefetch_probe.h) uses getline / sched       \
                        affinity */
-#include "include/prefetch_scan.h"
+#include "include/prefetch_probe.h"
 #include "test_harness.h"
 
 #include <assert.h>
@@ -195,8 +204,161 @@ static void test_intel_edge_at_zero(void) {
   TH_CHECK(prefetch_scan_find_edge(t, N, CPU_VENDOR_INTEL, 5, 8) == 0);
 }
 
+/* ---------------------------------------------------------------------------
+ * Preconditions: an unusable timer is reported ahead of an unmeasurable
+ * mapping, so a CPU with neither rdtscp nor a visible mapping reports the
+ * timer. Each refusal is its own reason, which is what lets a caller that
+ * cannot exit tell them apart.
+ * ------------------------------------------------------------------------ */
+static void test_gate_ok(void) {
+  TH_CHECK(prefetch_gate_classify(1, 0) == PREFETCH_GATE_OK);
+}
+
+static void test_gate_kpti(void) {
+  TH_CHECK(prefetch_gate_classify(1, 1) == PREFETCH_GATE_KPTI);
+}
+
+static void test_gate_no_rdtscp(void) {
+  TH_CHECK(prefetch_gate_classify(0, 0) == PREFETCH_GATE_NO_RDTSCP);
+}
+
+static void test_gate_no_rdtscp_precedes_kpti(void) {
+  TH_CHECK(prefetch_gate_classify(0, 1) == PREFETCH_GATE_NO_RDTSCP);
+}
+
+/* ---------------------------------------------------------------------------
+ * Majority vote (kernel text): a base is committed only when a strict majority
+ * of passes agree on it, so one pass's false cluster is outvoted rather than
+ * trusted.
+ * ------------------------------------------------------------------------ */
+static void test_majority_commits_on_majority(void) {
+  unsigned long r[7] = {0xffffffff81000000ul,
+                        0xffffffff81000000ul,
+                        0xffffffff81000000ul,
+                        0xffffffff81000000ul,
+                        0xffffffff82000000ul,
+                        0,
+                        0};
+  TH_CHECK(prefetch_vote_majority(r, 7) == 0xffffffff81000000ul);
+}
+
+/* A plurality is not a majority: 3 of 7 is the shape a contention burst
+ * produces, and it must not commit. */
+static void test_majority_rejects_plurality(void) {
+  unsigned long r[7] = {0xffffffff81000000ul,
+                        0xffffffff81000000ul,
+                        0xffffffff81000000ul,
+                        0xffffffff82000000ul,
+                        0xffffffff82000000ul,
+                        0,
+                        0};
+  TH_CHECK(prefetch_vote_majority(r, 7) == 0);
+}
+
+/* Passes that located nothing vote 0 like any other value, so a run where most
+ * passes found nothing reports nothing. */
+static void test_majority_of_nothing_is_nothing(void) {
+  unsigned long r[7] = {0, 0, 0, 0xffffffff81000000ul, 0xffffffff81000000ul,
+                        0, 0};
+  TH_CHECK(prefetch_vote_majority(r, 7) == 0);
+}
+
+static void test_majority_all_distinct(void) {
+  unsigned long r[3] = {0xffffffff81000000ul, 0xffffffff82000000ul,
+                        0xffffffff83000000ul};
+  TH_CHECK(prefetch_vote_majority(r, 3) == 0);
+}
+
+/* ---------------------------------------------------------------------------
+ * Corroboration vote (direct map): the LOWEST edge two passes agree on. A pass
+ * that misses the base lands higher, never lower, so agreement at the lowest
+ * slot is the floor -- but a scatter no two passes agree on must fail closed
+ * rather than be reduced to its minimum.
+ * ------------------------------------------------------------------------ */
+static void test_corroborated_takes_lowest_agreed(void) {
+  unsigned long e[4] = {0xffff8c0000000000ul, 0xffff890000000000ul,
+                        0xffff8a0000000000ul, 0xffff890000000000ul};
+  TH_CHECK(prefetch_vote_lowest_corroborated(e, 4) == 0xffff890000000000ul);
+}
+
+/* The lowest CORROBORATED edge, not the lowest edge: a single uncorroborated
+ * detection below the agreed pair is noise, and taking it would report a base
+ * below the real one. */
+static void test_corroborated_ignores_lone_lower_edge(void) {
+  unsigned long e[5] = {0xffff8c0000000000ul, 0xffff8c0000000000ul,
+                        0xffff890000000000ul, 0xffff8a0000000000ul,
+                        0xffff8a0000000000ul};
+  TH_CHECK(prefetch_vote_lowest_corroborated(e, 5) == 0xffff8a0000000000ul);
+}
+
+static void test_corroborated_scatter_fails_closed(void) {
+  unsigned long e[3] = {0xffff8c0000000000ul, 0xffff890000000000ul,
+                        0xffff8a0000000000ul};
+  TH_CHECK(prefetch_vote_lowest_corroborated(e, 3) == 0);
+}
+
+/* ---------------------------------------------------------------------------
+ * Density verification (direct map): corroboration proves an edge is stable,
+ * not that it is the linear map's floor. Where the differential is neutralised
+ * every pass lands the same wrong edge partway up a sparse scatter, so the
+ * region above a candidate base must be densely mapped before it is trusted.
+ * AMD orientation: a mapped slot reads HIGHER than 1.5x the baseline median.
+ * ------------------------------------------------------------------------ */
+#define DM_BASELINE 5000
+#define DM_MAPPED 9000 /* above 1.5x the baseline median */
+#define DM_GIB (1ul << 30)
+
+static void test_density_dense_run_accepted(void) {
+  uint64_t agg[N];
+  size_t B = 40, i;
+  fill_baseline(agg, DM_BASELINE, 100);
+  for (i = 0; i < 8; i++)
+    agg[B + i] = DM_MAPPED;
+  TH_CHECK(prefetch_directmap_base_is_dense(agg, N, DM_GIB, CPU_VENDOR_AMD, 0,
+                                            B) == 1);
+}
+
+static void test_density_sparse_scatter_rejected(void) {
+  uint64_t agg[N];
+  size_t B = 40;
+  fill_baseline(agg, DM_BASELINE, 100);
+  agg[B] = DM_MAPPED; /* the candidate base */
+  agg[B + 3] = DM_MAPPED;
+  agg[B + 6] = DM_MAPPED; /* 3 of 8: a scatter, not a map */
+  TH_CHECK(prefetch_directmap_base_is_dense(agg, N, DM_GIB, CPU_VENDOR_AMD, 0,
+                                            B) == 0);
+}
+
+/* The base slot maps low physical RAM, so an unmapped base is not a base
+ * however dense the run above it is. */
+static void test_density_unmapped_base_rejected(void) {
+  uint64_t agg[N];
+  size_t B = 40, i;
+  fill_baseline(agg, DM_BASELINE, 100);
+  for (i = 1; i < 8; i++)
+    agg[B + i] = DM_MAPPED;
+  TH_CHECK(prefetch_directmap_base_is_dense(agg, N, DM_GIB, CPU_VENDOR_AMD, 0,
+                                            B) == 0);
+}
+
+/* The window is bounded by RAM: the direct map spans MemTotal, so a 2 GiB
+ * system has a two-slot map and must not be judged against the unmapped slots
+ * above it. The same profile fails when the RAM size is unknown, which is the
+ * conservative answer. */
+static void test_density_window_bounded_by_ram(void) {
+  uint64_t agg[N];
+  size_t B = 40;
+  fill_baseline(agg, DM_BASELINE, 100);
+  agg[B] = DM_MAPPED;
+  agg[B + 1] = DM_MAPPED;
+  TH_CHECK(prefetch_directmap_base_is_dense(agg, N, DM_GIB, CPU_VENDOR_AMD,
+                                            2ul * DM_GIB, B) == 1);
+  TH_CHECK(prefetch_directmap_base_is_dense(agg, N, DM_GIB, CPU_VENDOR_AMD, 0,
+                                            B) == 0);
+}
+
 int main(void) {
-  TEST_SUITE("Prefetch scan edge detection");
+  TEST_SUITE("Prefetch scan edge detection and probe decisions");
   BEGIN_CATEGORY("AMD (sums, mapped higher)");
   RUN(test_amd_marginal_base);
   RUN(test_amd_base_below_strict_walk_recovers);
@@ -212,6 +374,25 @@ int main(void) {
   BEGIN_CATEGORY("Intel (mins, mapped faster)");
   RUN(test_intel_weaker_base_walk);
   RUN(test_intel_edge_at_zero);
+  BEGIN_CATEGORY("Preconditions");
+  RUN(test_gate_ok);
+  RUN(test_gate_kpti);
+  RUN(test_gate_no_rdtscp);
+  RUN(test_gate_no_rdtscp_precedes_kpti);
+  BEGIN_CATEGORY("Majority vote (kernel text)");
+  RUN(test_majority_commits_on_majority);
+  RUN(test_majority_rejects_plurality);
+  RUN(test_majority_of_nothing_is_nothing);
+  RUN(test_majority_all_distinct);
+  BEGIN_CATEGORY("Corroboration vote (direct map)");
+  RUN(test_corroborated_takes_lowest_agreed);
+  RUN(test_corroborated_ignores_lone_lower_edge);
+  RUN(test_corroborated_scatter_fails_closed);
+  BEGIN_CATEGORY("Density verification (direct map)");
+  RUN(test_density_dense_run_accepted);
+  RUN(test_density_sparse_scatter_rejected);
+  RUN(test_density_unmapped_base_rejected);
+  RUN(test_density_window_bounded_by_ram);
   return TEST_DONE();
 }
 
@@ -220,7 +401,7 @@ int main(void) {
 #include "test_harness.h"
 
 int main(void) {
-  TEST_SUITE("Prefetch scan edge detection (x86_64 only - inert here)");
+  TEST_SUITE("Prefetch scan and probe decisions (x86_64 only - inert here)");
   return TEST_DONE();
 }
 
