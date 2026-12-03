@@ -3965,6 +3965,45 @@ static void test_full_stores_are_recorded_against_the_store(void) {
   num_constraint_facts = 0;
 }
 
+static void test_fast_tightens_default_timeout(void) {
+  fast_mode = 1;
+  timeout_explicit = 0;
+  component_timeout = DEFAULT_TIMEOUT_SECS;
+  apply_fast_timeout();
+  TH_CHECK(component_timeout == FAST_TIMEOUT_SECS);
+
+  /* Without --fast the default stands. */
+  fast_mode = 0;
+  timeout_explicit = 0;
+  component_timeout = DEFAULT_TIMEOUT_SECS;
+  apply_fast_timeout();
+  TH_CHECK(component_timeout == DEFAULT_TIMEOUT_SECS);
+
+  component_timeout = DEFAULT_TIMEOUT_SECS;
+}
+
+static void test_fast_respects_explicit_timeout(void) {
+  /* The value colliding with the default is the only one that can show which
+   * source won; a non-colliding one passes whichever way the test is read. */
+  fast_mode = 1;
+  timeout_explicit = 0;
+  component_timeout = DEFAULT_TIMEOUT_SECS;
+  TH_CHECK(set_timeout("30") == 0);
+  TH_CHECK(timeout_explicit == 1);
+  apply_fast_timeout();
+  TH_CHECK(component_timeout == 30);
+
+  fast_mode = 1;
+  timeout_explicit = 0;
+  TH_CHECK(set_timeout("7") == 0);
+  apply_fast_timeout();
+  TH_CHECK(component_timeout == 7);
+
+  fast_mode = 0;
+  timeout_explicit = 0;
+  component_timeout = DEFAULT_TIMEOUT_SECS;
+}
+
 int main(void) {
   th_sysroot_init("kasld");
   TEST_SUITE("test_kasld");
@@ -4082,6 +4121,10 @@ int main(void) {
   RUN(test_compute_kaslr_info_no_note_when_vtext_present);
   RUN(test_compute_kaslr_info_no_note_without_phys_landmark);
 #endif
+
+  BEGIN_CATEGORY("--fast timeout");
+  RUN(test_fast_tightens_default_timeout);
+  RUN(test_fast_respects_explicit_timeout);
 
   BEGIN_CATEGORY("Progress bar");
   RUN(test_progress_paint_no_stale_tail);

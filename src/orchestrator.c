@@ -130,6 +130,35 @@ struct kasld_layout layout = {
 #define DEFAULT_TIMEOUT_SECS 30
 #define FAST_TIMEOUT_SECS 2
 static int component_timeout = DEFAULT_TIMEOUT_SECS;
+/* Set when -t supplied a value, so --fast can distinguish an explicit 30
+ * from the default 30. */
+static int timeout_explicit;
+
+/* The -t parser and the --fast adjustment sit beside the two variables
+ * they own, outside the KASLD_TESTING-gated CLI block below, so both are
+ * visible to the unit tests. */
+static int set_timeout(const char *val) {
+  /* strtol with end-pointer + errno check — atoi accepts trailing garbage
+   * silently (atoi("5junk") == 5), which lets a typo land a degraded value. */
+  errno = 0;
+  char *end;
+  long t = strtol(val, &end, 10);
+  if (errno || end == val || *end != '\0' || t <= 0 || t > INT_MAX) {
+    fprintf(stderr, "--timeout must be a positive integer\n");
+    return 2;
+  }
+  component_timeout = (int)t;
+  timeout_explicit = 1;
+  return 0;
+}
+
+/* --fast tightens the per-component timeout, except where -t set one. An
+ * explicit `-t 30` holds the same value as the default, so the two are
+ * distinguishable only by the flag, never by comparing the value. */
+static void apply_fast_timeout(void) {
+  if (fast_mode && !timeout_explicit)
+    component_timeout = FAST_TIMEOUT_SECS;
+}
 
 /* Parallel inference: 0 = sequential (default), N > 1 = N worker threads */
 /* Ceiling on the inference worker pool. Bounds the per-phase pthread_t array
@@ -3346,20 +3375,6 @@ static int set_map(const char *val) {
   map_mode = 1;
   return 0;
 }
-static int set_timeout(const char *val) {
-  /* strtol with end-pointer + errno check — atoi accepts trailing garbage
-   * silently (atoi("5junk") == 5), which lets a typo land a degraded value. */
-  errno = 0;
-  char *end;
-  long t = strtol(val, &end, 10);
-  if (errno || end == val || *end != '\0' || t <= 0 || t > INT_MAX) {
-    fprintf(stderr, "--timeout must be a positive integer\n");
-    return 2;
-  }
-  component_timeout = (int)t;
-  return 0;
-}
-
 /* Sentinel handlers used by main() to detect early-exit flags after the
  * table walk; the actual --version/--help output is printed there so the
  * usage() helper still has access to `argv[0]` for the program name. */
@@ -3908,9 +3923,7 @@ int main(int argc, char *argv[]) {
       num_active_components++;
   }
 
-  /* --fast: tighten per-component timeout unless user set an explicit -t */
-  if (fast_mode && component_timeout == DEFAULT_TIMEOUT_SECS)
-    component_timeout = FAST_TIMEOUT_SECS;
+  apply_fast_timeout();
 
   if (!quiet && !verbose && plain_output()) {
     /* Tool + target header — printed BEFORE "Running..." so the user
