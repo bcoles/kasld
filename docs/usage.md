@@ -130,9 +130,23 @@ forces it on even when piped. An explicit `--color` overrides `NO_COLOR`.
 ### Default text mode
 
 The default text mode prints a tight answer-first readout: a one-line header,
-the Layout table, the virt/phys coupling note, the leaks the answers were
-derived from, and a hint about the verbose mode. No banner, no system config,
-no memory-layout diagram.
+the kernel image base with how far it is proven, the Layout table, the
+virt/phys coupling note, the leaks the answers were derived from, and a hint
+about the verbose mode. No banner, no system config, no memory-layout diagram.
+
+The first line is the answer:
+
+```
+Kernel image base: 0xffffffff93400000  (likely)
+```
+
+The grade is `guaranteed` where the proven window names that one address,
+`likely` where the all-signals estimate reached a single address while the
+proven window is still a range, and the line reads `not resolved` where no
+resolution admits one. It is the same value `--base` prints and the same one
+the one-line output reports as its `text=` field. How many placements remain is
+in the table's `Candidates` column rather than on this line, so the count has
+one home. The markdown report opens with the same claim as a blockquote.
 
 The Layout table carries one row per quantity and basis:
 
@@ -212,6 +226,8 @@ Target: x86_64 / 7.0.0
 Running 117 of 120 components (3 experimental skipped; use -x to enable)...
 [####################] 100%  117/117  40.9s
 1 component timed out after 30s and was killed (prefetch_directmap)
+
+Kernel image base: 0xffffffff93400000  (likely)
 
   Quantity             Certainty   Window                                   Candidates        Grain
   -------------------  ----------  ---------------------------------------  ----------------  -----
@@ -399,6 +415,8 @@ diagrams:
 <!-- replay: tests/fixtures/x86_64/mainline-7.0.0 -v -->
 ```
 KASLR analysis:
+Kernel image base: 0xffffffff8ea00000  (guaranteed)
+
   Quantity             Certainty   Window                                   Candidates        Grain
   -------------------  ----------  ---------------------------------------  ----------------  -----
   Virtual Image Base   guaranteed  0xffffffff8ea00000 slide +0xda00000              1 of 491  2 MiB

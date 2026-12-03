@@ -484,6 +484,25 @@ const char *readout_addr(unsigned long v, int digits, char *buf, size_t sz);
 #define GRADE_GUARANTEED "guaranteed"
 const char *readout_slide(long slide, char *buf, size_t sz);
 
+/* Whether a window states a single address rather than a range. */
+int window_names_one(const struct kasld_report_window *w);
+
+/* The resolved image base and how far it is proven: the opening claim of the
+ * two human views. VERDICT_NONE where no resolution admits a single address,
+ * which is a state to state rather than a line to omit.
+ *
+ * One axis rather than a value beside a grade flag. The three states are
+ * alternatives, and a format holding them as two fields can pair "no value"
+ * with "guaranteed". The value comes from kasld_report_value() and the grade
+ * from whether the guaranteed window names it, so the line states the base
+ * --base prints and grades it as json's `speculative` does. */
+enum base_verdict {
+  VERDICT_NONE = 0,
+  VERDICT_GUARANTEED,
+  VERDICT_LIKELY,
+};
+enum base_verdict render_base_verdict(unsigned long *out);
+
 /* The Layout table's rows, built once in render.c and rendered per format. */
 #define LAYOUT_COLS 5
 #define LAYOUT_CELL 72

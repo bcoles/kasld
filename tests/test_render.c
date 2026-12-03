@@ -807,6 +807,111 @@ static void test_render_vtext_speculative(void) {
  * the bare-window path that printed the unlabelled guaranteed range first and
  * the likely line after it. Exercised on the physical base to isolate the row.
  */
+/* The readout's opening claim: the base, and how far it is proven, above the
+ * table. Three states, one per outcome of render_base_verdict(), and each
+ * asserts the line precedes the table -- a verdict printed beneath the window
+ * it summarises is the ordering this exists to fix. */
+static void test_render_verdict_guaranteed(void) {
+  struct summary s;
+  unsigned long sv_lo = layout.virt_kaslr_text_min,
+                sv_hi = layout.virt_kaslr_text_max;
+  char want[64];
+
+  reset_results();
+  reset_comp_logs();
+  stage_likely_reset();
+  num_scalar_facts = 0;
+  memset(&s, 0, sizeof(s));
+  memset(&t_stage, 0, sizeof(t_stage));
+
+  /* A guaranteed window naming one address: the proven case. */
+  layout.virt_kaslr_text_min = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
+  layout.virt_kaslr_text_max = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
+  t_stage.vslots = 1;
+
+  set_render_mode(OUT_TEXT);
+  capture_stdout(wrap_render_summary, &s);
+  snprintf(want, sizeof(want), "Kernel image base: 0x%lx  (%s)",
+           (unsigned long)KERNEL_VIRT_TEXT_DEFAULT, GRADE_GUARANTEED);
+  TH_CHECK(strstr(render_cap, want) != NULL);
+  TH_CHECK(strstr(render_cap, "Kernel image base:") <
+           strstr(render_cap, "Quantity"));
+
+  layout.virt_kaslr_text_min = sv_lo;
+  layout.virt_kaslr_text_max = sv_hi;
+}
+
+static void test_render_verdict_likely(void) {
+  struct summary s;
+  unsigned long sv_lo = layout.virt_kaslr_text_min,
+                sv_hi = layout.virt_kaslr_text_max;
+  char want[64];
+
+  reset_results();
+  reset_comp_logs();
+  stage_likely_reset();
+  num_scalar_facts = 0;
+  memset(&s, 0, sizeof(s));
+  memset(&t_stage, 0, sizeof(t_stage));
+
+  /* A guaranteed range with a likely window naming one address inside it: the
+   * state the finding measured, where the answer sits beneath a row still
+   * holding every candidate. */
+  layout.virt_kaslr_text_min = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
+  layout.virt_kaslr_text_max =
+      (unsigned long)KERNEL_VIRT_TEXT_DEFAULT + 0x3b800000ul;
+  t_stage.vslots = 477;
+  t_vlikely_lo = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT + 0x27c00000ul;
+  t_vlikely_hi = t_vlikely_lo;
+  t_vlikely_slots = 1;
+
+  set_render_mode(OUT_TEXT);
+  capture_stdout(wrap_render_summary, &s);
+  snprintf(want, sizeof(want), "Kernel image base: 0x%lx  (%s)", t_vlikely_lo,
+           GRADE_LIKELY);
+  TH_CHECK(strstr(render_cap, want) != NULL);
+  TH_CHECK(strstr(render_cap, "Kernel image base:") <
+           strstr(render_cap, "Quantity"));
+  /* The residual belongs to the table, not to the line: one count, one place.
+   */
+  {
+    char n[KASLD_DECIMAL_MAX];
+    const char *line_end = strchr(render_cap, '\n');
+    TH_CHECK(line_end != NULL);
+    TH_CHECK(strstr(render_cap, kasld_decimal(477, n, sizeof(n))) > line_end);
+  }
+
+  layout.virt_kaslr_text_min = sv_lo;
+  layout.virt_kaslr_text_max = sv_hi;
+}
+
+static void test_render_verdict_unresolved(void) {
+  struct summary s;
+  unsigned long sv_lo = layout.virt_kaslr_text_min,
+                sv_hi = layout.virt_kaslr_text_max;
+
+  reset_results();
+  reset_comp_logs();
+  stage_likely_reset();
+  num_scalar_facts = 0;
+  memset(&s, 0, sizeof(s));
+  memset(&t_stage, 0, sizeof(t_stage));
+
+  /* No resolution admits a single address. The line says so rather than being
+   * omitted: an absent verdict leaves the reader inferring one from the
+   * widest row, which is the inference this line exists to replace. */
+  layout.virt_kaslr_text_min = 0;
+  layout.virt_kaslr_text_max = 0;
+
+  set_render_mode(OUT_TEXT);
+  capture_stdout(wrap_render_summary, &s);
+  TH_CHECK(strstr(render_cap, "Kernel image base: not resolved") != NULL);
+  TH_CHECK(strstr(render_cap, "Kernel image base: 0x") == NULL);
+
+  layout.virt_kaslr_text_min = sv_lo;
+  layout.virt_kaslr_text_max = sv_hi;
+}
+
 static void test_render_windowed_base_likely_order(void) {
   struct summary s;
   reset_results();
@@ -6935,6 +7040,9 @@ int main(void) {
   RUN(test_render_json_with_memory_kaslr);
   RUN(test_render_likely_window);
   RUN(test_render_vtext_speculative);
+  RUN(test_render_verdict_guaranteed);
+  RUN(test_render_verdict_likely);
+  RUN(test_render_verdict_unresolved);
   RUN(test_render_windowed_base_likely_order);
   RUN(test_render_memory_likely_window);
   RUN(test_render_directmap_entropy_denominator);

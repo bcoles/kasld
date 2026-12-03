@@ -229,6 +229,22 @@ const char *readout_addr(unsigned long v, int digits, char *buf, size_t sz) {
   return buf;
 }
 
+int window_names_one(const struct kasld_report_window *w) {
+  return w && w->present && w->has_lo && w->has_hi && w->lo == w->hi;
+}
+
+enum base_verdict render_base_verdict(unsigned long *out) {
+  const struct kasld_report_quantity *q =
+      kasld_report_find(render_report(), Q_VIRT_IMAGE_BASE);
+  unsigned long v;
+
+  if (!kasld_report_value(q, &v))
+    return VERDICT_NONE;
+  if (out)
+    *out = v;
+  return window_names_one(&q->guaranteed) ? VERDICT_GUARANTEED : VERDICT_LIKELY;
+}
+
 /* A candidate count whose log2 is exact, so ceil(log2) rounded nothing: the "~"
  * that marks a rounded bit-count is then wrong and is dropped. */
 static int count_is_exact_pow2(unsigned long v) {

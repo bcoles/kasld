@@ -84,6 +84,8 @@ Running 117 of 120 components (3 experimental skipped; use -x to enable)...
 [####################] 100%  117/117  40.9s
 1 component timed out after 30s and was killed (prefetch_directmap)
 
+Kernel image base: 0xffffffff93400000  (likely)
+
   Quantity             Certainty   Window                                   Candidates        Grain
   -------------------  ----------  ---------------------------------------  ----------------  -----
   Virtual Image Base   guaranteed  0xffffffff81000000 - 0xffffffffbd400000        483 of 512  2 MiB

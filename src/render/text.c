@@ -300,6 +300,43 @@ static void readout_excluded(const char *label,
  * -- for a ceiling-type leak the base sits at the window's top edge by
  * construction. The position that is a fact about the target follows from the
  * slide (slide / align), which the table already carries. */
+/* Where the kernel is, above the table that says how much is left: the opening
+ * claim of both of this format's views, defined once so the compact readout
+ * and the verbose block cannot state it differently.
+ *
+ * Above the table because the table opens on a window as wide as the sound
+ * floor allows, which reads as a failed run to anyone who has not met the two
+ * grades yet.
+ *
+ * Stated in every posture. A disabled kernel's base is as much the answer as a
+ * randomized one's, and leaving the line to the randomized path left the two
+ * static postures naming a posture and never an address while the one-line
+ * output and json both named one.
+ *
+ * The grade rides beside the value, since a likely base is not proven. How
+ * many placements remain stays in the Candidates column below: a count
+ * repeated here is a second copy free to disagree with the first. Emphasis is
+ * the table's own ranking applied to the same value, so the line and its row
+ * cannot grade one base two ways. */
+static void print_base_verdict(void) {
+  char ab[40];
+  unsigned long base;
+
+  switch (render_base_verdict(&base)) {
+  case VERDICT_GUARANTEED:
+    printf("Kernel image base: %s%s%s%s  (%s)\n\n", c(C_BOLD), c(C_GREEN),
+           readout_addr(base, 0, ab, sizeof(ab)), c(C_RESET), GRADE_GUARANTEED);
+    break;
+  case VERDICT_LIKELY:
+    printf("Kernel image base: %s%s%s%s  (%s)\n\n", c(C_BOLD), c(C_YELLOW),
+           readout_addr(base, 0, ab, sizeof(ab)), c(C_RESET), GRADE_LIKELY);
+    break;
+  case VERDICT_NONE:
+    printf("Kernel image base: not resolved\n\n");
+    break;
+  }
+}
+
 static void render_kaslr_text(void) {
   char ebuf[48];
   /* Verbose renders this table instead of the readout, so it builds the rows
@@ -321,6 +358,7 @@ static void render_kaslr_text(void) {
   printf("%s%s%s\n", c(C_DIM), "----------------------------------------",
          c(C_RESET));
   printf("%sKASLR analysis:%s\n", c(C_BOLD), c(C_RESET));
+  print_base_verdict();
   layout_render();
   printf("\n");
 
@@ -993,6 +1031,10 @@ static void render_readout(const struct summary *s) {
            "(no seed / no PRNG).\nThe boot stub still placed the image, so it "
            "is not at the compile-time default.\n\n",
            c(C_YELLOW), c(C_RESET));
+
+  /* Then where the kernel is, which is a different question from which kind of
+   * system this is. */
+  print_base_verdict();
 
   /* Regular KASLR path: the Layout table, the coupling note, then the leaks.
    * Every quantity the architecture randomizes gets a row whether or not the

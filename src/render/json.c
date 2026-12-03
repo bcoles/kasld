@@ -277,11 +277,6 @@ static void json_excluded(const struct kasld_report_window *w,
   printf("%s]", lead);
 }
 
-/* Whether a window states a single address rather than a range. */
-static int window_names_one(const struct kasld_report_window *w) {
-  return w && w->present && w->has_lo && w->has_hi && w->lo == w->hi;
-}
-
 static void render_environment_json(void) {
   const struct kasld_vantage *v = &kasld_env.vantage;
 

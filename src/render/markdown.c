@@ -237,6 +237,27 @@ void render_markdown(const struct summary *s) {
            "compile-time default.\n\n");
   }
 
+  /* The same opening claim the text readout states, in this format's own
+   * blockquote: the two views answer "where is the kernel" first, and the
+   * table below each of them says how much is left. Carried in every posture
+   * for the reason the readout carries it in every posture -- the base of a
+   * kernel that randomized nothing is still the answer. */
+  {
+    unsigned long base;
+    switch (render_base_verdict(&base)) {
+    case VERDICT_GUARANTEED:
+      printf("> **Kernel image base** `0x%lx` (%s)\n\n", base,
+             GRADE_GUARANTEED);
+      break;
+    case VERDICT_LIKELY:
+      printf("> **Kernel image base** `0x%lx` (%s)\n\n", base, GRADE_LIKELY);
+      break;
+    case VERDICT_NONE:
+      printf("> **Kernel image base** not resolved\n\n");
+      break;
+    }
+  }
+
   /* KASLR analysis. Mirrors render_kaslr_text: shown only when there is a
    * concrete base, a narrowed text range, or a Memory-KASLR bound — and never
    * when KASLR is disabled/unsupported (covered by the banner above). */
