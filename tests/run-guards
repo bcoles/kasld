@@ -28,9 +28,17 @@
 
 set -u
 
-KASLD_COLOR=${KASLD_COLOR:-}
-if [ -t 1 ] && [ -z "$KASLD_COLOR" ]; then KASLD_COLOR=1; fi
-export KASLD_COLOR
+# An unset KASLD_COLOR on a tty becomes 1 so the guards inherit that
+# decision. A value the caller set is passed through untouched, including an
+# empty one, which forces plain.
+if [ -z "${KASLD_COLOR+set}" ]; then
+  if [ -t 1 ]; then
+    KASLD_COLOR=1
+    export KASLD_COLOR
+  fi
+else
+  export KASLD_COLOR
+fi
 
 [ "$#" -gt 0 ] || { echo "run-guards: no guards given" >&2; exit 2; }
 
