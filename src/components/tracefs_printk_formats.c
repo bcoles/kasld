@@ -27,9 +27,11 @@
 //   Access check:     tracefs mount perms only (file is 0444); NOT
 //   kptr_restrict
 //
-// Caveat: the table is only populated once trace_printk()/bpf_trace_printk()
-// (e.g. a BPF program using bpf_printk) has run; on a clean system it may be
-// empty, in which case this yields nothing.
+// Caveat: the file exists only on a kernel built with CONFIG_TRACING, which
+// is what builds kernel/trace/trace_printk.c, and the table is only populated
+// once trace_printk()/bpf_trace_printk() (e.g. a BPF program using
+// bpf_printk) has run; on a clean system it may be empty, in which case this
+// yields nothing.
 //
 // Mitigations:
 //   Mount tracefs root-only (omit gid=) to deny unprivileged reads. There is no
@@ -56,12 +58,14 @@ KASLD_EXPLAIN(
     "be "
     "readable without root on systems set up for unprivileged tracing. Each "
     "format-string address is an interior point bounding the kernel text base. "
-    "Only populated once trace_printk()/bpf_trace_printk() has run.");
+    "Needs CONFIG_TRACING, and is only populated once "
+    "trace_printk()/bpf_trace_printk() has run.");
 
 KASLD_META("method:parsed\n"
            "phase:inference\n"
            "discloses:virtual\n"
            "source:files\n"
+           "config:CONFIG_TRACING\n"
            "lockdown:confidentiality\n"
            "note:bypasses_kptr_restrict\n");
 

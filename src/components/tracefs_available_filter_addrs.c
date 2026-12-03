@@ -76,13 +76,15 @@ KASLD_EXPLAIN(
     "without root on systems set up for unprivileged tracing. Each address is "
     "an interior point bounding the kernel text base, and the span between the "
     "lowest and highest is a lower bound on the kernel image size. Unlike "
-    "printk_formats, the table is populated whenever CONFIG_DYNAMIC_FTRACE is "
-    "set.");
+    "printk_formats, the table needs no prior tracing activity: it is "
+    "populated from ftrace's own record list. CONFIG_DYNAMIC_FTRACE is "
+    "required, and without it the file is not created at all.");
 
 KASLD_META("method:parsed\n"
            "phase:inference\n"
            "discloses:virtual\n"
            "source:files\n"
+           "config:CONFIG_DYNAMIC_FTRACE\n"
            "lockdown:confidentiality\n"
            "note:bypasses_kptr_restrict\n");
 
