@@ -978,6 +978,43 @@ static void test_stride_crt_large_moduli_no_overflow(void) {
 #endif
 }
 
+/* Two agreeing classes whose combined modulus does not fit an unsigned long.
+ * The pair is NOT contradictory -- a solution exists in a wider word -- so the
+ * estimate must keep the stride it already holds and leave the new congruence
+ * unapplied. Bottoming here would declare the quantity unsatisfiable and drop
+ * the true value with it, which is the one direction this algebra must never
+ * fail in. The moduli are coprime (both odd, two apart), so their lcm is
+ * their product; at the wider word they also sit inside the caller's
+ * extended-Euclidean range (<= 0xf_ffff_ffff). */
+static void test_stride_crt_unrepresentable_lcm_declines(void) {
+#if __SIZEOF_LONG__ >= 8
+  struct estimate e;
+  quantities[Q_VIRT_IMAGE_BASE].init_top(&e);
+  e.lo = 0;
+  e.hi = ~0ul;
+  const unsigned long m1 = 0xFFFFFFFFBul; /* 2^36 - 5 */
+  const unsigned long m2 = 0xFFFFFFFF9ul; /* 2^36 - 7 */
+#else
+  /* The same shape at the narrower word: a 32-bit unsigned long overflows on
+   * a pair whose product a 64-bit one holds, which is why the moduli differ
+   * per width rather than the test being skipped. */
+  struct estimate e;
+  quantities[Q_VIRT_IMAGE_BASE].init_top(&e);
+  e.lo = 0;
+  e.hi = ~0ul;
+  const unsigned long m1 = 0xFFFFFFFBul; /* 2^32 - 5 */
+  const unsigned long m2 = 0xFFFFFFF9ul; /* 2^32 - 7 */
+#endif
+  const unsigned long r1 = 0x12345ul, r2 = 0x67890ul;
+  struct constraint c1 = mk_stride(Q_VIRT_IMAGE_BASE, r1, m1, 1);
+  struct constraint c2 = mk_stride(Q_VIRT_IMAGE_BASE, r2, m2, 2);
+  estimate_meet(&e, &quantities[Q_VIRT_IMAGE_BASE], &c1);
+  estimate_meet(&e, &quantities[Q_VIRT_IMAGE_BASE], &c2);
+  TH_CHECK(!estimate_is_bottom(&e, &quantities[Q_VIRT_IMAGE_BASE]));
+  TH_CHECK(e.stride == m1);             /* the first class is kept */
+  TH_CHECK(e.stride_offset == r1 % m1); /* unchanged by the declined fold */
+}
+
 /* Stride with no residue-class member in the interval → bottom. */
 static void test_stride_no_intersection_with_interval_bottom(void) {
   struct estimate e;
@@ -1040,6 +1077,7 @@ int main(void) {
   RUN(test_stride_crt_combines_to_lcm);
   RUN(test_stride_crt_inconsistent_bottom);
   RUN(test_stride_crt_large_moduli_no_overflow);
+  RUN(test_stride_crt_unrepresentable_lcm_declines);
   RUN(test_stride_no_intersection_with_interval_bottom);
   RUN(test_quantity_slots_with_stride);
 

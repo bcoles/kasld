@@ -45,8 +45,14 @@ static long long ext_gcd(long long a, long long b, long long *x, long long *y) {
 }
 
 /* Try to fold (r1 mod m1) and (r2 mod m2) into one (R mod M, where M =
- * lcm(m1, m2)). Returns 1 on success and sets *out_r, *out_m; returns 0
- * when the system is inconsistent (no R satisfies both). */
+ * lcm(m1, m2)).
+ *
+ * Returns 1 on success and sets *out_r, *out_m. Returns 0 when the system is
+ * inconsistent -- no R satisfies both -- which licenses a caller to conclude
+ * the quantity is unsatisfiable. Returns -1 when a solution exists but its
+ * modulus exceeds an unsigned long, which licenses nothing of the kind: the
+ * two classes agree and only their combination is unrepresentable, so a
+ * caller must decline to fold rather than treat the pair as contradictory. */
 static int stride_crt(unsigned long r1, unsigned long m1, unsigned long r2,
                       unsigned long m2, unsigned long *out_r,
                       unsigned long *out_m) {
@@ -68,11 +74,15 @@ static int stride_crt(unsigned long r1, unsigned long m1, unsigned long r2,
   long long diff = (long long)r2 - (long long)r1;
   if (diff % g != 0)
     return 0; /* inconsistent — no solution */
-  /* LCM = m1 * m2 / g. Check overflow before multiplying. */
-  unsigned long long lcm =
-      (unsigned long long)m1 / (unsigned long long)g * (unsigned long long)m2;
-  if (lcm > (unsigned long long)ULONG_MAX)
-    return 0;
+  /* LCM = m1 / g * m2, tested for overflow BEFORE multiplying. Comparing the
+   * product against ULONG_MAX cannot work: unsigned long long is the same
+   * width as unsigned long on a 64-bit build, so the product wraps first and
+   * the comparison is dead. Dividing the limit instead keeps the test exact at
+   * either width. */
+  unsigned long long cof = (unsigned long long)m1 / (unsigned long long)g;
+  if (cof != 0 && (unsigned long long)m2 > (unsigned long long)ULONG_MAX / cof)
+    return -1; /* representable only in a wider word; not a contradiction */
+  unsigned long long lcm = cof * (unsigned long long)m2;
   /* R = (r1 + m1 * ((diff/g) * x mod (m2/g))) mod lcm.
    *
    * Reduce (diff/g)*x modulo n = m2/g BEFORE multiplying by m1: that keeps
@@ -244,13 +254,22 @@ void estimate_meet(struct estimate *e, const struct quantity_def *qd,
         e->stride_offset = r % m;
       } else {
         unsigned long combined_r, combined_m;
-        if (!stride_crt(e->stride_offset, e->stride, r % m, m, &combined_r,
-                        &combined_m)) {
+        int folded = stride_crt(e->stride_offset, e->stride, r % m, m,
+                                &combined_r, &combined_m);
+        if (folded == 0) {
           /* Force bottom: the existing and new stride classes are disjoint,
            * so no q can satisfy both. Drive lo > hi to signal bottom via
            * the standard interval test. */
           e->lo = 1;
           e->hi = 0;
+          break;
+        }
+        if (folded < 0) {
+          /* The classes agree; their combined modulus does not fit an
+           * unsigned long. Keep the stride already held and leave the new
+           * congruence unapplied -- an unrepresentable fold costs precision,
+           * while bottoming here would drop every value including the true
+           * one. */
           break;
         }
         e->stride = combined_m;
