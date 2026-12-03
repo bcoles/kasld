@@ -33,8 +33,7 @@
 #include <string.h>
 
 #define CLUSTER_MIN 5
-#define MAX_KERNEL_IMAGE_SIZE (256ul * 1024 * 1024)
-#define CLUSTER_OUTLIER_THRESHOLD (4ul * MAX_KERNEL_IMAGE_SIZE)
+#define CLUSTER_OUTLIER_THRESHOLD (4ul * KASLD_MAX_IMAGE_SIZE)
 
 /* Working cap on virtual samples considered. Far above realistic leak counts;
  * keeps the median computation allocation-free (rules stay pure/no-malloc). */
@@ -68,7 +67,7 @@ int rule_text_cluster_filter(const struct evidence_set *ev, struct verdict *out,
   /* Strict majority within one image size of the median, or refuse to act. */
   int cluster = 0;
   for (int i = 0; i < count; i++)
-    if (abs_diff(vals[i], median) <= MAX_KERNEL_IMAGE_SIZE)
+    if (abs_diff(vals[i], median) <= KASLD_MAX_IMAGE_SIZE)
       cluster++;
   if (cluster * 2 <= count)
     return 0;

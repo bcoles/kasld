@@ -12,10 +12,10 @@
 // in-image offset between text and data, which transfers 1:1 from virt to
 // phys on every arch where the loader places the image contiguously). When hi
 // is large enough that even a max-sized image leaves the base above zero
-// (hi >= MAX_KERNEL_IMAGE_SIZE, independent of lo), it also yields a LOWER
+// (hi >= KASLD_MAX_IMAGE_SIZE, independent of lo), it also yields a LOWER
 // bound:
 //
-//   phys_image_base >= hi - MAX_KERNEL_IMAGE_SIZE + 1
+//   phys_image_base >= hi - KASLD_MAX_IMAGE_SIZE + 1
 //
 // A conflict guard rejects witnesses whose raw spread exceeds the max
 // kernel image size (a misclassified observation would otherwise force
@@ -40,7 +40,6 @@
 #include <limits.h>
 #include <string.h>
 
-#define MAX_KERNEL_IMAGE_SIZE (256ul * 1024 * 1024)
 #define MIN_PLAUSIBLE_KERNEL_PHYS (1ul * 1024 * 1024)
 #define MAX_PLAUSIBLE_KERNEL_PHYS                                              \
   (1ull << 50) /* ull: 1<<50 overflows 32-bit long */
@@ -106,7 +105,7 @@ int rule_kernel_image_phys_bound(const struct evidence_set *ev,
   if (count == 0)
     return 0;
   /* Conflict guard on raw spread (the BSS refinement can't trigger it). */
-  if (hi - lo_raw > MAX_KERNEL_IMAGE_SIZE)
+  if (hi - lo_raw > KASLD_MAX_IMAGE_SIZE)
     return 0;
 
   unsigned long palign = est[Q_PHYS_KASLR_ALIGN].lo;
@@ -157,11 +156,11 @@ int rule_kernel_image_phys_bound(const struct evidence_set *ev,
   }
 
   /* Lower bound: when hi is high enough that even a max-sized image leaves
-   * the base above zero, phys_image_base ≥ hi - MAX_KERNEL_IMAGE_SIZE + 1.
+   * the base above zero, phys_image_base ≥ hi - KASLD_MAX_IMAGE_SIZE + 1.
    * Independent of arch coupling — relies only on image-size bounding. The raw
    * bound is alignment-free and sound. */
-  if (hi >= MAX_KERNEL_IMAGE_SIZE && n < out_max) {
-    unsigned long pmin = hi - MAX_KERNEL_IMAGE_SIZE + 1;
+  if (hi >= KASLD_MAX_IMAGE_SIZE && n < out_max) {
+    unsigned long pmin = hi - KASLD_MAX_IMAGE_SIZE + 1;
     if (pmin > (unsigned long)KERNEL_PHYS_DEFAULT) {
       struct constraint *c = &out[n++];
       memset(c, 0, sizeof(*c));

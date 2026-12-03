@@ -320,4 +320,20 @@ evidence_image_size_min_or_floor(const struct evidence_set *ev) {
   return v > KASLD_MIN_IMAGE_SIZE ? v : KASLD_MIN_IMAGE_SIZE;
 }
 
+/* The counterpart ceiling: no kernel image spans more than this. Two distinct
+ * uses rest on it, and they fail in opposite directions, which is why it is
+ * set generously.
+ *
+ * A rule that rejects an observation set spanning more than one image, or that
+ * clusters addresses claiming to share an image, treats the cap as a tolerance:
+ * too large and a stray address survives curation. A rule deriving
+ * `base >= hi - cap + 1` from an image top treats it as a hard bound: too
+ * SMALL and that floor rises above the true base, dropping the truth out of a
+ * window that is supposed to contain it. Soundness lives on the second side,
+ * so the value errs high, and no narrowing is claimed from it.
+ *
+ * A capture that proves a tighter extent emits SF_IMAGE_SIZE_MAX; a rule
+ * wanting that precision reads the fact rather than lowering this. */
+#define KASLD_MAX_IMAGE_SIZE (256UL * 1024 * 1024)
+
 #endif /* KASLD_EVIDENCE_H */
