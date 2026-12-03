@@ -6,8 +6,10 @@
 # Two parities, both the shape check-manpages applies to flags:
 #
 #   1. Project identifiers. A `REGION_*` / `Q_*` / `SF_*` / `C_*` / `CONF_*` /
-#      `V_*` / `GATE_*` / `MOD_ANCHOR_*` / `LM_ANCHOR_*` / `KASLD_*` token cited
-#      in backticks must appear somewhere in the tree. A doc naming a constant
+#      `V_*` / `GATE_*` / `MOD_ANCHOR_*` / `LM_ANCHOR_*` / `KASLR_*` /
+#      `KERNEL_VIRT_*` / `VIRT_TEXT_*` / `TEXT_TRACKS_*` / `DIRECTMAP_*` /
+#      `IMAGE_BASE_*` / `KASLD_*` token cited in backticks must appear
+#      somewhere in the tree. A doc naming a constant
 #      that does not exist reads exactly like one naming a constant that does,
 #      and the reader has no way to tell -- CONTRIBUTING.md carried
 #      REGION_MODULE_REGION, a name nothing has ever defined, beside the real
@@ -27,6 +29,14 @@
 # CONFIG_* is out of scope by construction -- those are the kernel's symbols,
 # not this tree's, so their absence here proves nothing. Bare lowercase function
 # names are out for the same reason: prose legitimately names kernel functions.
+#
+# The arch-axis families are in scope because this tree is the sole owner of
+# those namespaces. MODULES_*, PAGE_OFFSET_*, PHYS_* and a bare KERNEL_* are
+# deliberately not, for the CONFIG_* reason: the kernel defines names under each
+# of them, so a document citing one of the kernel's would be reported as a name
+# this tree fails to define. The one known collision inside the scoped set is
+# the x86 boot header's KASLR_FLAG; a document needing to cite that goes in
+# ALLOW with this as its reason.
 #
 # ALLOW below is for a doc that deliberately names a retired spelling.
 # ---
@@ -83,7 +93,7 @@ n=0
 # command substitution.
 # shellcheck disable=SC2016
 for f in $docs; do
-  for id in $(grep -oE '`(REGION_|Q_|SF_|C_[A-Z]|CONF_|V_|GATE_|MOD_ANCHOR_|LM_ANCHOR_|KASLD_)[A-Z0-9_]*`' "$f" 2>/dev/null |
+  for id in $(grep -oE '`(REGION_|Q_|SF_|C_[A-Z]|CONF_|V_|GATE_|MOD_ANCHOR_|LM_ANCHOR_|KASLR_|KERNEL_VIRT_|VIRT_TEXT_|TEXT_TRACKS_|DIRECTMAP_|IMAGE_BASE_|KASLD_)[A-Z0-9_]*`' "$f" 2>/dev/null |
               tr -d '`' | sort -u); do
     n=$((n + 1))
     case " $ALLOW " in *" $id "*) continue ;; esac

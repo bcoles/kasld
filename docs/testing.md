@@ -811,7 +811,13 @@ like one naming a constant that does: `CONTRIBUTING.md` carried
 `REGION_MODULE_REGION`, which nothing has ever defined, in the same table as the
 real constants. The check catches the commoner direction too -- a constant
 renamed in `src` while the docs keep the old spelling. `CONFIG_*` is out of scope
-by construction, being the kernel's namespace rather than this tree's. Nothing
+by construction, being the kernel's namespace rather than this tree's. The
+arch-axis families are in scope on the same test of ownership -- `KASLR_*`,
+`KERNEL_VIRT_*`, `VIRT_TEXT_*`, `TEXT_TRACKS_*`, `DIRECTMAP_*` and
+`IMAGE_BASE_*` name nothing the kernel defines -- while `MODULES_*`,
+`PAGE_OFFSET_*`, `PHYS_*` and a bare `KERNEL_*` are left out because the kernel
+defines names under each, and a document citing one of those would be reported
+as naming something this tree lacks. Nothing
 being checked may vouch for itself: the script excludes its own text, whose
 header names retired spellings as examples, and excludes markdown generally,
 since the documents under check are markdown and `extra/*` would otherwise pull
