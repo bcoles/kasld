@@ -62,9 +62,9 @@ KASLD_EXPLAIN(
     "on "
     "x86, kernel_page_tables on arm64), a raw walk of the kernel page tables "
     "with CONFIG_PTDUMP_DEBUGFS. In the x86 'High Kernel Mapping' region an "
-    "unmapped gap precedes the kernel image, so the first mapped run — found "
+    "unmapped gap precedes the kernel image, so the first mapped run - found "
     "via "
-    "the protection column — starts at the randomized _text. Addresses are "
+    "the protection column - starts at the randomized _text. Addresses are "
     "printed raw with no kptr_restrict gate; access is bounded by the 0400 "
     "file "
     "mode and the debugfs mount.");

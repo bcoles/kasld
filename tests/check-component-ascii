@@ -1,0 +1,164 @@
+#!/bin/sh
+# This file is part of KASLD - https://github.com/bcoles/kasld
+#
+# check-component-ascii — component output text is ASCII, so --ascii can keep
+# its promise.
+#
+# `--ascii` is documented as "ASCII-only output: no Unicode glyphs or banner",
+# and the renderer keeps that for the glyphs it picks itself, through
+# kasld_glyph(). It cannot keep it for text a component supplies. KASLD_EXPLAIN
+# text is copied out of an ELF section verbatim, and a kasld_info / kasld_err
+# format string is printed as written; neither passes a transliteration step,
+# and adding one would mean guessing an ASCII spelling for arbitrary Unicode.
+# A component that spells a dash U+2014 therefore prints U+2014 under --ascii
+# exactly as it does without it.
+#
+# The rule is on the input side: no non-ASCII byte in a string literal under
+# src/components. Two exemptions, both because the text cannot reach a
+# renderer:
+#
+#   - comments, which reach no output at all;
+#   - #error and #warning text, which is a compiler diagnostic emitted during
+#     the build, printed by the compiler and never by kasld. The directive is
+#     found through its logical line, so a literal carried onto a backslash
+#     continuation is exempt along with the rest of it.
+#
+# Scope is src/components only. The renderers and the orchestrator legitimately
+# hold Unicode glyphs, because there they are the `uni` arm of a kasld_glyph()
+# pair with an ASCII counterpart beside them; a blanket rule would reject the
+# very mechanism that makes --ascii work.
+#
+# Usage: tests/check-component-ascii   (also run by `make test`)
+# ---
+# <bcoles@gmail.com>
+
+set -u
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+# shellcheck source=tests/lib/guard-scope.sh
+. "$ROOT/tests/lib/guard-scope.sh"
+
+if [ -t 2 ] || [ -n "${KASLD_COLOR:-}" ]; then
+  RED=$(printf '\033[31m'); GREEN=$(printf '\033[32m')
+  YELLOW=$(printf '\033[33m'); RESET=$(printf '\033[0m')
+else
+  RED=; GREEN=; YELLOW=; RESET=
+fi
+
+command -v python3 >/dev/null 2>&1 || {
+  printf '%scheck-component-ascii: SKIP%s (no python3)\n' "$YELLOW" "$RESET"
+  exit 0
+}
+
+out=$(python3 -I - "$ROOT" <<'PY'
+import glob, os, re, sys
+
+root = sys.argv[1]
+DIAGNOSTIC = re.compile(r'\s*#\s*(error|warning)\b')
+
+
+def literals(src):
+    """Every string literal in src, as (offset, text).
+
+    A single pass over the characters, because the cheap approximations are
+    not safe here: deleting comments with a regex collapses the line numbers
+    the report needs, and a `/*` inside a `//` comment makes a non-greedy
+    block match swallow the code after it.
+    """
+    out = []
+    i, n = 0, len(src)
+    while i < n:
+        c = src[i]
+        if src.startswith('/*', i):
+            end = src.find('*/', i + 2)
+            i = n if end < 0 else end + 2
+        elif src.startswith('//', i):
+            end = src.find('\n', i + 2)
+            i = n if end < 0 else end + 1
+        elif c == '"':
+            start = i
+            i += 1
+            while i < n:
+                if src[i] == '\\':
+                    i += 2
+                    continue
+                if src[i] == '"':
+                    i += 1
+                    break
+                if src[i] == '\n':  # unterminated; let the compiler say so
+                    break
+                i += 1
+            out.append((start, src[start:i]))
+        elif c == "'":
+            i += 1
+            while i < n:
+                if src[i] == '\\':
+                    i += 2
+                    continue
+                if src[i] == "'" or src[i] == '\n':
+                    i += 1
+                    break
+                i += 1
+        else:
+            i += 1
+    return out
+
+
+def logical_line_start(src, pos):
+    """Start of the logical line holding pos, crossing \\ continuations."""
+    i = pos
+    while True:
+        nl = src.rfind('\n', 0, i)
+        if nl < 0:
+            return 0
+        if nl > 0 and src[nl - 1] == '\\':
+            i = nl
+            continue
+        return nl + 1
+
+
+nfiles = 0
+bad = []
+for path in sorted(glob.glob(os.path.join(root, "src/components/*.c"))):
+    nfiles += 1
+    rel = os.path.relpath(path, root)
+    src = open(path, encoding="utf-8").read()
+    for pos, text in literals(src):
+        chars = sorted({c for c in text if ord(c) > 127})
+        if not chars:
+            continue
+        head = src[logical_line_start(src, pos):pos]
+        if DIAGNOSTIC.match(head):
+            continue
+        codes = " ".join("U+%04X" % ord(c) for c in chars)
+        bad.append("%s:%d: %s in %s"
+                   % (rel, src.count('\n', 0, pos) + 1, codes, text[:72]))
+
+print("NFILES %d" % nfiles)
+for b in bad:
+    print("BAD %s" % b)
+PY
+) || {
+  printf '%scheck-component-ascii: FAIL%s (scan did not run)\n' "$RED" "$RESET" >&2
+  exit 1
+}
+
+nfiles=$(printf '%s\n' "$out" | sed -n 's/^NFILES //p')
+bad=$(printf '%s\n' "$out" | sed -n 's/^BAD //p')
+
+if [ -n "$bad" ]; then
+  printf '%scheck-component-ascii: FAIL%s\n' "$RED" "$RESET" >&2
+  printf '%s\n' "$bad" | while IFS= read -r line; do
+    printf '  %s\n' "$line" >&2
+  done
+  printf '%s\n' '' >&2
+  printf '%s\n' 'A string literal under src/components reaches output as written.' >&2
+  printf '%s\n' '--ascii cannot transliterate it, so it prints the Unicode byte' >&2
+  printf '%s\n' 'even in a non-UTF-8 locale. Spell it in ASCII: a dash as " - ",' >&2
+  printf '%s\n' 'a parenthetical as ": ", an arrow as "->".' >&2
+  exit 1
+fi
+
+guard_scope "check-component-ascii" "$nfiles" 50
+
+printf '%scheck-component-ascii: OK%s (%s component sources, ASCII-only string literals)\n' \
+  "$GREEN" "$RESET" "$nfiles"

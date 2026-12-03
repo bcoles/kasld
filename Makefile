@@ -1214,6 +1214,7 @@ lint :
 	    $(TEST_DIR)/check-component-cap \
 	    $(TEST_DIR)/check-components-built \
 	    $(TEST_DIR)/check-component-sections \
+	    $(TEST_DIR)/check-component-ascii \
 	    $(TEST_DIR)/check-log-prefixes \
 	    $(TEST_DIR)/check-live-probes \
 	    $(TEST_DIR)/check-fact-source \

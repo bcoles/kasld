@@ -68,7 +68,7 @@ KASLD_EXPLAIN(
     "Reads /proc/<PID>/syscall on a 32-bit kernel. The file reports six "
     "64-bit argument fields, but the kernel fills them with six 32-bit "
     "words. Before the v5.10 fix (CVE-2020-28588), the last three fields "
-    "were left holding stale kernel stack data — a text pointer on x86_32, "
+    "were left holding stale kernel stack data - a text pointer on x86_32, "
     "arm and riscv32, a direct-map pointer on powerpc and mips.");
 
 KASLD_META("method:parsed\n"

@@ -57,7 +57,7 @@ KASLD_EXPLAIN(
     "printed by mem_init_print_info() on every architecture. The section "
     "figures sum to a lower bound on the kernel image size and the 'reserved' "
     "figure is an upper bound, so one line bounds the footprint from both "
-    "sides. Sizes only — the line discloses no address. Requires readable "
+    "sides. Sizes only - the line discloses no address. Requires readable "
     "kernel logs (dmesg_restrict=0 or CAP_SYSLOG).");
 
 KASLD_META("method:parsed\n"

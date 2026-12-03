@@ -38,8 +38,8 @@ KASLD_EXPLAIN(
     "the /boot image it was copied from, for the exact kernel "
     "init_size, CONFIG_PHYSICAL_ALIGN and whether the kernel is "
     "relocatable at all. Emitted as scalar facts tightening the "
-    "KASLR ceiling, the slot granularity, and — for a "
-    "non-relocatable kernel, which cannot be randomized — the base "
+    "KASLR ceiling, the slot granularity, and - for a "
+    "non-relocatable kernel, which cannot be randomized - the base "
     "itself. x86 only.");
 KASLD_META("method:parsed\n"
            "phase:inference\n"

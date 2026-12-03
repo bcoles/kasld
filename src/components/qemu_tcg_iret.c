@@ -79,7 +79,7 @@ KASLD_EXPLAIN(
     "instruction performs its stack reads as ring 0 instead of the "
     "executing ring's privilege level. A ring-3 program points rsp at the "
     "kernel exception stack, and iret reads back an exception handler's "
-    "return address — a kernel .text pointer — which faults on use and is "
+    "return address - a kernel .text pointer - which faults on use and is "
     "kept as a text sample. Fixed in QEMU v9.1.");
 
 KASLD_META("method:parsed\n"

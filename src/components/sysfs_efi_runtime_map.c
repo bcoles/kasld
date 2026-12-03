@@ -263,7 +263,7 @@ int main(void) {
     }
   } else if (n_cand > 0) {
     kasld_err("EFI runtime entries disagree on virt - phys (%d candidates,"
-              " %d agreeing) — a dedicated EFI mapping, not the linear map",
+              " %d agreeing): a dedicated EFI mapping, not the linear map",
               n_cand, best);
   }
 #else
