@@ -36,6 +36,20 @@ together see [architecture.md](architecture.md).
 
 ## Quick start
 
+Prebuilt static binaries are attached to every
+[release](https://github.com/bcoles/kasld/releases/latest) — one tarball per
+published architecture, so the target needs no compiler and no runtime
+libraries. Download `kasld-<version>-<arch>.tar.gz` for the target's
+architecture together with its `.sha256`, then:
+
+```sh
+sha256sum -c kasld-*.tar.gz.sha256
+tar xzf kasld-*.tar.gz
+cd kasld-*/ && ./kasld
+```
+
+To build from source instead:
+
 ```sh
 sudo apt install libc-dev make gcc binutils git
 git clone https://github.com/bcoles/kasld
