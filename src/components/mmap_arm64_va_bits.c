@@ -116,6 +116,6 @@ int main(void) {
   kasld_emit_scalar(SF_USER_VIRT_ADDR_BITS, va_bits, CONF_INFERRED);
   return 0;
 #else
-  return 0;
+  return kasld_disp_absent("VA_BITS mmap probe applies to aarch64 only");
 #endif
 }

@@ -146,6 +146,6 @@ int main(void) {
                     CONF_INFERRED);
   return 0;
 #else
-  return 0;
+  return kasld_disp_absent("PAGE_OFFSET mmap probe applies to riscv64 only");
 #endif
 }

@@ -83,6 +83,6 @@ int main(void) {
   kasld_emit_scalar(SF_VIRT_ADDR_BITS, va_bits, CONF_INFERRED);
   return 0;
 #else
-  return 0;
+  return kasld_disp_absent("paging-level mmap probe applies to x86_64 only");
 #endif
 }
