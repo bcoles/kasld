@@ -43,7 +43,7 @@
 #include <unistd.h>
 
 KASLD_EXPLAIN(
-    "Before v4.6, the SLAB allocator exposed per-cache sysfs "
+    "Before v4.6, the SLUB allocator exposed per-cache sysfs "
     "directories named /sys/kernel/slab/nf_conntrack_<pointer> where "
     "<pointer> was an unobfuscated kernel heap address. This directory "
     "was world-readable. Fixed in v4.6 by removing the pointer from "

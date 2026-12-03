@@ -2,7 +2,7 @@
 //
 // Read the physical address of the EFI memory map buffer from the device
 // tree sysfs chosen node. On UEFI-booted device tree platforms (ARM64,
-// RISC-V, ARM32, PowerPC), the EFI stub records the physical address of
+// RISC-V, ARM32), the EFI stub records the physical address of
 // the EFI memory map buffer into the FDT chosen node before handing off
 // to the kernel:
 //
@@ -45,7 +45,7 @@
 // Requires:
 // - CONFIG_OF (device tree support)
 // - CONFIG_EFI (UEFI firmware support)
-// - UEFI-booted device tree platform (ARM64, ARM32, RISC-V, PowerPC)
+// - UEFI-booted device tree platform (ARM64, ARM32, RISC-V)
 //
 // References:
 // https://elixir.bootlin.com/linux/v6.12/source/drivers/firmware/efi/fdtparams.c
@@ -68,7 +68,7 @@ KASLD_EXPLAIN(
     "linux,uefi-mmap-start). This world-readable 8-byte big-endian property "
     "contains the physical DRAM address where the EFI stub allocated the "
     "memory map buffer before ExitBootServices(). Only present on "
-    "UEFI-booted device tree platforms (ARM64, RISC-V, ARM32, PowerPC).");
+    "UEFI-booted device tree platforms (ARM64, RISC-V, ARM32).");
 
 KASLD_META("method:parsed\n"
            "phase:inference\n"

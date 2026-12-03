@@ -4,7 +4,7 @@
 // hotplug subsystem exposes memory blocks at:
 //
 //   /sys/devices/system/memory/block_size_bytes  (hex, e.g. "8000000")
-//   /sys/devices/system/memory/memoryN/phys_index (hex section number)
+//   /sys/devices/system/memory/memoryN/phys_index (hex memory block id)
 //   /sys/devices/system/memory/memoryN/state      ("online"/"offline")
 //
 // All attributes are world-readable (0444). The physical address of
@@ -15,7 +15,7 @@
 //   Data leaked:      physical DRAM address range (memory block indices)
 //   Kernel subsystem: drivers/base/memory —
 //   /sys/devices/system/memory/memory*/phys_index Data structure:   struct
-//   memory_block → phys_index (section number) Address type:     physical
+//   memory_block → phys_index (block id) Address type:     physical
 //   (DRAM) Method:           parsed (sysfs text attribute) Status: unfixed
 //   (information exposure by design)
 //   Access check:     none (world-readable sysfs attribute, 0444)
@@ -48,8 +48,8 @@
 KASLD_EXPLAIN(
     "Reads physical memory block addresses from "
     "/sys/devices/system/memory/memory*/phys_index. Each world-readable "
-    "(0444) entry reports the section index of a memory block (typically "
-    "128 MiB); the index times the block size gives the block's physical "
+    "(0444) entry reports the block id of a memory block (typically "
+    "128 MiB); the id times the block size gives the block's physical "
     "base address. Enumerating all blocks maps the "
     "physical DRAM layout. Requires CONFIG_MEMORY_HOTPLUG.");
 

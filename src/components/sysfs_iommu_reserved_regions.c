@@ -38,12 +38,13 @@
 //
 // Typical output on an Intel VT-d system with USB RMRR:
 //
-//   iommu_group 0: reserved 0x000000007e300000 - 0x000000007e31ffff
+//   iommu_group 0: direct-relaxable 0x000000007e300000 - 0x000000007e31ffff
 //   P reserved_mem:0 pos=base conf=parsed lo=0x7e300000 hi=0x7e31ffff
 //
 // Leak primitive:
-//   Data leaked:      physical DRAM addresses (IOMMU group reserved / direct
-//                     mapped regions — firmware RMRR + pre-allocated DMA)
+//   Data leaked:      physical DRAM addresses (IOMMU group reserved regions:
+//                     direct / direct-relaxable for a firmware RMRR,
+//                     reserved for a never-map range, msi for the doorbell)
 //   Kernel subsystem: drivers/iommu —
 //   /sys/kernel/iommu_groups/N/reserved_regions Data structure:   struct
 //   iommu_resv_region → start / end Address type:     physical (DRAM) Method:
@@ -86,8 +87,10 @@ KASLD_EXPLAIN(
     "Reserved Memory Region Reporting (RMRR), firmware declares physical DRAM "
     "ranges that USB controllers, integrated GPUs, and similar hardware "
     "require "
-    "for DMA. These appear as 'reserved' (RMRR) or 'direct' (identity-mapped "
-    "DMA) entries and bound the physical RAM layout. The attribute is "
+    "for DMA. An RMRR appears as a 'direct' entry, or 'direct-relaxable' "
+    "where the 1:1 mapping may be relaxed, as it commonly is for USB and "
+    "graphics; 'reserved' marks a range never to be mapped and 'msi' the MSI "
+    "doorbell. All of them bound the physical RAM layout. The attribute is "
     "world-readable (S_IRUGO, 0444) with no capability check. Requires "
     "CONFIG_IOMMU_API and an active IOMMU with populated reserved regions.");
 

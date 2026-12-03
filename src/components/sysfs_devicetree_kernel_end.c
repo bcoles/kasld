@@ -1,10 +1,11 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
 // Read the physical end of the kernel image from the device-tree chosen
-// node (/sys/firmware/devicetree/base/chosen/linux,kernel-end). The
-// PowerPC Open Firmware client interface stores this property when the
-// firmware hands off control to the kernel: it is the address one byte
-// past the last byte of the kernel image as loaded by the bootloader.
+// node (/sys/firmware/devicetree/base/chosen/linux,kernel-end). A PowerPC
+// kernel built with CONFIG_KEXEC_CORE publishes the property itself from a
+// late_initcall, as __pa(_end), for kexec-tools to read
+// (arch/powerpc/kexec/core.c, kexec_setup): the address one byte past the
+// last byte of the running kernel image.
 //
 // On a system where the property is present, it is a hard upper bound on
 // where the kernel image's last byte sits, so:
@@ -32,8 +33,9 @@
 
 KASLD_EXPLAIN(
     "Reads /sys/firmware/devicetree/base/chosen/linux,kernel-end - the "
-    "physical address one byte past the loaded kernel image, set by "
-    "PowerPC firmware on its handoff. Emits a PHYS kernel_image "
+    "physical address one byte past the running kernel image, published by "
+    "a PowerPC kernel built with CONFIG_KEXEC_CORE. Emits a PHYS "
+    "kernel_image "
     "observation with the TOP edge; kernel_image_phys_bound consumes it "
     "to derive a tight upper bound on Q_PHYS_IMAGE_BASE. World-readable; "
     "no sysctl gates it.");
@@ -61,8 +63,8 @@ int main(void) {
   }
 
   if (!found) {
-    kasld_err("linux,kernel-end not present (non-PowerPC platform "
-              "or no DT)");
+    kasld_err("linux,kernel-end not present (needs a PowerPC kernel built "
+              "with CONFIG_KEXEC_CORE, and a device tree)");
     return KASLD_EXIT_UNAVAILABLE;
   }
   if (kend == 0) {

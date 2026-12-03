@@ -74,7 +74,6 @@ KASLD_META("method:parsed\n"
            "phase:inference\n"
            "discloses:virtual\n"
            "source:files\n"
-           "config:CONFIG_ZFS\n"
            "note:bypasses_kptr_restrict\n");
 
 #define DBGMSG_PATH "/proc/spl/kstat/zfs/dbgmsg"
