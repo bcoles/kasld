@@ -897,6 +897,16 @@ $(TEST_DTINITRD_BIN): $(TEST_DIR)/test_sysfs_devicetree_initrd.c $(SRC_DIR)/comp
 	$(call ccv,CCLD,$@)
 	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_sysfs_devicetree_initrd.c -o $@
 
+# sysfs_devicetree_kernel_end inclusivity: the component is #included (main
+# renamed) and driven over a staged chosen node, asserting that the half-open
+# linux,kernel-end property becomes an inclusive extent top. The byte matters
+# in both directions kernel_image_phys_bound reads the top, and in one of them
+# it raises a floor.
+TEST_DTKEND_BIN := $(TEST_OBJ_DIR)/test_sysfs_devicetree_kernel_end
+$(TEST_DTKEND_BIN): $(TEST_DIR)/test_sysfs_devicetree_kernel_end.c $(SRC_DIR)/components/sysfs_devicetree_kernel_end.c $(HDRS) | $(TEST_OBJ_DIR)
+	$(call ccv,CCLD,$@)
+	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_sysfs_devicetree_kernel_end.c -o $@
+
 # proc_net_sock_ptr hashed-pointer rejection: the component is #included (main
 # renamed) so its classify_sock_ptr() is unit-tested, and it is driven over a
 # staged KASLD_SYSROOT /proc/net/unix to assert the batch-decline + real-emit.
@@ -1139,6 +1149,7 @@ TEST_ALL_BINS := $(TEST_BIN) \
   $(TEST_MEMSIZES_BIN) \
   $(TEST_DTMEM_BIN) \
   $(TEST_DTINITRD_BIN) \
+  $(TEST_DTKEND_BIN) \
   $(TEST_SOCKPTR_BIN) \
   $(TEST_TIMERLIST_BIN) \
   $(TEST_KALLSYMS_BIN) \

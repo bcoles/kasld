@@ -72,10 +72,13 @@ int main(void) {
     return 0;
   }
 
-  /* Emit as the TOP edge of the kernel image. kernel_image_phys_bound
-   * reads phys kernel-image observations with HAS_HI and derives a
-   * tight upper bound on Q_PHYS_IMAGE_BASE. */
-  kasld_result_top(KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, kend, NULL,
+  /* Emit as the TOP edge of the kernel image. `linux,kernel-end` is
+   * __pa(_end), the byte AFTER the image, while an extent is stored as the
+   * inclusive last address, so step back one. kend is non-zero here, so the
+   * subtraction cannot wrap. kernel_image_phys_bound reads phys kernel-image
+   * observations with HAS_HI and derives a tight upper bound on
+   * Q_PHYS_IMAGE_BASE. */
+  kasld_result_top(KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, kend - 1, NULL,
                    CONF_PARSED);
   return 0;
 }

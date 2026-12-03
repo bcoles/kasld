@@ -1327,11 +1327,12 @@ static void test_full_engine_robust_to_outlier(void) {
 #endif
 }
 
-/* PowerPC firmware writes linux,kernel-end (phys address one byte past the
- * loaded kernel image). The sysfs_devicetree_kernel_end component emits it as
- * `P REGION_KERNEL_IMAGE pos=top hi=<kend>`; kernel_image_phys_bound then uses
- * obs_anchor() (which returns hi for a top-only observation) to tighten
- * Q_PHYS_IMAGE_BASE.hi.
+/* A PowerPC kernel built with CONFIG_KEXEC_CORE publishes linux,kernel-end as
+ * __pa(_end), the byte after the image. sysfs_devicetree_kernel_end converts
+ * that to the inclusive last address and emits
+ * `P REGION_KERNEL_IMAGE pos=top hi=<kend-1>`, which is what this plants;
+ * kernel_image_phys_bound then uses obs_anchor() (which returns hi for a
+ * top-only observation) to tighten Q_PHYS_IMAGE_BASE.hi.
  *
  * Plant a low kernel-end (24 MiB) on a ppc64 layout and assert the upper
  * bound lands at or below that — the engine's honest top for Q_PHYS_IMAGE_BASE
@@ -1339,7 +1340,8 @@ static void test_full_engine_robust_to_outlier(void) {
  * produce hi <= 24 MiB. */
 static void test_full_engine_ppc_kernel_end_tightens(void) {
 #if defined(__powerpc64__) || defined(__ppc64__)
-  const unsigned long kend = 0x1800000ul; /* 24 MiB */
+  const unsigned long kend = 0x1800000ul; /* linux,kernel-end: __pa(_end) */
+  const unsigned long last = kend - 1;    /* the inclusive top emitted */
   struct engine e;
   engine_init(&e);
   add_scalar(&e, SF_VIRT_KASLR_DISABLED, 0x1);
@@ -1347,7 +1349,7 @@ static void test_full_engine_ppc_kernel_end_tightens(void) {
   add_scalar(&e, SF_VIRT_CONFIG_PAGE_OFFSET, 0xc000000000000000ul);
   add_addr(&e, KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, 0xc000000000000000ul, 0,
            NULL);
-  add_addr_top(&e, KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, kend);
+  add_addr_top(&e, KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, last);
 
   int nr = 0, nv = 0;
   const rule_fn *rules = engine_rules(&nr);
@@ -1356,8 +1358,8 @@ static void test_full_engine_ppc_kernel_end_tightens(void) {
 
   const struct estimate *pt = &e.est[Q_PHYS_IMAGE_BASE];
   TH_CHECK(!estimate_is_bottom(pt, &quantities[Q_PHYS_IMAGE_BASE]));
-  /* phys text base sits at or before the kernel image's last-byte witness. */
-  TH_CHECK(pt->hi <= kend);
+  /* phys text base sits at or before the image's inclusive last byte. */
+  TH_CHECK(pt->hi <= last);
   /* And the true placement (phys 0 for the ppc64 default layout) is admitted.
    */
   TH_CHECK(pt->lo <= 0ul && 0ul <= pt->hi);
