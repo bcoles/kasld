@@ -585,16 +585,17 @@ $(COMP_DIR)/kernelsnitch: $(COMP_SRC_DIR)/kernelsnitch.c Makefile | $(COMP_DIR) 
 # the table by construction.
 #
 # `main` is renamed per component at the preprocessor so the entry points do
-# not collide in one link. These objects are compiled separately from the
-# per-component binaries for now; unifying the two compiles is a later step,
-# and leaving the shipped path untouched is what makes this one verifiable.
+# not collide in one link, and KASLD_BUILTIN_NAME turns the component's
+# metadata and explanation into symbols the dispatch table points at: as ELF
+# sections they would concatenate in one link, with nothing marking where one
+# component's ends. These objects are compiled separately from the
+# per-component binaries, by rules that mirror theirs.
 # =========================================================================
 SCRIPT_DIR     := ./scripts
 BUILTIN_OBJ_DIR := $(OBJ_DIR)/builtin
 BUILTIN_COMPS   := $(patsubst $(COMP_SRC_DIR)/%.c,%,$(SRC_FILES))
 BUILTIN_OBJS    := $(addprefix $(BUILTIN_OBJ_DIR)/,$(addsuffix .o,$(BUILTIN_COMPS)))
 BUILTIN_TABLE   := $(BUILTIN_OBJ_DIR)/component_table.c
-BUILTIN_DECLS   := $(BUILTIN_OBJ_DIR)/component_decls.h
 BUILTIN_BIN     := $(ARCH_DIR)/kasld-builtin
 
 $(BUILTIN_OBJ_DIR):
@@ -603,38 +604,44 @@ $(BUILTIN_OBJ_DIR):
 # One rule per component class, mirroring the binary rules above so a
 # component is compiled the same way in both paths. -O0 for the side-channel
 # set is per translation unit, so it survives a shared link untouched.
-# The declarations header is generated from the sources and rewritten only
-# when it changes, so touching one component does not recompile every object.
-$(BUILTIN_DECLS): $(SRC_FILES) Makefile | $(BUILTIN_OBJ_DIR)
-	$(Q)$(SCRIPT_DIR)/gen-components.sh decls $@ '$(CC)' '$(ALL_CFLAGS) -I$(SRC_DIR)' $(SRC_FILES)
+#
+# Each object is compiled against its own declarations, generated in the same
+# recipe from the same flags. No object depends on another component's, so an
+# edit to one component re-derives one declaration file and recompiles one
+# object.
+define builtin-cc
+	$(Q)$(SCRIPT_DIR)/gen-components.sh decl $(@:.o=.decl) '$(CC)' '$(1) -I$(SRC_DIR) -DKASLD_BUILTIN_NAME=$*' $<
+	$(call cc-component, $(CC) $(1) $(DEPFLAGS) -I$(SRC_DIR) -DKASLD_BUILTIN_NAME=$* -include $(@:.o=.decl) -Dmain=comp_$*_main -c $< -o $@)
+endef
 
-$(BUILTIN_OBJ_DIR)/%.o: $(COMP_SRC_DIR)/%.c $(BUILTIN_DECLS) Makefile | $(BUILTIN_OBJ_DIR)
-	$(call cc-component, $(CC) $(ALL_CFLAGS) $(DEPFLAGS) -I$(SRC_DIR) -include $(BUILTIN_DECLS) -Dmain=comp_$*_main -c $< -o $@)
+$(BUILTIN_OBJ_DIR)/%.o: $(COMP_SRC_DIR)/%.c Makefile | $(BUILTIN_OBJ_DIR)
+	$(call builtin-cc,$(ALL_CFLAGS))
 
 ifeq ($(HAVE_ZLIB),1)
-$(addprefix $(BUILTIN_OBJ_DIR)/,$(addsuffix .o,$(ZLIB_COMPONENTS))): $(BUILTIN_OBJ_DIR)/%.o: $(COMP_SRC_DIR)/%.c $(BUILTIN_DECLS) Makefile $(ZLIB_DEP) | $(BUILTIN_OBJ_DIR)
-	$(call cc-component, $(CC) $(ALL_CFLAGS) $(DEPFLAGS) -I$(SRC_DIR) -include $(BUILTIN_DECLS) -DHAVE_ZLIB -Dmain=comp_$*_main -c $< -o $@)
+$(addprefix $(BUILTIN_OBJ_DIR)/,$(addsuffix .o,$(ZLIB_COMPONENTS))): $(BUILTIN_OBJ_DIR)/%.o: $(COMP_SRC_DIR)/%.c Makefile $(ZLIB_DEP) | $(BUILTIN_OBJ_DIR)
+	$(call builtin-cc,$(ALL_CFLAGS) -DHAVE_ZLIB)
 endif
 
-$(addprefix $(BUILTIN_OBJ_DIR)/,$(addsuffix .o,$(SIDECHANNEL_COMPONENTS))): $(BUILTIN_OBJ_DIR)/%.o: $(COMP_SRC_DIR)/%.c $(BUILTIN_DECLS) Makefile | $(BUILTIN_OBJ_DIR)
-	$(call cc-component, $(CC) $(ALL_CFLAGS) $(DEPFLAGS) -O0 -U_FORTIFY_SOURCE -I$(SRC_DIR) -include $(BUILTIN_DECLS) -Dmain=comp_$*_main -c $< -o $@)
+$(addprefix $(BUILTIN_OBJ_DIR)/,$(addsuffix .o,$(SIDECHANNEL_COMPONENTS))): $(BUILTIN_OBJ_DIR)/%.o: $(COMP_SRC_DIR)/%.c Makefile | $(BUILTIN_OBJ_DIR)
+	$(call builtin-cc,$(ALL_CFLAGS) -O0 -U_FORTIFY_SOURCE)
 
 # The dispatch table, generated from the source list. An arch-gated component
 # compiles to a zero-byte stamp (cc-component, above), and a stamp is not a
 # table entry: only objects carrying content are named, so the table holds
-# exactly the components this architecture actually built.
-$(BUILTIN_TABLE): $(BUILTIN_OBJS) $(BUILTIN_DECLS) Makefile | $(BUILTIN_OBJ_DIR)
-	$(Q)$(SCRIPT_DIR)/gen-components.sh table $@ $(BUILTIN_DECLS) $(BUILTIN_OBJS)
+# exactly the components this architecture actually built. It is regenerated
+# only when an object changed, which relinks the binary in any case.
+$(BUILTIN_TABLE): $(BUILTIN_OBJS) Makefile | $(BUILTIN_OBJ_DIR)
+	$(Q)$(SCRIPT_DIR)/gen-components.sh table $@ $(BUILTIN_OBJS)
 
 # A second orchestrator object, compiled with the built-in table reachable. The
 # shipped kasld binary links the first one and is untouched by this target.
 $(BUILTIN_OBJ_DIR)/orchestrator.o: $(KASLD_SRC) Makefile VERSION | $(BUILTIN_OBJ_DIR)
 	$(call ccv,CC,$@)
-	$(Q)$(CC) $(ALL_CFLAGS) $(DEPFLAGS) $(PTHREAD_CFLAGS) -I$(SRC_DIR) -I$(BUILTIN_OBJ_DIR) -DKASLD_BUILTIN_COMPONENTS -DVERSION='"$(VERSION)"' -c $< -o $@
+	$(Q)$(CC) $(ALL_CFLAGS) $(DEPFLAGS) $(PTHREAD_CFLAGS) -I$(SRC_DIR) -DKASLD_BUILTIN_COMPONENTS -DVERSION='"$(VERSION)"' -c $< -o $@
 
 $(BUILTIN_OBJ_DIR)/component_table.o: $(BUILTIN_TABLE) | $(BUILTIN_OBJ_DIR)
 	$(call ccv,CC,$@)
-	$(Q)$(CC) $(ALL_CFLAGS) -I$(SRC_DIR) -I$(BUILTIN_OBJ_DIR) -c $< -o $@
+	$(Q)$(CC) $(ALL_CFLAGS) -I$(SRC_DIR) -c $< -o $@
 
 .PHONY: builtin
 builtin : $(BUILTIN_BIN)
@@ -2015,4 +2022,4 @@ help:
 # above). Read last: every rule here names a target under $(OBJ_DIR), and an
 # include placed before the real rules hands one of them the default goal.
 # Absent on a first build, which needs them least -- nothing is up to date yet.
--include $(wildcard $(OBJ_DIR)/*.d)
+-include $(wildcard $(OBJ_DIR)/*.d $(BUILTIN_OBJ_DIR)/*.d)

@@ -1,7 +1,8 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// The built-in component table: the components linked into this binary, and
-// the entry point of each.
+// The built-in component table: the components linked into this binary, the
+// entry point of each, and the metadata and explanation a component in a
+// directory carries in its .kasld_meta and .kasld_explain ELF sections.
 //
 // A component is a process, not a function call, in both layouts. Where the
 // components live in a directory the orchestrator executes a file; where they
@@ -24,6 +25,8 @@
 struct kasld_builtin_component {
   const char *name;
   int (*entry)(int, char **);
+  const char *meta;    /* KASLD_META text; never NULL */
+  const char *explain; /* KASLD_EXPLAIN text, or NULL where none is declared */
 };
 
 extern const struct kasld_builtin_component kasld_builtin_components[];

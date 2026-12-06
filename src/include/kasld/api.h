@@ -2843,12 +2843,27 @@ __attribute__((constructor)) static void kasld_drop_inherited_env(void) {
 /* Suppress -Wpedantic "ISO C forbids an empty translation unit". */
 typedef int make_iso_compilers_happy;
 
+/* A component compiled into the orchestrator rather than as its own binary
+ * (KASLD_BUILTIN_NAME=<name>, set by the build) defines its explanation and
+ * metadata as comp_<name>_explain and comp_<name>_meta, which the generated
+ * component table points at. As ELF sections they would concatenate in one
+ * link, with nothing marking where one component's text ends. */
+#ifdef KASLD_BUILTIN_NAME
+#define KASLD_BUILTIN_SYM_(name, what) comp_##name##_##what
+#define KASLD_BUILTIN_SYM(name, what) KASLD_BUILTIN_SYM_(name, what)
+#endif
+
 /* Plain-text technique explanation, placed in a dedicated ELF section.
  * The orchestrator reads it (without executing the binary) for --explain. */
+#ifdef KASLD_BUILTIN_NAME
+#define KASLD_EXPLAIN(text)                                                    \
+  const char KASLD_BUILTIN_SYM(KASLD_BUILTIN_NAME, explain)[] = text
+#else
 #define KASLD_EXPLAIN(text)                                                    \
   __attribute__((                                                              \
       used, section(".kasld_explain"))) static const char kasld_explain[] =    \
       text
+#endif
 
 /* Machine-readable metadata in a dedicated ELF section. Newline-delimited
  * key:value pairs. Recognised keys:
@@ -2906,8 +2921,13 @@ typedef int make_iso_compilers_happy;
  *            own access granted it, and as a bypass where every account can
  *            read it.
  */
+#ifdef KASLD_BUILTIN_NAME
+#define KASLD_META(text)                                                       \
+  const char KASLD_BUILTIN_SYM(KASLD_BUILTIN_NAME, meta)[] = text
+#else
 #define KASLD_META(text)                                                       \
   __attribute__((                                                              \
       used, section(".kasld_meta"))) static const char kasld_meta[] = text
+#endif
 
 #endif /* KASLD_API_H */

@@ -13,7 +13,7 @@
 # not part of `make build` and a developer who never asked for it should not
 # see a failure. Run `make builtin` first to exercise this.
 #
-# Four assertions:
+# Five assertions:
 #
 #   1. The dispatch table names exactly the components the directory holds.
 #      Each is derived independently -- the table from the sources at build
@@ -28,6 +28,11 @@
 #      report their own pid and the timing ones report measurements: both
 #      differ from a second run of the SAME binary, so a byte comparison would
 #      report a difference that has nothing to do with the layout.
+#   5. A component's metadata and explanation are the same bytes in both
+#      layouts: the .kasld_meta and .kasld_explain sections of its own binary,
+#      and the comp_<name>_meta and comp_<name>_explain symbols the table
+#      points at. Read from the ELF files rather than through the orchestrator,
+#      so a difference is attributed to the build, not to whatever reads it.
 # ---
 # <bcoles@gmail.com>
 
@@ -47,24 +52,25 @@ else
   RESET=
 fi
 
-SINGLE=$(echo "$ROOT"/build/*/kasld-builtin | awk '{print $1}')
-{ [ -n "$SINGLE" ] && [ -x "$SINGLE" ]; } || {
+BUILTIN=$(echo "$ROOT"/build/*/kasld-builtin | awk '{print $1}')
+{ [ -n "$BUILTIN" ] && [ -x "$BUILTIN" ]; } || {
   printf '%scheck-builtin-components: SKIP%s (no kasld-builtin; run make builtin)\n' \
     "$YELLOW" "$RESET"
   exit 0
 }
-ARCH_DIR=$(dirname -- "$SINGLE")
+ARCH_DIR=$(dirname -- "$BUILTIN")
 COMP_DIR="$ARCH_DIR/components"
 TABLE="$ARCH_DIR/obj/builtin/component_table.c"
 
 fail=0
 
-# Two scratch files, created before the first assertion that needs them rather
+# Scratch files, created before the first assertion that needs them rather
 # than inside it: assertion 4 reuses them, and a conditional creation leaves
 # them unset on the path where assertion 1 could not run.
 tbl=$(mktemp) || exit 1
 dir=$(mktemp) || exit 1
-trap 'rm -f "$tbl" "$dir"' EXIT
+out=$(mktemp) || exit 1
+trap 'rm -f "$tbl" "$dir" "$out"' EXIT
 
 # 1. the two inventories agree
 if [ -f "$TABLE" ] && [ -d "$COMP_DIR" ]; then
@@ -87,7 +93,7 @@ else
 fi
 
 # 2 + 3. the refusals
-"$SINGLE" --run-component no_such_component >/dev/null 2>&1 || st=$?
+"$BUILTIN" --run-component no_such_component >/dev/null 2>&1 || st=$?
 st=${st:-0}
 if [ "$st" -ne 2 ]; then
   printf '%scheck-builtin-components: FAIL%s (unknown component did not exit 2)\n' \
@@ -96,7 +102,7 @@ if [ "$st" -ne 2 ]; then
 fi
 
 st=0
-"$SINGLE" --run-component >/dev/null 2>&1 || st=$?
+"$BUILTIN" --run-component >/dev/null 2>&1 || st=$?
 if [ "$st" -ne 2 ]; then
   printf '%scheck-builtin-components: FAIL%s (missing name did not exit 2)\n' \
     "$RED" "$RESET"
@@ -109,10 +115,14 @@ for f in "$COMP_DIR"/*; do
   [ -s "$f" ] || continue
   [ -x "$f" ] || continue
   n=$(basename -- "$f")
-  a=$("$SINGLE" --run-component "$n" 2>&1 | sed -E 's/[0-9]+/N/g')
-  ax=$?
-  b=$("$f" 2>&1 | sed -E 's/[0-9]+/N/g')
-  bx=$?
+  # Each run's status is taken from the run itself. Read after a pipeline, $?
+  # is the last command's -- the normaliser's -- and is always 0.
+  ax=0
+  "$BUILTIN" --run-component "$n" > "$out" 2>&1 || ax=$?
+  a=$(sed -E 's/[0-9]+/N/g' "$out")
+  bx=0
+  "$f" > "$out" 2>&1 || bx=$?
+  b=$(sed -E 's/[0-9]+/N/g' "$out")
   checked=$((checked + 1))
   if [ "$a" != "$b" ] || [ "$ax" -ne "$bx" ]; then
     printf '%scheck-builtin-components: FAIL%s (%s differs between layouts)\n' \
@@ -120,13 +130,106 @@ for f in "$COMP_DIR"/*; do
     printf '%s\n' "$b" > "$tbl"
     printf '%s\n' "$a" > "$dir"
     diff "$tbl" "$dir" | sed 's/^/  /' | head -8
+    [ "$ax" -eq "$bx" ] ||
+      printf '  exit status %s from its binary, %s built in\n' "$bx" "$ax"
     fail=1
   fi
 done
 
+# 5. the same metadata and explanation bytes in both layouts
+summary="same answers and metadata both ways"
+if ! command -v python3 >/dev/null 2>&1; then
+  summary="same answers both ways; metadata not compared: no python3"
+elif ! python3 - "$BUILTIN" "$COMP_DIR" <<'PY'
+import os, struct, sys
+
+def sections(data):
+    # Every section as name -> (addr, offset, size), plus the symbol table.
+    e = '<' if data[5] == 1 else '>'
+    if data[4] == 2:
+        shoff, = struct.unpack_from(e + 'Q', data, 0x28)
+        shentsize, shnum, shstrndx = struct.unpack_from(e + 'HHH', data, 0x3a)
+        shfmt, symfmt, symsize = e + 'IIQQQQIIQQ', e + 'IBBHQQ', 24
+    else:
+        shoff, = struct.unpack_from(e + 'I', data, 0x20)
+        shentsize, shnum, shstrndx = struct.unpack_from(e + 'HHH', data, 0x2e)
+        shfmt, symfmt, symsize = e + 'IIIIIIIIII', e + 'IIIBBH', 16
+    hdrs = [struct.unpack_from(shfmt, data, shoff + i * shentsize)
+            for i in range(shnum)]
+    names = hdrs[shstrndx][4]
+    def cstr(off):
+        return data[off:data.index(b'\0', off)].decode()
+    by_name = {}
+    syms = {}
+    for h in hdrs:
+        by_name[cstr(names + h[0])] = (h[3], h[4], h[5])
+    for h in hdrs:
+        if h[1] != 2:  # SHT_SYMTAB
+            continue
+        strtab = hdrs[h[6]][4]
+        for i in range(h[5] // symsize):
+            f = struct.unpack_from(symfmt, data, h[4] + i * symsize)
+            if data[4] == 2:
+                name, shndx, value, size = f[0], f[3], f[4], f[5]
+            else:
+                name, value, size, shndx = f[0], f[1], f[2], f[5]
+            if 0 < shndx < len(hdrs):
+                syms[cstr(strtab + name)] = (hdrs[shndx], value, size)
+    return by_name, syms
+
+def section_bytes(path, name):
+    data = open(path, 'rb').read()
+    secs, _ = sections(data)
+    if name not in secs:
+        return None
+    _, off, size = secs[name]
+    return data[off:off + size]
+
+builtin = open(sys.argv[1], 'rb').read()
+_, syms = sections(builtin)
+if not syms:
+    print("  kasld-builtin carries no symbol table to read the table's text from")
+    sys.exit(1)
+
+def symbol_bytes(name):
+    if name not in syms:
+        return None
+    sh, value, size = syms[name]
+    off = sh[4] + (value - sh[3])
+    return builtin[off:off + size]
+
+bad = 0
+for n in sorted(os.listdir(sys.argv[2])):
+    path = os.path.join(sys.argv[2], n)
+    if not os.path.isfile(path) or not os.access(path, os.X_OK):
+        continue
+    if os.path.getsize(path) == 0:
+        continue
+    for what in ('meta', 'explain'):
+        a = section_bytes(path, '.kasld_' + what)
+        b = symbol_bytes('comp_%s_%s' % (n, what))
+        if a == b:
+            continue
+        bad += 1
+        sec, sym = '.kasld_' + what, 'comp_%s_%s' % (n, what)
+        if a is None or b is None:
+            print("  %s: %s is %s, %s is %s" % (
+                n, sec, 'absent' if a is None else 'present',
+                sym, 'absent' if b is None else 'present'))
+        else:
+            print("  %s: %s and %s differ (%d and %d bytes)"
+                  % (n, sec, sym, len(a), len(b)))
+sys.exit(1 if bad else 0)
+PY
+then
+  printf '%scheck-builtin-components: FAIL%s (metadata differs between layouts)\n' \
+    "$RED" "$RESET"
+  fail=1
+fi
+
 if [ "$fail" -eq 0 ]; then
-  printf '%scheck-builtin-components: OK%s (%s components, same answers both ways)\n' \
-    "$GREEN" "$RESET" "$checked"
+  printf '%scheck-builtin-components: OK%s (%s components, %s)\n' \
+    "$GREEN" "$RESET" "$checked" "$summary"
 fi
 
 exit "$fail"
