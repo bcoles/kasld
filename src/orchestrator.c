@@ -22,6 +22,9 @@
 
 #define _POSIX_C_SOURCE 200809L
 
+#ifdef KASLD_BUILTIN_COMPONENTS
+#include "include/kasld/component_table.h"
+#endif
 #include "include/kasld/engine.h"
 #include "include/kasld/engine_rules.h"
 #include "include/kasld/internal.h"
@@ -3687,6 +3690,29 @@ static int emit_summary(void) {
 }
 
 int main(int argc, char *argv[]) {
+#ifdef KASLD_BUILTIN_COMPONENTS
+  /* The components are linked in rather than sitting in a directory, so a
+   * component runs by this binary re-executing itself with the name. Answered
+   * FIRST, before any of the initialisation below: a component child that ran
+   * orchestrator startup would read the host it is about to measure, which is
+   * the worst case for the timing techniques.
+   *
+   * A name the table does not carry is a usage error, never a fall-through to
+   * a normal run: a fall-through turns one wrong name into a nested scan per
+   * child rather than into a message. */
+  if (argc > 1 && strcmp(argv[1], "--run-component") == 0) {
+    if (argc < 3) {
+      fprintf(stderr, "error: --run-component needs a component name\n");
+      return 2;
+    }
+    for (int i = 0; i < kasld_builtin_component_count; i++)
+      if (strcmp(kasld_builtin_components[i].name, argv[2]) == 0)
+        return kasld_builtin_components[i].entry(argc - 2, argv + 2);
+    fprintf(stderr, "error: no such component: %s\n", argv[2]);
+    return 2;
+  }
+#endif
+
   /* Statics start zeroed, so this is a no-op for the process that runs once.
    * It is here so the ledger's lifetime is stated rather than inherited from
    * BSS, which is what a test driving several runs in one process relies on. */

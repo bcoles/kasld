@@ -1,0 +1,132 @@
+#!/bin/sh
+# This file is part of KASLD - https://github.com/bcoles/kasld
+#
+# check-builtin-components — the built-in component layout answers for the same
+# components as the directory layout, and refuses the cases it must refuse.
+#
+# `make builtin` links every component into the orchestrator and dispatches on
+# --run-component instead of executing a file. The two layouts have to agree
+# about which components exist and about what each one reports, or a technique
+# behaves differently depending on which artifact shipped it.
+#
+# Soft dependency: SKIPs when kasld-builtin has not been built, because it is
+# not part of `make build` and a developer who never asked for it should not
+# see a failure. Run `make builtin` first to exercise this.
+#
+# Four assertions:
+#
+#   1. The dispatch table names exactly the components the directory holds.
+#      Each is derived independently -- the table from the sources at build
+#      time, the directory from what the linker produced -- so a component that
+#      reaches one layout and not the other shows up here.
+#   2. An unknown component name is a usage error (exit 2), never a
+#      fall-through to a normal run. A fall-through turns one wrong name into a
+#      full nested scan per child.
+#   3. --run-component with no name is the same usage error.
+#   4. A component's output and exit status are the same through either
+#      layout. Compared with digit runs normalised, because some components
+#      report their own pid and the timing ones report measurements: both
+#      differ from a second run of the SAME binary, so a byte comparison would
+#      report a difference that has nothing to do with the layout.
+# ---
+# <bcoles@gmail.com>
+
+set -u
+
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+
+if [ -t 1 ] || [ -n "${KASLD_COLOR:-}" ]; then
+  RED=$(printf '\033[31m')
+  GREEN=$(printf '\033[32m')
+  YELLOW=$(printf '\033[33m')
+  RESET=$(printf '\033[0m')
+else
+  RED=
+  GREEN=
+  YELLOW=
+  RESET=
+fi
+
+SINGLE=$(echo "$ROOT"/build/*/kasld-builtin | awk '{print $1}')
+{ [ -n "$SINGLE" ] && [ -x "$SINGLE" ]; } || {
+  printf '%scheck-builtin-components: SKIP%s (no kasld-builtin; run make builtin)\n' \
+    "$YELLOW" "$RESET"
+  exit 0
+}
+ARCH_DIR=$(dirname -- "$SINGLE")
+COMP_DIR="$ARCH_DIR/components"
+TABLE="$ARCH_DIR/obj/builtin/component_table.c"
+
+fail=0
+
+# Two scratch files, created before the first assertion that needs them rather
+# than inside it: assertion 4 reuses them, and a conditional creation leaves
+# them unset on the path where assertion 1 could not run.
+tbl=$(mktemp) || exit 1
+dir=$(mktemp) || exit 1
+trap 'rm -f "$tbl" "$dir"' EXIT
+
+# 1. the two inventories agree
+if [ -f "$TABLE" ] && [ -d "$COMP_DIR" ]; then
+  sed -n 's/^    { "\([^"]*\)".*/\1/p' "$TABLE" | sort > "$tbl"
+  for f in "$COMP_DIR"/*; do
+    [ -s "$f" ] || continue # a zero-byte stamp is an arch-gated component
+    [ -x "$f" ] || continue
+    basename -- "$f"
+  done | sort > "$dir"
+  if ! cmp -s "$tbl" "$dir"; then
+    printf '%scheck-builtin-components: FAIL%s (inventories differ)\n' \
+      "$RED" "$RESET"
+    diff "$dir" "$tbl" | sed 's/^/  /' | head -20
+    fail=1
+  fi
+else
+  printf '%scheck-builtin-components: FAIL%s (no table or no component dir)\n' \
+    "$RED" "$RESET"
+  fail=1
+fi
+
+# 2 + 3. the refusals
+"$SINGLE" --run-component no_such_component >/dev/null 2>&1 || st=$?
+st=${st:-0}
+if [ "$st" -ne 2 ]; then
+  printf '%scheck-builtin-components: FAIL%s (unknown component did not exit 2)\n' \
+    "$RED" "$RESET"
+  fail=1
+fi
+
+st=0
+"$SINGLE" --run-component >/dev/null 2>&1 || st=$?
+if [ "$st" -ne 2 ]; then
+  printf '%scheck-builtin-components: FAIL%s (missing name did not exit 2)\n' \
+    "$RED" "$RESET"
+  fail=1
+fi
+
+# 4. same answers through either layout
+checked=0
+for f in "$COMP_DIR"/*; do
+  [ -s "$f" ] || continue
+  [ -x "$f" ] || continue
+  n=$(basename -- "$f")
+  a=$("$SINGLE" --run-component "$n" 2>&1 | sed -E 's/[0-9]+/N/g')
+  ax=$?
+  b=$("$f" 2>&1 | sed -E 's/[0-9]+/N/g')
+  bx=$?
+  checked=$((checked + 1))
+  if [ "$a" != "$b" ] || [ "$ax" -ne "$bx" ]; then
+    printf '%scheck-builtin-components: FAIL%s (%s differs between layouts)\n' \
+      "$RED" "$RESET" "$n"
+    printf '%s\n' "$b" > "$tbl"
+    printf '%s\n' "$a" > "$dir"
+    diff "$tbl" "$dir" | sed 's/^/  /' | head -8
+    fail=1
+  fi
+done
+
+if [ "$fail" -eq 0 ]; then
+  printf '%scheck-builtin-components: OK%s (%s components, same answers both ways)\n' \
+    "$GREEN" "$RESET" "$checked"
+fi
+
+exit "$fail"

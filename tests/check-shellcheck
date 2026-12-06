@@ -34,8 +34,8 @@ if ! command -v shellcheck >/dev/null 2>&1; then
 fi
 
 # Every shipped shell script, detected by shebang (a #! line mentioning
-# sh/bash/...): the operator helpers in extra/ and the build/lint/replay drivers
-# under tests/.
+# sh/bash/...): the operator helpers in extra/, the build/lint/replay drivers
+# under tests/, and the build-time generators in scripts/.
 #
 # The directories are DISCOVERED rather than listed. A list is a second
 # inventory, and it fell behind: tests/container/ was added and its harness went
@@ -49,7 +49,12 @@ fi
 # fixture corpus is skipped outright: it holds captured filesystem trees, and a
 # script inside one is a captured fact rather than something this tree ships.
 scripts=
-for d in "$EXTRA/" "$ROOT/tests/" "$ROOT"/tests/*/; do
+#
+# The top level is enumerated rather than walked because not every directory
+# here is shipped: build/ holds artifacts and dev/ is not part of the tree at
+# all, so walking $ROOT/*/ would lint files the repository does not carry and
+# fail on them. A new directory of shipped scripts has to be added here.
+for d in "$EXTRA/" "$ROOT/tests/" "$ROOT"/tests/*/ "$ROOT/scripts/"; do
   case "$d" in */fixtures/) continue ;; esac
   for f in "$d"*; do
     [ -f "$f" ] || continue

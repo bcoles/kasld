@@ -568,6 +568,88 @@ $(SIDECHANNEL_BINS): $(COMP_DIR)/%: $(COMP_SRC_DIR)/%.c Makefile | $(COMP_DIR) $
 $(COMP_DIR)/kernelsnitch: $(COMP_SRC_DIR)/kernelsnitch.c Makefile | $(COMP_DIR) $(OBJ_DIR)
 	$(call cc-component, $(CC) $(ALL_CFLAGS) $(COMP_DEPFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $< $(PTHREAD_LIBS) -o $@)
 
+# =========================================================================
+# Built-in components (opt-in, not part of `build`)
+#
+# The same component sources compiled as objects and linked into one
+# executable that dispatches on `--run-component <name>`, instead of a
+# directory of per-component binaries. Built by `make builtin`; nothing in the
+# default build depends on it, so a developer pays for it only on request.
+#
+# The component set comes from $(SRC_FILES) -- the SOURCES -- never from a glob
+# of built objects. An object whose source was renamed or deleted survives
+# under obj/ exactly as an orphaned binary survives under components/, and a
+# glob would link it in and dispatch to it: a removed technique still running,
+# from a source no longer in the tree, which is the failure prune-components
+# exists to prevent. Reading the source list means a deleted component leaves
+# the table by construction.
+#
+# `main` is renamed per component at the preprocessor so the entry points do
+# not collide in one link. These objects are compiled separately from the
+# per-component binaries for now; unifying the two compiles is a later step,
+# and leaving the shipped path untouched is what makes this one verifiable.
+# =========================================================================
+SCRIPT_DIR     := ./scripts
+BUILTIN_OBJ_DIR := $(OBJ_DIR)/builtin
+BUILTIN_COMPS   := $(patsubst $(COMP_SRC_DIR)/%.c,%,$(SRC_FILES))
+BUILTIN_OBJS    := $(addprefix $(BUILTIN_OBJ_DIR)/,$(addsuffix .o,$(BUILTIN_COMPS)))
+BUILTIN_TABLE   := $(BUILTIN_OBJ_DIR)/component_table.c
+BUILTIN_DECLS   := $(BUILTIN_OBJ_DIR)/component_decls.h
+BUILTIN_BIN     := $(ARCH_DIR)/kasld-builtin
+
+$(BUILTIN_OBJ_DIR):
+	@mkdir -p "$(BUILTIN_OBJ_DIR)"
+
+# One rule per component class, mirroring the binary rules above so a
+# component is compiled the same way in both paths. -O0 for the side-channel
+# set is per translation unit, so it survives a shared link untouched.
+# The declarations header is generated from the sources and rewritten only
+# when it changes, so touching one component does not recompile every object.
+$(BUILTIN_DECLS): $(SRC_FILES) Makefile | $(BUILTIN_OBJ_DIR)
+	$(Q)$(SCRIPT_DIR)/gen-components.sh decls $@ '$(CC)' '$(ALL_CFLAGS) -I$(SRC_DIR)' $(SRC_FILES)
+
+$(BUILTIN_OBJ_DIR)/%.o: $(COMP_SRC_DIR)/%.c $(BUILTIN_DECLS) Makefile | $(BUILTIN_OBJ_DIR)
+	$(call cc-component, $(CC) $(ALL_CFLAGS) $(DEPFLAGS) -I$(SRC_DIR) -include $(BUILTIN_DECLS) -Dmain=comp_$*_main -c $< -o $@)
+
+ifeq ($(HAVE_ZLIB),1)
+$(addprefix $(BUILTIN_OBJ_DIR)/,$(addsuffix .o,$(ZLIB_COMPONENTS))): $(BUILTIN_OBJ_DIR)/%.o: $(COMP_SRC_DIR)/%.c $(BUILTIN_DECLS) Makefile $(ZLIB_DEP) | $(BUILTIN_OBJ_DIR)
+	$(call cc-component, $(CC) $(ALL_CFLAGS) $(DEPFLAGS) -I$(SRC_DIR) -include $(BUILTIN_DECLS) -DHAVE_ZLIB -Dmain=comp_$*_main -c $< -o $@)
+endif
+
+$(addprefix $(BUILTIN_OBJ_DIR)/,$(addsuffix .o,$(SIDECHANNEL_COMPONENTS))): $(BUILTIN_OBJ_DIR)/%.o: $(COMP_SRC_DIR)/%.c $(BUILTIN_DECLS) Makefile | $(BUILTIN_OBJ_DIR)
+	$(call cc-component, $(CC) $(ALL_CFLAGS) $(DEPFLAGS) -O0 -U_FORTIFY_SOURCE -I$(SRC_DIR) -include $(BUILTIN_DECLS) -Dmain=comp_$*_main -c $< -o $@)
+
+# The dispatch table, generated from the source list. An arch-gated component
+# compiles to a zero-byte stamp (cc-component, above), and a stamp is not a
+# table entry: only objects carrying content are named, so the table holds
+# exactly the components this architecture actually built.
+$(BUILTIN_TABLE): $(BUILTIN_OBJS) $(BUILTIN_DECLS) Makefile | $(BUILTIN_OBJ_DIR)
+	$(Q)$(SCRIPT_DIR)/gen-components.sh table $@ $(BUILTIN_DECLS) $(BUILTIN_OBJS)
+
+# A second orchestrator object, compiled with the built-in table reachable. The
+# shipped kasld binary links the first one and is untouched by this target.
+$(BUILTIN_OBJ_DIR)/orchestrator.o: $(KASLD_SRC) Makefile VERSION | $(BUILTIN_OBJ_DIR)
+	$(call ccv,CC,$@)
+	$(Q)$(CC) $(ALL_CFLAGS) $(DEPFLAGS) $(PTHREAD_CFLAGS) -I$(SRC_DIR) -I$(BUILTIN_OBJ_DIR) -DKASLD_BUILTIN_COMPONENTS -DVERSION='"$(VERSION)"' -c $< -o $@
+
+$(BUILTIN_OBJ_DIR)/component_table.o: $(BUILTIN_TABLE) | $(BUILTIN_OBJ_DIR)
+	$(call ccv,CC,$@)
+	$(Q)$(CC) $(ALL_CFLAGS) -I$(SRC_DIR) -I$(BUILTIN_OBJ_DIR) -c $< -o $@
+
+.PHONY: builtin
+builtin : $(BUILTIN_BIN)
+
+# Linked from the objects that carry content: a zero-byte stamp is not an
+# object a linker can read, and the table does not name one either.
+BUILTIN_ORCH_OBJS := $(BUILTIN_OBJ_DIR)/orchestrator.o $(OBJ_DIR)/capture.o \
+    $(OBJ_DIR)/discard.o $(OBJ_DIR)/meta.o $(OBJ_DIR)/environment.o \
+    $(OBJ_DIR)/render.o $(OBJ_DIR)/report.o $(RENDER_MODE_OBJS) \
+    $(OBJ_DIR)/region_info.o $(ENGINE_OBJS)
+
+$(BUILTIN_BIN): $(BUILTIN_OBJ_DIR)/component_table.o $(BUILTIN_ORCH_OBJS) $(BUILTIN_OBJS)
+	$(call ccv,LD,$@)
+	$(Q)$(CC) $(ALL_CFLAGS) $(ALL_LDFLAGS) $(BUILTIN_OBJ_DIR)/component_table.o $(BUILTIN_ORCH_OBJS) $(shell for o in $(BUILTIN_OBJS); do [ -s "$$o" ] && printf '%s ' "$$o"; done) $(if $(filter 1,$(HAVE_ZLIB)),-lz,) $(PTHREAD_LIBS) -o $@
+
 # Component binaries whose source is gone. A rename or a deletion leaves the old
 # binary behind, and the orchestrator runs every executable it finds in this
 # directory -- so a removed technique keeps running, from a source no longer in
@@ -1282,6 +1364,7 @@ lint :
 	    $(TEST_DIR)/check-vm-ledger \
 	    $(TEST_DIR)/check-zlib-components \
 	    $(TEST_DIR)/check-component-prune \
+	    $(TEST_DIR)/check-builtin-components \
 	    $(TEST_DIR)/check-suite-registry \
 	    $(TEST_DIR)/check-render-model-only \
 	    $(TEST_DIR)/check-render-no-acquire \
@@ -1891,6 +1974,7 @@ help:
 	@echo "  Targets:"
 	@echo "      build           Build kasld and all components (default)"
 	@echo "      run             Build and run kasld"
+	@echo "      builtin         Build with the components linked in (one file)"
 	@echo "      cross           Cross-compile for all supported architectures"
 	@echo "      cross-deps      Build static zlib for the cross targets (network)"
 	@echo "      verify-zlib     Check cross builds link zlib where they need it"
