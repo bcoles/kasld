@@ -39,6 +39,8 @@
 set -u
 
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+# shellcheck source=tests/lib/host-build.sh
+. "$ROOT/tests/lib/host-build.sh"
 
 if [ -t 1 ] || [ -n "${KASLD_COLOR:-}" ]; then
   RED=$(printf '\033[31m')
@@ -52,9 +54,18 @@ else
   RESET=
 fi
 
-BUILTIN=$(echo "$ROOT"/build/*/kasld-builtin | awk '{print $1}')
-{ [ -n "$BUILTIN" ] && [ -x "$BUILTIN" ]; } || {
-  printf '%scheck-builtin-components: SKIP%s (no kasld-builtin; run make builtin)\n' \
+# The native build, resolved the way the build names it. The first
+# build/*/kasld-builtin in glob order is whichever triple sorts first, which is
+# a cross build once one has been built.
+BUILTIN=
+for t in $(host_triples); do
+  if [ -x "$ROOT/build/$t/kasld-builtin" ]; then
+    BUILTIN=$ROOT/build/$t/kasld-builtin
+    break
+  fi
+done
+[ -n "$BUILTIN" ] || {
+  printf '%scheck-builtin-components: SKIP%s (no native kasld-builtin; run make builtin)\n' \
     "$YELLOW" "$RESET"
   exit 0
 }
