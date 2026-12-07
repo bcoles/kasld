@@ -40,6 +40,11 @@ silently mis-degrade).
   under `SCMP_ACT_ERRNO` (EPERM) and `SCMP_ACT_KILL` (SIGSYS) the orchestrator
   must survive and report the block as `access_denied` (not "found nothing").
   Uses `seccomp-exec` (a raw seccomp-BPF wrapper; x86_64).
+- **Bundled binary under a filter refusing `execveat` (LIVE).** `kasld-builtin`
+  starts each component by executing itself, with the same `execve` a component
+  file is started with. Under a filter that refuses `execveat` (EPERM or
+  SIGSYS) every component must start as it does unfiltered. Skips when no
+  `kasld-builtin` has been built (`make builtin`).
 - **Real masked /proc (LIVE).** `unshare -Urmpf --mount-proc` + `/dev/null`
   bind-mounted over kcore/iomem/kallsyms/modules — a genuine masked /proc
   (readable-but-empty), distinct from the SYSROOT delete (ENOENT). No crash.
@@ -68,12 +73,13 @@ silently mis-degrade).
   kernel, for runtime behaviour a replay cannot exercise. Unprivileged; each
   LIVE check note-skips cleanly when its facility is unavailable.
 
-A skip is silent, so the summary states how much of the harness ran (`11 of 13
+A skip is silent, so the summary states how much of the harness ran (`13 of 15
 checks ran`) and the run fails below `SCOPE_FLOOR` — a scope too small to mean
 anything is a broken harness, not a clean run. The default is the measured
 facilities-stripped figure: without `systemd-run`, `unshare` and `taskset` the
-run goes eleven checks to nine and still passes, which is correct, while the
-count makes the narrowing visible. `KASLD_CONTAINER_SCOPE_FLOOR` overrides it
+run loses two checks, and on a host with no `kasld-builtin` goes eleven checks
+to nine and still passes, which is correct, while the count makes the narrowing
+visible. `KASLD_CONTAINER_SCOPE_FLOOR` overrides it
 for a runner whose surviving set has been observed.
 
 ## Helpers

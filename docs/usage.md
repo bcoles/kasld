@@ -1031,8 +1031,10 @@ The exit status reports whether the scan *ran*, not whether the host passed:
 - `1` — ran to completion; no leak produced a result. This is a healthy host,
   not an error: the KASLR window analysis and, with `-H`, the hardening report
   are still written.
-- `2` — usage error, conflicting output-format flags, or the component
-  directory could not be found.
+- `2` — usage error, conflicting output-format flags, the component directory
+  could not be found, or none of the components due to run could be started.
+  In that case the summary is still written, and its windows are the
+  architecture's defaults, not a measurement.
 - `3` — the target kernel addresses memory more widely than this build can
   represent, which is a 32-bit build against a 64-bit kernel. No analysis is
   attempted, and the output carries no layout or KASLR fields.

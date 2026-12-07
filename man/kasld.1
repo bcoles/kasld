@@ -203,8 +203,10 @@ configuration facts with no address result behind it. Only in this mode does
 the status describe the output rather than the scan.
 .TP
 .B 2
-Usage error, conflicting output-format flags, or the component directory could
-not be found.
+Usage error, conflicting output-format flags, the component directory could
+not be found, or none of the components due to run could be started. In that
+case the summary is still written, and its windows are the architecture's
+defaults, not a measurement.
 .TP
 .B 3
 This build does not model the kernel being analysed. No analysis is attempted,

@@ -3,10 +3,11 @@
 // Orchestrator: discovers and runs leak components, then post-processes
 // tagged output to produce a section-aware summary.
 //
-// Component discovery order:
+// Components come from the first of:
 //   1. KASLD_COMPONENT_DIR environment variable (explicit override)
-//   2. components/ relative to the binary (build tree / tarball)
-//   3. ../libexec/kasld/ relative to the binary (FHS install)
+//   2. the components linked into this binary, where it was built with them
+//   3. components/ relative to the binary (build tree / tarball)
+//   4. ../libexec/kasld/ relative to the binary (FHS install)
 //
 // Tagged line format (full spec: src/include/kasld/api.h):
 //   <type> <region>[:<name>] pos=<pos> conf=<conf>
@@ -22,8 +23,9 @@
 
 #define _POSIX_C_SOURCE 200809L
 
-#ifdef KASLD_BUILTIN_COMPONENTS
 #include "include/kasld/component_table.h"
+#ifdef KASLD_BUILTIN_COMPONENTS
+#include "include/kasld/self_exec.h"
 #endif
 #include "include/kasld/engine.h"
 #include "include/kasld/engine_rules.h"
@@ -402,6 +404,9 @@ struct component {
                         * method-based inference when "phase:" is absent. */
   int is_experimental; /* set from status:experimental in .kasld_meta */
   enum component_source source; /* from "source:" in .kasld_meta */
+  /* Its entry in the table of components linked into this binary, or NULL for
+   * a component file in a directory. */
+  const struct kasld_builtin_component *builtin;
   /* Why it will not run, or CEX_NONE. Set by the apply_*_filter() passes in
    * the order they run; read by the scheduler and by every site that reports
    * the run, so no reader has to work the reason out again. */
@@ -425,6 +430,27 @@ static const char *component_path(const struct component *c, char *buf,
   if (n < 0 || (size_t)n >= bufsz)
     return NULL;
   return buf;
+}
+
+/* What a component declares about itself: its metadata or its explanation,
+ * as a copy the caller owns and parse_meta() may split in place. A built-in
+ * component's comes from the table; a component file's from the ELF section in
+ * the file. NULL where the component declares none. */
+enum component_text { CTEXT_META, CTEXT_EXPLAIN };
+
+static char *component_text(const struct component *c,
+                            enum component_text which) {
+  if (c->builtin) {
+    const char *t =
+        which == CTEXT_META ? c->builtin->meta : c->builtin->explain;
+    return t ? strdup(t) : NULL;
+  }
+  char cpath[KASLD_PATH_MAX];
+  const char *cp = component_path(c, cpath, sizeof(cpath));
+  if (!cp)
+    return NULL;
+  return extract_elf_section(cp, which == CTEXT_META ? ".kasld_meta"
+                                                     : ".kasld_explain");
 }
 
 const char *kasld_origin_name(int idx) {
@@ -453,70 +479,10 @@ static int component_cmp(const void *a, const void *b) {
   return strcmp(ca->name, cb->name);
 }
 
-/* Resolve the directory of the running binary via /proc/self/exe */
-static int get_self_dir(char *buf, size_t buflen) {
-  ssize_t len = readlink("/proc/self/exe", buf, buflen - 1);
-  if (len < 0)
-    return -1;
-  buf[len] = '\0';
-
-  /* Truncate to directory */
-  char *slash = strrchr(buf, '/');
-  if (slash)
-    *slash = '\0';
-  else
-    return -1;
-
-  return 0;
-}
-
-/* Try to open a component directory. Returns DIR* or NULL. */
-static DIR *try_component_dir(const char *base, const char *rel, char *resolved,
-                              size_t rlen) {
-  int n = snprintf(resolved, rlen, "%s/%s", base, rel);
-  if (n < 0 || (size_t)n >= rlen)
-    return NULL;
-  return opendir(resolved);
-}
-
-/* Discover component directory using search order */
 #ifndef KASLD_TESTING
-static int discover_components(void) {
-  char comp_dir[KASLD_PATH_MAX];
-  DIR *d = NULL;
-
-  /* 1. KASLD_COMPONENT_DIR env var */
-  const char *env = getenv("KASLD_COMPONENT_DIR");
-  if (env && env[0]) {
-    snprintf(comp_dir, sizeof(comp_dir), "%s", env);
-    d = opendir(comp_dir);
-  }
-
-  /* 2-3. Resolve relative to binary */
-  if (!d) {
-    char self_dir[KASLD_PATH_MAX];
-    if (get_self_dir(self_dir, sizeof(self_dir)) < 0) {
-      fprintf(stderr, "error: cannot resolve binary location\n");
-      return -1;
-    }
-
-    /* 2. components/ beside the binary */
-    d = try_component_dir(self_dir, "components", comp_dir, sizeof(comp_dir));
-
-    /* 3. ../libexec/kasld/ (FHS install) */
-    if (!d)
-      d = try_component_dir(self_dir, "../libexec/kasld", comp_dir,
-                            sizeof(comp_dir));
-  }
-
-  if (!d) {
-    fprintf(stderr, "error: cannot find component directory\n");
-    fprintf(stderr, "  tried: components/ and ../libexec/kasld/ "
-                    "relative to binary\n");
-    fprintf(stderr, "  hint:  set KASLD_COMPONENT_DIR environment variable\n");
-    return -1;
-  }
-
+/* Read the regular executables in comp_dir, open as d, into components[], and
+ * close d. */
+static int scan_component_dir(DIR *d, const char *comp_dir) {
   snprintf(component_dir, sizeof(component_dir), "%s", comp_dir);
 
   /* Scan directory for executables */
@@ -587,6 +553,114 @@ static int discover_components(void) {
 
   return 0;
 }
+
+#ifdef KASLD_BUILTIN_COMPONENTS
+/* The components linked into this binary. The table cannot hold more than
+ * MAX_COMPONENTS entries; the build fails if it would. */
+static int discover_builtin_components(void) {
+  if (kasld_self_locate() < 0) {
+    fprintf(stderr,
+            "error: cannot find this binary to run its components: %s\n",
+            strerror(errno));
+    return -1;
+  }
+  for (int i = 0; i < kasld_builtin_component_count; i++) {
+    struct component *c = &components[num_components++];
+    snprintf(c->name, sizeof(c->name), "%s", kasld_builtin_components[i].name);
+    c->builtin = &kasld_builtin_components[i];
+  }
+  if (num_components == 0) {
+    fprintf(stderr, "error: no components are built into this binary\n");
+    return -1;
+  }
+  qsort(components, (size_t)num_components, sizeof(struct component),
+        component_cmp);
+  return 0;
+}
+
+/* KASLD_COMPONENT_DIR replaces the built-in set rather than adding to it, so a
+ * directory that cannot be opened is an error: running the built-in set instead
+ * would run components the operator did not ask for. */
+static int discover_components(void) {
+  const char *env = getenv("KASLD_COMPONENT_DIR");
+  if (!env || !env[0])
+    return discover_builtin_components();
+
+  DIR *d = opendir(env);
+  if (!d) {
+    fprintf(stderr, "error: cannot open component directory %s: %s\n", env,
+            strerror(errno));
+    return -1;
+  }
+  return scan_component_dir(d, env);
+}
+#else
+/* Resolve the directory of the running binary via /proc/self/exe */
+static int get_self_dir(char *buf, size_t buflen) {
+  ssize_t len = readlink("/proc/self/exe", buf, buflen - 1);
+  if (len < 0)
+    return -1;
+  buf[len] = '\0';
+
+  /* Truncate to directory */
+  char *slash = strrchr(buf, '/');
+  if (slash)
+    *slash = '\0';
+  else
+    return -1;
+
+  return 0;
+}
+
+/* Try to open a component directory. Returns DIR* or NULL. */
+static DIR *try_component_dir(const char *base, const char *rel, char *resolved,
+                              size_t rlen) {
+  int n = snprintf(resolved, rlen, "%s/%s", base, rel);
+  if (n < 0 || (size_t)n >= rlen)
+    return NULL;
+  return opendir(resolved);
+}
+
+/* Discover component directory using search order */
+static int discover_components(void) {
+  char comp_dir[KASLD_PATH_MAX];
+  DIR *d = NULL;
+
+  /* 1. KASLD_COMPONENT_DIR env var */
+  const char *env = getenv("KASLD_COMPONENT_DIR");
+  if (env && env[0]) {
+    snprintf(comp_dir, sizeof(comp_dir), "%s", env);
+    d = opendir(comp_dir);
+  }
+
+  /* 2-3. Resolve relative to binary */
+  if (!d) {
+    char self_dir[KASLD_PATH_MAX];
+    if (get_self_dir(self_dir, sizeof(self_dir)) < 0) {
+      fprintf(stderr, "error: cannot resolve binary location\n");
+      return -1;
+    }
+
+    /* 2. components/ beside the binary */
+    d = try_component_dir(self_dir, "components", comp_dir, sizeof(comp_dir));
+
+    /* 3. ../libexec/kasld/ (FHS install) */
+    if (!d)
+      d = try_component_dir(self_dir, "../libexec/kasld", comp_dir,
+                            sizeof(comp_dir));
+  }
+
+  if (!d) {
+    fprintf(stderr, "error: cannot find component directory\n");
+    fprintf(stderr, "  tried: components/ and ../libexec/kasld/ "
+                    "relative to binary\n");
+    fprintf(stderr, "  hint:  set KASLD_COMPONENT_DIR environment variable\n");
+    return -1;
+  }
+
+  return scan_component_dir(d, comp_dir);
+}
+#endif /* KASLD_BUILTIN_COMPONENTS */
 #endif /* !KASLD_TESTING */
 
 /* =========================================================================
@@ -602,10 +676,10 @@ static long deadline_remaining_ms(const struct timespec *deadline) {
   return ms > 0 ? ms : 0;
 }
 
-/* Classify components by reading .kasld_meta from each binary.
+/* Classify components by reading each one's metadata.
  * Sets phase to the value of the "phase:" key ("inference" or "probing").
- * Defaults to "inference" when the key is absent or the binary has no
- * .kasld_meta section. */
+ * Defaults to "inference" when the key is absent or the component declares no
+ * metadata. */
 #ifndef KASLD_TESTING
 /* Map the "source:" value to the axis. Any other answer — the key absent from
  * a metadata block that exists, or a value this build does not know — is
@@ -621,9 +695,7 @@ static enum component_source component_source_from_meta(const char *v) {
 
 static void classify_components(void) {
   for (int i = 0; i < num_components; i++) {
-    char cpath[KASLD_PATH_MAX];
-    const char *cp = component_path(&components[i], cpath, sizeof(cpath));
-    char *meta_raw = cp ? extract_elf_section(cp, ".kasld_meta") : NULL;
+    char *meta_raw = component_text(&components[i], CTEXT_META);
     if (!meta_raw) {
       snprintf(components[i].phase, sizeof(components[i].phase), "inference");
       /* No metadata section: not a component this build produced, so the
@@ -1060,14 +1132,17 @@ static int run_component(const struct component *c) {
    * table rather than a counter, so it does not depend on completion order. */
   const int slot = (int)(c - components);
   char cpath[KASLD_PATH_MAX];
-  const char *cp = component_path(c, cpath, sizeof(cpath));
-  if (!cp)
-    return -1;
+  const char *cp = NULL;
+  if (!c->builtin) {
+    cp = component_path(c, cpath, sizeof(cpath));
+    if (!cp)
+      return -1;
+  }
 
   /* Extract explain string before execution (if --explain active or JSON) */
   char *explain_str = NULL;
   if (explain_mode || out_format == OUT_JSON)
-    explain_str = extract_elf_section(cp, ".kasld_explain");
+    explain_str = component_text(c, CTEXT_EXPLAIN);
 
   /* One log slot per component, addressed by its discovery slot rather than
    * claimed from a counter: each running component owns a distinct slot by
@@ -1079,7 +1154,7 @@ static int run_component(const struct component *c) {
    * read it. The section is handed straight to the log slot, and the entries
    * parse_meta() records point into it, so a pointer meta_get() returns stays
    * good for the run: the renderers read them long after this returns. */
-  clog->meta_raw = extract_elf_section(cp, ".kasld_meta");
+  clog->meta_raw = component_text(c, CTEXT_META);
   if (parse_meta(clog->meta_raw, &clog->meta))
     kasld_discard_record(DISCARD_CAPACITY, DSRC_META);
 
@@ -1150,9 +1225,19 @@ static int run_component(const struct component *c) {
      * refuses with ENOEXEC unless binfmt_misc is registered. Pointing
      * the wrapper at the host-arch qemu-<guest> binary lets the child
      * cross the ABI boundary correctly. Inherited env (including
-     * KASLD_SYSROOT) propagates through.
+     * KASLD_SYSROOT) propagates through. A built-in component is passed as
+     * this binary's path followed by --run-component and its name.
      * Empty / unset → direct execve of the component (the normal path). */
     const char *wrap = getenv("KASLD_EXEC_WRAPPER");
+#ifdef KASLD_BUILTIN_COMPONENTS
+    if (c->builtin) {
+      /* A copy the exec can take as an argv entry, which is not const. */
+      char name[sizeof(c->name)];
+      memcpy(name, c->name, sizeof(name));
+      kasld_self_exec(name, wrap);
+      _exit(127);
+    }
+#endif
     if (wrap && *wrap) {
       execl(wrap, wrap, cp, (char *)NULL);
       /* fall-through to _exit on failure */
@@ -4059,6 +4144,18 @@ int main(int argc, char *argv[]) {
    * is the success case, not an error — so every format renders the summary.
    * The exit code still distinguishes "found leaks" (0) from "none" (1). */
   int printed_base = emit_summary();
+
+  /* Every component due to run failed to execute. The windows above are the
+   * architecture's defaults rather than a measurement, so the run is not the
+   * "no leak produced a result" of exit 1. */
+  if (num_active_components > 0) {
+    int shown;
+    if (collect_outcome_names(OUTCOME_NOT_STARTED, NULL, 0, &shown) ==
+        num_active_components) {
+      fprintf(stderr, "error: no component could be started\n");
+      return 2;
+    }
+  }
 
   /* --base is the one mode whose status answers the question its output
    * answers. Everywhere else the status reports whether any component emitted

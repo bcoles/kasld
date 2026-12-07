@@ -16,6 +16,9 @@
 # expected address is a property of the fixture and not of wherever the suite
 # happens to run.
 #
+# So is the status of a run in which no component could be started, which must
+# not be the exit 1 of a host that yielded nothing.
+#
 # x86_64 host only (runs the native binary); soft-skips when the host is not
 # x86_64 or the binary is not built, matching the other optional guards.
 # ---
@@ -136,6 +139,26 @@ if [ -d "$FIX" ]; then
   fi
 else
   printf '    note: fixture mainline-7.0.0 absent; --base positive branch skipped\n'
+fi
+
+# No component started: exit 2, where a run whose components started and found
+# nothing exits 1. One stub component under an empty capture, so the run reads
+# nothing from this host; a KASLD_EXEC_WRAPPER that does not exist makes the
+# stub's exec fail.
+stubdir=$(mktemp -d) || exit 1
+printf '#!/bin/sh\nexit 0\n' > "$stubdir/stub"
+chmod +x "$stubdir/stub"
+KASLD_SYSROOT=/nonexistent-sysroot KASLD_COMPONENT_DIR="$stubdir" \
+  KASLD_EXEC_WRAPPER='' "$BIN" -q >/dev/null 2>&1
+rc=$?
+KASLD_SYSROOT=/nonexistent-sysroot KASLD_COMPONENT_DIR="$stubdir" \
+  KASLD_EXEC_WRAPPER="$stubdir/missing" "$BIN" -q >/dev/null 2>&1
+nrc=$?
+rm -rf "$stubdir"
+if [ "$rc" -ne 1 ] || [ "$nrc" -ne 2 ]; then
+  printf '    FAIL: a stub that runs -> exit %s, expected 1; one that cannot start -> exit %s, expected 2\n' \
+    "$rc" "$nrc"
+  fail=1
 fi
 
 if [ "$fail" -ne 0 ]; then

@@ -11,14 +11,16 @@
 // harness without a container runtime, seccomp library, or privilege
 // (PR_SET_NO_NEW_PRIVS lets an unprivileged process install a filter).
 //
-// The filter is narrow: it blocks perf_event_open() (kasld's most
-// commonly-filtered syscall) and allows everything else. The filter is
+// The filter is narrow: it blocks one syscall and allows everything else. By
+// default that is perf_event_open(), kasld's most commonly-filtered syscall;
+// execveat() can be named instead, a call a filter may refuse while it admits
+// execve(), which is the one kasld starts its components with. The filter is
 // inherited across execve() and fork(), so it applies to the exec'd kasld and
 // every component subprocess it forks — exactly a container's syscall gate.
 //
-// Usage:  seccomp-exec <errno|kill> <program> [args...]
-//   errno  perf_event_open() fails with EPERM      (docker-default shape)
-//   kill   perf_event_open() kills the caller (SIGSYS)  (strict shape)
+// Usage:  seccomp-exec <errno|kill>[:execveat] <program> [args...]
+//   errno  the syscall fails with EPERM      (docker-default shape)
+//   kill   the syscall kills the caller (SIGSYS)  (strict shape)
 //
 // x86_64 only (the BPF audits AUDIT_ARCH_X86_64); a no-op passthrough on other
 // arches so the harness degrades to a plain exec rather than mis-filtering.
@@ -50,16 +52,16 @@
 #define SECCOMP_RET_KILL_PROCESS SECCOMP_RET_KILL_THREAD
 #endif
 
-static int install_filter(unsigned int block_action) {
+static int install_filter(unsigned int block_action, long block_nr) {
   struct sock_filter code[] = {
       /* Guard on the syscall ABI: a non-x86_64 ABI (e.g. a 32-bit compat
        * syscall) is allowed unconditionally rather than mis-numbered. */
       BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch)),
       BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AUDIT_ARCH_X86_64, 1, 0),
       BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
-      /* Load the syscall number; block perf_event_open, allow the rest. */
+      /* Load the syscall number; block the one named, allow the rest. */
       BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
-      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_perf_event_open, 0, 1),
+      BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (unsigned int)block_nr, 0, 1),
       BPF_STMT(BPF_RET | BPF_K, block_action),
       BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
   };
@@ -81,22 +83,34 @@ static int install_filter(unsigned int block_action) {
 
 int main(int argc, char **argv) {
   if (argc < 3) {
-    fprintf(stderr, "usage: %s <errno|kill> <program> [args...]\n", argv[0]);
+    fprintf(stderr, "usage: %s <errno|kill>[:execveat] <program> [args...]\n",
+            argv[0]);
     return 2;
   }
   const char *mode = argv[1];
 
 #ifdef SECCOMP_EXEC_ACTIVE
   unsigned int action;
-  if (strcmp(mode, "errno") == 0)
+  long nr = __NR_perf_event_open;
+  const char *sc = strchr(mode, ':');
+  size_t alen = sc ? (size_t)(sc - mode) : strlen(mode);
+  if (sc) {
+    if (strcmp(sc + 1, "execveat") != 0) {
+      fprintf(stderr, "%s: the only syscall that can be named is execveat\n",
+              argv[0]);
+      return 2;
+    }
+    nr = __NR_execveat;
+  }
+  if (alen == 5 && strncmp(mode, "errno", alen) == 0)
     action = SECCOMP_RET_ERRNO | (EPERM & SECCOMP_RET_DATA);
-  else if (strcmp(mode, "kill") == 0)
+  else if (alen == 4 && strncmp(mode, "kill", alen) == 0)
     action = SECCOMP_RET_KILL_PROCESS;
   else {
     fprintf(stderr, "%s: mode must be 'errno' or 'kill'\n", argv[0]);
     return 2;
   }
-  if (install_filter(action) != 0)
+  if (install_filter(action, nr) != 0)
     return 3;
 #else
   fprintf(stderr,

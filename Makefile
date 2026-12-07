@@ -648,10 +648,10 @@ builtin : $(BUILTIN_BIN)
 
 # Linked from the objects that carry content: a zero-byte stamp is not an
 # object a linker can read, and the table does not name one either.
-BUILTIN_ORCH_OBJS := $(BUILTIN_OBJ_DIR)/orchestrator.o $(OBJ_DIR)/capture.o \
-    $(OBJ_DIR)/discard.o $(OBJ_DIR)/meta.o $(OBJ_DIR)/environment.o \
-    $(OBJ_DIR)/render.o $(OBJ_DIR)/report.o $(RENDER_MODE_OBJS) \
-    $(OBJ_DIR)/region_info.o $(ENGINE_OBJS)
+BUILTIN_ORCH_OBJS := $(BUILTIN_OBJ_DIR)/orchestrator.o $(OBJ_DIR)/self_exec.o \
+    $(OBJ_DIR)/capture.o $(OBJ_DIR)/discard.o $(OBJ_DIR)/meta.o \
+    $(OBJ_DIR)/environment.o $(OBJ_DIR)/render.o $(OBJ_DIR)/report.o \
+    $(RENDER_MODE_OBJS) $(OBJ_DIR)/region_info.o $(ENGINE_OBJS)
 
 $(BUILTIN_BIN): $(BUILTIN_OBJ_DIR)/component_table.o $(BUILTIN_ORCH_OBJS) $(BUILTIN_OBJS)
 	$(call ccv,LD,$@)
@@ -871,8 +871,8 @@ $(TEST_OUTCOME_BIN): $(TEST_DIR)/test_outcome.c $(HDRS) | $(TEST_OBJ_DIR)
 
 # seccomp-exec: installs a minimal seccomp-BPF filter then execs its argv, so
 # tests/container/run can run kasld under a container-shaped syscall gate
-# (perf_event_open → EPERM or SIGSYS) without a container runtime. Standalone
-# helper, no kasld sources to link.
+# (perf_event_open or execveat → EPERM or SIGSYS) without a container runtime.
+# Standalone helper, no kasld sources to link.
 SECCOMP_EXEC_BIN := $(TEST_OBJ_DIR)/seccomp-exec
 
 $(SECCOMP_EXEC_BIN): $(TEST_DIR)/container/seccomp-exec.c | $(TEST_OBJ_DIR)

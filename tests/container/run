@@ -77,8 +77,8 @@ note() { SKIP_N=$((SKIP_N+1)); printf '  %snote%s %s\n' "$YEL" "$RST" "$1"; }
 # A check whose facility is absent note-skips, which is right -- but the summary
 # read "N pass, 0 fail" whatever N was, so a run that exercised four checks
 # reported success in the same words as one that exercised twelve. Removing
-# systemd-run, unshare and taskset from PATH takes this harness from eleven
-# checks to nine, and it still reported success: the narrowing is invisible
+# systemd-run, unshare and taskset from PATH takes two checks out of this
+# harness, and it still reported success: the narrowing is invisible
 # exactly where it matters, which is a runner image quietly losing a facility.
 #
 # So the number of checks that RAN is part of the result. The floor is the same
@@ -239,6 +239,52 @@ else
         fail "seccomp(kill): SIGSYS misclassified as '$ok' (expected access_denied, as errno) — a denied oracle looks like 'ran, found nothing'"
       fi ;;
   esac
+fi
+
+echo
+echo "== portability: kasld-builtin under a filter refusing execveat (LIVE) =="
+# kasld-builtin starts each component by executing itself, and must need no
+# syscall to do so that a component directory does not, so that a sandbox
+# running one layout runs the other. A filter that refuses execveat while it
+# admits execve is the case that separates them. Under an empty capture the
+# components and their outcomes are fixed, so a filtered run must match the
+# unfiltered one component for component, under either action. The control is
+# an execveat the filter must stop; one that runs makes the check inconclusive.
+BUILTIN_BIN="$HOSTDIR/kasld-builtin"
+outcomes() {  # FILE -> sorted name=outcome lines | PARSE-ERROR
+  python3 - "$1" <<'PY'
+import json,sys
+try: d=json.load(open(sys.argv[1]))
+except Exception: print("PARSE-ERROR"); sys.exit(0)
+for c in sorted(d.get("components",[]), key=lambda c: c.get("name","")):
+    print("%s=%s" % (c.get("name"), c.get("outcome")))
+PY
+}
+if [ "$(uname -m)" != x86_64 ]; then
+  note "builtin-exec: x86_64-only helper — skipped on $(uname -m)"
+elif [ ! -x "$SE" ]; then
+  note "builtin-exec: helper not built ($SE) — skipped (run 'make test-container')"
+elif [ ! -x "$BUILTIN_BIN" ]; then
+  note "builtin-exec: no kasld-builtin beside $HOSTBIN — skipped (run 'make builtin')"
+elif "$SE" kill:execveat python3 -I -c \
+    'import os; os.execve(os.open("/bin/true", os.O_RDONLY), ["true"], {})' \
+    >/dev/null 2>&1; then
+  note "builtin-exec: execveat ran under the filter — inconclusive"
+else
+  KASLD_SYSROOT=/nonexistent-sysroot "$BUILTIN_BIN" -j >"$WORK/bx.open.json" 2>/dev/null
+  outcomes "$WORK/bx.open.json" >"$WORK/bx.open"
+  for act in errno kill; do
+    KASLD_SYSROOT=/nonexistent-sysroot "$SE" "$act:execveat" "$BUILTIN_BIN" -j \
+      >"$WORK/bx.$act.json" 2>/dev/null
+    outcomes "$WORK/bx.$act.json" >"$WORK/bx.$act"
+    if grep -q PARSE-ERROR "$WORK/bx.open" "$WORK/bx.$act"; then
+      fail "builtin-exec($act): no/invalid JSON"
+    elif cmp -s "$WORK/bx.open" "$WORK/bx.$act"; then
+      pass "builtin-exec($act): all $(wc -l <"$WORK/bx.open") components start as they do unfiltered"
+    else
+      fail "builtin-exec($act): outcomes differ under a filter refusing execveat: $(diff "$WORK/bx.open" "$WORK/bx.$act" | grep '^>' | head -3 | tr '\n' ' ')"
+    fi
+  done
 fi
 
 echo
