@@ -274,9 +274,10 @@ variable is dropped before it is read, and the run proceeds on its own
 configuration, reporting that it did so on standard error.
 .TP
 .B KASLD_COMPONENT_DIR
-Directory to load component binaries from, overriding the default search
-(see
-.BR FILES ).
+Directory of component binaries to run in place of the components built into
+.BR kasld .
+The directory replaces them rather than adding to it, and a directory that
+cannot be opened ends the run rather than falling back to them.
 .TP
 .B KASLD_SYSROOT
 Treat this path as the filesystem root when reading kernel facts, for offline
@@ -293,11 +294,14 @@ enable experimental components, equivalent to
 .BR \-\-experimental .
 .TP
 .B KASLD_EXEC_WRAPPER
-Program to execute in place of each component, with the component's path as
-its first argument. Intended for running guest-architecture components under
-a user-mode emulator. Unset or empty gives the normal path, a direct
-.BR execve (2)
-of the component.
+Program to execute in place of each component, with the program the component
+would have run as its first argument: the path of the
+.B kasld
+binary for a built-in component, or the component's own path under
+.BR KASLD_COMPONENT_DIR .
+Intended for running guest-architecture components under a user-mode emulator.
+Unset or empty gives the normal path, a direct
+.BR execve (2).
 .TP
 .B KASLD_VERBOSE
 When set to a value that is non-empty and does not begin with
@@ -340,17 +344,6 @@ disables colour;
 .BR 0 )
 forces colour on even when stdout is not a TTY (BSD convention).
 .SH FILES
-.TP
-.I <bindir>/../libexec/kasld/
-Installed component binaries (FHS layout). The search order is
-.B KASLD_COMPONENT_DIR
-first, then
-.I components/
-beside the
-.B kasld
-binary, then
-.I ../libexec/kasld/
-relative to it.
 .TP
 .I <prefix>/share/doc/kasld/
 Installed documentation.

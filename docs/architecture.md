@@ -137,9 +137,16 @@ plugs in at stage 2; every rule at stage 4; nothing between them changes.
 
 ### Component model
 
-The orchestrator runs each component as an isolated child process:
+Every component is linked into `kasld`, which runs each of them as an isolated
+child process:
 
-1. `fork()` + `execl()` — the component runs in its own process group
+1. `fork()` + `execve()` of the `kasld` binary itself, with
+   `--run-component <name>`, so the component runs in its own process group.
+   `--run-component` is the orchestrator's protocol with its own child, not a
+   way to select what runs: it is internal and may change. Selection is
+   `--skip` and `--experimental`. `KASLD_COMPONENT_DIR` names a directory of
+   component binaries to execute instead of the built-in set, which is how a
+   technique built on its own, or a third-party one, is run.
 2. stdout and stderr are merged into a single pipe back to the orchestrator
 3. The orchestrator reads lines from the pipe, capturing tagged lines as
    results and (in verbose mode) printing all output

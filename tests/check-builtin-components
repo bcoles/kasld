@@ -1,17 +1,14 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-builtin-components — the built-in component layout answers for the same
-# components as the directory layout, and refuses the cases it must refuse.
+# check-builtin-components — the components kasld carries answer as the same
+# components executed from a directory, and the refusals hold.
 #
-# `make builtin` links every component into the orchestrator and dispatches on
-# --run-component instead of executing a file. The two layouts have to agree
-# about which components exist and about what each one reports, or a technique
-# behaves differently depending on which artifact shipped it.
-#
-# Soft dependency: SKIPs when kasld-builtin has not been built, because it is
-# not part of `make build` and a developer who never asked for it should not
-# see a failure. Run `make builtin` first to exercise this.
+# kasld links every component in and dispatches on --run-component instead of
+# executing a file. The same sources also build the standalone binaries under
+# components/, which KASLD_COMPONENT_DIR runs instead of the built-in set. The
+# two have to agree about which components exist and about what each one
+# reports, or a technique behaves differently depending on how it was reached.
 #
 # Eight assertions:
 #
@@ -28,18 +25,18 @@
 #      report their own pid and the timing ones report measurements: both
 #      differ from a second run of the SAME binary, so a byte comparison would
 #      report a difference that has nothing to do with the layout.
-#   5. A component's metadata and explanation are the same bytes in both
-#      layouts: the .kasld_meta and .kasld_explain sections of its own binary,
-#      and the comp_<name>_meta and comp_<name>_explain symbols the table
-#      points at. Read from the ELF files rather than through the orchestrator,
-#      so a difference is attributed to the build, not to whatever reads it.
-#   6. kasld-builtin, copied alone into an empty directory, answers as kasld
-#      does over an empty capture and every capture this host can replay: the
-#      same text, oneline and JSON documents, and the same exit status. Alone,
-#      a run that still needed a component directory beside the binary has
-#      nothing to find. The JSON is compared with its timestamp and each
-#      component's elapsed_ms set aside, which differ between two runs of the
-#      same binary.
+#   5. A component's metadata and explanation are the same bytes either way:
+#      the .kasld_meta and .kasld_explain sections of its own binary, and the
+#      comp_<name>_meta and comp_<name>_explain symbols the table points at.
+#      Read from the ELF files rather than through the orchestrator, so a
+#      difference is attributed to the build, not to whatever reads it.
+#   6. kasld, copied alone into an empty directory, answers as the same binary
+#      pointed at the component directory does, over an empty capture and every
+#      capture this host can replay: the same text, oneline and JSON documents,
+#      and the same exit status. Alone, a run that still looked for components
+#      beside the binary has nothing to find. The JSON is compared with its
+#      timestamp and each component's elapsed_ms set aside, which differ
+#      between two runs of the same binary.
 #   7. KASLD_COMPONENT_DIR replaces the built-in set rather than adding to it:
 #      pointed at a directory holding one component, one component is found;
 #      pointed at a directory that does not exist, the run is a usage error
@@ -47,6 +44,13 @@
 #   8. A run in which no component could be started exits 2, not 1: exit 1
 #      says the host yielded nothing, and these windows rest on no evidence.
 #      Forced by a KASLD_EXEC_WRAPPER that does not exist, so every exec fails.
+#   9. KASLD_EXEC_WRAPPER is handed a built-in component as this binary's path
+#      followed by --run-component and the name, so a wrapper that executes its
+#      arguments runs the same components to the same outcomes as no wrapper at
+#      all. This is how the components are reached under a user-mode emulator,
+#      where a guest binary cannot execute a guest binary directly, so the
+#      replay sweep rests on it for every foreign architecture; this is the
+#      host-side check that the command line handed over is a runnable one.
 # ---
 # <bcoles@gmail.com>
 
@@ -73,24 +77,23 @@ else
   RESET=
 fi
 
-# The native build, resolved the way the build names it. The first
-# build/*/kasld-builtin in glob order is whichever triple sorts first, which is
-# a cross build once one has been built.
-BUILTIN=
+# The native build, resolved the way the build names it. The first build/*/kasld
+# in glob order is whichever triple sorts first, which is a cross build once one
+# has been built.
+BIN=
 for t in $(host_triples); do
-  if [ -x "$ROOT/build/$t/kasld-builtin" ]; then
-    BUILTIN=$ROOT/build/$t/kasld-builtin
+  if [ -x "$ROOT/build/$t/kasld" ]; then
+    BIN=$ROOT/build/$t/kasld
     break
   fi
 done
-[ -n "$BUILTIN" ] || {
-  printf '%scheck-builtin-components: SKIP%s (no native kasld-builtin; run make builtin)\n' \
+[ -n "$BIN" ] || {
+  printf '%scheck-builtin-components: SKIP%s (no native kasld; run make)\n' \
     "$YELLOW" "$RESET"
   exit 0
 }
-ARCH_DIR=$(dirname -- "$BUILTIN")
+ARCH_DIR=$(dirname -- "$BIN")
 COMP_DIR="$ARCH_DIR/components"
-DIRBIN="$ARCH_DIR/kasld"
 TABLE="$ARCH_DIR/obj/builtin/component_table.c"
 
 fail=0
@@ -125,7 +128,7 @@ else
 fi
 
 # 2 + 3. the refusals
-"$BUILTIN" --run-component no_such_component >/dev/null 2>&1 || st=$?
+"$BIN" --run-component no_such_component >/dev/null 2>&1 || st=$?
 st=${st:-0}
 if [ "$st" -ne 2 ]; then
   printf '%scheck-builtin-components: FAIL%s (unknown component did not exit 2)\n' \
@@ -134,7 +137,7 @@ if [ "$st" -ne 2 ]; then
 fi
 
 st=0
-"$BUILTIN" --run-component >/dev/null 2>&1 || st=$?
+"$BIN" --run-component >/dev/null 2>&1 || st=$?
 if [ "$st" -ne 2 ]; then
   printf '%scheck-builtin-components: FAIL%s (missing name did not exit 2)\n' \
     "$RED" "$RESET"
@@ -150,7 +153,7 @@ for f in "$COMP_DIR"/*; do
   # Each run's status is taken from the run itself. Read after a pipeline, $?
   # is the last command's -- the normaliser's -- and is always 0.
   ax=0
-  "$BUILTIN" --run-component "$n" > "$out" 2>&1 || ax=$?
+  "$BIN" --run-component "$n" > "$out" 2>&1 || ax=$?
   a=$(sed -E 's/[0-9]+/N/g' "$out")
   bx=0
   "$f" > "$out" 2>&1 || bx=$?
@@ -172,7 +175,7 @@ done
 summary="same answers and metadata both ways"
 if ! command -v python3 >/dev/null 2>&1; then
   summary="same answers both ways; metadata not compared: no python3"
-elif ! python3 - "$BUILTIN" "$COMP_DIR" <<'PY'
+elif ! python3 -I - "$BIN" "$COMP_DIR" <<'PY'
 import os, struct, sys
 
 def sections(data):
@@ -217,10 +220,10 @@ def section_bytes(path, name):
     _, off, size = secs[name]
     return data[off:off + size]
 
-builtin = open(sys.argv[1], 'rb').read()
-_, syms = sections(builtin)
+merged = open(sys.argv[1], 'rb').read()
+_, syms = sections(merged)
 if not syms:
-    print("  kasld-builtin carries no symbol table to read the table's text from")
+    print("  kasld carries no symbol table to read the table's text from")
     sys.exit(1)
 
 def symbol_bytes(name):
@@ -228,7 +231,7 @@ def symbol_bytes(name):
         return None
     sh, value, size = syms[name]
     off = sh[4] + (value - sh[3])
-    return builtin[off:off + size]
+    return merged[off:off + size]
 
 bad = 0
 for n in sorted(os.listdir(sys.argv[2])):
@@ -259,48 +262,46 @@ then
   fail=1
 fi
 
-# 6. the binary alone answers as the directory layout does
+# 6. the binary alone answers as it does over a component directory
 # Run-dependent JSON fields, set aside before a comparison.
 steady() {
   sed -e 's/"generated_utc": "[^"]*"/"generated_utc": T/' \
     -e 's/"elapsed_ms": [0-9]*/"elapsed_ms": N/' "$1"
 }
 
-ALONE="$scratch/alone/kasld-builtin"
-mkdir "$scratch/alone" && cp "$BUILTIN" "$ALONE" || exit 1
+# A copy with nothing beside it, against the build tree's own binary pointed at
+# the component directory: one binary, so what differs between the two runs is
+# where the components came from.
+ALONE="$scratch/alone/kasld"
+mkdir "$scratch/alone" && cp "$BIN" "$ALONE" || exit 1
 replayed=0
-if [ ! -x "$DIRBIN" ]; then
-  printf '%scheck-builtin-components: FAIL%s (no kasld beside kasld-builtin)\n' \
-    "$RED" "$RESET"
-  fail=1
-else
-  for sysroot in /nonexistent-sysroot "$ROOT"/tests/fixtures/*/*/sysroot; do
-    if [ "$sysroot" != /nonexistent-sysroot ]; then
-      [ -d "$sysroot" ] || continue
-      m=$(sed -n 's/^uname_m_raw: *//p' "$(dirname "$sysroot")/meta.txt" \
-        2>/dev/null)
-      { [ -n "$m" ] && host_runs_machine "$m"; } || continue
+for sysroot in /nonexistent-sysroot "$ROOT"/tests/fixtures/*/*/sysroot; do
+  if [ "$sysroot" != /nonexistent-sysroot ]; then
+    [ -d "$sysroot" ] || continue
+    m=$(sed -n 's/^uname_m_raw: *//p' "$(dirname "$sysroot")/meta.txt" \
+      2>/dev/null)
+    { [ -n "$m" ] && host_runs_machine "$m"; } || continue
+  fi
+  for fmt in -q -1 -j; do
+    ax=0
+    KASLD_SYSROOT="$sysroot" "$ALONE" "$fmt" > "$tbl" 2>&1 || ax=$?
+    bx=0
+    KASLD_SYSROOT="$sysroot" KASLD_COMPONENT_DIR="$COMP_DIR" \
+      "$BIN" "$fmt" > "$dir" 2>&1 || bx=$?
+    steady "$tbl" > "$out"
+    steady "$dir" > "$tbl"
+    if ! cmp -s "$tbl" "$out" || [ "$ax" -ne "$bx" ]; then
+      label=${sysroot#"$ROOT"/tests/fixtures/}
+      printf '%scheck-builtin-components: FAIL%s (%s %s differs by component source)\n' \
+        "$RED" "$RESET" "${label%/sysroot}" "$fmt"
+      diff "$tbl" "$out" | sed 's/^/  /' | head -8
+      [ "$ax" -eq "$bx" ] ||
+        printf '  exit status %s from the directory, %s built in\n' "$bx" "$ax"
+      fail=1
     fi
-    for fmt in -q -1 -j; do
-      ax=0
-      KASLD_SYSROOT="$sysroot" "$ALONE" "$fmt" > "$tbl" 2>&1 || ax=$?
-      bx=0
-      KASLD_SYSROOT="$sysroot" "$DIRBIN" "$fmt" > "$dir" 2>&1 || bx=$?
-      steady "$tbl" > "$out"
-      steady "$dir" > "$tbl"
-      if ! cmp -s "$tbl" "$out" || [ "$ax" -ne "$bx" ]; then
-        label=${sysroot#"$ROOT"/tests/fixtures/}
-        printf '%scheck-builtin-components: FAIL%s (%s %s differs between layouts)\n' \
-          "$RED" "$RESET" "${label%/sysroot}" "$fmt"
-        diff "$tbl" "$out" | sed 's/^/  /' | head -8
-        [ "$ax" -eq "$bx" ] ||
-          printf '  exit status %s from kasld, %s from kasld-builtin\n' "$bx" "$ax"
-        fail=1
-      fi
-    done
-    replayed=$((replayed + 1))
   done
-fi
+  replayed=$((replayed + 1))
+done
 
 # 7. a component directory replaces the built-in set
 mkdir "$scratch/one" || exit 1
@@ -330,6 +331,25 @@ KASLD_SYSROOT=/nonexistent-sysroot KASLD_EXEC_WRAPPER="$scratch/missing" \
 if [ "$st" -ne 2 ]; then
   printf '%scheck-builtin-components: FAIL%s (no component started, exited %s, not 2)\n' \
     "$RED" "$RESET" "$st"
+  fail=1
+fi
+
+# 9. a wrapper is handed a runnable command line
+cat > "$scratch/wrap" <<'EOF'
+#!/bin/sh
+exec "$@"
+EOF
+chmod +x "$scratch/wrap"
+wx=0
+KASLD_SYSROOT=/nonexistent-sysroot "$ALONE" -j > "$tbl" 2>/dev/null || wx=$?
+ox=0
+KASLD_SYSROOT=/nonexistent-sysroot KASLD_EXEC_WRAPPER="$scratch/wrap" \
+  "$ALONE" -j > "$dir" 2>/dev/null || ox=$?
+wn=$(grep -c '"outcome"' "$tbl")
+on=$(grep -c '"outcome"' "$dir")
+if [ "$wx" -ne "$ox" ] || [ "$wn" != "$on" ] || [ "$on" -eq 0 ]; then
+  printf '%scheck-builtin-components: FAIL%s (a wrapper that execs its arguments reported %s outcomes and exit %s, against %s and %s unwrapped)\n' \
+    "$RED" "$RESET" "$on" "$ox" "$wn" "$wx"
   fail=1
 fi
 

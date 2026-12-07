@@ -52,8 +52,11 @@ void kasld_self_exec(char *name, const char *wrapper) {
     return;
   }
 
-  /* argv[0] is the component's name, as it is for a component file, so ps
-   * names the running component. */
-  char *const argv[] = {name, run_flag, name, NULL};
+  /* argv[0] is the path being executed, so the child does not present a name
+   * its executable does not have: the kernel takes the process name from the
+   * path, and a mismatch between the two is what masquerading looks like. The
+   * component's name reaches it as the dispatch argument, which is also what
+   * ps -f shows. */
+  char *const argv[] = {self_path, run_flag, name, NULL};
   execve(self_path, argv, environ);
 }

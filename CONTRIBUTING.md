@@ -49,7 +49,7 @@ To report a security vulnerability in this project, use the private process in
 
 KASLD is a three-stage pipeline. Standalone **components** probe data sources
 and print tagged lines; the **orchestrator** runs each as an isolated child
-process (`fork()` + `execl()`, per-component timeout, exit code signalling its
+process (`fork()` + `execve()`, per-component timeout, exit code signalling its
 relationship with its data source) and merges the results by
 `(type, region, name)`; the **inference engine** then resolves the kernel layout
 from the merged evidence and reports each value with provenance. Components are
@@ -432,11 +432,12 @@ int main(void) {
 ```
 
 Place the file in `src/components/`. Run `make` — the build system
-automatically discovers every `.c` file in that directory and compiles each
-into a standalone binary under `build/<arch>/components/`. No Makefile edits
-required.
+automatically discovers every `.c` file in that directory, links each into
+`kasld` and compiles each into a standalone binary under
+`build/<arch>/components/`. No Makefile edits required.
 
-Run it directly to see the tagged result it prints to stdout:
+Run the standalone binary directly to see the tagged result it prints to
+stdout:
 
 ```
 $ ./build/x86_64-linux-musl/components/freeing

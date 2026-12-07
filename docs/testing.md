@@ -212,7 +212,7 @@ stays plain, and setting `KASLD_COLOR` non-empty or empty forces either.
 | `check-cross-skips` | a qemu-user binary that is found but does not start is skipped as unavailable, and named as such, rather than resolved as usable; and `tests/test-cross` fails a run in which every target skipped, except one whose targets have no qemu-user binary at all. Resolved as usable, an emulator a host upgrade left without its shared libraries exits 127 before every guest starts, and each harness reads that as the guest's own status — two empty renders compare equal, and a sweep counting signal deaths finds none. Skipped instead, it looks like any missing emulator, which is ordinary one target at a time and is also what a whole broken install looks like, so a run that tested nothing must not exit 0. Stand-in emulators in a scratch `QEMU_DIR` and a stand-in compiler for triples no host carries keep the result independent of the installed toolchains and qemu |
 | `check-vm-ledger` | the VM boot ledger's record shape holds and the matrix rendered from it still refuses what it must. The shape is stated three times — the field count, the `printf` that writes a record, the `read` that splits one — and a disagreement refuses every record as the wrong width, which is loud only to whoever next spends an hour on a sweep. The soundness gate is checked by exercising it: synthetic records are fed to the renderer with `LEDGER` pointed at a scratch file, so no guest boots and the ledger is the whole input, and a record whose truth lies outside its own window must withhold the table. Nothing else in the suite can catch a broken gate, because every committed boot log is sound — which is exactly why a gate that had stopped working would look identical to one that had not. Also asserted: two boots of one cell that disagree render as a span rather than as whichever was last, the number of boots behind the figures is stated, a truncated line is ignored rather than read with its fields shifted, and a matrix pooling records from different sweeps says so. A boot truncates its pair's live log as qemu starts, so the check also drives the step that runs first: a log never archived is kept before it is overwritten, named by its ledger record only when its own `_text` proves it is that boot, never kept twice or over an existing archive, and a log that cannot be kept stops the boot rather than being overwritten |
 | `check-component-prune` | the component directory holds exactly the binaries the sources imply: one whose source was renamed or deleted is dropped, since the orchestrator runs every executable it finds there, and a live component's binary or arch-gate stamp is kept |
-| `check-builtin-components` | the built-in component layout answers for the same components as the directory layout. `make builtin` links every component into the orchestrator and dispatches on `--run-component` rather than executing a file, so the two layouts could disagree about which components exist or about what one reports. The inventories are derived independently — the dispatch table from the sources at build time, the directory from what the linker produced — and compared; an unknown component name and a missing one must both be usage errors rather than a fall-through to a normal run; and every component's output and exit status must match through either layout. Compared with digit runs normalised, because a component reporting its own pid and the timing components reporting measurements differ from a second run of the SAME binary, which a byte comparison would report as a layout difference. Each component's metadata and explanation must also be the same bytes in both — the `.kasld_meta` and `.kasld_explain` sections of its own binary, and the symbols the dispatch table points at — read from the two ELF files rather than through the orchestrator. A copy of `kasld-builtin` alone in an empty directory must give the same text, oneline and JSON documents and the same exit status as `kasld` over an empty capture and every capture the host can replay, with the JSON timestamp and each component's `elapsed_ms` set aside. `KASLD_COMPONENT_DIR` must replace the built-in set rather than add to it, and a directory that does not exist must be a usage error; a run in which no component could be started must exit 2. Skips when no native `kasld-builtin` has been built † |
+| `check-builtin-components` | the components `kasld` carries answer as the same components executed from a directory. `kasld` links every component in and dispatches on `--run-component` rather than executing a file, while the same sources also build the standalone binaries under `components/` that `KASLD_COMPONENT_DIR` runs instead, so the two could disagree about which components exist or about what one reports. The inventories are derived independently — the dispatch table from the sources at build time, the directory from what the linker produced — and compared; an unknown component name and a missing one must both be usage errors rather than a fall-through to a normal run; and every component's output and exit status must match whichever way it is reached. Compared with digit runs normalised, because a component reporting its own pid and the timing components reporting measurements differ from a second run of the SAME binary, which a byte comparison would report as a difference. Each component's metadata and explanation must also be the same bytes both ways — the `.kasld_meta` and `.kasld_explain` sections of its own binary, and the symbols the dispatch table points at — read from the ELF files rather than through the orchestrator. A copy of `kasld` alone in an empty directory must give the same text, oneline and JSON documents and the same exit status as the same binary pointed at the component directory, over an empty capture and every capture the host can replay, with the JSON timestamp and each component's `elapsed_ms` set aside. `KASLD_COMPONENT_DIR` must replace the built-in set rather than add to it, and a directory that does not exist must be a usage error; a run in which no component could be started must exit 2 † |
 | `check-suite-registry` | every unit-test binary the Makefile builds is also executed by `tests/run-all`, so a suite cannot be added, compiled on every build and never run while `make test` reports a clean pass |
 | `check-property-arches` | every supported architecture has BOTH whole-engine property tests — `test_full_engine_property_<arch>` and `..._floor` — defined and wired into the `RUN()` list † |
 | `check-stext-gap` | the three statements of an architecture's `_text`→`_stext` head gap agree: `STEXT_OFFSET`, `STEXT_OFFSET_MIN`/`_MAX`, and `STEXT_GAP_CANDIDATES` † |
@@ -902,7 +902,7 @@ from both — *does the binary run cleanly?* rather than *is the result sound?*
 ### Native mode (no qemu) — host arch only
 
 ```sh
-make                                   # build the x86_64 binary + components
+make                                   # build the x86_64 binary
 KASLD_NATIVE=1 tests/replay tests/fixtures/x86_64/* tests/fixtures/x86_32/*
 ```
 
@@ -916,13 +916,17 @@ build a 32-bit binary first, e.g. `make build CC=i686-linux-gnu-gcc`
 
 ```sh
 # musl-cross toolchains + qemu-user binaries on PATH:
-make cross                             # build every arch's binary + components
+make cross                             # build every arch's binary
 tests/replay                           # all fixtures, foreign arches under qemu
 ```
 
-Foreign-arch component children do not exec under nested qemu-user, so those
-fixtures legitimately yield no results — still a pass as long as nothing
-crashes.
+The components a run uses are the ones linked into the binary under test, so
+the sweep exercises the dispatch each architecture ships rather than a
+component directory the release does not carry. A component child is the binary
+re-executing itself, which a guest binary cannot do directly under qemu-user
+without `binfmt_misc`; the harness points `KASLD_EXEC_WRAPPER` at the qemu
+binary, and the children then run. A fixture that yields no results is still a
+pass as long as nothing crashes.
 
 Env:
 
@@ -1215,10 +1219,10 @@ invariant families:
   (SIGSYS) — must report `access_denied`, not "found nothing"), a real masked
   `/proc` via `unshare -Urmpf --mount-proc`, fork starvation via an LD_PRELOAD
   `EAGAIN` shim (a pids cgroup analogue), a `systemd-run` memory cgroup, the
-  cpuset `pin_cpu` fallback, and `kasld-builtin` under a filter that refuses
-  `execveat`: it starts each component by executing itself, and every
-  component must start as it does unfiltered, since a sandbox that runs the
-  component directory has to run the bundled binary too. The per-component
+  cpuset `pin_cpu` fallback, and the built-in components under a filter that
+  refuses `execveat`: `kasld` starts each one by executing itself, and every
+  component must start as it does unfiltered, since a sandbox that runs a
+  component directory has to run kasld as it ships. The per-component
   "fail closed under an empty `/proc`" sweep is `check-fail-closed`, in the
   guard set: it needs no container, and the guard set is where a regression in
   it is seen.
@@ -1230,9 +1234,8 @@ unavailable. Because a skip is silent, the summary reports the scope —
 `13 pass, 0 fail, 2 skipped (13 of 15 checks ran)` — and the run fails below a
 floor of checks actually executed, on the same reasoning as `guard_scope`: too
 small a scope is a broken harness, not a clean run. The default floor is the
-measured facilities-stripped figure, so a host without `systemd-run`, `unshare`,
-`taskset` and a built `kasld-builtin` still passes at nine while the narrowing
-stays visible;
+measured facilities-stripped figure, so a host without `systemd-run`, `unshare`
+and `taskset` still passes at eleven while the narrowing stays visible;
 `KASLD_CONTAINER_SCOPE_FLOOR` sets it for a runner whose surviving set has been
 observed.
 

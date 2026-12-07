@@ -142,6 +142,7 @@ table)
     echo '#include <stddef.h>'
     echo
     echo '#include "include/kasld/component_table.h"'
+    echo '#include "include/kasld/internal.h" /* MAX_COMPONENTS */'
     echo
 
     # A zero-byte object is an arch-gate stamp, not a component.
@@ -185,6 +186,15 @@ table)
     echo 'const int kasld_builtin_component_count ='
     echo '    (int)(sizeof(kasld_builtin_components) /'
     echo '          sizeof(kasld_builtin_components[0]));'
+
+    # The orchestrator holds the components it runs in an array of
+    # MAX_COMPONENTS, so a table larger than that fails here rather than at run
+    # time.
+    echo
+    echo '__extension__ _Static_assert(sizeof(kasld_builtin_components) /'
+    echo '                                     sizeof(kasld_builtin_components[0]) <='
+    echo '                                 MAX_COMPONENTS,'
+    echo '                             "more components built in than MAX_COMPONENTS");'
   } > "$tmp"
 
   count=$(grep -c '^    { ' "$tmp" || true)

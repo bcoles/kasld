@@ -21,7 +21,7 @@
   <!-- Components -->
   <rect x="120" y="92" width="720" height="92" rx="8" fill="#e3f2fd" stroke="#1976d2" stroke-width="1.5"/>
   <text x="140" y="118" class="lbl" fill="#0d47a1">Leak Components &#160;&#183;&#160; src/components/*.c</text>
-  <text x="140" y="140" class="mono">One technique per file &#8594; standalone binary in build/&lt;arch&gt;/components/, auto-discovered.</text>
+  <text x="140" y="140" class="mono">One technique per file &#8594; linked into kasld, and standalone in build/&lt;arch&gt;/components/</text>
   <text x="140" y="158" class="mono">parsed leaks | dmesg/syslog | side-channel timing | brute-force | scalar system facts</text>
   <text x="140" y="176" class="monos">emit via typed emitters in kasld/api.h: kasld_result_base/_top/_range/_sample/_sized, kasld_emit_scalar</text>
 

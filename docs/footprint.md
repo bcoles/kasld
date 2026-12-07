@@ -34,13 +34,14 @@ detection baseline for a low-and-slow adversary.
 The distinctive shape is a **process-tree burst plus a dense sensitive-syscall
 cluster**, not any single primitive:
 
-- **Process fan-out.** One parent spawns ~120 component binaries (the run
-  banner prints `Running N of M components (K experimental skipped; …)`),
-  each a separate `execve` of a helper out of a `components/` or
-  `libexec/kasld/` directory, each reading a targeted source and exiting —
-  all within a few seconds. Very little benign software has this shape: one
-  process forking dozens of differently-named children that each read one
-  sensitive source and exit.
+- **Process fan-out.** One parent starts ~120 children (the run banner prints
+  `Running N of M components (K experimental skipped; …)`), each reading a
+  targeted source and exiting, all within a few seconds. Every child is an
+  `execve` of the parent's own executable with `--run-component <name>`, so the
+  lineage is one binary re-executing itself rather than a directory of helpers,
+  and the component's name appears in the child's arguments rather than in its
+  filename. Very little benign software has this shape: one process forking
+  dozens of short-lived children that each read one sensitive source and exit.
 
 - **A dense cluster of sensitive interfaces.** Across the component set, one run
   categorically touches:
@@ -76,10 +77,10 @@ current, where a hand-maintained per-component table would drift.
 ## For a detection engineer
 
 - **Write behavioural rules, not signatures.** Alerting on the `kasld` binary
-  name or component filenames is trivially defeated by renaming or static-linking
-  the interesting techniques into one anonymous ELF. Key rules on the *behaviour*
-  — the process fan-out plus the syscall/file cluster, correlated to one process
-  lineage — not on names or hashes.
+  name is trivially defeated by renaming, and the shipped tool is already a
+  single binary with every technique in it, so there are no helper filenames to
+  key on. Key rules on the *behaviour* — the process fan-out plus the syscall/file
+  cluster, correlated to one process lineage — not on names or hashes.
 - **The cluster is the high-confidence rule.** File-open telemetry on the
   canonical info-leak set (`/proc/kallsyms`, `/proc/kcore`, `/proc/iomem`,
   `/proc/modules`, `/sys/firmware/memmap`, `/proc/config.gz`) keyed to one

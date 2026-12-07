@@ -3,11 +3,8 @@
 // Orchestrator: discovers and runs leak components, then post-processes
 // tagged output to produce a section-aware summary.
 //
-// Components come from the first of:
-//   1. KASLD_COMPONENT_DIR environment variable (explicit override)
-//   2. the components linked into this binary, where it was built with them
-//   3. components/ relative to the binary (build tree / tarball)
-//   4. ../libexec/kasld/ relative to the binary (FHS install)
+// Components are the ones linked into this binary. KASLD_COMPONENT_DIR names a
+// directory of component executables to run instead of them.
 //
 // Tagged line format (full spec: src/include/kasld/api.h):
 //   <type> <region>[:<name>] pos=<pos> conf=<conf>
@@ -24,9 +21,6 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "include/kasld/component_table.h"
-#ifdef KASLD_BUILTIN_COMPONENTS
-#include "include/kasld/self_exec.h"
-#endif
 #include "include/kasld/engine.h"
 #include "include/kasld/engine_rules.h"
 #include "include/kasld/internal.h"
@@ -35,6 +29,7 @@
 #include "include/kasld/regions.h"
 #include "include/kasld/render_internal.h"
 #include "include/kasld/report.h"
+#include "include/kasld/self_exec.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -554,7 +549,6 @@ static int scan_component_dir(DIR *d, const char *comp_dir) {
   return 0;
 }
 
-#ifdef KASLD_BUILTIN_COMPONENTS
 /* The components linked into this binary. The table cannot hold more than
  * MAX_COMPONENTS entries; the build fails if it would. */
 static int discover_builtin_components(void) {
@@ -594,73 +588,6 @@ static int discover_components(void) {
   }
   return scan_component_dir(d, env);
 }
-#else
-/* Resolve the directory of the running binary via /proc/self/exe */
-static int get_self_dir(char *buf, size_t buflen) {
-  ssize_t len = readlink("/proc/self/exe", buf, buflen - 1);
-  if (len < 0)
-    return -1;
-  buf[len] = '\0';
-
-  /* Truncate to directory */
-  char *slash = strrchr(buf, '/');
-  if (slash)
-    *slash = '\0';
-  else
-    return -1;
-
-  return 0;
-}
-
-/* Try to open a component directory. Returns DIR* or NULL. */
-static DIR *try_component_dir(const char *base, const char *rel, char *resolved,
-                              size_t rlen) {
-  int n = snprintf(resolved, rlen, "%s/%s", base, rel);
-  if (n < 0 || (size_t)n >= rlen)
-    return NULL;
-  return opendir(resolved);
-}
-
-/* Discover component directory using search order */
-static int discover_components(void) {
-  char comp_dir[KASLD_PATH_MAX];
-  DIR *d = NULL;
-
-  /* 1. KASLD_COMPONENT_DIR env var */
-  const char *env = getenv("KASLD_COMPONENT_DIR");
-  if (env && env[0]) {
-    snprintf(comp_dir, sizeof(comp_dir), "%s", env);
-    d = opendir(comp_dir);
-  }
-
-  /* 2-3. Resolve relative to binary */
-  if (!d) {
-    char self_dir[KASLD_PATH_MAX];
-    if (get_self_dir(self_dir, sizeof(self_dir)) < 0) {
-      fprintf(stderr, "error: cannot resolve binary location\n");
-      return -1;
-    }
-
-    /* 2. components/ beside the binary */
-    d = try_component_dir(self_dir, "components", comp_dir, sizeof(comp_dir));
-
-    /* 3. ../libexec/kasld/ (FHS install) */
-    if (!d)
-      d = try_component_dir(self_dir, "../libexec/kasld", comp_dir,
-                            sizeof(comp_dir));
-  }
-
-  if (!d) {
-    fprintf(stderr, "error: cannot find component directory\n");
-    fprintf(stderr, "  tried: components/ and ../libexec/kasld/ "
-                    "relative to binary\n");
-    fprintf(stderr, "  hint:  set KASLD_COMPONENT_DIR environment variable\n");
-    return -1;
-  }
-
-  return scan_component_dir(d, comp_dir);
-}
-#endif /* KASLD_BUILTIN_COMPONENTS */
 #endif /* !KASLD_TESTING */
 
 /* =========================================================================
@@ -1229,7 +1156,6 @@ static int run_component(const struct component *c) {
      * this binary's path followed by --run-component and its name.
      * Empty / unset → direct execve of the component (the normal path). */
     const char *wrap = getenv("KASLD_EXEC_WRAPPER");
-#ifdef KASLD_BUILTIN_COMPONENTS
     if (c->builtin) {
       /* A copy the exec can take as an argv entry, which is not const. */
       char name[sizeof(c->name)];
@@ -1237,7 +1163,6 @@ static int run_component(const struct component *c) {
       kasld_self_exec(name, wrap);
       _exit(127);
     }
-#endif
     if (wrap && *wrap) {
       execl(wrap, wrap, cp, (char *)NULL);
       /* fall-through to _exit on failure */
@@ -3775,7 +3700,6 @@ static int emit_summary(void) {
 }
 
 int main(int argc, char *argv[]) {
-#ifdef KASLD_BUILTIN_COMPONENTS
   /* The components are linked in rather than sitting in a directory, so a
    * component runs by this binary re-executing itself with the name. Answered
    * FIRST, before any of the initialisation below: a component child that ran
@@ -3796,7 +3720,6 @@ int main(int argc, char *argv[]) {
     fprintf(stderr, "error: no such component: %s\n", argv[2]);
     return 2;
   }
-#endif
 
   /* Statics start zeroed, so this is a no-op for the process that runs once.
    * It is here so the ledger's lifetime is stated rather than inherited from

@@ -67,14 +67,18 @@ make
 ./build/<arch>/kasld
 ```
 
-The `build/<arch>/` directory is self-contained and can be deployed to a
-target system:
+The `kasld` binary carries every component, so deploying it to a target system
+is copying one file:
 
 ```
 build/<arch>/
-  kasld              <- run this
-  components/        <- leak components
+  kasld              <- the whole tool; run this
+  components/        <- the same techniques as standalone binaries
 ```
+
+The component binaries are a development convenience — one technique can be run
+on its own, and `KASLD_COMPONENT_DIR` runs a directory of them in place of the
+built-in set. They are not installed and nothing looks for them.
 
 A hardened configuration (`kernel.dmesg_restrict=1`,
 `kernel.kptr_restrict=1`, `kernel.perf_event_paranoid=2` or higher,
@@ -209,13 +213,13 @@ A compiler which supports the `_GNU_SOURCE` macro is required due to
 use of non-portable code (`MAP_ANONYMOUS`, `getline()`, `popen()`, …).
 
 ```
-make               # build kasld + components
+make               # build kasld + the standalone components
 make run           # build and run
 make test          # build and run unit tests
 make cross         # cross-compile for all supported architectures
 make install       # install to /usr/local (PREFIX=/usr/local)
 make install-strip # install, then strip the installed binaries
-make installcheck  # smoke-test the installed bin/kasld + libexec/kasld/
+make installcheck  # smoke-test the installed bin/kasld
 make uninstall     # remove installed files
 make clean         # remove build directory
 make print-deps    # list build dependencies (libs + per-component flags)
@@ -232,7 +236,7 @@ narrowing it. Unset, every component is built.
 make cross COMPONENTS='dmesg_*,sysfs_devicetree_*,devicetree_facts,proc_*'
 ```
 
-Components are most of the installed size, so a selection is the lever for a
+Components are most of the binary's size, so a selection is the lever for a
 small rootfs — and it cuts the build in proportion, which is the larger saving
 across seventeen targets.
 
@@ -249,10 +253,10 @@ make install-strip COMPONENTS='dmesg_*,proc_*' DESTDIR=/staging PREFIX=/usr
 and the per-component compile/link flag exceptions — enough to populate a
 distribution package's control file without reading the Makefile's probe logic.
 
-`make installcheck` runs the installed `bin/kasld` and confirms it discovers its
-components via the FHS `../libexec/kasld` path — a post-install smoke test for
-the split-install layout, using the same `PREFIX`/`DESTDIR` as `make install`
-(so it also works against a `DESTDIR` staging root in package CI).
+`make installcheck` runs the installed `bin/kasld` and confirms the components it
+carries run and their metadata survived packaging — a post-install smoke test
+using the same `PREFIX`/`DESTDIR` as `make install`, so it also works against a
+`DESTDIR` staging root in package CI.
 
 `make install` also installs `man1` manual pages for `kasld` and `ksymoff` to
 `<prefix>/share/man/man1/`, so `man kasld` and `man ksymoff` work after install.

@@ -58,14 +58,18 @@ make
 ./build/<arch>/kasld
 ```
 
-The `build/<arch>/` directory is self-contained and can be deployed to a
-target system:
+The `kasld` binary carries every component, so deploying it to a target system
+is copying one file:
 
 ```
 build/<arch>/
-  kasld              <- run this
-  components/        <- leak components
+  kasld              <- the whole tool; run this
+  components/        <- the same techniques as standalone binaries
 ```
+
+The component binaries are a development convenience — one technique can be run
+on its own, and `KASLD_COMPONENT_DIR` runs a directory of them in place of the
+built-in set. They are not installed and nothing looks for them.
 
 A hardened configuration (`kernel.dmesg_restrict=1`, `kernel.kptr_restrict=1`,
 `kernel.perf_event_paranoid=2` or higher, `kernel.unprivileged_bpf_disabled=1`,
@@ -1031,8 +1035,9 @@ The exit status reports whether the scan *ran*, not whether the host passed:
 - `1` — ran to completion; no leak produced a result. This is a healthy host,
   not an error: the KASLR window analysis and, with `-H`, the hardening report
   are still written.
-- `2` — usage error, conflicting output-format flags, the component directory
-  could not be found, or none of the components due to run could be started.
+- `2` — usage error, conflicting output-format flags, a `KASLD_COMPONENT_DIR`
+  that could not be opened, or none of the components due to run could be
+  started.
   In that case the summary is still written, and its windows are the
   architecture's defaults, not a measurement.
 - `3` — the target kernel addresses memory more widely than this build can

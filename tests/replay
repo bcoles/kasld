@@ -112,7 +112,7 @@ run_fixture() {
     if [ -z "$bindir" ]; then
       printf 'SKIP  %-44s (native mode: no host binary for %s — run make)\n' "$name" "$machine"; echo skip >"$st"; return
     fi
-    kasld="$bindir/kasld"; comps="$bindir/components"; runner=""
+    kasld="$bindir/kasld"; runner=""
   else
     subdir=$(target_triple_for "$machine")
     if [ -z "$subdir" ]; then
@@ -123,9 +123,9 @@ run_fixture() {
     # (dev) and the cross-tools/musl-cross CI toolchains spell the triple
     # differently (e.g. aarch64-linux-musl vs aarch64-unknown-linux-musl) but
     # share the leading arch component, so glob build/<arch>-* for the binary.
-    kasld=""; comps=""
+    kasld=""
     for bd in "$BUILD_DIR/${subdir%%-*}"-*; do
-      [ -x "$bd/kasld" ] && { kasld="$bd/kasld"; comps="$bd/components"; break; }
+      [ -x "$bd/kasld" ] && { kasld="$bd/kasld"; break; }
     done
     if [ -z "$kasld" ]; then
       printf 'SKIP  %-44s (no binary: %s-*/kasld — run make cross)\n' "$name" "${subdir%%-*}"; echo skip >"$st"; return
@@ -167,15 +167,19 @@ run_fixture() {
   # is not a substitute either way — qemu does not honor it after the
   # self-re-exec it performs for a foreign-arch component child.
   #
-  # KASLD_EXEC_WRAPPER lets the orchestrator's component children execve
-  # through the host-arch qemu wrapper instead of trying to execve a guest-
-  # arch ELF directly (which the host kernel refuses with ENOEXEC unless
-  # binfmt_misc is registered). When $runner is non-empty (foreign-arch
-  # fixture) we point KASLD_EXEC_WRAPPER at it; for native-arch fixtures
-  # $runner is empty and KASLD_EXEC_WRAPPER stays unset, so the orchestrator
-  # takes the production direct-execve path.
-  KASLD_SYSROOT="$sc/r" \
-    KASLD_COMPONENT_DIR="$comps" KASLD_EXEC_WRAPPER="$runner" \
+  # The components under test are the ones linked into the binary under test,
+  # which is what the release ships: a component directory here would leave the
+  # built-in dispatch unexercised on every architecture but the host's.
+  #
+  # KASLD_EXEC_WRAPPER lets the component children execve through the host-arch
+  # qemu wrapper instead of trying to execve a guest-arch ELF directly (which
+  # the host kernel refuses with ENOEXEC unless binfmt_misc is registered) --
+  # the binary re-executes itself for a built-in component, so the ELF it
+  # execves is itself, and the wrapper is what makes that reachable here. When
+  # $runner is non-empty (foreign-arch fixture) KASLD_EXEC_WRAPPER points at
+  # it; for native-arch fixtures $runner is empty and KASLD_EXEC_WRAPPER stays
+  # unset, so the orchestrator takes the production direct-execve path.
+  KASLD_SYSROOT="$sc/r" KASLD_EXEC_WRAPPER="$runner" \
     $runner "$kasld" -v > "$sc/replay.txt" 2>/dev/null
   rc=$?
 
@@ -211,8 +215,7 @@ run_fixture() {
     while IFS="$(printf '\t')" read -r mflags marker; do
       [ -n "$mflags" ] || continue
       # shellcheck disable=SC2086  # $runner (may be empty) and $mflags (flag list) split intentionally
-      KASLD_SYSROOT="$sc/r" \
-        KASLD_COMPONENT_DIR="$comps" KASLD_EXEC_WRAPPER="$runner" \
+      KASLD_SYSROOT="$sc/r" KASLD_EXEC_WRAPPER="$runner" \
         $runner "$kasld" $mflags > "$sc/mode.txt" 2>/dev/null
       mrc=$?
       if [ "$mrc" -ge 128 ]; then

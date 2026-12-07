@@ -88,7 +88,7 @@ note() { SKIP_N=$((SKIP_N+1)); printf '  %snote%s %s\n' "$YEL" "$RST" "$1"; }
 # legitimately lacks them still passes while a harness that has stopped
 # examining things does not. Override it for a runner whose surviving set has
 # been observed; guessing at that number is what the override is for.
-SCOPE_FLOOR=${KASLD_CONTAINER_SCOPE_FLOOR:-9}
+SCOPE_FLOOR=${KASLD_CONTAINER_SCOPE_FLOOR:-11}
 
 # Canonical GUARANTEED bounds (arch-general: the layout min/max the renderer
 # treats as the sound window). Tolerant of missing keys.
@@ -242,15 +242,14 @@ else
 fi
 
 echo
-echo "== portability: kasld-builtin under a filter refusing execveat (LIVE) =="
-# kasld-builtin starts each component by executing itself, and must need no
-# syscall to do so that a component directory does not, so that a sandbox
-# running one layout runs the other. A filter that refuses execveat while it
-# admits execve is the case that separates them. Under an empty capture the
-# components and their outcomes are fixed, so a filtered run must match the
+echo "== portability: starting the built-in components under a filter refusing execveat (LIVE) =="
+# kasld starts each component by executing itself, and must need no syscall to
+# do so that executing a component file does not, so that a sandbox which runs
+# a component directory runs kasld as it ships. A filter that refuses execveat
+# while it admits execve is the case that separates them. Under an empty capture
+# the components and their outcomes are fixed, so a filtered run must match the
 # unfiltered one component for component, under either action. The control is
 # an execveat the filter must stop; one that runs makes the check inconclusive.
-BUILTIN_BIN="$HOSTDIR/kasld-builtin"
 outcomes() {  # FILE -> sorted name=outcome lines | PARSE-ERROR
   python3 - "$1" <<'PY'
 import json,sys
@@ -264,17 +263,15 @@ if [ "$(uname -m)" != x86_64 ]; then
   note "builtin-exec: x86_64-only helper — skipped on $(uname -m)"
 elif [ ! -x "$SE" ]; then
   note "builtin-exec: helper not built ($SE) — skipped (run 'make test-container')"
-elif [ ! -x "$BUILTIN_BIN" ]; then
-  note "builtin-exec: no kasld-builtin beside $HOSTBIN — skipped (run 'make builtin')"
 elif "$SE" kill:execveat python3 -I -c \
     'import os; os.execve(os.open("/bin/true", os.O_RDONLY), ["true"], {})' \
     >/dev/null 2>&1; then
   note "builtin-exec: execveat ran under the filter — inconclusive"
 else
-  KASLD_SYSROOT=/nonexistent-sysroot "$BUILTIN_BIN" -j >"$WORK/bx.open.json" 2>/dev/null
+  KASLD_SYSROOT=/nonexistent-sysroot "$HOSTBIN" -j >"$WORK/bx.open.json" 2>/dev/null
   outcomes "$WORK/bx.open.json" >"$WORK/bx.open"
   for act in errno kill; do
-    KASLD_SYSROOT=/nonexistent-sysroot "$SE" "$act:execveat" "$BUILTIN_BIN" -j \
+    KASLD_SYSROOT=/nonexistent-sysroot "$SE" "$act:execveat" "$HOSTBIN" -j \
       >"$WORK/bx.$act.json" 2>/dev/null
     outcomes "$WORK/bx.$act.json" >"$WORK/bx.$act"
     if grep -q PARSE-ERROR "$WORK/bx.open" "$WORK/bx.$act"; then

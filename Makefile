@@ -569,12 +569,13 @@ $(COMP_DIR)/kernelsnitch: $(COMP_SRC_DIR)/kernelsnitch.c Makefile | $(COMP_DIR) 
 	$(call cc-component, $(CC) $(ALL_CFLAGS) $(COMP_DEPFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $< $(PTHREAD_LIBS) -o $@)
 
 # =========================================================================
-# Built-in components (opt-in, not part of `build`)
+# Built-in components
 #
-# The same component sources compiled as objects and linked into one
-# executable that dispatches on `--run-component <name>`, instead of a
-# directory of per-component binaries. Built by `make builtin`; nothing in the
-# default build depends on it, so a developer pays for it only on request.
+# The component sources compiled as objects and linked into kasld, which
+# dispatches on `--run-component <name>`. This is the shipped layout: one file,
+# no component directory to find. The per-component binaries under
+# $(COMP_DIR) are built as well, for running a technique on its own and for
+# KASLD_COMPONENT_DIR, and are not installed.
 #
 # The component set comes from $(SRC_FILES) -- the SOURCES -- never from a glob
 # of built objects. An object whose source was renamed or deleted survives
@@ -596,7 +597,6 @@ BUILTIN_OBJ_DIR := $(OBJ_DIR)/builtin
 BUILTIN_COMPS   := $(patsubst $(COMP_SRC_DIR)/%.c,%,$(SRC_FILES))
 BUILTIN_OBJS    := $(addprefix $(BUILTIN_OBJ_DIR)/,$(addsuffix .o,$(BUILTIN_COMPS)))
 BUILTIN_TABLE   := $(BUILTIN_OBJ_DIR)/component_table.c
-BUILTIN_BIN     := $(ARCH_DIR)/kasld-builtin
 
 $(BUILTIN_OBJ_DIR):
 	@mkdir -p "$(BUILTIN_OBJ_DIR)"
@@ -633,29 +633,11 @@ $(addprefix $(BUILTIN_OBJ_DIR)/,$(addsuffix .o,$(SIDECHANNEL_COMPONENTS))): $(BU
 $(BUILTIN_TABLE): $(BUILTIN_OBJS) Makefile | $(BUILTIN_OBJ_DIR)
 	$(Q)$(SCRIPT_DIR)/gen-components.sh table $@ $(BUILTIN_OBJS)
 
-# A second orchestrator object, compiled with the built-in table reachable. The
-# shipped kasld binary links the first one and is untouched by this target.
-$(BUILTIN_OBJ_DIR)/orchestrator.o: $(KASLD_SRC) Makefile VERSION | $(BUILTIN_OBJ_DIR)
-	$(call ccv,CC,$@)
-	$(Q)$(CC) $(ALL_CFLAGS) $(DEPFLAGS) $(PTHREAD_CFLAGS) -I$(SRC_DIR) -DKASLD_BUILTIN_COMPONENTS -DVERSION='"$(VERSION)"' -c $< -o $@
+BUILTIN_TABLE_OBJ := $(BUILTIN_OBJ_DIR)/component_table.o
 
-$(BUILTIN_OBJ_DIR)/component_table.o: $(BUILTIN_TABLE) | $(BUILTIN_OBJ_DIR)
+$(BUILTIN_TABLE_OBJ): $(BUILTIN_TABLE) | $(BUILTIN_OBJ_DIR)
 	$(call ccv,CC,$@)
 	$(Q)$(CC) $(ALL_CFLAGS) -I$(SRC_DIR) -c $< -o $@
-
-.PHONY: builtin
-builtin : $(BUILTIN_BIN)
-
-# Linked from the objects that carry content: a zero-byte stamp is not an
-# object a linker can read, and the table does not name one either.
-BUILTIN_ORCH_OBJS := $(BUILTIN_OBJ_DIR)/orchestrator.o $(OBJ_DIR)/self_exec.o \
-    $(OBJ_DIR)/capture.o $(OBJ_DIR)/discard.o $(OBJ_DIR)/meta.o \
-    $(OBJ_DIR)/environment.o $(OBJ_DIR)/render.o $(OBJ_DIR)/report.o \
-    $(RENDER_MODE_OBJS) $(OBJ_DIR)/region_info.o $(ENGINE_OBJS)
-
-$(BUILTIN_BIN): $(BUILTIN_OBJ_DIR)/component_table.o $(BUILTIN_ORCH_OBJS) $(BUILTIN_OBJS)
-	$(call ccv,LD,$@)
-	$(Q)$(CC) $(ALL_CFLAGS) $(ALL_LDFLAGS) $(BUILTIN_OBJ_DIR)/component_table.o $(BUILTIN_ORCH_OBJS) $(shell for o in $(BUILTIN_OBJS); do [ -s "$$o" ] && printf '%s ' "$$o"; done) $(if $(filter 1,$(HAVE_ZLIB)),-lz,) $(PTHREAD_LIBS) -o $@
 
 # Component binaries whose source is gone. A rename or a deletion leaves the old
 # binary behind, and the orchestrator runs every executable it finds in this
@@ -764,9 +746,20 @@ $(OBJ_DIR)/rule_%.o: $(SRC_DIR)/rules/%.c Makefile | $(OBJ_DIR)
 	$(call ccv,CC,$@)
 	$(Q)$(CC) $(ALL_CFLAGS) $(DEPFLAGS) -I$(SRC_DIR) -c $< -o $@
 
-$(KASLD_BIN): $(OBJ_DIR)/orchestrator.o $(OBJ_DIR)/capture.o $(OBJ_DIR)/discard.o $(OBJ_DIR)/meta.o $(OBJ_DIR)/environment.o $(OBJ_DIR)/render.o $(OBJ_DIR)/report.o $(RENDER_MODE_OBJS) $(OBJ_DIR)/region_info.o $(ENGINE_OBJS) | $(OBJ_DIR)
+ORCH_OBJS := $(OBJ_DIR)/orchestrator.o $(OBJ_DIR)/self_exec.o \
+    $(OBJ_DIR)/capture.o $(OBJ_DIR)/discard.o $(OBJ_DIR)/meta.o \
+    $(OBJ_DIR)/environment.o $(OBJ_DIR)/render.o $(OBJ_DIR)/report.o \
+    $(RENDER_MODE_OBJS) $(OBJ_DIR)/region_info.o $(ENGINE_OBJS)
+
+# The components are linked in, so this link reaches zlib where a component
+# needs it. Only the objects that carry content are named: an arch-gated
+# component compiles to a zero-byte stamp, which is not an object a linker can
+# read, and the table does not name one either. That test runs in the recipe,
+# so it reads the objects this build produced rather than the ones that were
+# there when make expanded the rule.
+$(KASLD_BIN): $(BUILTIN_TABLE_OBJ) $(ORCH_OBJS) $(BUILTIN_OBJS) | $(OBJ_DIR)
 	$(call ccv,LD,$@)
-	$(Q)$(CC) $(ALL_CFLAGS) $(ALL_LDFLAGS) $^ $(PTHREAD_LIBS) -o $@
+	$(Q)$(CC) $(ALL_CFLAGS) $(ALL_LDFLAGS) $(BUILTIN_TABLE_OBJ) $(ORCH_OBJS) $(shell for o in $(BUILTIN_OBJS); do [ -s "$$o" ] && printf '%s ' "$$o"; done) $(if $(filter 1,$(HAVE_ZLIB)),-lz,) $(PTHREAD_LIBS) -o $@
 
 .PHONY: run
 run : build
@@ -1469,9 +1462,16 @@ coverage :
 # main + render — the parts -DKASLD_TESTING hides from `make coverage`). Runs
 # the instrumented binary live + over the x86_64 fixtures, natively; x86_64 host
 # only. Same optional/no-extra-dep story as `coverage`.
+# The components are linked into kasld, so the instrumented link needs them and
+# the dispatch table. Which objects carry content, and whether zlib is linked,
+# are answers this file already holds, so they are passed in rather than
+# rediscovered by the harness. Depends on `build` so they exist.
 .PHONY: coverage-e2e
-coverage-e2e :
-	CC="$(CC)" $(TEST_DIR)/coverage-e2e
+coverage-e2e : build
+	CC="$(CC)" \
+	KASLD_E2E_OBJS="$(BUILTIN_TABLE_OBJ) $(shell for o in $(BUILTIN_OBJS); do [ -s "$$o" ] && printf '%s ' "$$o"; done)" \
+	KASLD_E2E_LIBS="$(if $(filter 1,$(HAVE_ZLIB)),-lz,)" \
+	$(TEST_DIR)/coverage-e2e
 
 # The two reports taken together. coverage hides main() and the engine bridge
 # behind -DKASLD_TESTING; coverage-e2e has those and none of the unit paths, so
@@ -1552,42 +1552,30 @@ clean :
 	@rm -rf "$(BUILD_DIR)"
 
 
-# Install the orchestrator binary and the component executables.
+# Install kasld, which carries its components, plus ksymoff, the docs and the
+# man pages. The per-component binaries are a development convenience and are
+# not installed: nothing looks for them, and installing them would put a second
+# copy of every technique on the target for no reader.
 #
-# Test binaries live in $(BUILD_DIR)/tests/ and fuzz harnesses in
-# $(BUILD_DIR)/fuzz/ — both are siblings of $(OBJ_DIR), so the install
-# globs below ($(KASLD_BIN) names exactly one path; $(COMP_DIR)/* matches
-# only the components/ subdir) cannot reach them. The install target also
-# depends on `build`, not on `test` or `fuzz`, so neither is even built
-# by an install-only invocation.
+# $(KASLD_BIN) names exactly one path, so the test binaries in
+# $(BUILD_DIR)/tests/ and the fuzz harnesses in $(BUILD_DIR)/fuzz/ -- siblings
+# of $(OBJ_DIR) -- cannot be reached by it. The target also depends on `build`,
+# not on `test` or `fuzz`, so neither is even built by an install-only
+# invocation.
 .PHONY: install
 install : build
 	install -d "$(DESTDIR)$(PREFIX)/bin"
 	install -m 755 $(KASLD_BIN) "$(DESTDIR)$(PREFIX)/bin/kasld"
 	install -m 755 extra/ksymoff "$(DESTDIR)$(PREFIX)/bin/ksymoff"
-	@# Replaced, not updated. The orchestrator runs every executable in this
-	@# directory, so a component deleted or renamed since the installed version
-	@# would keep running from its leftover binary -- a valid image for this
-	@# architecture, so it starts, emits facts, and the engine merges them with
-	@# nothing to say it came from a version that no longer exists. A rename is
-	@# worse than a deletion: both names remain, origins are tracked per
-	@# discovered file, and one technique then counts as two corroborating
-	@# sources.
-	@#
-	@# Removing the directory first makes the build tree the only list there is,
-	@# so nothing can drift out of step with it and there is no manifest to keep
-	@# current. uninstall already treats this path as ours, and nothing but
-	@# components is installed into it.
+	@# A version that installed a component directory here put one binary per
+	@# technique in it, and the installed kasld read them. This kasld carries
+	@# its components and never looks at the path, so those binaries are inert
+	@# -- but they are a tree of old copies of every technique, left where an
+	@# operator finds them and cannot tell which build they came from. Removing
+	@# the directory makes an upgrade leave nothing behind. uninstall already
+	@# treats this path as ours, and nothing but components was installed into
+	@# it.
 	rm -rf "$(DESTDIR)$(PREFIX)/libexec/kasld"
-	install -d "$(DESTDIR)$(PREFIX)/libexec/kasld"
-	@# Install only real component binaries. Arch-gated components leave a
-	@# non-executable stamp at their target path (so make treats them as
-	@# up-to-date and does not re-run the failing compile); the -x test keeps
-	@# those stamps out of the install tree.
-	for f in $(COMP_DIR)/*; do \
-	  [ -x "$$f" ] || continue; \
-	  install -m 755 "$$f" "$(DESTDIR)$(PREFIX)/libexec/kasld/"; \
-	done
 	install -d "$(DESTDIR)$(PREFIX)/share/doc/kasld"
 	cp -R docs README.md LICENSE THIRD-PARTY-NOTICES.md "$(DESTDIR)$(PREFIX)/share/doc/kasld/"
 	install -d "$(DESTDIR)$(PREFIX)/share/man/man1"
@@ -1602,12 +1590,13 @@ STRIP ?= $(CROSS_COMPILE)strip
 # install-strip — install, then strip what was installed. The GNU Coding
 # Standards name, since that is what packaging tooling already looks for.
 #
-# Debug info is 70% of the tree: an unstripped aarch64 build is 18 MiB against
-# 5.4 MiB stripped, which on a small flash rootfs decides whether it fits. What
-# makes this safe is that a component's metadata lives in .kasld_meta and
-# .kasld_explain, ELF SECTIONS that strip preserves -- not in the symbol table.
-# So --explain and the hardening report survive; installcheck proves it rather
-# than this comment asserting it.
+# Debug info is most of the file: an unstripped aarch64 build is far larger than
+# a stripped one, which on a small flash rootfs decides whether it fits. What
+# makes this safe is that each component's metadata and explanation are ordinary
+# const arrays the dispatch table points at, so they live in .rodata and the
+# relocations are resolved at link time -- strip takes the symbol names, not the
+# data. So --explain and the hardening report survive; installcheck proves it
+# rather than this comment asserting it.
 #
 # The installed copy is stripped, never build/: stripping there would leave make
 # holding up-to-date targets whose debug info is gone, and every later debugging
@@ -1620,7 +1609,7 @@ STRIP ?= $(CROSS_COMPILE)strip
 .PHONY: install-strip
 install-strip : install
 	@n=0; \
-	for f in "$(DESTDIR)$(PREFIX)/bin"/* "$(DESTDIR)$(PREFIX)/libexec/kasld"/*; do \
+	for f in "$(DESTDIR)$(PREFIX)/bin"/*; do \
 	  [ -f "$$f" ] || continue; \
 	  case "$$(od -An -c -N4 "$$f" 2>/dev/null | tr -d ' ')" in \
 	    177ELF*) ;; \
@@ -1641,30 +1630,28 @@ uninstall :
 	rm -f "$(DESTDIR)$(PREFIX)/share/man/man1/ksymoff.1"
 
 # Post-install smoke test (GNU `installcheck` convention). Runs the INSTALLED
-# bin/kasld and confirms it discovers its components via the FHS
-# ../libexec/kasld path — the split-install layout `install` produces. Assumes
-# `install` already ran with the same PREFIX/DESTDIR; it validates an installed
-# tree (possibly a DESTDIR staging root before packaging), so it deliberately
-# does not depend on the `install` target. Runs unprivileged and keys on the
-# JSON per-component `outcome` records — emitted for every discovered component
-# that executed, whatever leaks the host actually yields — so it asserts the
-# discovery path, not leak success or the process exit code. Uses only grep, no
-# JSON parser. On a broken layout the binary prints "cannot find component
-# directory" and emits no records, so the count is 0 and the check fails.
+# bin/kasld and confirms it runs the components it carries -- which, since
+# nothing is installed beside it, is also a check that the binary needs nothing
+# beside it. Assumes `install` already ran with the same PREFIX/DESTDIR; it
+# validates an installed tree (possibly a DESTDIR staging root before
+# packaging), so it deliberately does not depend on the `install` target. Runs
+# unprivileged and keys on the JSON per-component `outcome` records -- emitted
+# for every component that executed, whatever leaks the host actually yields --
+# so it asserts that the components ran, not leak success or the process exit
+# code. Uses only grep, no JSON parser.
 .PHONY: installcheck
-# Component metadata lives in the .kasld_explain / .kasld_meta ELF sections, which
-# is what makes install-strip safe -- but discovery proves only that the binaries
-# RUN. Removing both sections leaves every component executable and the count
-# unchanged, so this check reported OK while --explain was gutted to nothing. The
-# two assertions after it hold the sections themselves, against whatever the
-# packaging pipeline did -- ours or a distro's.
+# Running proves only that the dispatch works. A build whose metadata arrays
+# were emptied, or whose table lost its pointers to them, would run every
+# component and report the same count while --explain and the hardening report
+# said nothing, so the two assertions after the count hold the metadata itself
+# against whatever the packaging pipeline did -- ours or a distro's.
 #
-# The explain floor is a fraction of the components actually discovered, not a
-# fixed number: a tree built with a COMPONENTS selection installs fewer of them,
-# and a fixed floor would read that as a strip having eaten the sections. What
-# it is really watching for takes the count to zero, so a fraction still catches
-# it. The hardening floor stays absolute -- that report's fixed sections carry
-# it well past twenty however few components are installed.
+# The explain floor is a fraction of the components that ran, not a fixed
+# number: a tree built with a COMPONENTS selection carries fewer of them, and a
+# fixed floor would read that as lost metadata. What it is really watching for
+# takes the count to zero, so a fraction still catches it. The hardening floor
+# stays absolute -- that report's fixed sections carry it well past twenty
+# however few components are built in.
 installcheck :
 	@bin="$(DESTDIR)$(PREFIX)/bin/kasld"; \
 	if [ ! -x "$$bin" ]; then \
@@ -1675,10 +1662,10 @@ installcheck :
 	out=$$("$$bin" -j -f -q 2>/dev/null) || true; \
 	n=$$(printf '%s\n' "$$out" | grep -c '"outcome"'); \
 	if [ "$$n" -gt 0 ]; then \
-	  echo "installcheck: OK ($$n components discovered via libexec/kasld/)"; \
+	  echo "installcheck: OK ($$n built-in components ran)"; \
 	else \
-	  echo "installcheck: FAIL - bin/kasld discovered no components" >&2; \
-	  echo "  expected component binaries in $(DESTDIR)$(PREFIX)/libexec/kasld/" >&2; \
+	  echo "installcheck: FAIL - bin/kasld ran no components" >&2; \
+	  echo "  the installed binary carries its components; none of them ran" >&2; \
 	  exit 1; \
 	fi; \
 	need=$$((n / 2)); [ "$$need" -ge 1 ] || need=1; \
@@ -1686,14 +1673,13 @@ installcheck :
 	if [ "$$e" -lt "$$need" ]; then \
 	  echo "installcheck: FAIL - --explain yielded $$e technique lines," \
 	       "expected at least $$need for $$n components" >&2; \
-	  echo "  the .kasld_explain section is missing from the installed components;" >&2; \
-	  echo "  a strip that removes ELF sections, not just symbols, will do this" >&2; \
+	  echo "  the installed binary carries no component explanations" >&2; \
 	  exit 1; \
 	fi; \
 	h=$$("$$bin" -H 2>/dev/null | wc -l); \
 	if [ "$$h" -lt 20 ]; then \
 	  echo "installcheck: FAIL - hardening report was $$h lines" >&2; \
-	  echo "  the .kasld_meta section is missing from the installed components" >&2; \
+	  echo "  the installed binary carries no component metadata" >&2; \
 	  exit 1; \
 	fi; \
 	echo "installcheck: OK (metadata intact: $$e explain lines, $$h hardening lines)"
@@ -1979,9 +1965,8 @@ help:
 	@echo "  make [target] [OPTIONS]"
 	@echo
 	@echo "  Targets:"
-	@echo "      build           Build kasld and all components (default)"
+	@echo "      build           Build kasld and the standalone components (default)"
 	@echo "      run             Build and run kasld"
-	@echo "      builtin         Build with the components linked in (one file)"
 	@echo "      cross           Cross-compile for all supported architectures"
 	@echo "      cross-deps      Build static zlib for the cross targets (network)"
 	@echo "      verify-zlib     Check cross builds link zlib where they need it"
@@ -1990,7 +1975,7 @@ help:
 	@echo "      coverage-union  The two coverage reports unioned (gcov)"
 	@echo "      install         Install to PREFIX (default: /usr/local)"
 	@echo "      install-strip   Install, then strip the installed binaries"
-	@echo "      installcheck    Smoke-test the installed bin/kasld + libexec/kasld/"
+	@echo "      installcheck    Smoke-test the installed bin/kasld"
 	@echo "      uninstall       Remove installed files"
 	@echo "      clean           Remove build directory"
 	@echo "      print-deps      List build dependencies (libs + per-component flags)"

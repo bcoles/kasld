@@ -12,11 +12,20 @@
 # which the host unit tests (tests/coverage) cannot reach.
 #
 # x86_64 host only: the instrumented binary runs natively (no qemu / no cross
-# gcov-version matching). Needs the normal components built (kasld execs them);
-# builds them via make if absent. Artifacts stay under build/coverage-e2e/.
+# gcov-version matching). Needs the normal build, for the component objects the
+# link requires and the component binaries the runs execute; builds them via
+# make if absent. Artifacts stay under build/coverage-e2e/.
 #
-# Usage:  tests/coverage-e2e        (or: make coverage-e2e)
-# Env:    CC (default cc), GCOV (default gcov), QEMU not used (native run)
+# The runs point KASLD_COMPONENT_DIR at the built component directory rather
+# than using the components linked in, so a component runs once as its own
+# uninstrumented binary instead of re-executing the instrumented one ~110 times
+# and having each child write out profile data. The cost is that the built-in
+# discovery path reads as uncovered here; check-builtin-components is what
+# holds it.
+#
+# Usage:  make coverage-e2e
+# Env:    CC (default cc), GCOV (default gcov), KASLD_E2E_OBJS and
+#         KASLD_E2E_LIBS from the Makefile; QEMU not used (native run)
 # ---
 # <bcoles@gmail.com>
 
@@ -51,6 +60,20 @@ fi
 
 rm -rf "$E2E"; mkdir -p "$E2E"
 
+# The components kasld carries, and the table it dispatches through: prebuilt
+# and uninstrumented, because the orchestrator refers to the table whether or
+# not a run reaches it, and because the glue is what this harness measures. An
+# uninstrumented object emits no .gcno, so the report stays the glue's. The
+# Makefile passes the list: which objects carry content, and whether zlib is
+# linked, are its answers.
+if [ -z "${KASLD_E2E_OBJS:-}" ]; then
+  echo "coverage-e2e: KASLD_E2E_OBJS is unset -- run 'make coverage-e2e'" >&2
+  exit 1
+fi
+for o in $KASLD_E2E_OBJS; do
+  [ -f "$o" ] || { echo "coverage-e2e: missing $o (run 'make')" >&2; exit 1; }
+done
+
 # Instrumented objects: exactly what links into kasld (no KASLD_TESTING).
 OBJS=""
 # Globbed rather than listed: a core source added to src/ but not named here
@@ -62,7 +85,8 @@ for s in $(echo "$ROOT"/src/*.c) \
   $CC $CFLAGS -c "$s" -o "$o" || { echo "coverage-e2e: compile failed: $s" >&2; exit 1; }
   OBJS="$OBJS $o"
 done
-$CC $CFLAGS $OBJS -lpthread -o "$E2E/kasld" \
+# shellcheck disable=SC2086  # both lists are space-separated object paths
+$CC $CFLAGS $OBJS $KASLD_E2E_OBJS -lpthread ${KASLD_E2E_LIBS:-} -o "$E2E/kasld" \
   || { echo "coverage-e2e: link failed" >&2; exit 1; }
 
 runs=0
