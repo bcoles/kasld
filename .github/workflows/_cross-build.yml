@@ -206,36 +206,40 @@ jobs:
           TAG="${GITHUB_REF_NAME}"
           DIR="kasld-${TAG}-${{ matrix.arch }}"
           mkdir -p "${DIR}"
-          # Ship the build/<arch> output (kasld + components/), minus the obj/
-          # build-intermediates subdir. Arch-gated components leave a
-          # non-executable stamp in components/ (so make skips their failing
-          # compile on rebuild); drop those too, matching `make install`, which
-          # copies only executable component binaries.
-          cp -a "${{ steps.builddir.outputs.dir }}/." "${DIR}/"
-          rm -rf "${DIR}/obj"
-          find "${DIR}/components" -type f ! -perm -u+x -delete
-          # Strip the shipped binaries with THIS arch's toolchain strip (never
-          # the host's, which rejects a foreign ELF). Debug info is ~70% of the
-          # build, so stripping is what keeps the release small — kasld alone
-          # drops from ~1.4M to ~350K. A component's metadata lives in the
-          # allocated .kasld_meta / .kasld_explain sections, which strip
-          # preserves; the assertion holds that against a strip that removes
-          # sections rather than only symbols. The orchestrator carries no such
-          # section, so only components are checked. ksymoff (a shell script) is
-          # copied in afterwards and is never stripped.
+          # kasld carries its components, so the tarball holds one binary --
+          # the same file `make install` puts in bin/. The per-component
+          # binaries the build also produces are a development convenience,
+          # not something the tool reads, and shipping them would put a second
+          # copy of every technique in the archive.
+          builddir="${{ steps.builddir.outputs.dir }}"
+          cp "${builddir}/kasld" "${DIR}/"
+          # Strip with THIS arch's toolchain strip (never the host's, which
+          # rejects a foreign ELF). Debug info is most of the file, so
+          # stripping is what keeps the release small — the aarch64 binary
+          # drops from 3.3M to 775K. ksymoff (a shell script) is copied in
+          # afterwards and is never stripped.
+          #
+          # Each component's metadata and explanation are const arrays the
+          # dispatch table points at, so they sit in .rodata and a strip that
+          # takes symbols leaves them. The assertion holds that against a
+          # packaging step that goes further than symbols: every component's
+          # metadata declares `discloses:`, so the number of those in the
+          # stripped binary must equal the number of components the table
+          # names. A count derived from the table rather than fixed here means
+          # an architecture that builds fewer components is not read as loss.
           strip_tool="${{ matrix.musl_triple }}-strip"
           readelf_tool="${{ matrix.musl_triple }}-readelf"
           "$strip_tool" "${DIR}/kasld"
-          for f in "${DIR}"/components/*; do
-            [ -f "$f" ] || continue
-            "$strip_tool" "$f"
-            for sec in .kasld_meta .kasld_explain; do
-              "$readelf_tool" -S "$f" | grep -q "$sec" || {
-                echo "package: $sec lost from $(basename "$f") during strip" >&2
-                exit 1
-              }
-            done
-          done
+          want=$(sed -n 's/^    { "\([^"]*\)".*/\1/p' \
+            "${builddir}/obj/builtin/component_table.c" | wc -l | tr -d ' ')
+          have=$("$readelf_tool" -p .rodata "${DIR}/kasld" \
+            | grep -c 'discloses:' || true)
+          have=${have:-0}
+          if [ "$want" -lt 1 ] || [ "$have" -ne "$want" ]; then
+            echo "package: stripped binary carries $have component metadata records, expected $want" >&2
+            exit 1
+          fi
+          echo "package: $have of $want components' metadata intact after strip"
           cp README.md LICENSE THIRD-PARTY-NOTICES.md "${DIR}/"
           # Companion symbol-offset tool (arch-independent) + the docs, so the
           # tarball matches `make install` and the README's doc links resolve.

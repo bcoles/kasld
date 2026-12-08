@@ -188,6 +188,16 @@ run_fixture() {
   # anything killed by a signal exits >= 128. A crash on any arch's calling
   # convention is the failure this harness exists to catch.
   #
+  # Exit 2 fails the fixture. A component is this binary re-executing itself,
+  # which needs the path from /proc/self/exe to be the one under test -- under
+  # a user-mode emulator, the guest binary rather than the emulator. An
+  # emulator that answers differently starts no component, and every window
+  # then reported is an architecture default. Without this the run reads as
+  # "no results", which is what a hardened host legitimately gives, so the
+  # sweep would stay green while covering nothing. The other routes to exit 2
+  # -- a usage error, conflicting output flags, an unopenable
+  # KASLD_COMPONENT_DIR -- are not reachable from the fixed command lines here.
+  #
   # With KASLD_EXEC_WRAPPER pointed at the host qemu binary, foreign-arch
   # component children do exec successfully under nested qemu-user — so
   # both x86 (native) and foreign-arch fixtures should produce results and
@@ -251,6 +261,9 @@ EOF
   if [ "$rc" -ge 128 ]; then
     printf 'FAIL  %-44s (crashed under emulation: signal %d)\n' \
       "$name" "$((rc - 128))"
+    echo fail >"$st"
+  elif [ "$rc" -eq 2 ]; then
+    printf 'FAIL  %-44s (no component could be started)\n' "$name"
     echo fail >"$st"
   elif [ -n "$mode_fail" ]; then
     printf 'FAIL  %-44s (output mode %s)\n' "$name" "$mode_fail"

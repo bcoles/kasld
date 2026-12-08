@@ -878,10 +878,11 @@ Reconstructs a scratch sysroot from each fixture under
 mode — verbose text (`-v`), oneline (`-1`), and the hardening report in
 text / markdown / json (`-H`, `-H -m`, `-H -j`) — checking each parses, resolves,
 and renders without crashing. There is no golden master: a run fails on a crash
-(death by signal) in any mode, or on an output-mode assertion — a mode that emits
-no marker, or a document mode (`-m` / `-j`) that leaks the plain-text run
-narration. A run that simply yields "no results" is informational, not a
-failure. The multi-mode sweep is per-arch
+(death by signal) in any mode, on exit 2 (no component could be started, which
+on this harness's fixed command lines means the binary could not re-execute
+itself), or on an output-mode assertion — a mode that emits no marker, or a
+document mode (`-m` / `-j`) that leaks the plain-text run narration. A run that
+simply yields "no results" is informational, not a failure. The multi-mode sweep is per-arch
 crash coverage of every renderer, which the host-only render unit tests cannot
 reach.
 
@@ -926,7 +927,7 @@ component directory the release does not carry. A component child is the binary
 re-executing itself, which a guest binary cannot do directly under qemu-user
 without `binfmt_misc`; the harness points `KASLD_EXEC_WRAPPER` at the qemu
 binary, and the children then run. A fixture that yields no results is still a
-pass as long as nothing crashes.
+pass; a fixture where none of them started is not.
 
 Env:
 
