@@ -2236,9 +2236,11 @@ vm_cpus() {
 # cross-compilation error, so this is what lets the boots run in parallel at all:
 # all the compiling is finished before the first guest starts.
 #
-# A cell whose triple cannot be named yet — nothing built for that prefix, so
-# there is no directory to read it from — falls back to building the whole set,
-# which is also the first-run case on a clean tree.
+# The triple built is the one run_one boots, named by the same resolve_target.
+# A host build can share a cell's prefix and have its compiler on PATH, but it
+# is dynamic and no guest runs it; rebuilding it would leave the static binary
+# the cell boots as it was. A cell with no bootable build yet — the first run
+# on a clean tree — falls back to building the whole set.
 prepare_builds() { # cell...
   _pb_triples=
   _pb_all=0
@@ -2246,13 +2248,9 @@ prepare_builds() { # cell...
     _pb_prefix=$(printf '%s' "$TABLE" | awk -F'|' -v a="$_pb_cell" \
       'NF>1{gsub(/ /,"",$1); if ($1==a) {gsub(/ /,"",$4); print $4; exit}}')
     [ -n "$_pb_prefix" ] || continue
-    _pb_t=
-    for _pb_d in "$BUILD_DIR/$_pb_prefix"-*; do
-      [ -d "$_pb_d" ] || continue
-      _pb_t=$(basename "$_pb_d")
-      command -v "$_pb_t-gcc" >/dev/null 2>&1 && break
-      _pb_t=
-    done
+    _pb_t=$(resolve_target "$_pb_prefix")
+    _pb_t=${_pb_t%% *}
+    _pb_t=${_pb_t##*/}
     if [ -z "$_pb_t" ]; then _pb_all=1; continue; fi
     case " $_pb_triples " in *" $_pb_t "*) ;; *) _pb_triples="$_pb_triples$_pb_t " ;; esac
   done
