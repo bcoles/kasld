@@ -1195,6 +1195,16 @@ $(TEST_KERNFS_BIN): $(TEST_DIR)/test_kernfs_ns_hash.c $(SRC_DIR)/components/kern
 	$(call ccv,CCLD,$@)
 	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_kernfs_ns_hash.c -o $@
 
+# keyring index-ordering model: the component #included (main renamed) and its
+# index-hash + assoc_array model exercised over fixed addresses — a pinned order
+# vector from a real pre-fix kernel, the flat-bucket floor, unique base recovery
+# over a bounded grid, and the patched-kernel no-op. Host-agnostic (no live
+# keyring; pure computation on supplied addresses).
+TEST_KEYRING_IDX_BIN := $(TEST_OBJ_DIR)/test_keyring_index_order
+$(TEST_KEYRING_IDX_BIN): $(TEST_DIR)/test_keyring_index_order.c $(SRC_DIR)/components/keyring_index_order.c $(HDRS) | $(TEST_OBJ_DIR)
+	$(call ccv,CCLD,$@)
+	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_keyring_index_order.c -o $@
+
 # sysfs / ACPI / DT leak-parser tests: each component #included (main renamed)
 # and driven over a staged KASLD_SYSROOT fixture tree reproducing the kernel ABI.
 TEST_PARSERS_SRCS := $(SRC_DIR)/components/sysfs_efi_runtime_map.c \
@@ -1277,7 +1287,8 @@ TEST_ALL_BINS := $(TEST_BIN) \
   $(TEST_PROC_CPUINFO_BIN) \
   $(TEST_PROCMOD_BIN) \
   $(TEST_MEMBLK_BIN) \
-  $(TEST_KERNFS_BIN)
+  $(TEST_KERNFS_BIN) \
+  $(TEST_KEYRING_IDX_BIN)
 
 $(TEST_ALL_BINS): $(TEST_HDRS)
 
