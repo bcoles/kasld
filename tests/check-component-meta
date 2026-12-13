@@ -3,7 +3,7 @@
 #
 # check-component-meta — every component must declare KASLD_META.
 #
-# KASLD_META(...) emits the .kasld_meta ELF section the orchestrator reads in
+# KASLD_META(...) declares the metadata the orchestrator reads in
 # classify_components(): the method/phase keys classify the component, discloses:
 # names what the technique leaks, and
 # the sysctl/config/bypass/cve/... keys drive the -H hardening assessment. A

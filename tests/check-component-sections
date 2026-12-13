@@ -3,10 +3,11 @@
 #
 # check-component-sections — every built component carries its metadata sections.
 #
-# KASLD_META and KASLD_EXPLAIN place their text in the .kasld_meta and
-# .kasld_explain ELF SECTIONS via __attribute__((used, section(...))). The
-# orchestrator reads them back out of the binary to assign phases, print
-# --explain, and build the hardening report.
+# In a standalone component binary, KASLD_META and KASLD_EXPLAIN place their
+# text in the .kasld_meta and .kasld_explain ELF SECTIONS via
+# __attribute__((used, section(...))). The orchestrator reads them back out of a
+# binary it runs under KASLD_COMPONENT_DIR to assign phases, print --explain,
+# and build the hardening report.
 #
 # check-component-meta holds the DECLARATION: every src/components/*.c has a
 # KASLD_META(...) with a vocabulary that agrees across the tree. It reads source
@@ -22,9 +23,11 @@
 #
 # Every triple built is checked, not just the host's: the attribute is
 # arch-independent but the link is not, and readelf reads a foreign ELF as
-# readily as a native one. A stripped build is checked the same way, which is
-# what makes stripping a release safe to claim -- the sections either survived
-# or this fails.
+# readily as a native one. A stripped build is checked the same way -- the
+# sections either survived or this fails. The release ships kasld alone, whose
+# copies of the metadata are arrays in .rodata the dispatch table points at
+# rather than sections; the packaging step and `make installcheck` hold those
+# against a strip.
 #
 # Usage: tests/check-component-sections   (also run by `make test`)
 # ---

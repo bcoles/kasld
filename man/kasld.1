@@ -44,10 +44,12 @@ in brackets, reading
 where no resolution admits a single address. The table beneath it carries the
 windows and how many placements remain, so the count has one home.
 .PP
-Each leak technique is a standalone component binary, discovered and executed
-at run time (see
-.B FILES
-and
+Each leak technique is a component built into
+.BR kasld ,
+which runs each one as a child process of its own by executing itself with the
+component's name.
+.B KASLD_COMPONENT_DIR
+runs a directory of component binaries in their place (see
 .BR ENVIRONMENT ).
 The default output is a compact text readout; alternative machine-readable
 formats are selected with the options below.
@@ -203,8 +205,10 @@ configuration facts with no address result behind it. Only in this mode does
 the status describe the output rather than the scan.
 .TP
 .B 2
-Usage error, conflicting output-format flags, the component directory could
-not be found, or none of the components due to run could be started. In that
+Usage error, conflicting output-format flags, a
+.B KASLD_COMPONENT_DIR
+that could not be opened, or none of the components due to run could be
+started. In that
 case the summary is still written, and its windows are the architecture's
 defaults, not a measurement.
 .TP
@@ -249,7 +253,7 @@ Two of these name programs that
 .B kasld
 will execute:
 .B KASLD_COMPONENT_DIR
-selects the directory every component binary is run from, and
+selects a directory of component binaries to run, and
 .B KASLD_EXEC_WRAPPER
 selects a program run in their place. Preserving
 .B KASLD_*

@@ -21,9 +21,9 @@
 # rendering. It says nothing about escapes arriving in data, which is the gap
 # this guard covers.
 #
-# The stubs are shell scripts: the orchestrator execs whatever is executable in
-# the component directory, so no compiler is needed and the guard runs anywhere
-# the host binary does.
+# The stubs are shell scripts: KASLD_COMPONENT_DIR runs whatever is executable
+# in the directory it names, so no compiler is needed and the guard runs
+# anywhere the host binary does.
 # ---
 # <bcoles@gmail.com>
 

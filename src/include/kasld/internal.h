@@ -46,12 +46,13 @@
  * Constants
  * =========================================================================
  */
-/* Upper bound on components discovered in the component directory. Overridable
- * at build time (-DMAX_COMPONENTS=...) for an install carrying a larger set,
- * matching the engine-side caps. tests/check-component-cap fails the build when
- * the in-tree component count leaves too little headroom beneath it. A
- * directory holding more than this many executables runs the first
- * MAX_COMPONENTS in discovery order and reports the truncation. */
+/* Upper bound on the components one run holds, built in or from a
+ * KASLD_COMPONENT_DIR. Overridable at build time (-DMAX_COMPONENTS=...) for an
+ * install carrying a larger set, matching the engine-side caps.
+ * tests/check-component-cap fails the build when the in-tree component count
+ * leaves too little headroom beneath it. A build carrying more components than
+ * this fails; a directory holding more executables than this runs the first
+ * MAX_COMPONENTS by name and reports the truncation. */
 #ifndef MAX_COMPONENTS
 #define MAX_COMPONENTS 512
 #endif
@@ -538,7 +539,7 @@ struct component_log {
   int lines_cap;
   size_t lines_bytes;
   char *explain;
-  /* The component's .kasld_meta section, owned here. `meta` points into it, so
+  /* The component's metadata text, owned here. `meta` points into it, so
    * it outlives every meta_get() the renderers make. */
   char *meta_raw;
   struct component_meta meta;

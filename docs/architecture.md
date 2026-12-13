@@ -1,11 +1,12 @@
 # KASLD Architecture
 
-KASLD's architecture is a simple contract: each **component** is a standalone
-executable that probes one data source and prints tagged lines to stdout. The
-**orchestrator** discovers, runs, and post-processes components automatically —
-no registration, no linking, no Makefile changes. The **inference engine** runs
-after collection, narrowing kernel-layout quantities from the merged
-observations and reporting each value with its provenance.
+KASLD's architecture is a simple contract: each **component** is a small program
+that probes one data source and prints tagged lines to stdout. The build picks up
+every component source and links it into `kasld`, and the **orchestrator** runs
+each component as a process of its own and post-processes what it prints — no
+registration, no Makefile changes. The **inference engine** runs after
+collection, narrowing kernel-layout quantities from the merged observations and
+reporting each value with its provenance.
 
 ![KASLD system architecture: components emit tagged lines, the orchestrator merges them, the engine resolves the layout, the renderer reports it](diagrams/architecture.svg)
 
@@ -173,8 +174,8 @@ Components run in two phases:
 
 | Phase | Purpose | Assignment |
 |---|---|---|
-| **Inference** | All non-probing components | `.kasld_meta` declares `phase:inference` (default when `phase:` is omitted) |
-| **Probing** | Side-channels, timing attacks, brute-force | `.kasld_meta` declares `phase:probing` — e.g. `prefetch`, `entrybleed`, `databounce` |
+| **Inference** | All non-probing components | `KASLD_META` declares `phase:inference` (default when `phase:` is omitted) |
+| **Probing** | Side-channels, timing attacks, brute-force | `KASLD_META` declares `phase:probing` — e.g. `prefetch`, `entrybleed`, `databounce` |
 
 Inference-phase components run in a fixed-width worker pool (default: nproc
 threads). These components only *collect* — the results are merged after the
@@ -186,8 +187,8 @@ return `KASLD_EXIT_NOPERM` or `KASLD_EXIT_UNAVAILABLE` and are recorded as such
 in the component log.
 
 New components default to the inference phase when `phase:` is omitted from
-`KASLD_META()`. Probing-phase membership requires `phase:probing` in
-`.kasld_meta` — no other registration needed. The worker count, experimental
+`KASLD_META()`. Probing-phase membership requires `phase:probing` there — no
+other registration needed. The worker count, experimental
 gating, and skip patterns are operational flags documented in
 [usage.md](usage.md).
 

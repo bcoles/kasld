@@ -1,11 +1,12 @@
 # Contributing to KASLD
 
-KASLD's architecture is a simple contract: each **component** is a
-standalone executable that probes one data source and prints tagged lines
-to stdout. The **orchestrator** discovers, runs, and post-processes
-components automatically — no registration, no linking, no Makefile
-changes. The **inference engine** runs after collection, narrowing kernel
-layout quantities from the merged observations.
+KASLD's architecture is a simple contract: each **component** is a small
+program that probes one data source and prints tagged lines to stdout. The
+build picks up every component source and links it into `kasld`, and the
+**orchestrator** runs each component as a process of its own and
+post-processes what it prints — no registration, no Makefile changes. The
+**inference engine** runs after collection, narrowing kernel layout
+quantities from the merged observations.
 
 This document covers the actionable mechanics a component author or rule
 author needs. For how the system works as a whole — the layered engine and
@@ -47,10 +48,10 @@ To report a security vulnerability in this project, use the private process in
 
 ## Architecture in brief
 
-KASLD is a three-stage pipeline. Standalone **components** probe data sources
-and print tagged lines; the **orchestrator** runs each as an isolated child
-process (`fork()` + `execve()`, per-component timeout, exit code signalling its
-relationship with its data source) and merges the results by
+KASLD is a three-stage pipeline. **Components** probe data sources and print
+tagged lines; the **orchestrator** runs each as an isolated child process
+(`fork()` + `execve()` of `kasld` itself, per-component timeout, exit code
+signalling its relationship with its data source) and merges the results by
 `(type, region, name)`; the **inference engine** then resolves the kernel layout
 from the merged evidence and reports each value with provenance. Components are
 fully decoupled — drop a `.c` file in `src/components/` and the build discovers
@@ -494,16 +495,19 @@ section is absent or empty, and `check-component-meta` fails one without a
 `KASLD_META` block or with a block missing any of `method:`, `discloses:` or
 `source:`.
 
-**`KASLD_EXPLAIN(text)`** — a plain-text explanation of the technique,
-stored in a `.kasld_explain` ELF section. Displayed by `--explain` mode.
+**`KASLD_EXPLAIN(text)`** — a plain-text explanation of the technique. In
+`kasld` it is an array the dispatch table points at; in the component's
+standalone binary it is a `.kasld_explain` ELF section. Displayed by
+`--explain` mode.
 
 ```c
 KASLD_EXPLAIN("Searches dmesg for 'Freeing ... memory' messages from "
               "free_reserved_area() that print kernel virtual addresses.");
 ```
 
-**`KASLD_META(text)`** — machine-readable key:value metadata, stored in a
-`.kasld_meta` ELF section. The orchestrator reads this to determine the
+**`KASLD_META(text)`** — machine-readable key:value metadata, stored the
+same way (a `.kasld_meta` section in the standalone binary). The orchestrator
+reads this to determine the
 component's leak primitive, address type, applicable mitigations, and
 CVE associations. Used by the `--hardening` assessment.
 
@@ -1026,8 +1030,8 @@ All return `1` on emit, `0` on rejection (stderr warning is written).
 
 | Symbol | Purpose |
 |---|---|
-| `KASLD_EXPLAIN(text)` | Embed a technique explanation (`.kasld_explain` ELF section) |
-| `KASLD_META(text)` | Embed machine-readable metadata (`.kasld_meta` ELF section) |
+| `KASLD_EXPLAIN(text)` | Embed a technique explanation (`.kasld_explain` section in a standalone binary) |
+| `KASLD_META(text)` | Embed machine-readable metadata (`.kasld_meta` section in a standalone binary) |
 
 **Exit codes** (defined in `kasld/api.h`):
 

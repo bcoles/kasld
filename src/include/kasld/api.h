@@ -2853,8 +2853,9 @@ typedef int make_iso_compilers_happy;
 #define KASLD_BUILTIN_SYM(name, what) KASLD_BUILTIN_SYM_(name, what)
 #endif
 
-/* Plain-text technique explanation, placed in a dedicated ELF section.
- * The orchestrator reads it (without executing the binary) for --explain. */
+/* Plain-text technique explanation, for --explain. Built in, it is an array the
+ * dispatch table points at; in a standalone binary it is a dedicated ELF
+ * section, which the orchestrator reads without executing the binary. */
 #ifdef KASLD_BUILTIN_NAME
 #define KASLD_EXPLAIN(text)                                                    \
   const char KASLD_BUILTIN_SYM(KASLD_BUILTIN_NAME, explain)[] = text
@@ -2865,8 +2866,8 @@ typedef int make_iso_compilers_happy;
       text
 #endif
 
-/* Machine-readable metadata in a dedicated ELF section. Newline-delimited
- * key:value pairs. Recognised keys:
+/* Machine-readable metadata, stored as KASLD_EXPLAIN's text is.
+ * Newline-delimited key:value pairs. Recognised keys:
  *   method:  Technique category for the hardening report. Values: parsed,
  *            heuristic, inferred, timing, brute, detection.
  *   phase:   "inference" (default) or "probing".
@@ -2884,8 +2885,8 @@ typedef int make_iso_compilers_happy;
  *                         a timing measurement, a setuid helper, or a
  *                         self-referential /proc/self pseudo-file), which no
  *                         captured tree carries. The orchestrator drops it
- *                         against a capture and the standalone binary skips
- *                         itself (kasld_skip_live_probe).
+ *                         against a capture, and the component run directly
+ *                         skips itself (kasld_skip_live_probe).
  *              "hybrid" — a live step AND a captured-file read, so it runs in
  *                         either mode with the live step suppressed. Such a
  *                         component branches on kasld_fact_source().

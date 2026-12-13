@@ -1,11 +1,12 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// What a component declares about itself: the reader for the ELF sections a
-// component embeds in its own binary.
+// What a component declares about itself: the reader for the metadata a
+// component carries, built into kasld or as ELF sections in its own binary.
 //
 // Two halves, in the order they run. extract_elf_section() walks a component
 // binary's section headers and returns one section's bytes, without executing
-// it. parse_meta() splits a `.kasld_meta` section into the `key:value` pairs
+// it; a built-in component's text comes from the dispatch table instead.
+// parse_meta() splits a component's metadata text into the `key:value` pairs
 // the component declared, in place, and meta_get()/meta_get_all() read them
 // back.
 //
@@ -173,9 +174,9 @@ fail:
   return NULL;
 }
 
-/* Split a component's .kasld_meta section into key/value pairs, IN PLACE.
+/* Split a component's metadata text into key/value pairs, IN PLACE.
  *
- * `raw` is the caller's own heap copy of the section and is modified: each key
+ * `raw` is the caller's own heap copy of the text and is modified: each key
  * and value is terminated where it ends, and the entries point into it. The
  * caller therefore keeps `raw` alive for as long as it reads the entries — the
  * log slot owns it for the run. Parsing in place rather than into fixed buffers

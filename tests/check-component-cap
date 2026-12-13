@@ -3,17 +3,18 @@
 #
 # check-component-cap — MAX_COMPONENTS must stay ahead of the component tree.
 #
-# MAX_COMPONENTS (src/include/kasld/internal.h) bounds the discovery table: a
-# component directory holding more executables than that runs only the first
-# MAX_COMPONENTS by name and reports the truncation. Nothing at runtime can
-# recover the dropped components, and a truncated run gathers a subset of the
-# available evidence — so its residual-entropy figure overstates what KASLR
-# retains. The cap must therefore be raised before the tree reaches it, not
-# after.
+# MAX_COMPONENTS (src/include/kasld/internal.h) bounds the discovery table. A
+# build carrying more components than that fails, because the generated dispatch
+# table asserts its size against the cap. A KASLD_COMPONENT_DIR holding more
+# executables than that runs only the first MAX_COMPONENTS by name and reports
+# the truncation. Nothing at runtime can recover the dropped components, and a
+# truncated run gathers a subset of the available evidence — so its
+# residual-entropy figure overstates what KASLR retains. The cap must therefore
+# be raised before the tree reaches it, not after.
 #
-# The count grows one component at a time and nothing else notices, so this
-# check FAILS while there is still headroom left, giving a release's worth of
-# warning rather than reporting the wall after it is hit.
+# The count grows one component at a time and the build notices only at the
+# wall, so this check FAILS while there is still headroom left, giving a
+# release's worth of warning rather than reporting the wall after it is hit.
 #
 # Raising the cap is cheap: provenance is a bitset over the discovery table
 # (struct origin_set), so each additional component costs one bit per result

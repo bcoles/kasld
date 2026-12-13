@@ -4,13 +4,12 @@
 # check-component-prune — the component directory holds exactly what the sources
 # imply, and nothing else.
 #
-# The orchestrator discovers components by reading the directory and running every
-# executable it finds, which is what makes the drop-in model work: adding a source
-# needs no Makefile edit. The same property means a component whose source is
-# renamed or deleted keeps running from its leftover binary, emitting facts that
-# then merge with those of whatever replaced it. Nothing in make's model catches
-# it — the target is not out of date, it is simply never asked for again — so the
-# build prunes the difference against BIN_FILES.
+# KASLD_COMPONENT_DIR runs every executable in the directory it names. Pointed
+# at the build's components/, it would run a component whose source was renamed
+# or deleted from its leftover binary, emitting facts that then merge with those
+# of whatever replaced it. Nothing in make's model catches it — the target is
+# not out of date, it is simply never asked for again — so the build prunes the
+# difference against BIN_FILES.
 #
 # This guard holds that rule to both halves of its job, because either failure is
 # silent. Removing too little leaves the orphan running; removing too much would

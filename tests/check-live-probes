@@ -5,7 +5,7 @@
 #
 # Two declarations decide whether a component runs, and each is enforced in two
 # places because a component runs both ways -- under the orchestrator, which
-# reads .kasld_meta and schedules, and on its own, where there is no
+# reads its metadata and schedules, and on its own, where there is no
 # orchestrator to ask and the binary has to refuse itself. This holds the
 # metadata and the self-refusal together.
 #

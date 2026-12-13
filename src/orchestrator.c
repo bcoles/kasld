@@ -369,8 +369,8 @@ struct component_log comp_logs[MAX_COMPONENTS];
  * Component discovery
  * =========================================================================
  */
-/* Where a component's own inputs come from, read from "source:" in
- * .kasld_meta. The orchestrator schedules on it: against a captured tree a
+/* Where a component's own inputs come from, read from "source:" in its
+ * metadata. The orchestrator schedules on it: against a captured tree a
  * CSRC_LIVE component would describe the analysing host rather than the target,
  * so it does not run at all.
  *
@@ -395,10 +395,10 @@ enum component_source {
 struct component {
   char name[256];
   char phase[32];      /* scheduling phase: "inference" or "probing".
-                        * Set from "phase:" in .kasld_meta; falls back to
+                        * Set from "phase:" in its metadata; falls back to
                         * method-based inference when "phase:" is absent. */
-  int is_experimental; /* set from status:experimental in .kasld_meta */
-  enum component_source source; /* from "source:" in .kasld_meta */
+  int is_experimental; /* set from status:experimental in its metadata */
+  enum component_source source; /* from "source:" in its metadata */
   /* Its entry in the table of components linked into this binary, or NULL for
    * a component file in a directory. */
   const struct kasld_builtin_component *builtin;
@@ -2234,7 +2234,7 @@ static void validate_component_phases(void) {
     if (!known) {
       fprintf(stderr,
               "[!] component '%s' has unknown phase '%s'; running it as '%s' "
-              "(check its .kasld_meta phase: key)\n",
+              "(check the phase: key in its metadata)\n",
               components[i].name, components[i].phase, phases[0].key);
       snprintf(components[i].phase, sizeof(components[i].phase), "%s",
                phases[0].key);
