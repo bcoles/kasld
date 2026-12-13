@@ -29,7 +29,10 @@
 #      the .kasld_meta and .kasld_explain sections of its own binary, and the
 #      comp_<name>_meta and comp_<name>_explain symbols the table points at.
 #      Read from the ELF files rather than through the orchestrator, so a
-#      difference is attributed to the build, not to whatever reads it.
+#      difference is attributed to the build, not to whatever reads it. A
+#      stripped kasld has no symbols to name the arrays, and identical records
+#      are common, so the bytes cannot be attributed to a component by
+#      content: the comparison is not made, and the result line says so.
 #   6. kasld, copied alone into an empty directory, answers as the same binary
 #      pointed at the component directory does, over an empty capture and every
 #      capture this host can replay: the same text, oneline and JSON documents,
@@ -175,9 +178,11 @@ done
 
 # 5. the same metadata and explanation bytes in both layouts
 summary="same answers and metadata both ways"
+mst=0
 if ! command -v python3 >/dev/null 2>&1; then
   summary="same answers both ways; metadata not compared: no python3"
-elif ! python3 -I - "$BIN" "$COMP_DIR" <<'PY'
+else
+  python3 -I - "$BIN" "$COMP_DIR" <<'PY' || mst=$?
 import os, struct, sys
 
 def sections(data):
@@ -222,11 +227,12 @@ def section_bytes(path, name):
     _, off, size = secs[name]
     return data[off:off + size]
 
+# Exit 0: every record matched its symbol. Exit 1: a record is missing or
+# differs. Exit 3: kasld is stripped, and nothing was compared.
 merged = open(sys.argv[1], 'rb').read()
 _, syms = sections(merged)
 if not syms:
-    print("  kasld carries no symbol table to read the table's text from")
-    sys.exit(1)
+    sys.exit(3)
 
 def symbol_bytes(name):
     if name not in syms:
@@ -258,10 +264,15 @@ for n in sorted(os.listdir(sys.argv[2])):
                   % (n, sec, sym, len(a), len(b)))
 sys.exit(1 if bad else 0)
 PY
-then
-  printf '%scheck-builtin-components: FAIL%s (metadata differs between layouts)\n' \
-    "$RED" "$RESET"
-  fail=1
+  case $mst in
+    0) ;;
+    3) summary="same answers both ways; metadata not compared: kasld is stripped" ;;
+    *)
+      printf '%scheck-builtin-components: FAIL%s (metadata differs between layouts)\n' \
+        "$RED" "$RESET"
+      fail=1
+      ;;
+  esac
 fi
 
 # 6. the binary alone answers as it does over a component directory
