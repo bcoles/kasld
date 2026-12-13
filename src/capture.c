@@ -828,11 +828,12 @@ static void clamp_sample(struct result *a) {
   }
 }
 
-/* Total order over a record's own content, for the canonical sort below.
- * Compares only value fields — never provenance or array position — so two
- * records that tie here are identical as evidence, and no refusal predicate can
- * reject their merge. Their relative order is therefore immaterial, which is
- * what lets an unstable qsort produce a stable result. Addresses compare by
+/* Total order over a record's content and then its provenance, for the
+ * canonical sort below. The value fields come first, so the sort groups records
+ * by what they claim; the contributors decide only between records that claim
+ * the same thing. Array position is never compared, so two records that tie
+ * here are identical in value and in provenance, and their relative order is
+ * immaterial: an unstable qsort still produces one result. Addresses compare by
  * relation rather than subtraction: they are unsigned long and a difference
  * would wrap. */
 static int result_canonical_cmp(const void *va, const void *vb) {
@@ -859,6 +860,18 @@ static int result_canonical_cmp(const void *va, const void *vb) {
     return a->sample < b->sample ? -1 : 1;
   if (a->base_align != b->base_align)
     return a->base_align < b->base_align ? -1 : 1;
+  /* Records equal in every field above can still differ in who reported them,
+   * as when two components publish the same extent: covering extents never
+   * merge, so both records survive. Their order is decided by the
+   * contributors: the record holding the lowest contributor the two do not
+   * share, in discovery order, sorts first. */
+  if (a->method_set != b->method_set)
+    return a->method_set < b->method_set ? -1 : 1;
+  for (int i = 0; i < ORIGIN_WORDS; i++) {
+    uint32_t d = a->origins.w[i] ^ b->origins.w[i];
+    if (d != 0)
+      return (a->origins.w[i] & (d & (0u - d))) ? -1 : 1;
+  }
   return 0;
 }
 

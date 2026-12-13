@@ -1862,6 +1862,40 @@ static void test_merge_is_capture_order_independent(void) {
   }
 }
 
+/* Two components publishing the same extent leave two records equal in every
+ * value field: covering extents never merge. Their slots are decided by the
+ * contributors, so the order they were captured in cannot change them. */
+static void seed_shared_extent(int reverse) {
+  static const char *const src[2] = {"src-extent-a", "src-extent-b"};
+  reset_results();
+  for (int k = 0; k < 2; k++) {
+    struct result *r = push_result();
+    r->type = KASLD_TYPE_PHYS;
+    r->region = REGION_RAM;
+    r->conf = CONF_PARSED;
+    r->pos = POS_EXTENT;
+    r->lo = 0x100000ul;
+    r->hi = 0x1ffffffful;
+    r->set_mask = LO_SET | HI_SET;
+    add_origin(r, src[reverse ? 1 - k : k]);
+  }
+  merge_results();
+}
+
+static void test_merge_orders_shared_extents_by_contributor(void) {
+  seed_shared_extent(0);
+  TH_CHECK(num_results == 2);
+  struct origin_set first = results[0].origins;
+  struct origin_set second = results[1].origins;
+
+  seed_shared_extent(1);
+  TH_CHECK(num_results == 2);
+  TH_CHECK(memcmp(&results[0].origins, &first, sizeof(first)) == 0);
+  TH_CHECK(memcmp(&results[1].origins, &second, sizeof(second)) == 0);
+  /* The lower discovery slot sorts first. */
+  TH_CHECK(origin_set_has(&results[0].origins, test_origin("src-extent-a")));
+}
+
 /* =========================================================================
  * Parser: key order is irrelevant
  *
@@ -4092,6 +4126,7 @@ int main(void) {
   RUN(test_merge_keeps_all_contributors);
   RUN(test_merge_is_idempotent);
   RUN(test_merge_is_capture_order_independent);
+  RUN(test_merge_orders_shared_extents_by_contributor);
   RUN(test_merge_base_align_takes_max);
   RUN(test_merge_base_align_propagates_from_either_contributor);
   RUN(test_phys_virt_linkage_stays_two_records);
