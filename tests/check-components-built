@@ -1,7 +1,8 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-components-built — every component source produced a build artefact.
+# check-components-built — every component source produced a build artefact,
+# and kasld carries every component that built.
 #
 # The component recipe exits 0 whatever the compiler said, on purpose: with 118
 # independent leaf targets, one that will not compile must not stop the other
@@ -10,10 +11,11 @@
 # exercised as the last binary that happened to compile.
 #
 # That leaves the failure to be noticed by something. Nothing noticed it. The
-# orchestrator finds components by scanning the directory, so an absent one is
-# simply a smaller set -- 117 components, reported as success -- and no guard
-# compared what was built against what exists in source. A component could stop
-# compiling and `make`, `make test` and `make cross` would all stay green.
+# link names only the objects that exist, so an absent one is simply a smaller
+# binary -- 117 components, reported as success -- and no guard compared what
+# was built against what exists in source. A component could stop compiling and
+# `make`, `make test` and `make cross` would all stay green, and a release would
+# ship without it.
 #
 # The recipe already writes the distinction to disk, so this reads it rather
 # than tracking anything of its own:
@@ -23,11 +25,22 @@
 #                   supported"` path, which writes an empty target deliberately
 #   absent          the compiler failed
 #
+# Three things are held to the source directory: the standalone binaries under
+# components/, the objects linked into kasld under obj/builtin/, and the
+# dispatch table, which must name exactly the objects that built. The two
+# layouts are compiled by separate rules, so either can lose a component the
+# other kept; the table is generated from whatever objects exist, so a check
+# keyed on it alone, as the release's metadata count is, cannot see the loss.
+#
 # A count is not used and must not be: a fixed expected number rots the moment a
 # component is added, which is the failure mode this file exists to prevent, one
 # level up. The source directory is the inventory and the build answers to it.
 #
-# Usage: tests/check-components-built   (also run by `make test`)
+# Usage: tests/check-components-built            the native build (make test)
+#        tests/check-components-built BUILD_DIR  one build, e.g. build/<triple>
+#                                                (make verify-components)
+# Without an argument a host with no native build skips; a directory that was
+# named and holds no build fails.
 # ---
 # <bcoles@gmail.com>
 
@@ -47,21 +60,38 @@ else
   RED=; GREEN=; YELLOW=; RESET=
 fi
 
-# The native triple, resolved the same way the build resolves it. Probing
-# build/*/ and taking the first that exists would pick a cross directory --
-# i686 sorts before x86_64 -- and check a set this host never built.
-COMP=
-for t in $(host_triples); do
-  if [ -d "$ROOT/build/$t/components" ]; then
-    COMP=$ROOT/build/$t/components
-    break
-  fi
-done
-[ -n "$COMP" ] || {
-  printf '%scheck-components-built: SKIP%s (no native component build; run make first)\n' \
-    "$YELLOW" "$RESET"
-  exit 0
+fail() {
+  printf '%scheck-components-built: FAIL%s (%s)\n' "$RED" "$RESET" "$1" >&2
 }
+
+if [ $# -gt 0 ]; then
+  ARCH=${1%/}
+  if [ ! -d "$ARCH/components" ] || [ ! -d "$ARCH/obj/builtin" ]; then
+    fail "$ARCH holds no build: no components/ or obj/builtin/"
+    exit 1
+  fi
+else
+  # The native triple, resolved the same way the build resolves it. Probing
+  # build/*/ and taking the first that exists would pick a cross directory --
+  # i686 sorts before x86_64 -- and check a set this host never built.
+  ARCH=
+  for t in $(host_triples); do
+    if [ -d "$ROOT/build/$t/components" ]; then
+      ARCH=$ROOT/build/$t
+      break
+    fi
+  done
+  [ -n "$ARCH" ] || {
+    printf '%scheck-components-built: SKIP%s (no native component build; run make first)\n' \
+      "$YELLOW" "$RESET"
+    exit 0
+  }
+fi
+COMP=$ARCH/components
+BUILTIN=$ARCH/obj/builtin
+TABLE=$BUILTIN/component_table.c
+label=$(basename "$ARCH")
+rc=0
 
 # Word splitting is the interface: the helper returns four counts followed by
 # the names of any component with no artefact. `nexam` is what this build was
@@ -74,14 +104,59 @@ shift 4
 missing=$*
 
 if [ -n "$missing" ]; then
-  printf '%scheck-components-built: FAIL%s (component source with no build artefact)\n' \
-    "$RED" "$RESET" >&2
+  fail "$label: component source with no build artefact"
   for m in $missing; do printf '  %s\n' "$m" >&2; done
   printf 'The compile failed and the recipe removed the target. Re-run make and\n' >&2
   printf 'read the CC line for that component; the diagnostic is printed there even\n' >&2
   printf 'though the build reports success.\n' >&2
-  exit 1
+  rc=1
 fi
+
+# The objects linked into kasld, held to the same inventory.
+# shellcheck disable=SC2046
+set -- $(component_artifacts "$ROOT/src/components" "$BUILTIN" .o)
+shift 4
+bmissing=$*
+
+if [ -n "$bmissing" ]; then
+  fail "$label: kasld was linked without a component that has a source"
+  for m in $bmissing; do printf '  %s\n' "$m" >&2; done
+  printf 'Its object under obj/builtin/ failed to compile and was removed, and the\n' >&2
+  printf 'link went ahead without it. The CC line for that object in the build log\n' >&2
+  printf 'carries the diagnostic.\n' >&2
+  rc=1
+fi
+
+# The table the binary dispatches on names exactly the objects that built.
+if [ ! -f "$TABLE" ]; then
+  fail "$label: no dispatch table at ${TABLE#"$ROOT"/}"
+  rc=1
+else
+  want=$(component_states "$ROOT/src/components" "$BUILTIN" .o |
+    sed -n 's/^built //p' | sort)
+  have=$(builtin_table_names "$TABLE" | sort)
+  if [ "$want" != "$have" ]; then
+    fail "$label: the dispatch table does not name the components built in"
+    for n in $have; do
+      case "
+$want
+" in *"
+$n
+"*) ;; *) printf '  named, not built: %s\n' "$n" >&2 ;; esac
+    done
+    for n in $want; do
+      case "
+$have
+" in *"
+$n
+"*) ;; *) printf '  built, not named: %s\n' "$n" >&2 ;; esac
+    done
+    printf 'The table is stale against the objects; rebuild with make.\n' >&2
+    rc=1
+  fi
+fi
+
+[ "$rc" -eq 0 ] || exit 1
 
 # The floor is judged on the source directory, not on the selection: it exists
 # to catch a glob that stopped matching, and a selection of three components is
@@ -89,9 +164,9 @@ fi
 guard_scope "check-components-built" "$nsrc" 50
 
 if [ "$nexam" -eq "$nsrc" ]; then
-  printf '%scheck-components-built: OK%s (%s built, %s architecture-gated, %s sources)\n' \
-    "$GREEN" "$RESET" "$nbuilt" "$nskipped" "$nsrc"
+  printf '%scheck-components-built: OK%s (%s: %s built, %s architecture-gated, %s sources; kasld carries every one built)\n' \
+    "$GREEN" "$RESET" "$label" "$nbuilt" "$nskipped" "$nsrc"
 else
-  printf '%scheck-components-built: OK%s (%s built, %s architecture-gated, %s of %s sources selected)\n' \
-    "$GREEN" "$RESET" "$nbuilt" "$nskipped" "$nexam" "$nsrc"
+  printf '%scheck-components-built: OK%s (%s: %s built, %s architecture-gated, %s of %s sources selected; kasld carries every one built)\n' \
+    "$GREEN" "$RESET" "$label" "$nbuilt" "$nskipped" "$nexam" "$nsrc"
 fi

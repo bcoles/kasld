@@ -64,6 +64,8 @@ unset KASLD_COMPONENT_DIR KASLD_EXEC_WRAPPER
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 # shellcheck source=tests/lib/host-build.sh
 . "$ROOT/tests/lib/host-build.sh"
+# shellcheck source=tests/lib/component-artifacts.sh
+. "$ROOT/tests/lib/component-artifacts.sh"
 
 if [ -t 1 ] || [ -n "${KASLD_COLOR:-}" ]; then
   RED=$(printf '\033[31m')
@@ -109,7 +111,7 @@ trap 'rm -f "$tbl" "$dir" "$out"; rm -rf "$scratch"' EXIT
 
 # 1. the two inventories agree
 if [ -f "$TABLE" ] && [ -d "$COMP_DIR" ]; then
-  sed -n 's/^    { "\([^"]*\)".*/\1/p' "$TABLE" | sort > "$tbl"
+  builtin_table_names "$TABLE" | sort > "$tbl"
   for f in "$COMP_DIR"/*; do
     [ -s "$f" ] || continue # a zero-byte stamp is an arch-gated component
     [ -x "$f" ] || continue

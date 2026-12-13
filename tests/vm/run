@@ -2281,11 +2281,15 @@ prepare_builds() { # cell...
 # component that decompresses gzip, and a local build made before
 # `make cross-deps` does not -- it builds and boots without complaint, and its
 # components then go looking for a zcat the guest does not have. The matrix
-# would describe a binary nobody is given. The check is CI's own, run through
-# the same target, so the two cannot disagree about which components need it.
-# An empty triple checks every installed one.
+# would describe a binary nobody is given. The same holds for a component that
+# failed to compile: the build reports success and the binary boots without
+# it. Both checks are CI's own, run through the same targets, so the two cannot
+# disagree about what the release carries. An empty triple checks every
+# installed one.
 release_build() { # triple
-  make -C "$ROOT" --no-print-directory verify-zlib ${1:+TRIPLE="$1"} >/dev/null && return 0
+  make -C "$ROOT" --no-print-directory verify-zlib ${1:+TRIPLE="$1"} >/dev/null &&
+    make -C "$ROOT" --no-print-directory verify-components ${1:+TRIPLE="$1"} >/dev/null &&
+    return 0
   echo "  !! this build is not the release configuration; not booting it"
   return 1
 }

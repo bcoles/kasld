@@ -3,7 +3,8 @@ name: release
 # Cross-compiled static release binaries, one per architecture. The per-arch
 # build matrix + steps live in the reusable _cross-build.yml (shared with
 # build.yml's compile gate); this workflow resolves the toolchain version,
-# builds + packages in release mode, and publishes the GitHub Release.
+# checks the tag names a release, builds, tests and packages in release mode,
+# and publishes the GitHub Release.
 on:
   push:
     tags:
@@ -15,8 +16,11 @@ on:
         required: false
         default: ''
 
+# Read-only by default. Only the job that publishes is given write access, so
+# the build jobs -- which run fetched toolchains and every test under them --
+# hold a token that cannot change the repository or its releases.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   # Resolve the toolchain release once so every arch builds against the same
@@ -24,6 +28,7 @@ jobs:
   # to reproduce an older build.
   resolve-toolchain:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     outputs:
       version: ${{ steps.resolve.outputs.version }}
     steps:
@@ -42,13 +47,37 @@ jobs:
           echo "Using cross-tools/musl-cross ${VER}"
           echo "version=${VER}" >> "$GITHUB_OUTPUT"
 
-  # Build + package every arch (matrix + steps in _cross-build.yml).
+  # Any v* tag runs this workflow, and the binaries report VERSION whatever the
+  # tag says: a tag pushed ahead of the version bump publishes binaries that
+  # call themselves a -dev build, and a -dev tag publishes one as a release.
+  # Checked before the matrix starts, by the same target a maintainer runs
+  # before tagging. A workflow_dispatch run is not a release and skips it.
+  preflight:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        if: startsWith(github.ref, 'refs/tags/')
+      - name: Check the tag names a releasable version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: make --no-print-directory verify-release TAG="${GITHUB_REF_NAME}"
+
+  # Build + package every arch (matrix + steps in _cross-build.yml). The release
+  # builds against the latest toolchain, which the per-push gate has not seen,
+  # so each arch runs the same emulated gates the per-push matrix does -- engine
+  # tests, fixture replay, fixture soundness and perturbation -- before it is
+  # packaged. kasld is stripped first, so the replay and fixture gates run the
+  # binary that ships. A failure in any arch fails the release before anything
+  # publishes.
   build-release:
-    needs: resolve-toolchain
+    needs: [resolve-toolchain, preflight]
     uses: ./.github/workflows/_cross-build.yml
     with:
       toolchain_version: ${{ needs.resolve-toolchain.outputs.version }}
       package: true
+      run_test_cross: true
+      run_replay: true
+      run_validate_fixtures: true
 
   create-release:
     needs: build-release
@@ -56,15 +85,24 @@ jobs:
     # artifacts (for testing) without creating one.
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@v7
         with:
           merge-multiple: true
 
+      # Each archive against the checksum its build job wrote, so what is
+      # published is byte-for-byte what that job packaged.
+      - name: Verify the archives against their checksums
+        run: sha256sum -c kasld-*.tar.gz.sha256
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
+          fail_on_unmatched_files: true
           files: |
             kasld-*.tar.gz
             kasld-*.tar.gz.sha256

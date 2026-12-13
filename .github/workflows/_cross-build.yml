@@ -41,6 +41,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # An emulated step that hangs rather than fails would otherwise hold the job
+    # for the platform default of six hours.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -111,12 +114,15 @@ jobs:
       # target's PATH — which a minimal userland need not have, in a binary
       # shipped precisely to be self-contained. Pinned by
       # version and checksum in the Makefile. Cached like the toolchain: the
-      # source is a fixed tarball and the build is deterministic.
+      # source is a fixed tarball and the build is deterministic. The key names
+      # the toolchain too, since the library is compiled by it: the release and
+      # the per-push gate build against different toolchain versions, and
+      # neither should link a libz.a the other compiled.
       - name: Cache zlib prefix
         uses: actions/cache@v5
         with:
           path: build/deps
-          key: zlib-${{ matrix.musl_triple }}-${{ hashFiles('Makefile') }}
+          key: zlib-${{ matrix.musl_triple }}-${{ inputs.toolchain_version }}-${{ hashFiles('Makefile') }}
 
       - name: Build zlib for this target
         run: make cross-deps TRIPLE=${{ matrix.musl_triple }}
@@ -134,14 +140,36 @@ jobs:
       - name: Verify zlib is linked
         run: make --no-print-directory verify-zlib TRIPLE=${{ matrix.musl_triple }}
 
+      # A component that fails to compile is removed rather than stopping the
+      # build, so the Build step above succeeds with kasld one technique short
+      # — on one arch only, when it is a toolchain's new diagnostic. The
+      # packaging assertion below cannot see it: it counts against the table,
+      # which is generated from whatever compiled. This holds every component
+      # source to the binary instead; the Makefile owns the check.
+      - name: Verify every component is built in
+        run: make --no-print-directory verify-components TRIPLE=${{ matrix.musl_triple }}
+
       - name: Identify build directory
         id: builddir
         run: echo "dir=build/$(${{ matrix.musl_triple }}-gcc -dumpmachine)" >> "$GITHUB_OUTPUT"
 
+      # A toolchain whose gcc defaults to PIE links -static as static-pie, which
+      # file(1) reports under that name; both are self-contained.
       - name: Verify static linkage
         run: |
           file "${{ steps.builddir.outputs.dir }}/kasld"
-          file "${{ steps.builddir.outputs.dir }}/kasld" | grep -q "statically linked"
+          file "${{ steps.builddir.outputs.dir }}/kasld" | grep -qE "statically linked|static-pie linked"
+
+      # Release mode: strip kasld in place before anything runs it, so the
+      # gates below -- replay, fixture soundness and perturbation under
+      # qemu-user, and x86_64's native `make test` -- run the bytes the archive
+      # ships. After verify-zlib, which reads the symbol table this removes.
+      # Strip with THIS arch's toolchain strip (never the host's, which rejects
+      # a foreign ELF). Debug info is most of the file, so stripping is what
+      # keeps the release small -- the aarch64 binary drops from 3.3M to 775K.
+      - name: Strip the release binary
+        if: inputs.package
+        run: ${{ matrix.musl_triple }}-strip "${{ steps.builddir.outputs.dir }}/kasld"
 
       # qemu-user provides the qemu-<arch> binaries (resolved from PATH by
       # tests/replay, tests/test-cross and extra/validate-bundle). jq is for
@@ -210,28 +238,30 @@ jobs:
           # the same file `make install` puts in bin/. The per-component
           # binaries the build also produces are a development convenience,
           # not something the tool reads, and shipping them would put a second
-          # copy of every technique in the archive.
+          # copy of every technique in the archive. The binary was stripped in
+          # place before the gates above ran it.
           builddir="${{ steps.builddir.outputs.dir }}"
           cp "${builddir}/kasld" "${DIR}/"
-          # Strip with THIS arch's toolchain strip (never the host's, which
-          # rejects a foreign ELF). Debug info is most of the file, so
-          # stripping is what keeps the release small — the aarch64 binary
-          # drops from 3.3M to 775K. ksymoff (a shell script) is copied in
-          # afterwards and is never stripped.
-          #
+          # A relink after the strip step would put an unstripped binary here,
+          # one the gates did not run.
+          if file "${DIR}/kasld" | grep -q 'not stripped'; then
+            echo "package: kasld is not stripped; it was relinked after the strip step" >&2
+            exit 1
+          fi
           # Each component's metadata and explanation are const arrays the
           # dispatch table points at, so they sit in .rodata and a strip that
           # takes symbols leaves them. The assertion holds that against a
-          # packaging step that goes further than symbols: every component's
+          # build or strip that goes further than symbols: every component's
           # metadata declares `discloses:`, so the number of those in the
           # stripped binary must equal the number of components the table
           # names. A count derived from the table rather than fixed here means
-          # an architecture that builds fewer components is not read as loss.
-          strip_tool="${{ matrix.musl_triple }}-strip"
+          # an architecture that builds fewer components is not read as loss;
+          # that the table names every component that has a source is the
+          # verify-components step's to hold.
           readelf_tool="${{ matrix.musl_triple }}-readelf"
-          "$strip_tool" "${DIR}/kasld"
-          want=$(sed -n 's/^    { "\([^"]*\)".*/\1/p' \
-            "${builddir}/obj/builtin/component_table.c" | wc -l | tr -d ' ')
+          . tests/lib/component-artifacts.sh
+          want=$(builtin_table_names "${builddir}/obj/builtin/component_table.c" |
+            wc -l | tr -d ' ')
           have=$("$readelf_tool" -p .rodata "${DIR}/kasld" \
             | grep -c 'discloses:' || true)
           have=${have:-0}
@@ -241,12 +271,22 @@ jobs:
           fi
           echo "package: $have of $want components' metadata intact after strip"
           cp README.md LICENSE THIRD-PARTY-NOTICES.md "${DIR}/"
-          # Companion symbol-offset tool (arch-independent) + the docs, so the
-          # tarball matches `make install` and the README's doc links resolve.
-          mkdir -p "${DIR}/extra"
+          # Companion symbol-offset tool (arch-independent), the docs and the
+          # man pages, so the tarball carries what `make install` does and the
+          # README's doc links resolve.
+          mkdir -p "${DIR}/extra" "${DIR}/man"
           cp extra/ksymoff "${DIR}/extra/"
           cp -a docs "${DIR}/docs"
-          tar czf "${DIR}.tar.gz" "${DIR}"
+          cp man/kasld.1 man/ksymoff.1 "${DIR}/man/"
+          # Owned by root rather than by the runner's account, which tar would
+          # otherwise record and restore: unpacked as root on a target with a
+          # user at that uid, the binary would belong to that user. Entries are
+          # sorted, dated to the commit and stripped of group and other write
+          # whatever the runner's umask, and gzip leaves out its own timestamp,
+          # so the same tree packs to the same bytes.
+          epoch=$(git log -1 --format=%ct)
+          tar --sort=name --owner=0 --group=0 --numeric-owner --mode=go-w \
+            --mtime="@${epoch}" -cf - "${DIR}" | gzip -9n > "${DIR}.tar.gz"
           sha256sum "${DIR}.tar.gz" > "${DIR}.tar.gz.sha256"
 
       - name: Upload artifact

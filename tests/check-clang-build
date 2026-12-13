@@ -114,6 +114,22 @@ if [ -n "$missing" ]; then
   exit 1
 fi
 
+# The rest of what check-components-built holds a build to, asked of this one
+# through that guard: the objects linked into kasld, which a rule of their own
+# compiles with the entry point renamed and declarations injected, and the
+# dispatch table, which must name exactly the objects that built. A component
+# can build as a standalone binary and still be missing from the binary that
+# ships.
+if ! "$ROOT/tests/check-components-built" "${COMP%/components}" \
+     >"$WORK/inventory.log" 2>&1; then
+  printf '%scheck-clang-build: FAIL%s (kasld built by %s does not carry every component)\n' \
+    "$RED" "$RESET" "$CC_CLANG" >&2
+  sed 's/^/  /' "$WORK/inventory.log" >&2
+  grep -m5 -E 'components/[^:]*\.c:[0-9]+:[0-9]+: error:' "$WORK/build.log" |
+    sed 's/^/      /' >&2
+  exit 1
+fi
+
 # Judged on the source directory rather than the selection; see the same note in
 # check-components-built.
 guard_scope "check-clang-build" "$nsrc" 50

@@ -221,7 +221,8 @@ make install       # install to /usr/local (PREFIX=/usr/local)
 make install-strip # install, then strip the installed binaries
 make installcheck  # smoke-test the installed bin/kasld
 make uninstall     # remove installed files
-make clean         # remove build directory
+make clean         # remove build output (keeps the zlib from make cross-deps)
+make distclean     # remove the whole build directory
 make print-deps    # list build dependencies (libs + per-component flags)
 make help          # show all targets and options
 ```

@@ -11,6 +11,12 @@
 #     version is a real release (not an in-development `-dev` string, which is
 #     not a citable identifier — cite a release or a commit instead).
 #   - the README's BibTeX `version` == the version CITATION.cff cites.
+#   - every CHANGELOG.md release heading has its compare link, and every
+#     compare link a heading.
+#
+# Whether a tag may be published from this tree -- VERSION a release, the tag
+# naming it, a CHANGELOG entry for it -- is `make verify-release`, which runs
+# this as one of its checks.
 #
 # `make bump-version NEW=x.y.z` updates all of these together.
 #
@@ -63,9 +69,26 @@ if [ -f "$cff" ]; then
     fail "README.md BibTeX cites '${bver:-nothing}', CITATION.cff cites '$cver'"
 fi
 
+# CHANGELOG.md: each `## [x]` release heading has its `[x]:` compare link and
+# each link a heading. A heading without one renders as literal brackets, and a
+# link without one points at an entry that is not there.
+cl="$ROOT/CHANGELOG.md"
+if [ -f "$cl" ]; then
+  heads=$(sed -n 's/^## \[\([^]]*\)\].*/\1/p' "$cl" | sort)
+  links=$(sed -n 's/^\[\([^]]*\)\]: .*/\1/p' "$cl" | sort)
+  for h in $heads; do
+    printf '%s\n' "$links" | grep -qxF "$h" ||
+      fail "CHANGELOG.md: '## [$h]' has no '[$h]:' compare link"
+  done
+  for l in $links; do
+    printf '%s\n' "$heads" | grep -qxF "$l" ||
+      fail "CHANGELOG.md: '[$l]:' links to no '## [$l]' entry"
+  done
+fi
+
 if [ "$fails" -ne 0 ]; then
   exit 1
 fi
 
-printf '%scheck-version: OK%s (VERSION %s in step with man pages; CITATION.cff and the README cite one release)\n' \
+printf '%scheck-version: OK%s (VERSION %s in step with man pages; CITATION.cff and the README cite one release; CHANGELOG headings and links pair)\n' \
   "$GREEN" "$RESET" "$ver"

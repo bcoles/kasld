@@ -115,11 +115,11 @@ KASLD_HARDEN_FLAGS_WANTED := -fstack-protector-strong -D_FORTIFY_SOURCE=2
 # _Generic; GCC selects the plain declarations and is unaffected.
 
 # The cc-option probes and the zlib/pthread feature tests below fork $(CC) at
-# make startup — dozens of times. Targets that never compile (clean, help,
-# uninstall) do not need any of it, so skip the whole lot when every requested
-# goal is one of those. `$(or $(MAKECMDGOALS),build)` treats a bare `make` as a
-# build. A slow or minimal host then runs `make clean`/`make help` without
-# invoking the compiler at all.
+# make startup — dozens of times. Targets that never compile (clean, distclean,
+# help, uninstall) do not need any of it, so skip the whole lot when every
+# requested goal is one of those. `$(or $(MAKECMDGOALS),build)` treats a bare
+# `make` as a build. A slow or minimal host then runs `make clean`/`make help`
+# without invoking the compiler at all.
 #
 # cross-arch-flags and cross-extra-flags echo a per-triple flag string and
 # compile nothing, yet the cross loop invokes them once per triple — so the
@@ -127,7 +127,7 @@ KASLD_HARDEN_FLAGS_WANTED := -fstack-protector-strong -D_FORTIFY_SOURCE=2
 # Neither reads a probed variable, so skipping the probes cannot change what they
 # print.
 kasld_compiling := 1
-ifeq ($(filter-out clean help uninstall cross-arch-flags cross-extra-flags verify-zlib,$(or $(MAKECMDGOALS),build)),)
+ifeq ($(filter-out clean distclean help uninstall cross-arch-flags cross-extra-flags verify-zlib verify-components verify-release,$(or $(MAKECMDGOALS),build)),)
   kasld_compiling :=
 endif
 
@@ -233,11 +233,20 @@ BUILD_DIR := ./build
 # sibling obj/ subdir so they do not clutter that deployable tree — the same
 # separation components/ already has.
 ARCH_DIR := $(BUILD_DIR)/$(_ARCH)
-# Cross-build dependencies, one prefix per target triple (see cross-deps).
-# Defined here rather than beside that target because the zlib component rule
-# expands it far earlier in this file, and a prerequisite is expanded when the
-# rule is read.
+# Cross-build dependencies (see cross-deps). Defined here rather than beside
+# that target because the zlib component rule expands them far earlier in this
+# file, and a prerequisite is expanded when the rule is read.
+#
+# The zlib prefixes, one per target triple, sit in a directory named by the
+# pinned version. A prefix built from an earlier pin is then never found once
+# the pin moves, and cross-deps builds the new one rather than reporting the
+# old one as present. The path is absolute: zlib is configured from its own
+# work directory, and the flags cross-extra-flags prints name it from wherever
+# they are used, for a BUILD_DIR given either way.
 DEPS_DIR := $(BUILD_DIR)/deps
+ZLIB_VERSION := 1.4
+ZLIB_SHA256  := 02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584
+ZLIB_DIR := $(abspath $(DEPS_DIR))/zlib-$(ZLIB_VERSION)
 OBJ_DIR := $(ARCH_DIR)/obj
 COMP_DIR := $(ARCH_DIR)/components
 # Test executables live apart from the deployable product (kasld + components)
@@ -445,22 +454,18 @@ SIDECHANNEL_BINS := $(addprefix $(COMP_DIR)/,$(SIDECHANNEL_COMPONENTS))
 #     line and the captured output together in one write, so the diagnostic is
 #     always attributed to its component. A real failure is NOT stamped, so a
 #     genuine breakage keeps surfacing on every build instead of being memoised.
-# The recipe always exits 0 so one broken component never halts the wider build.
-# Under V=1 the raw command is echoed and run directly (error ignored via the
-# leading '-'), so the full invocation is visible.
 #   - A real failure also REMOVES the target. The build still does not halt, but
 #     a broken component becomes absent rather than stale: whatever runs it next
 #     fails loudly instead of silently exercising the last binary that compiled.
 #     Without this a component can fail to build while `make` reports success and
 #     the previous binary keeps being tested, which is indistinguishable from the
 #     edit having worked.
-ifeq ($(V),1)
+# The recipe always exits 0 so one broken component never halts the wider build.
+# Under V=1 the recipe is echoed before it runs, so the full invocation is
+# visible, and the outcome is classified exactly as above: the stamp, the
+# removal and the guards that read them do not depend on the verbosity.
 define cc-component
-	-$(1) || rm -f '$@'
-endef
-else
-define cc-component
-	@out=$$($(1) 2>&1); st=$$?; \
+	$(Q)out=$$($(1) 2>&1); st=$$?; \
 	if [ $$st -ne 0 ] && printf '%s' "$$out" | grep -q '#error.*Architecture is not supported'; then \
 	  printf '  $(C_SKIP)%-5s$(C_RST) %s (architecture-gated)\n' SKIP '$(call disp,$@)'; \
 	  rm -f '$@'; : > '$@'; \
@@ -471,7 +476,6 @@ define cc-component
 	  printf '  $(C_TAG)%-5s$(C_RST) %s\n' CC '$(call disp,$@)'; \
 	fi
 endef
-endif
 
 PREFIX ?= /usr/local
 
@@ -547,7 +551,7 @@ ZLIB_COMPONENTS := proc_config kernel_image_facts
 # shipping binaries that shell out to zcat. $(wildcard) yields nothing when the
 # prefix is absent, which is every host build and every cross build before
 # cross-deps.
-ZLIB_DEP := $(wildcard $(DEPS_DIR)/$(_ARCH)/lib/libz.a)
+ZLIB_DEP := $(wildcard $(ZLIB_DIR)/$(_ARCH)/lib/libz.a)
 ifeq ($(HAVE_ZLIB),1)
 $(addprefix $(COMP_DIR)/,$(ZLIB_COMPONENTS)): $(COMP_DIR)/%: $(COMP_SRC_DIR)/%.c Makefile $(ZLIB_DEP) | $(COMP_DIR) $(OBJ_DIR)
 	$(call cc-component, $(CC) $(ALL_CFLAGS) $(COMP_DEPFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) -DHAVE_ZLIB $< -lz -o $@)
@@ -625,12 +629,25 @@ endif
 $(addprefix $(BUILTIN_OBJ_DIR)/,$(addsuffix .o,$(SIDECHANNEL_COMPONENTS))): $(BUILTIN_OBJ_DIR)/%.o: $(COMP_SRC_DIR)/%.c Makefile | $(BUILTIN_OBJ_DIR)
 	$(call builtin-cc,$(ALL_CFLAGS) -O0 -U_FORTIFY_SOURCE)
 
+# The set of components this build links in, one name per line. A COMPONENTS
+# selection that drops components changes no object, so without this file the
+# table and the binary are left as the last, wider build made them: the
+# component directory is pruned to the selection while kasld goes on carrying
+# everything. The recipe runs on every build and rewrites the file only when the
+# set differs, so an unchanged selection rebuilds nothing.
+BUILTIN_SET := $(BUILTIN_OBJ_DIR)/component_set
+
+.PHONY: FORCE
+$(BUILTIN_SET): FORCE | $(BUILTIN_OBJ_DIR)
+	@printf '%s\n' $(BUILTIN_COMPS) > '$@.tmp'; \
+	if cmp -s '$@.tmp' '$@'; then rm -f '$@.tmp'; else mv -f '$@.tmp' '$@'; fi
+
 # The dispatch table, generated from the source list. An arch-gated component
 # compiles to a zero-byte stamp (cc-component, above), and a stamp is not a
 # table entry: only objects carrying content are named, so the table holds
 # exactly the components this architecture actually built. It is regenerated
-# only when an object changed, which relinks the binary in any case.
-$(BUILTIN_TABLE): $(BUILTIN_OBJS) Makefile | $(BUILTIN_OBJ_DIR)
+# when an object or the set changed, which relinks the binary in either case.
+$(BUILTIN_TABLE): $(BUILTIN_OBJS) $(BUILTIN_SET) Makefile | $(BUILTIN_OBJ_DIR)
 	$(Q)$(SCRIPT_DIR)/gen-components.sh table $@ $(BUILTIN_OBJS)
 
 BUILTIN_TABLE_OBJ := $(BUILTIN_OBJ_DIR)/component_table.o
@@ -1546,8 +1563,22 @@ fuzz : $(FUZZ_BINS)
 	@echo "Run e.g.: $(FUZZ_OUT)/fuzz_capture_result tests/fuzz/corpus/capture_result/"
 
 
+# clean removes what a build produces and keeps $(DEPS_DIR): the zlib source
+# and the prefixes cross-deps built from it are fetched rather than built, and a
+# cross build that finds no prefix goes on without zlib. The work directory
+# there holds only what a failed cross-deps build left behind, and goes.
+# distclean removes the dependencies as well.
 .PHONY: clean
 clean :
+	@echo "Cleaning $(call disp,$(BUILD_DIR)) (keeping $(call disp,$(DEPS_DIR))) ..."
+	@if [ -d "$(BUILD_DIR)" ]; then \
+	  find "$(BUILD_DIR)" -mindepth 1 -maxdepth 1 ! -name '$(notdir $(DEPS_DIR))' \
+	    -exec rm -rf {} +; \
+	fi
+	@rm -rf "$(DEPS_DIR)/work"
+
+.PHONY: distclean
+distclean :
 	@echo "Cleaning $(call disp,$(BUILD_DIR)) ..."
 	@rm -rf "$(BUILD_DIR)"
 
@@ -1716,9 +1747,9 @@ cross-arch-flags :
 .PHONY: cross-extra-flags
 cross-extra-flags :
 	@af=$$($(MAKE) --no-print-directory cross-arch-flags TRIPLE='$(TRIPLE)'); \
-	pfx='$(DEPS_DIR)/$(TRIPLE)'; \
+	pfx='$(ZLIB_DIR)/$(TRIPLE)'; \
 	if [ -f "$$pfx/lib/libz.a" ]; then \
-	  echo "$$af -I$(CURDIR)/$$pfx/include -L$(CURDIR)/$$pfx/lib"; \
+	  echo "$$af -I$$pfx/include -L$$pfx/lib"; \
 	else \
 	  echo "$$af"; \
 	fi
@@ -1743,8 +1774,9 @@ cross-extra-flags :
 # HWCAP_S390_VX: glibc's name for the bit musl calls HWCAP_S390_VXRS, so with it
 # enabled zlib does not compile for the musl s390x target (upstream
 # madler/zlib#1253). It has no effect on any other target.
-ZLIB_VERSION := 1.4
-ZLIB_SHA256  := 02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584
+#
+# The pin, ZLIB_VERSION and ZLIB_SHA256, is set beside DEPS_DIR.
+#
 # Two sources, same bytes. The GitHub release is first because the release
 # matrix fans out twenty-two jobs that all fetch this at once, which zlib.net
 # is a single host serving; it stays as the fallback.
@@ -1786,14 +1818,14 @@ cross-deps :
 	built=0; have=0; absent=0; \
 	for triple in $${TRIPLE:-$(CROSS_TARGETS)}; do \
 	  command -v $${triple}-gcc >/dev/null 2>&1 || { absent=$$((absent+1)); continue; }; \
-	  pfx='$(DEPS_DIR)'/$$triple; \
+	  pfx='$(ZLIB_DIR)'/$$triple; \
 	  if [ -f "$$pfx/lib/libz.a" ]; then have=$$((have+1)); continue; fi; \
 	  af=$$($(MAKE) --no-print-directory cross-arch-flags TRIPLE=$$triple); \
 	  wd='$(DEPS_DIR)'/work/$$triple; rm -rf "$$wd"; mkdir -p "$$wd"; \
 	  tar xzf "$$tb" -C "$$wd" --strip-components=1; \
 	  ( cd "$$wd" && CHOST=$$triple CC=$${triple}-gcc AR=$${triple}-ar \
 	      RANLIB=$${triple}-ranlib CFLAGS="-O2 $$af" \
-	      ./configure --static --disable-crcvx --prefix='$(CURDIR)'/$$pfx \
+	      ./configure --static --disable-crcvx --prefix="$$pfx" \
 	        >configure.log 2>&1 \
 	    && $(MAKE) libz.a >build.log 2>&1 \
 	    && $(MAKE) install >>build.log 2>&1 ) \
@@ -1809,14 +1841,22 @@ cross-deps :
 # binary is shipped to avoid. CI runs this on every release build and the VM
 # harness before it boots one, so neither names the components itself.
 #
+# The binary that ships is kasld, so what is checked is what it is linked from:
+# each listed component's built-in object must call into zlib, which it does
+# only when compiled with HAVE_ZLIB, and kasld itself must carry zlib. The
+# standalone binaries are held to the same, since KASLD_COMPONENT_DIR runs them.
+#
 # gzdopen is the symbol tested because the components call it and because it is
 # present whichever way zlib is linked: defined (T) in a static release binary,
-# an undefined reference (U) in a dynamically linked host build. A symbol
-# internal to zlib, such as inflate, is absent from the latter and would fail a
-# build that is perfectly good; `nm -D` is no help either, since a static binary
-# has no dynamic symbol table for it to read.
+# an undefined reference (U) in an object and in a dynamically linked host
+# build. A symbol internal to zlib, such as inflate, is absent from the latter
+# and would fail a build that is perfectly good; `nm -D` is no help either,
+# since a static binary has no dynamic symbol table for it to read.
 # TRIPLE selects one target; without it, every CROSS_TARGETS triple whose
 # toolchain is installed.
+VERIFY_ZLIB_FILES := $(addprefix obj/builtin/,$(addsuffix .o,$(ZLIB_COMPONENTS))) \
+                     kasld $(addprefix components/,$(ZLIB_COMPONENTS))
+
 .PHONY: verify-zlib
 verify-zlib :
 	@set -e; checked=0; \
@@ -1825,18 +1865,44 @@ verify-zlib :
 	    [ -z "$${TRIPLE:-}" ] && continue; \
 	    echo "verify-zlib: $${triple}-gcc not found" >&2; exit 1; \
 	  fi; \
-	  d='$(BUILD_DIR)'/$$($${triple}-gcc -dumpmachine)/components; \
-	  for c in $(ZLIB_COMPONENTS); do \
-	    [ -f "$$d/$$c" ] || \
-	      { echo "verify-zlib: $$c was not built for $$triple ($$d)" >&2; exit 1; }; \
-	    $${triple}-nm "$$d/$$c" 2>/dev/null | grep -qE ' [UTt] gzdopen$$' || \
-	      { echo "verify-zlib: $$c is not linked against zlib for $$triple" >&2; \
+	  d='$(BUILD_DIR)'/$$($${triple}-gcc -dumpmachine); \
+	  for f in $(VERIFY_ZLIB_FILES); do \
+	    [ -s "$$d/$$f" ] || \
+	      { echo "verify-zlib: $$f was not built for $$triple ($$d)" >&2; exit 1; }; \
+	    $${triple}-nm "$$d/$$f" 2>/dev/null | grep -qE ' [UTt] gzdopen$$' || \
+	      { echo "verify-zlib: $$f is not linked against zlib for $$triple" >&2; \
 	        echo "  run: make cross-deps TRIPLE=$$triple, then rebuild" >&2; exit 1; }; \
 	  done; \
 	  checked=$$((checked + 1)); \
 	done; \
 	[ "$$checked" -gt 0 ] || { echo "verify-zlib: no cross toolchain found" >&2; exit 1; }; \
-	echo "verify-zlib: $(ZLIB_COMPONENTS) link zlib on $$checked target(s)"
+	echo "verify-zlib: kasld and $(ZLIB_COMPONENTS) link zlib on $$checked target(s)"
+
+# Check that kasld carries every component its architecture builds. The
+# component recipe removes a component whose compile fails rather than stopping
+# the build (cc-component), so the link goes ahead without it: the binary is one
+# technique short while every step reports success, including the release's
+# metadata count, which takes its expectation from the same table.
+# tests/check-components-built holds the source tree to what a build left
+# behind, built in and standalone; this runs it over a cross build. CI runs it
+# after every cross build, the release builds among them, and the VM harness
+# before it boots one.
+# TRIPLE selects one target; without it, every CROSS_TARGETS triple whose
+# toolchain is installed.
+.PHONY: verify-components
+verify-components :
+	@set -e; checked=0; \
+	for triple in $${TRIPLE:-$(CROSS_TARGETS)}; do \
+	  if ! command -v $${triple}-gcc >/dev/null 2>&1; then \
+	    [ -z "$${TRIPLE:-}" ] && continue; \
+	    echo "verify-components: $${triple}-gcc not found" >&2; exit 1; \
+	  fi; \
+	  '$(TEST_DIR)'/check-components-built \
+	    '$(BUILD_DIR)'/$$($${triple}-gcc -dumpmachine); \
+	  checked=$$((checked + 1)); \
+	done; \
+	[ "$$checked" -gt 0 ] || \
+	  { echo "verify-components: no cross toolchain found" >&2; exit 1; }
 
 CROSS_TARGETS := \
 	x86_64-unknown-linux-musl x86_64-linux-musl \
@@ -1868,14 +1934,25 @@ CROSS_TARGETS := \
 # two cases are different questions: a sweep covers whatever the host happens to
 # have, while a named triple is a request, and answering a request for a triple
 # that was never built with a success is how a mistyped name reads as a clean run.
+#
+# A target built without a cross-deps zlib prefix is named, and counted at the
+# end. It is not a failure, since cross is usable without cross-deps, but its
+# ZLIB_COMPONENTS run zcat on the target, and nothing else in the output says so.
 .PHONY: cross
 cross :
-	@rc=0; for triple in $${TRIPLE:-$(CROSS_TARGETS)}; do \
+	@rc=0; nozlib=0; for triple in $${TRIPLE:-$(CROSS_TARGETS)}; do \
 		if command -v $${triple}-gcc >/dev/null 2>&1; then \
 			echo "=== Building for $$triple ==="; \
 			xf=$$($(MAKE) --no-print-directory cross-extra-flags TRIPLE=$$triple); \
-			$(MAKE) build CC=$${triple}-gcc CROSS_CFLAGS="$$xf" CROSS_LDFLAGS="$$xf" \
-				|| { rc=1; echo "!!! FAILED: $$triple"; }; \
+			if $(MAKE) build CC=$${triple}-gcc CROSS_CFLAGS="$$xf" CROSS_LDFLAGS="$$xf"; then \
+				[ -f '$(ZLIB_DIR)'/$$triple/lib/libz.a ] || { \
+					nozlib=$$((nozlib + 1)); \
+					echo "--- $$triple: built without zlib; $(ZLIB_COMPONENTS) run zcat" \
+						"(make cross-deps TRIPLE=$$triple)"; \
+				}; \
+			else \
+				rc=1; echo "!!! FAILED: $$triple"; \
+			fi; \
 			echo; \
 		else \
 			echo "=== Skipping $$triple (toolchain not found) ==="; \
@@ -1885,6 +1962,8 @@ cross :
 			fi; \
 		fi; \
 	done; \
+	[ $$nozlib -eq 0 ] || \
+		echo "cross: $$nozlib target(s) built without zlib; run make cross-deps, then make cross"; \
 	[ $$rc -eq 0 ] || echo "cross: one or more present targets FAILED"; \
 	exit $$rc
 
@@ -1957,7 +2036,43 @@ bump-version :
 	done; \
 	echo "  VERSION: $${old:-?} -> $$new   (man pages dated $$d)"; \
 	echo "  rendered banners in docs/usage.md, README.md -> $$new"; \
-	echo "  next: review the diff, commit, and 'git tag v$$new' for a release"
+	case "$$new" in \
+	*-dev) echo "  next: rebuild, review the diff and commit; a -dev version is not tagged" ;; \
+	*) echo "  next: rebuild, add the CHANGELOG.md entry, review the diff, commit," \
+	        "then 'make verify-release TAG=v$$new' before 'git tag v$$new'" ;; \
+	esac
+
+# Check that a tag names a release this tree can publish. A push of any v* tag
+# runs release.yml, which publishes whatever VERSION says under the tag's name:
+# a tag ahead of a bump ships binaries reporting the -dev string, and a -dev tag
+# publishes a development build as a release. release.yml runs this before it
+# builds anything; running it before tagging catches the same mistakes locally.
+#   make verify-release TAG=v0.4.3
+.PHONY: verify-release
+verify-release :
+	@[ -n "$${TAG:-}" ] || { echo 'usage: make verify-release TAG=v<version>' >&2; exit 2; }
+	@v=$$(cat VERSION 2>/dev/null); w=$${TAG#v}; fail=0; \
+	err() { echo "verify-release: $$*" >&2; fail=1; }; \
+	case "$$TAG" in \
+	v?*) ;; \
+	*) err "tag '$$TAG' is not of the form v<version>"; exit 1 ;; \
+	esac; \
+	case "$$w" in \
+	*-dev) err "tag '$$TAG' names a development version, which is not released"; exit 1 ;; \
+	esac; \
+	[ "$$v" = "$$w" ] || \
+	  err "VERSION is '$$v', not $$w (run: make bump-version NEW=$$w, then rebuild)"; \
+	awk -v h="## [$$w]" 'index($$0, h) == 1 { f = 1 } END { exit !f }' CHANGELOG.md || \
+	  err "CHANGELOG.md has no '## [$$w]' entry"; \
+	awk -v h="[$$w]: " 'index($$0, h) == 1 { f = 1 } END { exit !f }' CHANGELOG.md || \
+	  err "CHANGELOG.md has no '[$$w]:' compare link"; \
+	c=$$(sed -n 's/^version: *"\([^"]*\)".*/\1/p' CITATION.cff | head -1); \
+	[ "$$c" = "$$w" ] || \
+	  err "CITATION.cff cites '$$c', not $$w (make bump-version NEW=$$w sets it)"; \
+	'$(TEST_DIR)'/check-version >/dev/null 2>&1 || \
+	  err "tests/check-version fails; run it for the detail"; \
+	[ "$$fail" -eq 0 ] || exit 1; \
+	echo "verify-release: $$TAG names release $$w; VERSION, CHANGELOG.md and CITATION.cff agree"
 
 .PHONY: help
 help:
@@ -1970,6 +2085,8 @@ help:
 	@echo "      cross           Cross-compile for all supported architectures"
 	@echo "      cross-deps      Build static zlib for the cross targets (network)"
 	@echo "      verify-zlib     Check cross builds link zlib where they need it"
+	@echo "      verify-components  Check cross builds carry every component they build"
+	@echo "      verify-release  Check TAG=v<version> names a releasable VERSION"
 	@echo "      coverage        Host unit-test coverage report (gcov)"
 	@echo "      coverage-e2e    End-to-end coverage over x86 fixtures (gcov)"
 	@echo "      coverage-union  The two coverage reports unioned (gcov)"
@@ -1977,7 +2094,8 @@ help:
 	@echo "      install-strip   Install, then strip the installed binaries"
 	@echo "      installcheck    Smoke-test the installed bin/kasld"
 	@echo "      uninstall       Remove installed files"
-	@echo "      clean           Remove build directory"
+	@echo "      clean           Remove build output; keeps cross-deps' zlib"
+	@echo "      distclean       Remove the build directory, cross-deps included"
 	@echo "      print-deps      List build dependencies (libs + per-component flags)"
 	@echo "      bump-version    Stamp NEW=x.y.z across VERSION, man pages, banners, citations"
 	@echo
