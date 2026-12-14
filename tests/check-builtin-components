@@ -21,10 +21,14 @@
 #      full nested scan per child.
 #   3. --run-component with no name is the same usage error.
 #   4. A component's output and exit status are the same through either
-#      layout. Compared with digit runs normalised, because some components
-#      report their own pid and the timing ones report measurements: both
-#      differ from a second run of the SAME binary, so a byte comparison would
-#      report a difference that has nothing to do with the layout.
+#      layout. Compared with digit runs normalised, because a component that
+#      reports its own pid differs from a second run of the SAME binary, so a
+#      byte comparison would report a difference that has nothing to do with
+#      the layout. A component whose method is `timing` is exempt from the
+#      comparison entirely and only has to run and produce output both ways:
+#      normalisation hides a changed measurement, not a changed CONCLUSION, and
+#      a marginal signal reaches a different conclusion from one run to the
+#      next without the layout having anything to do with it.
 #   5. A component's metadata and explanation are the same bytes either way:
 #      the .kasld_meta and .kasld_explain sections of its own binary, and the
 #      comp_<name>_meta and comp_<name>_explain symbols the table points at.
@@ -151,10 +155,36 @@ fi
 
 # 4. same answers through either layout
 checked=0
+timing=0
 for f in "$COMP_DIR"/*; do
   [ -s "$f" ] || continue
   [ -x "$f" ] || continue
   n=$(basename -- "$f")
+  # A component that measures time chooses its OUTCOME from what it measured,
+  # not just the numbers it prints: a marginal signal reports interior samples
+  # on one run and declines as unclustered on the next, in the same layout on
+  # the same host. Digit normalisation cannot absorb that, so comparing one run
+  # of each layout fails for a reason the check does not test. Its method is
+  # read from its own binary, which carries only its own metadata -- the
+  # built-in table carries every component's, so the question has to be put to
+  # the file. Such a component is still required to RUN and say something
+  # through both layouts, and its metadata and explanation are still compared
+  # byte for byte below, which is what a mis-wired dispatch would break.
+  if grep -q 'method:timing' "$f" 2>/dev/null; then
+    timing=$((timing + 1))
+    for layout in builtin standalone; do
+      case $layout in
+        builtin) "$BIN" --run-component "$n" > "$out" 2>&1 || : ;;
+        *) "$f" > "$out" 2>&1 || : ;;
+      esac
+      if [ ! -s "$out" ]; then
+        printf '%scheck-builtin-components: FAIL%s (%s produced no output %s)\n' \
+          "$RED" "$RESET" "$n" "$layout"
+        fail=1
+      fi
+    done
+    continue
+  fi
   # Each run's status is taken from the run itself. Read after a pipeline, $?
   # is the last command's -- the normaliser's -- and is always 0.
   ax=0
@@ -167,9 +197,10 @@ for f in "$COMP_DIR"/*; do
   if [ "$a" != "$b" ] || [ "$ax" -ne "$bx" ]; then
     printf '%scheck-builtin-components: FAIL%s (%s differs between layouts)\n' \
       "$RED" "$RESET" "$n"
-    printf '%s\n' "$b" > "$tbl"
-    printf '%s\n' "$a" > "$dir"
+    printf '%s\n' "$a" > "$tbl"
+    printf '%s\n' "$b" > "$dir"
     diff "$tbl" "$dir" | sed 's/^/  /' | head -8
+    printf '  < built in, > from its own binary\n'
     [ "$ax" -eq "$bx" ] ||
       printf '  exit status %s from its binary, %s built in\n' "$bx" "$ax"
     fail=1
@@ -367,8 +398,8 @@ if [ "$wx" -ne "$ox" ] || [ "$wn" != "$on" ] || [ "$on" -eq 0 ]; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-  printf '%scheck-builtin-components: OK%s (%s components, %s; same runs over %s captures)\n' \
-    "$GREEN" "$RESET" "$checked" "$summary" "$replayed"
+  printf '%scheck-builtin-components: OK%s (%s components, %s timing ones run but not compared, %s; same runs over %s captures)\n' \
+    "$GREEN" "$RESET" "$checked" "$timing" "$summary" "$replayed"
 fi
 
 exit "$fail"

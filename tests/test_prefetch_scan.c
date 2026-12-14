@@ -445,8 +445,9 @@ static void test_corroborated_scatter_fails_closed(void) {
 #define DM_BASELINE 5000
 #define DM_MAPPED 9000 /* above 1.5x the baseline median */
 #define DM_FAST 4000   /* Intel: under the baseline->fastest midpoint */
-#define DM_SLOW 5500   /* Intel: an uncached translation, slower than unmapped \
-                        */
+#define DM_SLOW                                                                \
+  5500 /* Intel: an uncached translation, slower than unmapped                 \
+        */
 #define DM_GIB (1ul << 30)
 
 static void test_density_dense_run_accepted(void) {
