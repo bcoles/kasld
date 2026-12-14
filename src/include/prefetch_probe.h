@@ -183,7 +183,10 @@ prefetch_vote_majority(const unsigned long *results, int n) {
  * agree. For a region base this is stronger than a majority: every pass that
  * truly locates the base reports that same slot, and a pass that misses it
  * lands HIGHER, because nothing real is mapped below a base. Two independent
- * detections of one slot out of a window of thousands is not coincidence.
+ * detections of one slot out of a window of thousands is not coincidence. A
+ * timing pass can still halt a slot or two BELOW the base where an unmapped
+ * slot abuts the region and reads under the edge bound; the density check
+ * rejects such a candidate, since its base slot does not read as mapped.
  *
  * Disagreement is therefore scatter, not a spread around the answer, and it
  * must not be reduced to its minimum: on a host where the differential is
@@ -373,9 +376,12 @@ enum prefetch_directmap_result {
   PREFETCH_DIRECTMAP_SPARSE      /* agreed edge, but no dense map above it */
 };
 
-/* Is slot `idx` of `agg` mapped? Mirrors prefetch_scan_find_edge's per-vendor
- * orientation: on AMD a mapped slot reads HIGHER (> 1.5x the baseline median),
- * elsewhere it reads FASTER (below the baseline->fastest midpoint). */
+/* Is slot `idx` of `agg` mapped? Per-vendor orientation: on AMD a mapped slot
+ * reads HIGHER (> 1.5x the baseline median), elsewhere it reads FASTER (below
+ * the baseline->fastest midpoint). The midpoint is the stricter of the two
+ * bounds prefetch_scan_find_edge descends on: where the region holds a
+ * translation much hotter than its body, this reads cold-mapped slots as
+ * unmapped and the density check below declines rather than confirming. */
 static int prefetch_directmap_slot_mapped(const uint64_t *agg, size_t idx,
                                           int vendor, uint64_t median,
                                           uint64_t vmin) {

@@ -235,6 +235,21 @@ static long prefetch_scan_amd_cluster(const uint64_t *times, size_t n,
 #define PREFETCH_MIN_PLATEAU_SLOTS 12
 #endif
 
+// Smallest difference between two observed slot times that puts them in
+// distinct tiers. The unmapped baseline is a band of adjacent values a few
+// cycles wide and a mapped run sits below it across a gap, so keying off the
+// PRESENCE of that gap rather than its size is what makes a 7-cycle step
+// separate as cleanly as a 40-cycle one, where a fixed multiple of the
+// dispersion does not. Below 3, a coarsely quantized baseline whose own values
+// step by 2 is split and the walk descends one slot past the base; at 4 and
+// above, a plateau only 4-5 cycles below baseline merges into the band and the
+// descent never runs. A host quantized more coarsely than this needs no larger
+// value: the band splits on its own rungs, and the contiguity test on the tier
+// below it drops the bound.
+#ifndef PREFETCH_TIER_GAP
+#define PREFETCH_TIER_GAP 3
+#endif
+
 // ---------------------------------------------------------------------------
 // Index of the mapped region's LEFT EDGE (base slot) in times[0..n), or -1 if
 // no mapped region is found. The median of the slots is the unmapped baseline
@@ -263,8 +278,29 @@ static long prefetch_scan_amd_cluster(const uint64_t *times, size_t n,
 // Intel / unknown (mins, mapped reads FASTER): the global minimum is a seed
 // guaranteed to lie inside the mapped region (min-over-iterations removes
 // upward noise, so no unmapped slot reads faster than a mapped one); walk LEFT
-// from it to the unmapped->mapped transition, halting at the midpoint between
-// the baseline and the fastest slot. Size-agnostic; confirm_* are unused here.
+// from it, halting at the midpoint between the baseline and the fastest slot,
+// then continue on the baseline-relative tier bound.
+//
+// The midpoint halt alone separates the fastest slot from everything else, not
+// the mapped run from the baseline. A kernel image holds translations far
+// hotter than its own body -- the PMD-aligned entry text runs on every syscall
+// -- and against one of those the midpoint falls INSIDE the mapped run, so the
+// walk stops partway up the image and returns an interior slot. The second
+// descent crosses every slot measurably faster than the baseline, which is
+// what reaches the slot the run begins at. Its bound sits a gap below the
+// baseline band and is taken only where the slots beneath that bound form one
+// contiguous block; on a host quantized more coarsely than the gap the band
+// splits on its own rungs, the block test fails, and the bound is dropped
+// rather than left sitting on a baseline value. An unmapped slot is crossed
+// only where it both abuts the region and reads under the bound, which a rung
+// too sparse to fail the block test can still do. Both bounds describe a region
+// as reading FASTER than the baseline, so a mapped slot that reads SLOWER --
+// one whose translation is not cached, where the walk goes deeper before it
+// resolves instead of failing fast -- ends the run early, and what comes back
+// is that block's floor rather than the region's base. A halt that already
+// begins the run leaves the second descent nothing to cross and is returned
+// unchanged.
+// Size-agnostic; confirm_* are unused here.
 // ---------------------------------------------------------------------------
 __attribute__((unused)) static long
 prefetch_scan_find_edge(const uint64_t *times, size_t n, int vendor,
@@ -278,7 +314,41 @@ prefetch_scan_find_edge(const uint64_t *times, size_t n, int vendor,
   memcpy(sorted, times, n * sizeof(uint64_t));
   qsort(sorted, n, sizeof(uint64_t), prefetch_scan_cmp_u64);
   uint64_t median = sorted[n / 2];
+  /* Top of the tier immediately below the baseline tier, or 0 where the
+   * baseline is the lowest tier and no mapped run is measurable. The baseline
+   * tier is the band of values around the median contiguous to within
+   * PREFETCH_TIER_GAP; most slots in a window are unmapped, so that band is
+   * the unmapped baseline, and the value below the gap beneath it is the
+   * loosest a slot can read and still be faster than unmapped. */
+  size_t tier = n / 2;
+  while (tier > 0 && sorted[tier] - sorted[tier - 1] < PREFETCH_TIER_GAP)
+    tier--;
+  uint64_t mapped_bound = tier > 0 ? sorted[tier - 1] : 0;
   free(sorted);
+
+  /* That tier is the mapped region only if it is CONTIGUOUS in slot order. A
+   * region occupies one block of the window, while a baseline quantized more
+   * coarsely than PREFETCH_TIER_GAP splits into rungs scattered across all of
+   * it, which would leave the bound on an unmapped value for the descent to
+   * cross. Requiring most of the tier to lie in its longest run separates the
+   * two by shape, which amplitude cannot do. Three quarters rather than all of
+   * it, so that a few slots reading under the bound from noise cost the bound
+   * nothing; a tier that fails drops to 0 and the midpoint walk stands alone.
+   */
+  if (mapped_bound) {
+    size_t run = 0, longest = 0, total = 0, i;
+    for (i = 0; i < n; i++) {
+      if (times[i] <= mapped_bound) {
+        total++;
+        if (++run > longest)
+          longest = run;
+      } else {
+        run = 0;
+      }
+    }
+    if (longest * 4 < total * 3)
+      mapped_bound = 0;
+  }
 
   if (vendor == CPU_VENDOR_AMD) {
     /* Tier 1: strict high-amplitude cluster. */
@@ -316,6 +386,9 @@ prefetch_scan_find_edge(const uint64_t *times, size_t n, int vendor,
   uint64_t edge_bound = median - (median - min_time) / 2;
   while (seed > 0 && times[seed - 1] < edge_bound)
     seed--;
+  if (mapped_bound)
+    while (seed > 0 && times[seed - 1] <= mapped_bound)
+      seed--;
   return (long)seed;
 }
 

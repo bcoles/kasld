@@ -204,6 +204,84 @@ static void test_intel_edge_at_zero(void) {
   TH_CHECK(prefetch_scan_find_edge(t, N, CPU_VENDOR_INTEL, 5, 8) == 0);
 }
 
+/* Intel: a translation inside the image far hotter than the image body pulls
+ * the midpoint bound inside the mapped run, so the walk halts on an interior
+ * slot. The entry text is such a translation — PMD-aligned, and executed on
+ * every syscall. Tier structure taken from a captured profile: an unmapped
+ * band at 122-124, a mapped body at 116-118, and six hot slots at 75 scattered
+ * through a 27-slot image. The midpoint falls at ~99, below every slot in the
+ * body, so the walk cannot leave the hot slot it seeded from; the tier descent
+ * reaches the slot the run begins at. Without the descent this reports the
+ * base ten slots high. */
+static void test_intel_hot_slot_inside_image(void) {
+  uint64_t t[N];
+  static const size_t hot[] = {10, 11, 14, 19, 20, 24};
+  size_t B = 150, i;
+  for (i = 0; i < N; i++)
+    t[i] = 122 + (uint64_t)((i * 37) % 3);
+  for (i = 0; i < 27; i++)
+    t[B + i] = 116 + (uint64_t)((i * 37) % 3);
+  for (i = 0; i < sizeof hot / sizeof hot[0]; i++)
+    t[B + hot[i]] = 75;
+  TH_CHECK(prefetch_scan_find_edge(t, N, CPU_VENDOR_INTEL, 5, 8) == (long)B);
+}
+
+/* Intel: where the entry text sits at the image base, the hottest slot IS the
+ * base. The tier descent has nothing below it to cross and must leave the
+ * answer where the midpoint walk put it. */
+static void test_intel_hot_slot_at_base(void) {
+  uint64_t t[N];
+  size_t B = 150, i;
+  for (i = 0; i < N; i++)
+    t[i] = 122 + (uint64_t)((i * 37) % 3);
+  for (i = 0; i < 27; i++)
+    t[B + i] = 116 + (uint64_t)((i * 37) % 3);
+  t[B] = 75;
+  TH_CHECK(prefetch_scan_find_edge(t, N, CPU_VENDOR_INTEL, 5, 8) == (long)B);
+}
+
+/* Intel: a mapped plateau adjacent to the baseline band carries no tier gap.
+ * There is no bound to descend on, and the midpoint walk's answer stands. */
+static void test_intel_no_tier_gap_leaves_walk(void) {
+  uint64_t t[N];
+  size_t B = 150, i;
+  for (i = 0; i < N; i++)
+    t[i] = 123;
+  for (i = 0; i < 27; i++)
+    t[B + i] = 122;
+  TH_CHECK(prefetch_scan_find_edge(t, N, CPU_VENDOR_INTEL, 5, 8) == (long)B);
+}
+
+/* Intel: a baseline quantized to 2-cycle steps is one band, not a stack of
+ * tiers. Were the gap threshold any smaller the bound would land on a baseline
+ * value and the descent would cross the unmapped slot below the base. */
+static void test_intel_coarse_baseline_not_split(void) {
+  uint64_t t[N];
+  size_t B = 150, i;
+  for (i = 0; i < N; i++)
+    t[i] = 300 + 2 * (uint64_t)((i * 37) % 10);
+  for (i = 0; i < 27; i++)
+    t[B + i] = 294;
+  t[B + 10] = 200;
+  TH_CHECK(prefetch_scan_find_edge(t, N, CPU_VENDOR_INTEL, 5, 8) == (long)B);
+}
+
+/* Intel: a baseline quantized to steps WIDER than the tier gap splits into
+ * rungs of its own, so the tier below the band is a rung of unmapped slots
+ * rather than the region. Those rungs are scattered across the window while a
+ * region is one block, and the contiguity test is what tells them apart: the
+ * bound is dropped and the midpoint walk stands. Without it the descent leaves
+ * the base and reports it a slot low. */
+static void test_intel_split_baseline_rung_not_a_tier(void) {
+  uint64_t t[N];
+  size_t B = 151, i;
+  for (i = 0; i < N; i++)
+    t[i] = 120 + 4 * (uint64_t)((i * 37) % 3);
+  for (i = 0; i < 27; i++)
+    t[B + i] = 112 + (uint64_t)((i * 37) % 3);
+  TH_CHECK(prefetch_scan_find_edge(t, N, CPU_VENDOR_INTEL, 5, 8) == (long)B);
+}
+
 /* ---------------------------------------------------------------------------
  * Preconditions: an unusable timer is reported ahead of an unmeasurable
  * mapping, so a CPU with neither rdtscp nor a visible mapping reports the
@@ -390,6 +468,11 @@ int main(void) {
   BEGIN_CATEGORY("Intel (mins, mapped faster)");
   RUN(test_intel_weaker_base_walk);
   RUN(test_intel_edge_at_zero);
+  RUN(test_intel_hot_slot_inside_image);
+  RUN(test_intel_hot_slot_at_base);
+  RUN(test_intel_no_tier_gap_leaves_walk);
+  RUN(test_intel_coarse_baseline_not_split);
+  RUN(test_intel_split_baseline_rung_not_a_tier);
   BEGIN_CATEGORY("Preconditions");
   RUN(test_gate_ok);
   RUN(test_gate_kpti);
