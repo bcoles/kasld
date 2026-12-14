@@ -237,15 +237,16 @@ static long prefetch_scan_amd_cluster(const uint64_t *times, size_t n,
 
 // Smallest difference between two observed slot times that puts them in
 // distinct tiers. The unmapped baseline is a band of adjacent values a few
-// cycles wide and a mapped run sits below it across a gap, so keying off the
-// PRESENCE of that gap rather than its size is what makes a 7-cycle step
-// separate as cleanly as a 40-cycle one, where a fixed multiple of the
-// dispersion does not. Below 3, a coarsely quantized baseline whose own values
-// step by 2 is split and the walk descends one slot past the base; at 4 and
-// above, a plateau only 4-5 cycles below baseline merges into the band and the
-// descent never runs. A host quantized more coarsely than this needs no larger
-// value: the band splits on its own rungs, and the contiguity test on the tier
-// below it drops the bound.
+// cycles wide, with a mapped run across a gap below it and, where translations
+// are not cached, another across a gap above it; one value bounds the band on
+// both sides. Keying off the PRESENCE of that gap rather than its size is what
+// makes a 7-cycle step separate as cleanly as a 40-cycle one, where a fixed
+// multiple of the dispersion does not. Below 3, a coarsely quantized baseline
+// whose own values step by 2 is split and the walk descends one slot past the
+// base; at 4 and above, a plateau only 4-5 cycles below baseline merges into
+// the band and the descent never runs. A host quantized more coarsely than this
+// needs no larger value: the band splits on its own rungs, and the contiguity
+// test on the union of the tiers drops the bounds.
 #ifndef PREFETCH_TIER_GAP
 #define PREFETCH_TIER_GAP 3
 #endif
@@ -275,30 +276,36 @@ static long prefetch_scan_amd_cluster(const uint64_t *times, size_t n,
 //   slots), and reports nothing for a kernel image narrower than that.
 //   Returns -1 if neither tier confirms a cluster.
 //
-// Intel / unknown (mins, mapped reads FASTER): the global minimum is a seed
-// guaranteed to lie inside the mapped region (min-over-iterations removes
-// upward noise, so no unmapped slot reads faster than a mapped one); walk LEFT
-// from it, halting at the midpoint between the baseline and the fastest slot,
-// then continue on the baseline-relative tier bound.
+// Intel / unknown (mins): the global minimum is a seed guaranteed to lie inside
+// the mapped region (min-over-iterations removes upward noise, so no unmapped
+// slot reads faster than a mapped one). Walk LEFT from it: a coarse midpoint
+// step first, then a tier walk that crosses every slot outside the baseline
+// band on EITHER side. The answer is the first slot reading FAST at or right of
+// where that walk halts.
 //
-// The midpoint halt alone separates the fastest slot from everything else, not
-// the mapped run from the baseline. A kernel image holds translations far
-// hotter than its own body -- the PMD-aligned entry text runs on every syscall
-// -- and against one of those the midpoint falls INSIDE the mapped run, so the
-// walk stops partway up the image and returns an interior slot. The second
-// descent crosses every slot measurably faster than the baseline, which is
-// what reaches the slot the run begins at. Its bound sits a gap below the
-// baseline band and is taken only where the slots beneath that bound form one
-// contiguous block; on a host quantized more coarsely than the gap the band
-// splits on its own rungs, the block test fails, and the bound is dropped
-// rather than left sitting on a baseline value. An unmapped slot is crossed
-// only where it both abuts the region and reads under the bound, which a rung
-// too sparse to fail the block test can still do. Both bounds describe a region
-// as reading FASTER than the baseline, so a mapped slot that reads SLOWER --
-// one whose translation is not cached, where the walk goes deeper before it
-// resolves instead of failing fast -- ends the run early, and what comes back
-// is that block's floor rather than the region's base. A halt that already
-// begins the run leaves the second descent nothing to cross and is returned
+// A mapped slot does not always read faster than the baseline. Where its
+// translation is cached it reads faster, but where the translation is not
+// cached the walk goes deeper to resolve it and the slot reads SLOWER than an
+// unmapped one, so the image can carry a band above the baseline as well as
+// below it, and its interior can alternate between the two. A walk that crosses
+// only faster-than-baseline slots halts at the first slow slot and returns a
+// block floor partway up the image; crossing both tiers reaches the base.
+//
+// Only the fast side proves anything. An unmapped slot never reads faster than
+// a mapped one, so a fast slot is mapped; a steal event can make an unmapped
+// slot read slow, so a slow slot is not. The slow side is therefore crossed but
+// never returned: the result advances to the nearest slot at or below the fast
+// bound, which is mapped, and a run cannot begin below a mapped slot. So the
+// answer sits at or above the base and never under it. A slow slot abutting the
+// run is crossed and then excluded again; a base whose own translation is cold
+// reports a slot or two high.
+//
+// Each tier bound sits a gap beyond the baseline band and is taken only where
+// the mapped slots form one contiguous block -- the guard is on the UNION of
+// the tiers, since an alternating image has neither tier contiguous alone. The
+// slow bound is taken only alongside a fast one: with no fast tier, no slot in
+// the window is provably mapped and there is no run to find. A seed that
+// already begins the run leaves the walk nothing to cross and is returned
 // unchanged.
 // Size-agnostic; confirm_* are unused here.
 // ---------------------------------------------------------------------------
@@ -314,31 +321,47 @@ prefetch_scan_find_edge(const uint64_t *times, size_t n, int vendor,
   memcpy(sorted, times, n * sizeof(uint64_t));
   qsort(sorted, n, sizeof(uint64_t), prefetch_scan_cmp_u64);
   uint64_t median = sorted[n / 2];
-  /* Top of the tier immediately below the baseline tier, or 0 where the
-   * baseline is the lowest tier and no mapped run is measurable. The baseline
-   * tier is the band of values around the median contiguous to within
-   * PREFETCH_TIER_GAP; most slots in a window are unmapped, so that band is
-   * the unmapped baseline, and the value below the gap beneath it is the
-   * loosest a slot can read and still be faster than unmapped. */
+  /* The baseline band is the run of values around the median contiguous to
+   * within PREFETCH_TIER_GAP; most slots in a window are unmapped, so that band
+   * is the unmapped baseline. mapped_bound is the loosest value still FASTER
+   * than the band -- a mapped page whose translation is cached. slow_bound is
+   * its mirror, the loosest value still SLOWER than the band: a mapped page
+   * whose translation is not cached reads slower than unmapped, so the image
+   * can carry a band above the baseline as well as below it, and reaching the
+   * base means crossing both on the way down. Either bound is 0 where the
+   * baseline is the extreme tier and no run is measurable on that side, and the
+   * slow bound is 0 without a fast one: a slow tier alone carries no slot that
+   * reads mapped, so it describes noise rather than a region. */
   size_t tier = n / 2;
   while (tier > 0 && sorted[tier] - sorted[tier - 1] < PREFETCH_TIER_GAP)
     tier--;
   uint64_t mapped_bound = tier > 0 ? sorted[tier - 1] : 0;
+  size_t stier = n / 2;
+  while (stier + 1 < n && sorted[stier + 1] - sorted[stier] < PREFETCH_TIER_GAP)
+    stier++;
+  uint64_t slow_bound = mapped_bound && stier + 1 < n ? sorted[stier + 1] : 0;
   free(sorted);
 
-  /* That tier is the mapped region only if it is CONTIGUOUS in slot order. A
-   * region occupies one block of the window, while a baseline quantized more
-   * coarsely than PREFETCH_TIER_GAP splits into rungs scattered across all of
-   * it, which would leave the bound on an unmapped value for the descent to
-   * cross. Requiring most of the tier to lie in its longest run separates the
-   * two by shape, which amplitude cannot do. Three quarters rather than all of
-   * it, so that a few slots reading under the bound from noise cost the bound
-   * nothing; a tier that fails drops to 0 and the midpoint walk stands alone.
+  /* A tier is the mapped region only where its slots form one CONTIGUOUS block.
+   * The image is one region, whereas a baseline quantized more coarsely than
+   * PREFETCH_TIER_GAP splits into rungs scattered across the window, which
+   * would leave a bound on an unmapped value for the walk to cross. The guard
+   * is on the UNION of the two tiers, not each alone: an image whose interior
+   * alternates between cached (fast) and uncached (slow) pages has neither tier
+   * contiguous by itself, yet the block they jointly cover is the image. Three
+   * quarters rather than all of it tolerates a few slots reading off-tier from
+   * noise; a union that fails drops both bounds and the midpoint walk stands
+   * alone.
+   *
+   * This separates the two by SHAPE and is not what makes the slow side sound.
+   * A contiguous region dominates the union, so a handful of scattered slow
+   * outliers passes the test with the bound intact. Soundness comes from the
+   * forward scan at the end of the walk, which returns a slot that reads fast.
    */
   if (mapped_bound) {
     size_t run = 0, longest = 0, total = 0, i;
     for (i = 0; i < n; i++) {
-      if (times[i] <= mapped_bound) {
+      if (times[i] <= mapped_bound || (slow_bound && times[i] >= slow_bound)) {
         total++;
         if (++run > longest)
           longest = run;
@@ -346,8 +369,10 @@ prefetch_scan_find_edge(const uint64_t *times, size_t n, int vendor,
         run = 0;
       }
     }
-    if (longest * 4 < total * 3)
+    if (longest * 4 < total * 3) {
       mapped_bound = 0;
+      slow_bound = 0;
+    }
   }
 
   if (vendor == CPU_VENDOR_AMD) {
@@ -386,9 +411,18 @@ prefetch_scan_find_edge(const uint64_t *times, size_t n, int vendor,
   uint64_t edge_bound = median - (median - min_time) / 2;
   while (seed > 0 && times[seed - 1] < edge_bound)
     seed--;
-  if (mapped_bound)
-    while (seed > 0 && times[seed - 1] <= mapped_bound)
-      seed--;
+  while (seed > 0 && ((mapped_bound && times[seed - 1] <= mapped_bound) ||
+                      (slow_bound && times[seed - 1] >= slow_bound)))
+    seed--;
+
+  /* The walk descends through slow slots, which are not provably mapped, so it
+   * can halt below the base on an unmapped slot a steal event made slow. Only a
+   * slot at or below mapped_bound reads as mapped, and a run cannot begin below
+   * one, so the first such slot at or right of the halt is at or above the
+   * base. The global minimum is at or below mapped_bound and the walk only
+   * moves left, so this scan halts at or before it. */
+  while (mapped_bound && times[seed] > mapped_bound)
+    seed++;
   return (long)seed;
 }
 

@@ -282,6 +282,48 @@ static void test_intel_split_baseline_rung_not_a_tier(void) {
   TH_CHECK(prefetch_scan_find_edge(t, N, CPU_VENDOR_INTEL, 5, 8) == (long)B);
 }
 
+/* Intel: a band inside the image reads SLOWER than the unmapped baseline, where
+ * a mapped page's translation is not cached. The base is a fast slot, a slow
+ * band sits just above it, and the global minimum is deeper still, so the walk
+ * must cross the slow band to reach the base. A one-sided walk crossing only
+ * faster-than-baseline slots halts at the slow band and returns it as a block
+ * floor three slots high; the two-sided walk crosses the band and reaches the
+ * base. */
+static void test_intel_slow_band_inside_image(void) {
+  uint64_t t[N];
+  size_t B = 150, i;
+  for (i = 0; i < N; i++)
+    t[i] = 100 + (uint64_t)((i * 37) % 3);
+  t[B] = 70;      /* base: cached-fast */
+  t[B + 1] = 116; /* uncached band: slower than */
+  t[B + 2] = 117; /* the unmapped baseline */
+  for (i = 3; i < 28; i++)
+    t[B + i] = 60 + (uint64_t)((i * 37) % 3); /* interior, holds the minimum */
+  TH_CHECK(prefetch_scan_find_edge(t, N, CPU_VENDOR_INTEL, 5, 8) == (long)B);
+}
+
+/* Intel: slow slots BELOW the base -- an unmapped slot a steal event made slow
+ * -- are crossed by the walk but must not be returned. Two abut the base and
+ * two sit further down. The walk descends through the abutting pair, and the
+ * forward scan excludes them again: only a slot reading at or below the fast
+ * bound is provably mapped. The distant pair is never reached. The contiguity
+ * guard does not catch any of them -- the image dominates the union, so the
+ * bound survives with the spikes in it. Without the forward scan this reports
+ * the base two slots low. */
+static void test_intel_slow_spike_below_base_not_returned(void) {
+  uint64_t t[N];
+  size_t B = 150, i;
+  for (i = 0; i < N; i++)
+    t[i] = 100 + (uint64_t)((i * 37) % 3);
+  t[B - 1] = 140; /* steal spikes abutting the base */
+  t[B - 2] = 139;
+  t[B - 40] = 138; /* and two the walk never reaches */
+  t[B - 90] = 141;
+  for (i = 0; i < 28; i++)
+    t[B + i] = 68 + (uint64_t)((i * 37) % 3); /* a plain cached-fast image */
+  TH_CHECK(prefetch_scan_find_edge(t, N, CPU_VENDOR_INTEL, 5, 8) == (long)B);
+}
+
 /* ---------------------------------------------------------------------------
  * Preconditions: an unusable timer is reported ahead of an unmeasurable
  * mapping, so a CPU with neither rdtscp nor a visible mapping reports the
@@ -397,9 +439,14 @@ static void test_corroborated_scatter_fails_closed(void) {
  * every pass lands the same wrong edge partway up a sparse scatter, so the
  * region above a candidate base must be densely mapped before it is trusted.
  * AMD orientation: a mapped slot reads HIGHER than 1.5x the baseline median.
+ * Intel: FASTER than the baseline->fastest midpoint, a one-sided test either
+ * way, so a mapped slot whose translation is not cached reads as unmapped.
  * ------------------------------------------------------------------------ */
 #define DM_BASELINE 5000
 #define DM_MAPPED 9000 /* above 1.5x the baseline median */
+#define DM_FAST 4000   /* Intel: under the baseline->fastest midpoint */
+#define DM_SLOW 5500   /* Intel: an uncached translation, slower than unmapped \
+                        */
 #define DM_GIB (1ul << 30)
 
 static void test_density_dense_run_accepted(void) {
@@ -420,6 +467,34 @@ static void test_density_sparse_scatter_rejected(void) {
   agg[B + 3] = DM_MAPPED;
   agg[B + 6] = DM_MAPPED; /* 3 of 8: a scatter, not a map */
   TH_CHECK(prefetch_directmap_base_is_dense(agg, N, DM_GIB, CPU_VENDOR_AMD, 0,
+                                            B) == 0);
+}
+
+/* Intel: a dense run under a fast base is accepted, so the vendor arm of the
+ * slot test is live and the rejection below is its answer. */
+static void test_density_dense_run_accepted_intel(void) {
+  uint64_t agg[N];
+  size_t B = 40, i;
+  fill_baseline(agg, DM_BASELINE, 100);
+  for (i = 0; i < 8; i++)
+    agg[B + i] = DM_FAST;
+  TH_CHECK(prefetch_directmap_base_is_dense(agg, N, DM_GIB, CPU_VENDOR_INTEL, 0,
+                                            B) == 1);
+}
+
+/* Intel: a base slot whose translation is not cached reads SLOWER than the
+ * unmapped baseline, which the one-sided slot test reads as unmapped, so the
+ * density check declines however dense the run above it is. This is what stops
+ * the two-sided edge walk committing a direct-map base the verification cannot
+ * see. */
+static void test_density_slow_base_rejected_intel(void) {
+  uint64_t agg[N];
+  size_t B = 40, i;
+  fill_baseline(agg, DM_BASELINE, 100);
+  for (i = 1; i < 8; i++)
+    agg[B + i] = DM_FAST;
+  agg[B] = DM_SLOW;
+  TH_CHECK(prefetch_directmap_base_is_dense(agg, N, DM_GIB, CPU_VENDOR_INTEL, 0,
                                             B) == 0);
 }
 
@@ -465,7 +540,7 @@ int main(void) {
   RUN(test_batched_plateau_with_hole);
   RUN(test_batched_rejects_loaded_baseline_false_cluster);
   RUN(test_batched_no_plateau);
-  BEGIN_CATEGORY("Intel (mins, mapped faster)");
+  BEGIN_CATEGORY("Intel (mins, mapped either side)");
   RUN(test_intel_weaker_base_walk);
   RUN(test_intel_edge_at_zero);
   RUN(test_intel_hot_slot_inside_image);
@@ -473,6 +548,8 @@ int main(void) {
   RUN(test_intel_no_tier_gap_leaves_walk);
   RUN(test_intel_coarse_baseline_not_split);
   RUN(test_intel_split_baseline_rung_not_a_tier);
+  RUN(test_intel_slow_band_inside_image);
+  RUN(test_intel_slow_spike_below_base_not_returned);
   BEGIN_CATEGORY("Preconditions");
   RUN(test_gate_ok);
   RUN(test_gate_kpti);
@@ -492,6 +569,8 @@ int main(void) {
   BEGIN_CATEGORY("Density verification (direct map)");
   RUN(test_density_dense_run_accepted);
   RUN(test_density_sparse_scatter_rejected);
+  RUN(test_density_dense_run_accepted_intel);
+  RUN(test_density_slow_base_rejected_intel);
   RUN(test_density_unmapped_base_rejected);
   RUN(test_density_window_bounded_by_ram);
   return TEST_DONE();

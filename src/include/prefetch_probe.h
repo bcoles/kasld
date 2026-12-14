@@ -378,10 +378,12 @@ enum prefetch_directmap_result {
 
 /* Is slot `idx` of `agg` mapped? Per-vendor orientation: on AMD a mapped slot
  * reads HIGHER (> 1.5x the baseline median), elsewhere it reads FASTER (below
- * the baseline->fastest midpoint). The midpoint is the stricter of the two
- * bounds prefetch_scan_find_edge descends on: where the region holds a
- * translation much hotter than its body, this reads cold-mapped slots as
- * unmapped and the density check below declines rather than confirming. */
+ * the baseline->fastest midpoint). This is a one-sided test, where
+ * prefetch_scan_find_edge crosses the baseline band on both sides: a page whose
+ * translation is not cached reads SLOWER than unmapped, and that case reads
+ * here as unmapped, so a direct-map profile carrying such a band declines at
+ * the density check below rather than confirming. Declining costs coverage and
+ * not correctness, since the finder returns a slot that reads fast. */
 static int prefetch_directmap_slot_mapped(const uint64_t *agg, size_t idx,
                                           int vendor, uint64_t median,
                                           uint64_t vmin) {
