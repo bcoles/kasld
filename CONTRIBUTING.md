@@ -77,8 +77,9 @@ protocol — the field grammar, a field-by-field anatomy of a line, and the
 region/confidence vocabularies — is documented in
 [docs/architecture.md → The tagged-line protocol](docs/architecture.md#the-tagged-line-protocol).
 
-Beyond the address records (`P`/`V`), two more tagged kinds share the channel —
-scalar facts (`S`) and dispositions (`R`); the orchestrator parses all three and
+Beyond the address records (`P`/`V`), three more tagged kinds share the channel —
+scalar facts (`S`), direct constraints (`C`) and dispositions (`R`); the
+orchestrator parses all five and
 ignores anything else, so a component can freely print diagnostic messages
 (progress, errors, explanations). A component may emit zero, one, or multiple
 tagged lines.
@@ -528,7 +529,7 @@ Supported metadata keys:
 
 | Key | Description | Example |
 |---|---|---|
-| `method` | **Required.** Technique category, used by the hardening report | `parsed`, `heuristic`, `inferred`, `timing`, `brute`, `detection` |
+| `method` | **Required.** Technique category; scopes the hardening report's hardware-side-channel section and places the component in a run phase | `parsed`, `heuristic`, `inferred`, `timing`, `brute`, `detection` |
 | `discloses` | **Required.** What the technique leaks | `virtual`, `physical`, `both`, `facts` |
 | `source` | **Required.** Where the technique's own inputs come from; the orchestrator schedules on it against a captured tree | `files`, `live`, `hybrid` |
 | `phase` | Scheduling phase | `inference` (default when omitted), `probing` |
@@ -546,10 +547,15 @@ Supported metadata keys:
 fails the build without them, and rejects a value outside each key's list above.
 
 `discloses` names what the *technique* leaks, a static property of the component,
-as distinct from what a given run observed. The JSON publishes every component's
-metadata block, and the compile-time-surface and hardware-side-channel sections
-of the hardening report fall back to `discloses` because they list a component
-whether or not it produced anything.
+as distinct from what a given run observed. It decides the hardening report's
+whole exposure population — the headline count, the part reached through a
+privilege the account holds, and the unmitigated-leak listing are all shares of
+it — and only an explicit `facts` takes a component out, an absent declaration
+being unknown rather than fact-only. The JSON publishes every component's
+metadata block, and the hardware-side-channel section falls back to `discloses`
+because it lists a component that ran whether or not it produced anything; the
+compile-time-surface section lists successful components only, so it reads the
+disclosure a run observed and the fallback cannot fire there.
 
 `source` names where the technique's own inputs come from, and decides whether it
 runs when the analysis reads a captured tree instead of the running kernel:

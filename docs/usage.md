@@ -115,7 +115,7 @@ the vantage. See [limitations.md](limitations.md).
                     text mode prints a tight ~15-line answer-first
                     readout; -v restores the full detail.
 -e, --explain       Show technique explanations before each component
--f, --fast          Use 2s per-component timeout (fast scan mode)
+-f, --fast          Use 2s per-component timeout (`--timeout` wins if both given)
 -w, --workers N     Parallel component workers (default: nproc; 0 = sequential)
 -x, --experimental  Enable experimental components
 -s, --skip PATTERN  Skip matching components (glob, comma-separated; multiple --skip flags accumulate)
@@ -170,7 +170,7 @@ The Layout table carries one row per quantity and basis:
 
 | Column | What it holds |
 |:-------|:--------------|
-| `Quantity` | what is being located — always a *base*, a single address, not a region |
+| `Quantity` | what is being located — a *base*, a single address, not a region, with one exception: `Paging Level` reports the address-space width in bits (48 = four-level paging, 57 = five-level), and its `Candidates` counts the widths still admissible rather than placements |
 | `Certainty` | `guaranteed` (proven; contains the true base) or `likely` (the all-signals estimate, a subset of the guaranteed window, and may be wrong) |
 | `Window` | the addresses: a window, a single address where the quantity is pinned, or a one-sided `>=` / `<=` bound. A concrete base carries its `slide` from the compile-time default |
 | `Candidates` | how many placements remain, against the set the row narrows — a `guaranteed` row against the window the kernel randomized over, a `likely` row against the `guaranteed` count printed directly above it. Reported whether or not evidence narrowed it, so a baseline run states the size of the problem. A `guaranteed` row states that set as `N of M`; a `likely` row states the count alone, because its set is the line above and the two are read vertically. `N of M` appears whenever the set is modelled, **including `N of N`**, which says the set is known and evidence excluded nothing from it. A bare `N` means the opposite: no set is modelled for this quantity, so there is nothing to state the count against — as on the memory-KASLR regions outside x86_64, and on any row whose modelled set is smaller than the count and therefore cannot serve as its denominator. `-` means no window is modelled at all, and `- of N` means no count could be taken — the quantity sits on no modelled grid, or its admissible set was carved away entirely — while `N` is still the set the row narrows |
@@ -241,8 +241,8 @@ endpoints still form columns.
 KASLD 0.4.3-dev  --  Kernel Address Space Layout Derandomization
 Target: x86_64 / 7.0.0
 
-Running 117 of 120 components (3 experimental skipped; use -x to enable)...
-[####################] 100%  117/117  40.9s
+Running 109 of 112 components (3 experimental skipped; use -x to enable)...
+[####################] 100%  109/109  40.9s
 1 component timed out after 30s and was killed (prefetch_directmap)
 
 Kernel image base: 0xffffffff93400000  (likely)
@@ -791,9 +791,10 @@ $ kasld --base -f -q
 ## Explain mode
 
 The `--explain` (`-e`) flag prints a brief technique explanation before
-each component runs. Each component embeds a plain-text explanation in a
-dedicated ELF section (`.kasld_explain`) via the `KASLD_EXPLAIN()` macro.
-The orchestrator reads this section from the binary without executing it
+each component runs. Each component embeds a plain-text explanation via the
+`KASLD_EXPLAIN()` macro. In `kasld` it is a `.rodata` array the dispatch table
+points at; in a standalone component binary it is a `.kasld_explain` ELF
+section. Either way the orchestrator reads it without executing the component
 and displays it inline.
 
 This mode implies `--verbose`.
@@ -817,7 +818,8 @@ The `--hardening` (`-H`) flag appends a post-run hardening assessment that
 evaluates the system's KASLR defenses based on the component results and
 their machine-readable metadata. It opens with **Confirmed active mitigations**
 — controls a component observed to defeat its leak this run, keyed by the gate
-(`kpti`, an MDS hardware fix, a hardening `CONFIG`); this is the
+(`kpti`, an MDS hardware fix, a hardening `CONFIG`, or a CVE whose fix was
+observed in place); this is the
 runtime-observed complement to the sysctl gates, and appears in json as
 `hardening.confirmed_mitigations`. The section is always present, empty
 included: it lists only controls that stopped a technique *and* named
@@ -862,13 +864,19 @@ kernel. It is followed by seven analysis sections:
    The numbers are deliberately non-additive: redundant leaks each read as
    load-bearing because closing any single one still leaves the base pinned.
 
-4. **Patched vulnerabilities** — components that target known CVEs. Shows
-   how many are patched (returned no result or unavailable) versus unpatched
-   (successfully leaked), with CVE identifiers and patch versions.
+4. **Patched vulnerabilities** — components that target known CVEs, counted
+   three ways: how many were exercised against this kernel and did not leak —
+   reached it and came back empty, or were confirmed blocked by a control — how
+   many did not apply on this host at all, which says nothing about the target,
+   and how many leaked, with CVE identifiers and patch versions. A technique
+   whose CPU feature, device or mount point is absent here, one killed at its
+   timeout, and one that ran without a clean signal are not evidence about the
+   target's patch state, so they are counted apart from those that are.
 
 5. **Compile-time attack surface** — successful components that exploit
    kernel features enabled at compile time (e.g. `CONFIG_E820_TABLE`,
-   `CONFIG_EFI`), grouped by address type (physical vs. virtual). A component
+   `CONFIG_EFI`), grouped by what each discloses — physical addresses, virtual
+   addresses, or system facts. A component
    that depends on several options is listed once, carrying all of them: the
    options are a conjunction, so the count is of components and not of
    dependencies. In json, `hardening.compile_time_surface` keeps one object per
@@ -881,7 +889,11 @@ kernel. It is followed by seven analysis sections:
 7. **No known mitigation** — successful components with no known sysctl
    gate, lockdown restriction, CVE, or kernel config dependency. These
    represent leak vectors that cannot be blocked by runtime hardening
-   alone.
+   alone. Grouped like the section above by what each discloses, so a
+   component listed under system facts reports a property of the machine
+   rather than an address: `/proc/cpuinfo` naming the paging depth is not a
+   leak of the kernel's layout, and the distinction is what the grouping
+   carries.
 
 When the kernel-text function order can be determined, the assessment also
 prints a **Function layout** block above these sections: `text ordering`
@@ -903,7 +915,8 @@ when the kernel-text order is determined, carrying `class` and
 
 Each `active_defenses` and `available_hardening` entry carries a
 `surface` — the enforcement lever the change lives on (`sysctl`,
-`boot_param`, `lsm`, `mac`, `file_permissions`, or `seccomp`) — so a report
+`boot_param`, `lsm`, `mac`, `file_permissions`, `seccomp`, or `config`) — so a
+report
 can route each item to the team that owns it. Kernel lockdown and a MAC policy
 are both LSMs but are different levers, so they carry `lsm` and `mac`
 separately.
@@ -1038,11 +1051,8 @@ The exit status reports whether the scan *ran*, not whether the host passed:
 - `2` — usage error, conflicting output-format flags, a `KASLD_COMPONENT_DIR`
   that could not be opened, or none of the components due to run could be
   started.
-  In that case the summary is still written, and its windows are the
-  architecture's defaults, not a measurement.
-- `3` — the target kernel addresses memory more widely than this build can
-  represent, which is a 32-bit build against a 64-bit kernel. No analysis is
-  attempted, and the output carries no layout or KASLR fields.
+  In the last case the summary is still written, and its windows are the
+  architecture's defaults, not a measurement; the others write the error alone.
 
 `--base` is the one mode where the status is the answer rather than metadata
 about the scan: there `0` means an address was printed and `1` means no single
@@ -1052,8 +1062,8 @@ pinned from configuration facts with no address result behind it — so in every
 other mode the status is about the scan, and in this one it is about the
 output. The band rule is unchanged: `1` is narrowed, not moved.
 
-So `0` and `1` both mean the scan is valid, and `2` and `3` mean there is no
-scan. A gate takes its verdict from the JSON and reads the status only to tell
+So `0` and `1` both mean the scan is valid, and `2` means there is no scan.
+A gate takes its verdict from the JSON and reads the status only to tell
 those two bands apart. Capture it with `|| rc=$?`: under `set -e`, which is on
 by default for a GitHub Actions `run:` step, a plain `rc=$?` on the following
 line never runs, because the failing command has already killed the script.

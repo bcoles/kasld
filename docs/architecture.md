@@ -390,9 +390,9 @@ Confidence propagates so the floor cannot be evaded transitively: a constraint
 derived from another quantity's resolved edge is capped at that edge's trust (the
 lesser of the rule's own grade and the input edge's `lo_conf` / `hi_conf`), so a
 chain of derivations rooted in a guess stays sub-floor and cannot surface in the
-guaranteed window. The renderer owns the vocabulary — `inferred` / "Guaranteed
-range" for the sound window, `likely` / "speculative" for the other (see
-[Output modes](usage.md#output-modes)).
+guaranteed window. The renderer owns the vocabulary — `guaranteed` for the
+sound window and `likely` for the other, in both the readout's Certainty column
+and the JSON (see [Output modes](usage.md#output-modes)).
 
 The same guarantee holds across the caller's vantage. A richer vantage — extra
 capabilities, a relaxed sysctl, an unmasked `/proc` — adds observations and can
@@ -465,7 +465,21 @@ Address records begin with `P` or `V`; three further tagged kinds share the
 channel — `S` (a scalar system fact, via `kasld_emit_scalar()`), `C` (a direct
 constraint on a named quantity, via `kasld_emit_constraint()`), and `R` (a
 component *disposition*: why it produced no tagged result, via the disposition
-emitters). Any other line is a diagnostic and ignored, so components can print
+emitters). Their grammars, which a `--verbose` run prints alongside the address
+records:
+
+```
+S <fact> conf=<c> value=0x<hex>
+C <quantity> {>=|<=} conf=<c> value=0x<hex>
+R cat=<category> [gate=<token>] [msg="<text>"]
+```
+
+`<fact>` is an `SF_*` name and `<quantity>` a `Q_*` one, both without the
+prefix. The operator is `>=` or `<=` and nothing else: the channel carries inequality
+bounds alone, and `kasld_emit_constraint()` refuses any other operator rather
+than emitting it, an exact value belonging to the positional emitters or the
+scalar channel. `<category>` is the disposition vocabulary below, and `gate`
+names the control a `mitigation` tripped on. Any other line is a diagnostic and ignored, so components can print
 freely. A component may emit zero, one, or multiple tagged lines, and it never
 writes the format by hand — it calls one of the emitter helpers (see
 [Emitter API](../CONTRIBUTING.md#emitter-api)), which produce the correct shape

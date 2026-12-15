@@ -34,7 +34,7 @@ detection baseline for a low-and-slow adversary.
 The distinctive shape is a **process-tree burst plus a dense sensitive-syscall
 cluster**, not any single primitive:
 
-- **Process fan-out.** One parent starts ~120 children (the run banner prints
+- **Process fan-out.** One parent starts ~110 children (the run banner prints
   `Running N of M components (K experimental skipped; …)`), each reading a
   targeted source and exiting, all within a few seconds. Every child is an
   `execve` of the parent's own executable with `--run-component <name>`, so the

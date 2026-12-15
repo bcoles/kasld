@@ -98,8 +98,8 @@ The default text mode prints an answer-first overview:
 KASLD 0.4.3-dev  --  Kernel Address Space Layout Derandomization
 Target: x86_64 / 7.0.0
 
-Running 117 of 120 components (3 experimental skipped; use -x to enable)...
-[####################] 100%  117/117  40.9s
+Running 109 of 112 components (3 experimental skipped; use -x to enable)...
+[####################] 100%  109/109  40.9s
 1 component timed out after 30s and was killed (prefetch_directmap)
 
 Kernel image base: 0xffffffff93400000  (likely)
@@ -206,6 +206,7 @@ inference rule). The table below indexes the docs by topic.
 | JSON schema | [docs/kasld.schema.json](docs/kasld.schema.json) — the `-j` document as a JSON Schema: validate an ingested snapshot against it, or generate types from it. `schema_version` and its compatibility rule are in [docs/usage.md](docs/usage.md#json--j) |
 | Testing & CI | [docs/testing.md](docs/testing.md) — host tests, replay fixtures, cross-arch under qemu-user, coverage |
 | Reproducibility | [docs/reproducibility.md](docs/reproducibility.md) — independent verification: on the local kernel, live across architectures, or over the captured corpus |
+| Release notes | [CHANGELOG.md](CHANGELOG.md) — what changed per release, including every `schema_version` move and each guaranteed window that moved with it |
 
 ## Building
 
@@ -239,7 +240,7 @@ make cross COMPONENTS='dmesg_*,sysfs_devicetree_*,devicetree_facts,proc_*'
 
 Components are most of the binary's size, so a selection is the lever for a
 small rootfs — and it cuts the build in proportion, which is the larger saving
-across seventeen targets.
+across the cross sweep's twenty-three targets.
 
 Like `CC`, the selection belongs to the invocation rather than to the tree: an
 `install` or `install-strip` run without it rebuilds and installs everything, so
