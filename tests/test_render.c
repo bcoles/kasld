@@ -25,6 +25,10 @@
 #include "../src/discard.c"
 #include "../src/meta.c"
 #include "../src/orchestrator.c"
+/* The component child's exec path, which orchestrator.c reaches between fork
+ * and exec. A translation unit of its own in the program, so this one names it
+ * beside the orchestrator that calls it. */
+#include "../src/self_exec.c"
 #pragma GCC diagnostic pop
 /* The engine's value model, after orchestrator.c so its feature-test
  * macros are established first. engine_sync_authoritative projects

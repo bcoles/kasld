@@ -15,7 +15,13 @@
 #include <sys/auxv.h>
 #include <unistd.h>
 
+/* glibc declares environ in unistd.h under a feature-test macro, and api.h
+ * declares it for the translation units that include it, so a unit holding
+ * either reaches this declaration redundantly. */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wredundant-decls"
 extern char **environ;
+#pragma GCC diagnostic pop
 
 /* The path this binary was started from: what each component is executed by,
  * and what a wrapper is handed. */
