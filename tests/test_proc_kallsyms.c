@@ -105,6 +105,28 @@ static void test_readable_kallsyms_emits_base(void) {
   TH_CHECK(strstr(cap, want) != NULL);
 }
 
+/* A table whose _stext is defined at the image's load address, below _text,
+ * with the init sections between the two. The head gap is unsigned, so such an
+ * _stext cannot be bridged to the image base; where the gap is exact it is
+ * taken AS the base, pinning it a gap low inside the guaranteed window with no
+ * conflict raised. _text is in hand, so the base claim comes from it alone and
+ * the _stext row makes none. */
+static void test_stext_below_text_is_not_a_base(void) {
+  char text[512];
+  unsigned long b = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
+  snprintf(text, sizeof(text),
+           "%lx T _start\n%lx T _stext\n%lx T __init_begin\n%lx T _text\n"
+           "%lx T _etext\n%lx B _end\n",
+           b, b, b + 0x1000, b + 0x200000, b + 0x600000, b + 0x800000);
+  stage_kallsyms(text);
+  run_capture();
+  char want[96];
+  snprintf(want, sizeof(want),
+           "kernel_image:_text pos=base conf=parsed lo=%#lx", b + 0x200000);
+  TH_CHECK(strstr(cap, want) != NULL);
+  TH_CHECK(strstr(cap, "kernel_text:_stext pos=base") == NULL);
+}
+
 /* _text and _end are the image's outer edges, so their distance is the
  * footprint itself and bounds it from both sides. */
 static void test_text_to_end_is_the_exact_footprint(void) {
@@ -199,12 +221,15 @@ static void test_too_wide_is_not_reported_as_restricted(void) {
 }
 
 int main(void) {
-  TEST_SUITE("proc_kallsyms (masked probe + footprint + address width)");
+  TEST_SUITE(
+      "proc_kallsyms (masked probe + base claims + footprint + address width)");
   th_sysroot_init("proc_kallsyms");
 
   BEGIN_CATEGORY("kptr_restrict probe");
   RUN(test_masked_kallsyms_is_denied);
   RUN(test_readable_kallsyms_emits_base);
+  BEGIN_CATEGORY("base claims");
+  RUN(test_stext_below_text_is_not_a_base);
   BEGIN_CATEGORY("image footprint");
   RUN(test_text_to_end_is_the_exact_footprint);
   RUN(test_inner_symbols_bound_from_below_only);

@@ -140,7 +140,8 @@ int main(void) {
    * can be absent -- older mips exports _stext but no _text -- so neither may
    * gate the other: a symbol that was read is a fact already in hand, and
    * discarding it because its neighbour is missing loses the strongest witness
-   * there is.
+   * there is. A neighbour that is present and CONTRADICTS it is a different
+   * matter, taken up below: the pair says what neither says alone.
    *
    * _text IS the kernel image base — emit it directly (KERNEL_IMAGE) so the
    * engine anchors the image base on the real symbol, with no reliance on the
@@ -154,9 +155,20 @@ int main(void) {
 
   if (stext) {
     kasld_info("kernel text start (_stext): 0x%lx", stext);
-    kasld_info("possible kernel base: 0x%lx", kasld_floor_text_base(stext));
-    kasld_result_base(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, stext, "_stext",
-                      CONF_PARSED);
+    if (text && stext < text) {
+      /* _stext below _text is not the start of .text. The head gap is unsigned
+       * (_stext = _text + STEXT_OFFSET), so this value cannot be bridged to the
+       * image base, and where the gap is exact it would be taken AS the image
+       * base and pin it a gap low. Builds exist whose _stext is defined at the
+       * image's load address, with the init sections between it and _text. The
+       * address is still reported; the base claim is not made, _text being in
+       * hand and naming the quantity directly. */
+      kasld_info("_stext is below _text: not reported as a text base");
+    } else {
+      kasld_info("possible kernel base: 0x%lx", kasld_floor_text_base(stext));
+      kasld_result_base(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, stext, "_stext",
+                        CONF_PARSED);
+    }
   }
 
   if (etext)
