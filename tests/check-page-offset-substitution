@@ -1,8 +1,10 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-page-offset-substitution — no rule may substitute the compile-time
-# PAGE_OFFSET for the linear-map base it is reasoning about.
+# check-page-offset-substitution — no engine rule or leak component substitutes
+# the compile-time `PAGE_OFFSET` for the target's linear-map base
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The analysing binary's PAGE_OFFSET is a property of ITS build, not of the
 # target kernel. On the arches where the base is a VMSPLIT choice the two differ

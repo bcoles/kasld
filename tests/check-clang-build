@@ -1,7 +1,13 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-clang-build — a second compiler builds every component too.
+# check-clang-build — a compiler whose assembler is not GNU as builds every
+# component too. The tree is built with gcc everywhere, so
+# `check-components-built` attests gcc alone; this builds the whole tree with
+# clang into a scratch directory and asks the same question of the result.
+# Skips when no clang is installed
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The tree is built with gcc everywhere: the host, the seventeen musl cross
 # targets, CI. check-components-built asks whether every component source

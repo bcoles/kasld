@@ -1,8 +1,10 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-render-default — no output format may name a compile-time layout
-# default in code.
+# check-render-default — no output format names a compile-time layout default
+# (`PAGE_OFFSET`, `KERNEL_VIRT_TEXT_DEFAULT`) in code
+#
+# -- end of published summary (docs/testing.md) --
 #
 # A renderer that prints an address is asserting it. The compile-time
 # PAGE_OFFSET and KERNEL_VIRT_TEXT_DEFAULT are link-time constants of the

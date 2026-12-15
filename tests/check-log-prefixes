@@ -1,7 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-log-prefixes — no doubled status markers in diagnostics.
+# check-log-prefixes — no diagnostic message begins with a `[.]`/`[-]`/`[+]`
+# marker (the `kasld_info`/`kasld_err`/`kasld_found` helper already prepends
+# one — an embedded marker doubles it)
+#
+# -- end of published summary (docs/testing.md) --
 #
 # kasld_info / kasld_err / kasld_found / kasld_debug (include/kasld/cli.h) each
 # prepend a "[x] " status marker to stderr ('.' info, '-' err/N-A, '+' found).

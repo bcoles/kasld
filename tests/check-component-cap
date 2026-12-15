@@ -1,7 +1,12 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-component-cap — MAX_COMPONENTS must stay ahead of the component tree.
+# check-component-cap — `MAX_COMPONENTS` keeps a margin above the in-tree
+# component count — a built-in set larger than it fails the build, and a
+# `KASLD_COMPONENT_DIR` holding more runs only the first `MAX_COMPONENTS` and
+# reports the truncation
+#
+# -- end of published summary (docs/testing.md) --
 #
 # MAX_COMPONENTS (src/include/kasld/internal.h) bounds the discovery table. A
 # build carrying more components than that fails, because the generated dispatch

@@ -1,8 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-lattice-seam — quantities that are not plainly an interval must be read
-# through the accessors, never through `.lo` / `.hi`.
+# check-lattice-seam — the quantities held to the estimate accessors
+# (`Q_PAGE_OFFSET`, `Q_VA_BITS`) are read through
+# `quantity_pinned/window/admits/narrowed`, never through `.lo` / `.hi`
+#
+# -- end of published summary (docs/testing.md) --
 #
 # `struct estimate` means different things per lattice. On LK_INTERVAL `lo` and
 # `hi` are the window edges; on LK_FINSET `lo` is a live-candidate BITMASK and

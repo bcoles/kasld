@@ -1,7 +1,10 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-text-floor — guard against components rolling their own text-base floor.
+# check-text-floor — no component rolls its own text-base floor — they must use
+# the `api.h` helper
+#
+# -- end of published summary (docs/testing.md) --
 #
 # Aligning a leaked kernel-text pointer DOWN to KASLR_VIRT_ALIGN to estimate the
 # text base (`addr & -KASLR_VIRT_ALIGN`) is UNSOUND on arches where the base is

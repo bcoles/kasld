@@ -1,8 +1,13 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-covering-consumers — every rule that reads ev->coverings[] asks
-# covering_active() first, and appears on the reviewed list below.
+# check-covering-consumers — every rule reading `ev->coverings[]` is reviewed
+# and calls `covering_active()` first — the read end of the same contract; the
+# floor gate demotes a below-floor map by clearing its valid bit, and a rule
+# that never asks carries it into the guaranteed window regardless of what it
+# emits
+#
+# -- end of published summary (docs/testing.md) --
 #
 # Coverings are the one engine input whose completeness cannot be
 # machine-checked: a covering source promises its map is WHOLE, and a partial

@@ -1,8 +1,12 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-wire-text — a component cannot put an escape sequence on the operator's
-# terminal.
+# check-wire-text — a component cannot put an escape sequence on the terminal:
+# a record whose `name`, or a disposition whose `gate` or `msg`, leaves
+# printable ASCII is rejected, and the verbose echo of component output strips
+# control bytes
+#
+# -- end of published summary (docs/testing.md) --
 #
 # Three wire fields carry text a component chooses: a result's `name`, and a
 # disposition's `gate` and `msg`. All three are rendered, `gate` and `msg` into

@@ -1,8 +1,22 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-component-ascii — component output text is ASCII, so --ascii can keep
-# its promise.
+# check-component-ascii — no non-ASCII byte in a string literal under
+# `src/components`, so `--ascii` can keep its promise of "no Unicode glyphs".
+# The renderer keeps that flag for the glyphs it picks itself, through
+# `kasld_glyph()`, but cannot keep it for text a component supplies:
+# `KASLD_EXPLAIN` text is copied out verbatim and a `kasld_info` format string
+# is printed as written, so a component spelling a dash U+2014 prints U+2014
+# under `--ascii` exactly as it does without it, and transliterating arbitrary
+# Unicode at render time would mean guessing an ASCII spelling for it. Comments
+# are exempt, reaching no output at all, and so is `#error`/`#warning` text,
+# which the compiler prints during the build and kasld never prints at all —
+# the directive is found through its logical line, so a literal carried onto a
+# backslash continuation is exempt along with the rest of it. Scope is
+# `src/components` only: the renderers hold Unicode glyphs legitimately, as the
+# `uni` arm of a `kasld_glyph()` pair with its ASCII counterpart beside it
+#
+# -- end of published summary (docs/testing.md) --
 #
 # `--ascii` is documented as "ASCII-only output: no Unicode glyphs or banner",
 # and the renderer keeps that for the glyphs it picks itself, through

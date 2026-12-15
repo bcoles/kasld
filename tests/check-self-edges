@@ -1,7 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-self-edges — guard against unreviewed engine "self-edge" rules.
+# check-self-edges — no engine rule reads `est[Q]` and writes `Q` (a
+# "self-edge") outside the reviewed allowlist — each such rule needs a
+# soundness test
+#
+# -- end of published summary (docs/testing.md) --
 #
 # A self-edge rule reads its own quantity's estimate (est[Q_X]) AND emits a
 # constraint on that same Q_X. When the written bound is *computed* from

@@ -1,7 +1,18 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-arch-names — every way of naming an architecture to KASLD agrees.
+# check-arch-names — every way of naming an architecture to KASLD agrees on one
+# name. The arch header's basename is that name, and anything reaching a build,
+# a fixture or a header from a machine string or a compiler triple converts
+# into it. Three things hold the conversion and none of their drifts fails on
+# its own: `tests/lib/arch-names.sh` does it, `extra/collect` carries an
+# unavoidable private copy because it runs where this tree is absent, and the
+# cross matrix supplies the triple spellings the table must resolve. The copy
+# is compared by ANSWER rather than by text, since a capture recorded under a
+# name nothing resolves reads as a foreign machine and is refused to the build
+# that models it
+#
+# -- end of published summary (docs/testing.md) --
 #
 # KASLD names an architecture one way: the arch header's basename, which is also
 # the fixture directory and KASLD_ARCH_NAME, which api.h defines beside the arm

@@ -1,8 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-scalar-seed-order — the arch's compile-time facts are seeded into
-# scalar_facts[] before any component can fill it.
+# check-scalar-seed-order — the arch's compile-time KASLR-off facts are seeded
+# into `scalar_facts[]` before the phase loop, and only `capture_scalar()` and
+# `seed_arch_kaslr_facts()` append to it
+#
+# -- end of published summary (docs/testing.md) --
 #
 # On a !KASLR_SUPPORTED arch the orchestrator synthesises SF_VIRT_KASLR_DISABLED
 # and SF_PHYS_KASLR_DISABLED, because the engine takes the arch-off signal the

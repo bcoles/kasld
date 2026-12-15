@@ -1,7 +1,9 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-posture-summary — behavioural test for extra/posture-summary.
+# check-posture-summary — behavioural test for `extra/posture-summary`
+#
+# -- end of published summary (docs/testing.md) --
 #
 # Asserts the multi-host roll-up: every valid snapshot becomes a row labelled
 # by its filename, a bad snapshot is skipped (not fatal) while the valid ones

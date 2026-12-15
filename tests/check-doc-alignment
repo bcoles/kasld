@@ -1,8 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-doc-alignment — the documented per-capture alignment figures are checked
-# against what the tool actually reports for those captures.
+# check-doc-alignment — the per-capture alignment figures documented in
+# `kaslr.md` — grain and slot count — are what the tool actually reports for
+# those captures
+#
+# -- end of published summary (docs/testing.md) --
 #
 # docs/kaslr.md states that the KASLR slot granularity is a build option on x86
 # and illustrates it with named captures: one distro kernel built at the 16 MiB

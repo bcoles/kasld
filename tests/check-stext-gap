@@ -1,7 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-stext-gap — the three statements of the head gap must agree.
+# check-stext-gap — the three statements of an architecture's `_text`→`_stext`
+# head gap agree: `STEXT_OFFSET`, `STEXT_OFFSET_MIN`/`_MAX`, and
+# `STEXT_GAP_CANDIDATES`
+#
+# -- end of published summary (docs/testing.md) --
 #
 # An architecture describes the _text -> _stext gap up to three ways:
 #

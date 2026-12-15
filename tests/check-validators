@@ -1,7 +1,10 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-validators — no arithmetic-input validator accepts anything dangerous.
+# check-validators — no arithmetic-input validator in `extra/` accepts anything
+# dangerous, and each still accepts a known-good value
+#
+# -- end of published summary (docs/testing.md) --
 #
 # extra/check-results and extra/ksymoff both feed parsed fields into shell
 # arithmetic, and `$(( x ))` evaluates embedded command substitutions and array

@@ -1,7 +1,13 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-host-build — "which build is this host's" is asked one way.
+# check-host-build — "which build directory is this host's" is asked only
+# through `tests/lib/host-build.sh`. The build system keeps two triples apart —
+# a native compiler's, and `$(CC)`'s, which names the directory — and a harness
+# that resolves it by hand finds nothing when a build was made with a
+# non-default `CC`, then skips while reporting success
+#
+# -- end of published summary (docs/testing.md) --
 #
 # Two triples decide it and the Makefile keeps them apart (HOST_ARCH from a
 # native compiler, _ARCH from $(CC), which names the build directory).

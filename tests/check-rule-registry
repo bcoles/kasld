@@ -1,7 +1,12 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-rule-registry — every engine rule is registered exactly once, and tested.
+# check-rule-registry — every `src/rules/*.c` is registered exactly once in
+# `engine_rules.c` (an unregistered rule compiles but never runs) and is
+# exercised by a dedicated test — by name in `test_engine.c`, or via the
+# integration-tested allowlist
+#
+# -- end of published summary (docs/testing.md) --
 #
 # Two properties the compiler does NOT enforce, both load-bearing for the
 # engine's soundness story:

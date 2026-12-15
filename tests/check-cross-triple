@@ -1,8 +1,17 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-cross-triple — `make cross TRIPLE=<triple>` builds that triple and no
-# other, and says so when it cannot.
+# check-cross-triple — `make cross TRIPLE=<triple>` visits that triple and no
+# other, a sweep with no `TRIPLE` visits the whole list, and a triple named by
+# `TRIPLE` whose toolchain is absent fails where the same absence in a sweep is
+# skipped. An ignored selector is invisible in the output — every triple the
+# host cannot build prints the same line either way, and the build is a no-op
+# once the tree is current — while costing a Makefile parse and a set of
+# compiler feature probes per sub-make for every other triple in the list.
+# `CROSS_TARGETS` is overridden with triples no host can have, so nothing is
+# compiled and the result does not depend on which toolchains are installed
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The selector was accepted and ignored: `cross` iterated CROSS_TARGETS
 # unconditionally, so a caller naming one triple got all of them. Nothing in the

@@ -1,8 +1,12 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-uname-release — KASLD_UNAME_RELEASE names the kernel a CAPTURE came
-# from, so it applies only alongside KASLD_SYSROOT.
+# check-uname-release — `KASLD_UNAME_RELEASE` applies only alongside
+# `KASLD_SYSROOT`: it names the kernel a capture came from, so a live run
+# reports the kernel it is actually running rather than the one the variable
+# names
+#
+# -- end of published summary (docs/testing.md) --
 #
 # With no captured tree every fact is still read from the running kernel, which
 # uname(2) already names. A release substituted there labels a scan of the local

@@ -1,8 +1,34 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-components-built — every component source produced a build artefact,
-# and kasld carries every component that built.
+# check-components-built — every component source produced a build artefact.
+# The component recipe exits 0 whatever the compiler said, deliberately: with a
+# leaf target per component source, one that will not compile must not stop the
+# others being built and tested. It removes the target instead, so a broken
+# component becomes absent rather than stale and is never silently exercised as
+# the last binary that happened to compile. That left the failure for something
+# else to notice, and nothing did — the link names only the objects that exist,
+# so an absent one is simply a smaller binary reported as success, and no guard
+# compared the build against the source. A component could stop compiling with
+# `make`, `make test` and `make cross` all staying green. The recipe already
+# writes the distinction to disk, so this reads it rather than tracking its
+# own: a non-empty file compiled, an empty file is the architecture-gated skip
+# path writing a deliberate empty target, and an absent file is a compiler
+# failure. No expected count is used, and none may be — a fixed number rots the
+# moment a component is added, which is this same failure one level up. A build
+# given a `COMPONENTS` selection records it, and the question is then asked of
+# that set; the source directory still sets the scope, so a narrow selection
+# stays distinguishable from a glob that stopped matching. The question is
+# asked of both places a build leaves a component — the standalone binary under
+# `components/` and the object linked into `kasld` under `obj/builtin/`,
+# compiled by separate rules — and the dispatch table must name exactly the
+# objects that built: the table is generated from whatever compiled, so a check
+# keyed on it alone, as the release's metadata count is, cannot see a component
+# that failed. Given a build directory it checks that build instead of the
+# native one; `make verify-components` runs it that way over each cross build,
+# and CI runs that target on every arch, release builds included
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The component recipe exits 0 whatever the compiler said, on purpose: with 118
 # independent leaf targets, one that will not compile must not stop the other

@@ -1,9 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-render-color — keep coloured output byte-identical to plain output once
-# the escape sequences are stripped, and keep escapes out of the formats that
-# must never carry them.
+# check-render-color — coloured output is byte-identical to plain output once
+# the escape sequences are removed, and markdown, JSON and oneline carry no
+# escapes at all
+#
+# -- end of published summary (docs/testing.md) --
 #
 # Every other render guard runs the binary through a pipe, where colour is off.
 # They therefore measure one of the two ways the renderer can lay out a line and

@@ -1,7 +1,12 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-asm-syntax — inline asm is written in the compiler's own syntax.
+# check-asm-syntax — no inline asm switches the assembler's syntax. An
+# Intel-syntax region receives the compiler's operands `%`-prefixed, which only
+# GNU as accepts; elsewhere the component fails to compile and its target is
+# removed, so the build reports success with the component absent
+#
+# -- end of published summary (docs/testing.md) --
 #
 # A block that switches the assembler to Intel syntax and then refers to an
 # operand does not do what it appears to. The compiler substitutes an operand in

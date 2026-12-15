@@ -1,8 +1,15 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-slots-subset — a resolved count never exceeds the set it is stated
-# against.
+# check-slots-subset — every window reported as `slots` out of `slots_initial`
+# has its count inside that set. The denominator is the leak-free resolution,
+# which sees strictly less evidence and so normally yields a superset — but a
+# rule firing on an observation's ABSENCE can narrow it where the full evidence
+# did not. A format meeting an inverted pair drops the ratio for a bare count,
+# so the inversion leaves no trace in the output it would otherwise corrupt;
+# this is what sees it
+#
+# -- end of published summary (docs/testing.md) --
 #
 # Every window the tool resolves is reported as `slots` out of `slots_initial`,
 # which the readout renders as "1 of 477". The numerator is what the evidence

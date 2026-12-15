@@ -1,8 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-arch-axes — every axis an arch header MUST define is documented, and
-# every axis documented is really mandatory.
+# check-arch-axes — every axis an `arch/<arch>.h` must define is documented,
+# and every axis documented as mandatory is really one `api.h` refuses to
+# compile without
+#
+# -- end of published summary (docs/testing.md) --
 #
 # api.h refuses to compile an arch/<arch>.h that omits any of these, so the
 # contract is already enforced against the seventeen headers in the tree. What

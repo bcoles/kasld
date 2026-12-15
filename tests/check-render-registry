@@ -1,8 +1,12 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-render-registry — every renderer translation unit is compiled into both
-# renderer test binaries.
+# check-render-registry — every `src/render/*.c` is compiled into both renderer
+# test binaries — the Makefile globs that directory while `test_kasld.c` and
+# `test_render.c` name each file, so a renderer missing from a list still ships
+# but contributes no coverage
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The Makefile decides what gets BUILT from src/render/ with a wildcard
 # (RENDER_MODE_SRCS), while tests/test_kasld.c and tests/test_render.c each

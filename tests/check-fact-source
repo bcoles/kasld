@@ -1,7 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-fact-source — "where do this run's facts come from" is asked one way.
+# check-fact-source — "where do this run's facts come from" is asked only
+# through `kasld_fact_source()`; `kasld_sysroot()` and the environment variable
+# belong to `sysroot.h`
+#
+# -- end of published summary (docs/testing.md) --
 #
 # src/include/kasld/sysroot.h holds two things that look interchangeable and are
 # not. kasld_sysroot() returns the path prefix kasld_resolve() composes with;

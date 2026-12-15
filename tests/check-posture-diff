@@ -1,7 +1,9 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-posture-diff — behavioural test for extra/posture-diff.
+# check-posture-diff — behavioural test for `extra/posture-diff`
+#
+# -- end of published summary (docs/testing.md) --
 #
 # Asserts the regression gate's verdict (exit code) across the cases that
 # matter, above all the one that makes posture-diff correct: a reboot that

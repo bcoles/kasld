@@ -1,7 +1,26 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-component-sections — every built component carries its metadata sections.
+# check-component-sections — every built component binary carries `.kasld_meta`
+# and `.kasld_explain`, present and non-empty. `KASLD_META`/`KASLD_EXPLAIN`
+# place their text in ELF sections via `__attribute__((used, section(...)))`,
+# and the orchestrator reads them back out of a component binary it runs under
+# `KASLD_COMPONENT_DIR` to assign phases, print `--explain`, and build the
+# hardening report. `check-component-meta` holds the declaration side — that
+# every source declares one, with a vocabulary agreeing across the tree — but
+# it reads source and cannot see whether the declaration reached the binary.
+# Renaming the section in the attribute leaves every source declaring metadata,
+# every other guard passing, and `--explain` producing nothing; a link flag
+# discarding unreferenced sections does the same without touching a line of
+# source. Every triple built is checked, not only the host's: the attribute is
+# architecture-independent but the link is not, and `readelf` reads a foreign
+# ELF as readily as a native one. A zero-size section counts as absent, reading
+# identically at runtime. The release ships `kasld` alone, whose copies of the
+# metadata are arrays in `.rodata` the dispatch table points at rather than
+# sections; the packaging step and `make installcheck` hold those against a
+# strip
+#
+# -- end of published summary (docs/testing.md) --
 #
 # In a standalone component binary, KASLD_META and KASLD_EXPLAIN place their
 # text in the .kasld_meta and .kasld_explain ELF SECTIONS via

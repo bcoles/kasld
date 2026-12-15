@@ -1,7 +1,14 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-shellcheck — run shellcheck on every shipped shell script.
+# check-shellcheck — shellcheck over every shell script the tree ships — the
+# operator helpers in `extra/` and the build, lint and replay drivers under
+# `tests/`. The directories are discovered rather than listed, so a new one
+# arrives covered; only the exclusions are named (the fixture corpus, and
+# anything deeper than one level, which keeps the kernel-source cache and the
+# fuzz corpora out)
+#
+# -- end of published summary (docs/testing.md) --
 #
 # Covers the operator-facing helpers in extra/ (check-results, collect, ...) and
 # the build/lint/replay drivers under tests/ (check-*, replay, test-cross,

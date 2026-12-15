@@ -1,9 +1,13 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# cli-flags — exercise the argument parser, chiefly short-flag bundling
-# ("-fq" == "-f -q"), which main()'s option loop cannot be unit-tested for
-# (main is compiled out under -DKASLD_TESTING).
+# cli-flags — the argument parser, chiefly short-flag bundling (`-fq` == `-f
+# -q`), which `main()`'s option loop cannot be unit-tested for (`main` is
+# compiled out under `-DKASLD_TESTING`), and the exit status of a run in which
+# no component could be started, which is 2 rather than the 1 of a host that
+# yielded nothing. Same note on the name as above
+#
+# -- end of published summary (docs/testing.md) --
 #
 # Most cases use early-exit flags (-V version / -h help) or parse errors, so no
 # component pipeline runs; a single effect check confirms a bundled format flag

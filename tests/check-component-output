@@ -1,7 +1,10 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-component-output — stdout-is-the-machine-channel gate.
+# check-component-output — components write only wire lines to stdout (stdout
+# is the machine channel; diagnostics go to stderr)
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The standard (see CONTRIBUTING): a component's stdout is the MACHINE channel —
 # only the P/V/S wire lines emitted by the kasld_result_* / kasld_emit_scalar

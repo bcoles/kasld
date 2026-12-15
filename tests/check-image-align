@@ -1,8 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-image-align — the architecture's own minimum alignment, checked against
-# the kernel's statement of it rather than against a reading of Kconfig.
+# check-image-align — every captured x86 kernel's own statement of its
+# architectural minimum alignment (`boot_params.hdr.min_alignment`) agrees with
+# the `IMAGE_ALIGN` the matching build carries
+#
+# -- end of published summary (docs/testing.md) --
 #
 # IMAGE_ALIGN is documented as the alignment _text is GUARANTEED to have, which
 # means the smallest an admissible build can use — not the value a default build

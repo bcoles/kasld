@@ -1,8 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-property-arches — every supported architecture has both whole-engine
-# property tests, and both are actually run.
+# check-property-arches — every supported architecture has BOTH whole-engine
+# property tests — `test_full_engine_property_<arch>` and `..._floor` — defined
+# and wired into the `RUN()` list
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The property tests are the only mechanism aimed at over-narrowing, the bug
 # class the whole engine is organised against: a window that excludes the truth

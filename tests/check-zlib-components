@@ -1,7 +1,18 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-zlib-components — which components need zlib is stated once.
+# check-zlib-components — which components need zlib is stated once, in the
+# Makefile's `ZLIB_COMPONENTS`: the files whose code tests `HAVE_ZLIB` must be
+# exactly that list's sources, and CI and the VM harness must check zlib
+# linkage through `make verify-zlib` rather than inspecting symbols themselves.
+# A component that grows a `HAVE_ZLIB` path without joining the list builds
+# without zlib even in a release — it compiles, it runs, and on a target
+# without `zcat` it quietly stops decompressing, while every check passes
+# because none of them knows to look at it. A `HAVE_ZLIB` path in a shared
+# header is refused for the same reason: it would reach components that are not
+# on the list
+#
+# -- end of published summary (docs/testing.md) --
 #
 # A component that decompresses gzip has an in-process path under HAVE_ZLIB and
 # a zcat fallback. The Makefile passes -DHAVE_ZLIB -lz only to the components in

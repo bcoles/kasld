@@ -1,7 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# Every built unit-test binary is executed by tests/run-all.
+# check-suite-registry — every unit-test binary the Makefile builds is also
+# executed by `tests/run-all`, so a suite cannot be added, compiled on every
+# build and never run while `make test` reports a clean pass
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The Makefile decides what gets BUILT (TEST_ALL_BINS) and run-all keeps its own
 # hand-maintained list of what gets RUN. Nothing tied the two together: adding a

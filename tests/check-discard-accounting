@@ -1,8 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-discard-accounting — the discard ledger counts exactly right, in the
-# real binary, with the component worker pool running.
+# check-discard-accounting — the shipped binary counts discards exactly with
+# its worker pool running — N components × M bad wire records must total N×M in
+# N kinds
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The unit tests drive the ledger API directly and they are single-threaded.
 # The build they run in does not define HAVE_PTHREAD, so DISCARD_LOCK() is a

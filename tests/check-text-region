@@ -1,15 +1,20 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-text-region — guard the KERNEL_TEXT-vs-KERNEL_IMAGE base contract.
+# check-text-region — the `KERNEL_TEXT` vs `KERNEL_IMAGE` base contract holds —
+# only reviewed emitters may publish a `_stext` base
+#
+# -- end of published summary (docs/testing.md) --
 #
 # A POS_BASE observation in REGION_KERNEL_TEXT means _stext (the .text start):
-# text_pin_from_observation subtracts STEXT_OFFSET (the head gap) from it to
-# recover the image base. A component that reports the IMAGE base (_text) must
-# therefore use REGION_KERNEL_IMAGE — tagging it KERNEL_TEXT makes the engine
-# subtract the head gap and land below _text on arches where _stext != _text
-# (arm64 +0x10000, loongarch64 +0x20000), excluding the truth. This exact
-# mistake hit perf_event_open / prefetch and a riscv dmesg "kernel :" entry.
+# text_pin_from_observation normalizes it down by the head gap to recover the
+# image base. A component that reports the IMAGE base (_text) must therefore use
+# REGION_KERNEL_IMAGE — tagging it KERNEL_TEXT spends the head gap twice. Where
+# the arch states a floor above zero the window then lands below _text and
+# excludes the truth (loongarch64's floor is 0x10000); where it states a range
+# reaching zero the window widens to that whole range instead (arm64, up to
+# 2 MiB) around an address that fixed the base exactly. This exact mistake hit
+# perf_event_open / prefetch and a riscv dmesg "kernel :" entry.
 #
 # Fails if a component emits a KERNEL_TEXT *base* outside the reviewed allowlist
 # of components whose KERNEL_TEXT base genuinely is _stext. A new such emitter

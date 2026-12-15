@@ -1,10 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-fdt-unflatten — round-trip test for tests/fdt-unflatten (the replay
-# helper that expands a flattened device tree into the /proc/device-tree
-# directory layout). Build a known DTB with dtc, expand it, and assert the node
-# structure, a property value (reg) and a string property survive intact.
+# check-fdt-unflatten — round-trip test for `tests/fdt-unflatten`: build a
+# known DTB, expand it to the `/proc/device-tree` layout, assert nodes and
+# values survive
+#
+# -- end of published summary (docs/testing.md) --
 #
 # Soft dependency: SKIPs (exit 0) if dtc or python3 is unavailable, so a local
 # `make test` still works without them. CI has both.

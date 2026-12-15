@@ -1,7 +1,9 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-ksymoff — known-answer tests for extra/ksymoff.
+# check-ksymoff — known-answer tests for `extra/ksymoff`
+#
+# -- end of published summary (docs/testing.md) --
 #
 # ksymoff is pure address arithmetic (KASLR-slide application and
 # physical<->virtual / direct-map translation), so it is testable offline with

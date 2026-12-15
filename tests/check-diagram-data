@@ -1,7 +1,12 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-diagram-data — a diagram drawn from a table still agrees with it.
+# check-diagram-data — a diagram drawn from a table still agrees with it: every
+# architecture, version and constant the source table names appears in the SVG
+# and nothing else does, and every diagram is referenced, well-formed, and free
+# of glyphs a generic sans-serif may not carry
+#
+# -- end of published summary (docs/testing.md) --
 #
 # Three of the diagrams under docs/diagrams/ plot data that lives in a markdown
 # table elsewhere in docs/. Nothing tied the two together, and an SVG drifts more

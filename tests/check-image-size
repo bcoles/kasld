@@ -1,7 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-image-size — enforce the kernel image-size access contract.
+# check-image-size — the kernel image size is read only through the evidence
+# accessors, never re-derived in a component, and no reader bands its own
+# return value
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The kernel image footprint is a two-ended interval. A rule reads it ONLY
 # through the two accessors in kasld/evidence.h:

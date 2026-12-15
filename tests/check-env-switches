@@ -1,7 +1,13 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-env-switches — a KASLD_ environment variable is bound, never tested.
+# check-env-switches — a `KASLD_` environment variable is bound to a pointer,
+# never tested directly. A switch is read with `kasld_env_enabled()`, which
+# treats `NAME=0` as off; a value (a path, a release) is bound and checked by
+# its caller, since `0` is legitimate there. Testing `getenv()` asks only
+# whether the name is set, which turns `NAME=0` into ON
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The tree reads its environment two ways, and the difference is not cosmetic:
 #

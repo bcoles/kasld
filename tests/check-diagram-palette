@@ -1,7 +1,20 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-diagram-palette — every committed diagram titles itself in one colour.
+# check-diagram-palette — every committed diagram titles itself in the one
+# house colour. The set was brought to a single palette by editing the SVGs,
+# but three of them are generated and their generators were not touched, so the
+# next regeneration silently restored the old colour — an SVG diff is not read,
+# and a wrong title renders as a perfectly good diagram. The rendered value is
+# asserted rather than the generator, which catches the drift wherever it comes
+# from and needs neither a list of which files have generators nor a way to run
+# them. Both spellings are collected, the `.title` rule and a `fill` on the
+# element, because an inline attribute overrides the rule and a check that
+# stopped at the rule would call a wrongly-rendering file correct. Only the
+# title is pinned: the set uses 58 colours across bars and shading, and a
+# diagram with no title is not a failure
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The diagram set was brought to a single palette in one pass, editing the SVGs
 # directly. Three of those files are generated, and their generators were not

@@ -1,8 +1,12 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-component-prune — the component directory holds exactly what the sources
-# imply, and nothing else.
+# check-component-prune — the component directory holds exactly the binaries
+# the sources imply: one whose source was renamed or deleted is dropped, since
+# `KASLD_COMPONENT_DIR` runs every executable it finds there, and a live
+# component's binary or arch-gate stamp is kept
+#
+# -- end of published summary (docs/testing.md) --
 #
 # KASLD_COMPONENT_DIR runs every executable in the directory it names. Pointed
 # at the build's components/, it would run a component whose source was renamed

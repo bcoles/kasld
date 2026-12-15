@@ -1,7 +1,10 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-truncation — guard against silent 64-bit -> word narrowing on 32-bit.
+# check-truncation — no silent 64-bit→word narrowing when compiled for 32-bit
+# (compiles a TU with `i686-linux-gnu-gcc`)
+#
+# -- end of published summary (docs/testing.md) --
 #
 # kasld's value domain is the target kernel word (kasld_addr_t == unsigned
 # long; see the CONTRACT in include/kasld/api.h). A value that is WIDER than

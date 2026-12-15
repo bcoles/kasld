@@ -1,8 +1,14 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-version — the version-carrying files stay in step, so a release does
-# not ship a binary that says one version while the man pages say another.
+# check-version — the version-carrying files stay in step, so a release cannot
+# ship a binary claiming one version while the man pages claim another, and
+# every `CHANGELOG.md` release heading has its compare link and every link a
+# heading. Whether a tag may be published from the tree — `VERSION` a release,
+# the tag naming it, a changelog entry for it — is `make verify-release`, which
+# `release.yml` runs before it builds anything
+#
+# -- end of published summary (docs/testing.md) --
 #
 # Asserts:
 #   - man/kasld.1 and man/ksymoff.1 `.TH` version == the VERSION file

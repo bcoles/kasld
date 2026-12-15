@@ -1,8 +1,16 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-bundle-containment — a restore writes inside the destination, or not at
-# all.
+# check-bundle-containment — a restore writes inside the destination or not at
+# all. Each `sizes.txt` row carries a path from the capture, so a row can name
+# a file outside the destination and the restore would truncate or create it. A
+# `..` component is only the obvious route: the mirror keeps its symlinks
+# deliberately, so a link where the file goes, or in place of a parent
+# directory, escapes with a path that reads as ordinary. The legitimate rows
+# are checked in the same run, because a restore that refuses too much leaves
+# the tree short the bound a size-only row exists to carry
+#
+# -- end of published summary (docs/testing.md) --
 #
 # extra/prepare-bundle restores each captured file to its true length from
 # sizes.txt, whose rows carry a length and a path. Both fields come from the

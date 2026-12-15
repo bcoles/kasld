@@ -1,8 +1,28 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-vm-ledger — the boot ledger's record shape holds, and the matrix rendered
-# from it still refuses what it must.
+# check-vm-ledger — the VM boot ledger's record shape holds and the matrix
+# rendered from it still refuses what it must. The shape is stated three times
+# — the field count, the `printf` that writes a record, the `read` that splits
+# one — and a disagreement refuses every record as the wrong width, which is
+# loud only to whoever next spends an hour on a sweep. The soundness gate is
+# checked by exercising it: synthetic records are fed to the renderer with
+# `LEDGER` pointed at a scratch file, so no guest boots and the ledger is the
+# whole input, and a record whose truth lies outside its own window must
+# withhold the table. Nothing else in the suite can catch a broken gate,
+# because every committed boot log is sound — which is exactly why a gate that
+# had stopped working would look identical to one that had not. Also asserted:
+# two boots of one cell that disagree render as a span rather than as whichever
+# was last, the number of boots behind the figures is stated, a truncated line
+# is ignored rather than read with its fields shifted, and a matrix pooling
+# records from different sweeps says so. A boot truncates its pair's live log
+# as qemu starts, so the check also drives the step that runs first: a log
+# never archived is kept before it is overwritten, named by its ledger record
+# only when its own `_text` proves it is that boot, never kept twice or over an
+# existing archive, and a log that cannot be kept stops the boot rather than
+# being overwritten
+#
+# -- end of published summary (docs/testing.md) --
 #
 # tests/vm/run writes one record per boot and renders the published results matrix
 # from those records. Two things about that can rot without any boot noticing.

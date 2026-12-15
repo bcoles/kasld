@@ -1,7 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-doc-identifiers — documentation names things that exist.
+# check-doc-identifiers — documentation names things that exist: project
+# identifiers cited in backticks resolve somewhere in the tree, and every
+# documented `KASLD_META` key is read by the code
+#
+# -- end of published summary (docs/testing.md) --
 #
 # Two parities, both the shape check-manpages applies to flags:
 #

@@ -1,7 +1,14 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-component-tests — every parsing component is exercised by a test.
+# check-component-tests — every component that parses a kernel fact —
+# `method:parsed`, or any other method that reads through a `kasld_*` wrapper
+# and emits at `CONF_PARSED`, `CONF_DERIVED` or `CONF_INFERRED` — is
+# `#include`d by a test translation unit, or carries a reviewed entry on the
+# guard's own allowlist — so the component layer cannot grow a parser no test
+# exercises
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The engine has this guarantee already: check-rule-registry refuses a rule that
 # no test names, so the rule layer cannot grow an untested member. Nothing said

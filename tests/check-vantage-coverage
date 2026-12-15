@@ -1,8 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-vantage-coverage — every fact source the vantage gatherer reads is
-# staged by a test.
+# check-vantage-coverage — every filesystem source `kasld_gather_vantage()`
+# reads is staged by a test, the suite actually calls the gatherer, and the
+# absent direction is asserted
+#
+# -- end of published summary (docs/testing.md) --
 #
 # kasld_gather_vantage() turns a dozen filesystem sources into the confinement
 # picture every renderer reports. For a long time nothing constrained it:

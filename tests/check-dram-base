@@ -1,7 +1,10 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-dram-base — enforce the DRAM-base access contract.
+# check-dram-base — where physical RAM begins is read only through
+# `evidence_lowest_dram_base()`, never re-scanned in a rule
+#
+# -- end of published summary (docs/testing.md) --
 #
 # Where physical RAM begins is read ONLY through evidence_lowest_dram_base() in
 # kasld/evidence.h. Three rules need it and each is entitled to assume the other

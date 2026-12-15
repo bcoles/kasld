@@ -1,7 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-extent-callers — guard the completeness contract of covering sources.
+# check-extent-callers — only reviewed whole-map components call
+# `kasld_result_extent` (the covering-completeness contract; a partial map
+# would carve a false gap)
+#
+# -- end of published summary (docs/testing.md) --
 #
 # kasld_result_extent() emits a pos=extent record: one member of a COMPLETE,
 # single-source RAM map (a covering). The map rules ram_map_phys_exclude and

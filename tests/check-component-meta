@@ -1,7 +1,12 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-component-meta — every component must declare KASLD_META.
+# check-component-meta — every component declares `KASLD_META` with the
+# mandatory `method:`, `discloses:` and `source:` keys, each carrying a value
+# from its closed vocabulary, and both `api.h` and `CONTRIBUTING.md` document
+# exactly that vocabulary
+#
+# -- end of published summary (docs/testing.md) --
 #
 # KASLD_META(...) declares the metadata the orchestrator reads in
 # classify_components(): the method/phase keys classify the component, discloses:

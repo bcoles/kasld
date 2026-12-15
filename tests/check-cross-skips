@@ -1,9 +1,20 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-cross-skips — a qemu-user binary that does not start is skipped as
-# unavailable and named as such, and tests/test-cross does not pass a run that
-# tested nothing.
+# check-cross-skips — a qemu-user binary that is found but does not start is
+# skipped as unavailable, and named as such, rather than resolved as usable;
+# and `tests/test-cross` fails a run in which every target skipped, except one
+# whose targets have no qemu-user binary at all. Resolved as usable, an
+# emulator a host upgrade left without its shared libraries exits 127 before
+# every guest starts, and each harness reads that as the guest's own status —
+# two empty renders compare equal, and a sweep counting signal deaths finds
+# none. Skipped instead, it looks like any missing emulator, which is ordinary
+# one target at a time and is also what a whole broken install looks like, so a
+# run that tested nothing must not exit 0. Stand-in emulators in a scratch
+# `QEMU_DIR` and a stand-in compiler for triples no host carries keep the
+# result independent of the installed toolchains and qemu
+#
+# -- end of published summary (docs/testing.md) --
 #
 # A self-built qemu whose shared libraries a host upgrade removed is still found
 # on PATH. Resolved as usable, every run under it exits 127 before the guest

@@ -1,8 +1,10 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-arch-macros — every macro an arch header defines must be read by
-# something. A name nothing reads is one of:
+# check-arch-macros — every macro an architecture header defines is read by
+# something
+#
+# -- end of published summary (docs/testing.md) --
 #
 #   a typo         MODULES_BAND_STRENGHT next to the contract's
 #                  MODULES_BAND_STRENGTH. The arch silently takes the default

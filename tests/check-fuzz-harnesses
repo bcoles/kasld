@@ -1,7 +1,10 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-fuzz-harnesses — the fuzz harnesses must still build against the tree.
+# check-fuzz-harnesses — every libFuzzer harness under `tests/fuzz/` still
+# builds and links against the tree, and has a seed corpus
+#
+# -- end of published summary (docs/testing.md) --
 #
 # A harness under tests/fuzz/ names the parser it drives by #including the
 # source file holding it, which makes it the only test that follows the

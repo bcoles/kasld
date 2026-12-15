@@ -1,8 +1,10 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-env-docs — every environment variable the code reads is documented in
-# kasld(1) ENVIRONMENT, and every one documented there is actually read.
+# check-env-docs — every environment variable read outside `src/components/`
+# has a `kasld(1)` ENVIRONMENT entry, and every entry is actually read
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The audit that prompted this found the environment surface had grown to twelve
 # variables while the design notes described four. Two of them -- KASLD_EXEC_WRAPPER

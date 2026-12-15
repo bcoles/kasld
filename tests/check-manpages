@@ -1,7 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-manpages — keep the committed man pages in sync with each program.
+# check-manpages — the set of long options in each program's `--help` exactly
+# matches the set its man page documents, so a new or removed flag cannot skip
+# its manual entry
+#
+# -- end of published summary (docs/testing.md) --
 #
 # For kasld(1) and ksymoff(1), assert that the set of long options in the
 # program's --help exactly matches the set documented in the man page's source,

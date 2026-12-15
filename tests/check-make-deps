@@ -1,7 +1,14 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-make-deps — make must know every dependency the build has.
+# check-make-deps — every test and fuzz binary declares as a make prerequisite
+# each source it reaches by `#include`, so an edit to one of them relinks
+# rather than leaving a stale binary that passes against code no longer in the
+# tree; and every depfile the compiler writes under the object directory is one
+# make reads, so a header edit recompiles every object that includes it rather
+# than linking a stale one beside rebuilt neighbours
+#
+# -- end of published summary (docs/testing.md) --
 #
 # Two separate ways a dependency goes missing, with the same result: a binary
 # that is not rebuilt when its inputs change, and a suite that passes against

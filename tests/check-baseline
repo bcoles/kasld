@@ -1,9 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-baseline — the structural baseline: what kasld reports when NO component
-# runs (`-s '*'` skips them all), which is the engine's answer over an empty
-# evidence set.
+# check-baseline — the no-component baseline (`-s '*'`) renders in every output
+# mode and exits with the no-results status, and a run that gathers evidence
+# resolves a window *inside* it
+#
+# -- end of published summary (docs/testing.md) --
 #
 # Three things this pins that nothing else does:
 #

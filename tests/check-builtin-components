@@ -1,8 +1,37 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-builtin-components — the components kasld carries answer as the same
-# components executed from a directory, and the refusals hold.
+# check-builtin-components — the components `kasld` carries answer as the same
+# components executed from a directory. `kasld` links every component in and
+# dispatches on `--run-component` rather than executing a file, while the same
+# sources also build the standalone binaries under `components/` that
+# `KASLD_COMPONENT_DIR` runs instead, so the two could disagree about which
+# components exist or about what one reports. The inventories are derived
+# independently — the dispatch table from the sources at build time, the
+# directory from what the linker produced — and compared; an unknown component
+# name and a missing one must both be usage errors rather than a fall-through
+# to a normal run; and every component's output and exit status must match
+# whichever way it is reached. Compared with digit runs normalised, because a
+# component reporting its own pid differs from a second run of the SAME binary,
+# which a byte comparison would report as a difference. A component whose own
+# binary declares `method:timing` is exempt from the output comparison entirely
+# and must only run and produce output through both layouts: normalisation
+# hides a changed measurement, not a changed conclusion, and a marginal signal
+# reaches a different conclusion from one run to the next whichever layout ran
+# it. The pass line states how many were exempted. Each component's metadata
+# and explanation must also be the same bytes both ways — the `.kasld_meta` and
+# `.kasld_explain` sections of its own binary, and the symbols the dispatch
+# table points at — read from the ELF files rather than through the
+# orchestrator; a stripped `kasld` has no symbols to read them by, and there
+# the comparison is not made. A copy of `kasld` alone in an empty directory
+# must give the same text, oneline and JSON documents and the same exit status
+# as the same binary pointed at the component directory, over an empty capture
+# and every capture the host can replay, with the JSON timestamp and each
+# component's `elapsed_ms` set aside. `KASLD_COMPONENT_DIR` must replace the
+# built-in set rather than add to it, and a directory that does not exist must
+# be a usage error; a run in which no component could be started must exit 2
+#
+# -- end of published summary (docs/testing.md) --
 #
 # kasld links every component in and dispatches on --run-component instead of
 # executing a file. The same sources also build the standalone binaries under

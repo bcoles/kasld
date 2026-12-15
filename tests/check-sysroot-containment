@@ -1,8 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-sysroot-containment — a sysroot too long to build a path with must not
-# send the read back to the analysing machine.
+# check-sysroot-containment — a `KASLD_SYSROOT` too long to build a fact path
+# with fails the read instead of falling back to the analysing host's own
+# `/proc` and `/sys`
+#
+# -- end of published summary (docs/testing.md) --
 #
 # kasld_resolve() writes "<KASLD_SYSROOT><path>" into a KASLD_PATH_MAX buffer.
 # Where the two do not fit, returning the bare path reads the analysing host's

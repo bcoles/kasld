@@ -1,8 +1,12 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-render-model-only — a renderer reads resolved quantities from the report
-# model, never from the summary.
+# check-render-model-only — no renderer reads a resolved quantity — a base,
+# count, slide or entropy figure — from the summary struct; the report model is
+# the only source, so a format cannot present a value the model withheld or a
+# figure the engine did not compute
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The model exists so one place decides what a run reports. It only binds a
 # format that consults it, and `render_summary()` hands every renderer the

@@ -1,7 +1,17 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-matrix-summary — the summary table agrees with the matrix it summarises.
+# check-matrix-summary — the summary table in `docs/reproducibility.md`
+# restates the full per-scenario matrix it precedes: same cells, same KASLR
+# state, same `default` and `perf-open` results in both directions, and the
+# counts the surrounding prose states — the fold's row count, how many
+# omitted-scenario rows depart from their cell's `default`, and how many pairs
+# disagreed across their boots over how many cells — each read through a fixed
+# phrase, so rewording the sentence fails the guard rather than quietly
+# disabling it. The boot count is not among them: it changes with every run, so
+# the renderer prints it beside the rows and only its presence is asserted
+#
+# -- end of published summary (docs/testing.md) --
 #
 # docs/reproducibility.md leads with a per-cell summary and keeps the full
 # per-scenario matrix behind a fold. Both are transcribed from the same boot

@@ -1,7 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-confidence-floor — guard against a guess pinning the GUARANTEED window.
+# check-confidence-floor — every engine rule that emits a *collapsing*
+# constraint — `C_EQUALS`, `C_STRIDE`, `C_AT_LEAST_ALIGN`, or `C_EXCLUDE` — is
+# on a reviewed allowlist, each entry recording what the value rests on
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The engine resolves two windows: a GUARANTEED one, admitting only signals at
 # or above the sound floor (CONF_INFERRED), and a speculative LIKELY one. A

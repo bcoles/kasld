@@ -1,8 +1,15 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-json-schema — docs/kasld.schema.json and the `-j` emitter describe the
-# same document.
+# check-json-schema — `docs/kasld.schema.json` and the `-j` emitter describe
+# the same document. Every fixture is replayed under a binary built for ITS
+# architecture, and each emitted key must be declared while each declared key
+# must be reached by that corpus or named in the guard's unexercised list — so
+# a rename trips both directions. Where python3 `jsonschema` is installed the
+# documents are also validated in full, against the same semantics a consumer's
+# validator applies
+#
+# -- end of published summary (docs/testing.md) --
 #
 # A schema is trusted harder than prose. A consumer validates against it,
 # generates types from it, and stops reading the documentation — so a schema

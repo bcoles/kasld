@@ -1,7 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-absence-vs-denial — guard that a denied source is not reported absent.
+# check-absence-vs-denial — no component reports a denied source as an absent
+# one — a failed probe's reason is in `errno`, and UNAVAILABLE claims the
+# target's build while NOPERM reports its hardening
+#
+# -- end of published summary (docs/testing.md) --
 #
 # A component that cannot read a source must say which of two different things
 # happened. UNAVAILABLE (69) claims the technique provably cannot apply here:

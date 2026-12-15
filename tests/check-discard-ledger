@@ -1,8 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-discard-ledger — evidence that leaves the pipeline is recorded in one
-# place, and that place is what the renderers read.
+# check-discard-ledger — every reason in the discard vocabulary has a wire
+# name, no layer keeps a private drop-counter beside the ledger, and the
+# renderers read it through its accessors
+#
+# -- end of published summary (docs/testing.md) --
 #
 # A run that discards evidence resolved from a subset of what was available, so
 # its residual-entropy figure overstates what KASLR retains. A consumer that

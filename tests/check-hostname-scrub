@@ -1,8 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-hostname-scrub — guard that anonymizing a capture removes the host's
-# name without damaging names that merely contain it.
+# check-hostname-scrub — anonymizing a capture replaces the hostname only where
+# it stands as a whole name — matched as a bare substring, a host called
+# `debian` rewrites the distro build address in `/proc/version`
+#
+# -- end of published summary (docs/testing.md) --
 #
 # extra/collect --anonymize replaces the machine's hostname wherever it appears
 # in a captured file. Matched as a bare substring that also rewrites any longer

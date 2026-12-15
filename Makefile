@@ -1313,6 +1313,15 @@ test : $(KASLD_BIN) $(TEST_ALL_BINS)
 # fails, and lint's exit status is non-zero if any did.
 LINT_RUNNER := $(TEST_DIR)/run-guards
 
+.PHONY: docs
+# Rewrite the parts of the documentation that are assembled from the tree rather
+# than written by hand. Each generated block names the command that produces it,
+# and the guard that re-derives it fails `lint` when the committed text and the
+# tree disagree -- so this target is how a drift is resolved, never how it is
+# discovered.
+docs :
+	@$(SCRIPT_DIR)/gen-guard-table.sh write
+
 .PHONY: lint
 lint :
 	@$(LINT_RUNNER) \

@@ -1,8 +1,10 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-discard-report — what the discard ledger SAYS, in both renderings, with
-# a store actually full.
+# check-discard-report — the ledger's two renderings (`--verbose` and `-j`)
+# agree with each other and with a store actually driven past its caps
+#
+# -- end of published summary (docs/testing.md) --
 #
 # A run that discarded evidence resolved from a subset of what it had, so the
 # residual entropy it reports is an upper bound rather than the answer. The

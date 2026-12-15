@@ -1,8 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# hardening-fixtures — exercise the -H hardening advisor over the x86_64 replay
-# fixtures and assert its structural invariants on real captured data.
+# hardening-fixtures — the `-H` hardening advisor holds its structural
+# invariants when driven over the captured x86_64 sysroots, and its markdown
+# report states the same gates, suggestions, components and CVEs as its JSON
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The advisor's meta -> gate -> suggestion logic is unit-tested in
 # tests/test_render.c by seeding component logs synthetically. This harness

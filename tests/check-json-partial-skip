@@ -2,7 +2,11 @@
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
 # check-json-partial-skip — `-j` stays well-formed when SOME components are
-# held back.
+# held back, and says which and why. The guards that pair `-j` with a skip all
+# use `-s '*'`, where an empty array is well-formed either way; the partial
+# case is the one an index-keyed array separator breaks
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The components array is built by walking every discovered component and
 # emitting the ones that ran. Separating those entries on the LOOP INDEX rather

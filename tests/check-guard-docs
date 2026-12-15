@@ -1,8 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-guard-docs — keep the documented guard list in step with the guards that
-# actually run.
+# check-guard-docs — this table lists exactly the guards `make lint` runs, and
+# states for each what its own header says it asserts — the same parity check
+# `check-manpages` applies to flags, applied to the guard list itself
+#
+# -- end of published summary (docs/testing.md) --
 #
 # docs/testing.md carries a table of the static guards `make lint` runs. Nothing
 # tied the two together, and the table silently fell ten guards behind before
@@ -120,6 +123,17 @@ if [ -n "$extra" ]; then
     "$RED" "$RESET"
   printf '%s\n' "$extra" | sed 's/^/  /'
   fail=1
+fi
+
+# The rows themselves, not just which rows exist. Each guard states what it
+# asserts in its own header, and the table is assembled from those statements by
+# scripts/gen-guard-table.sh; this re-runs it and compares. The set comparison
+# above runs first because it names an added or removed guard outright, where a
+# text comparison would only show a row appearing or disappearing.
+if [ "$fail" -eq 0 ]; then
+  if ! "$ROOT/scripts/gen-guard-table.sh" check; then
+    fail=1
+  fi
 fi
 
 if [ "$fail" -eq 0 ]; then

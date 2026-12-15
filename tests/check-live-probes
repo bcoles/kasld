@@ -1,7 +1,14 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-live-probes — hold each component's declarations to its code.
+# check-live-probes — every component's declarations agree with its code.
+# `source:` — a `files` component contains no live primitive, and a `live` or
+# `hybrid` one carries the self-guard that keeps it from running offline
+# against the analysis host. `status:experimental` — it pairs with
+# `kasld_skip_experimental()`, in both directions, so a component the
+# orchestrator holds back cannot run freely when invoked directly
+#
+# -- end of published summary (docs/testing.md) --
 #
 # Two declarations decide whether a component runs, and each is enforced in two
 # places because a component runs both ways -- under the orchestrator, which

@@ -1,8 +1,17 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-arch-headers — every contract arch header defines every mandatory axis,
-# on any host.
+# check-arch-headers — every contract `arch/<arch>.h` defines every mandatory
+# axis, on any host. `api.h` enforces this at build time, so it only reaches
+# architectures whose toolchain is installed — an incomplete header for an
+# absent target leaves `make`, `make test` and `make lint` green. Each header
+# is instead put through the preprocessor here, standalone and with no cross
+# toolchain, and asked the same question `api.h` asks. Refusal stubs are told
+# apart by the nesting depth of their `#error`: a stub's is unconditional,
+# while `arm64.h`'s module-band relation assertions sit a level deeper and must
+# still be checked
+#
+# -- end of published summary (docs/testing.md) --
 #
 # api.h already refuses to compile an arch header that omits one. But it refuses
 # at BUILD time, and a header is only built when its toolchain is present:

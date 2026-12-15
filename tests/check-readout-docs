@@ -1,7 +1,13 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-readout-docs — keep documented sample output honest.
+# check-readout-docs — documented sample output uses the renderer's current
+# vocabulary; the readout blocks among them fit 100 columns; and a block marked
+# as replayed appears verbatim and contiguously in the output of the command
+# the document prints beside it (live output is measured separately by
+# `check-render-width`)
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The README and docs carry hand-maintained copies of rendered output. Nothing
 # ties them to the renderer, so a column or vocabulary change silently leaves

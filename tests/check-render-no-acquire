@@ -1,8 +1,13 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-render-no-acquire — a renderer formats what the run established; it does
-# not go and find out for itself.
+# check-render-no-acquire — no renderer acquires a fact about the target — no
+# file probe, no `sysconf()`, no `uname()`; every fact reaches the render layer
+# through the summary, the report model or the environment snapshot, so all
+# formats answer from one moment and a replayed tree is described rather than
+# the machine replaying it
+#
+# -- end of published summary (docs/testing.md) --
 #
 # Every fact about the target reaches the render layer through the summary, the
 # report model or the environment snapshot, each taken once at a known moment.

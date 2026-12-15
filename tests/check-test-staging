@@ -1,8 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-test-staging — a test binary stages its filesystem through
-# test_sysroot.h, and that header removes what it made.
+# check-test-staging — every test binary stages its filesystem through
+# `test_sysroot.h`, which names the root after the binary and registers its own
+# removal
+#
+# -- end of published summary (docs/testing.md) --
 #
 # A test that consults a fact source needs a tree to point KASLD_SYSROOT at, and
 # for a long time each one built its own: mkdtemp, a few mkdir calls, a private

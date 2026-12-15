@@ -1,7 +1,22 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-fail-closed — every component survives an empty /proc.
+# check-fail-closed — every component exits cleanly with `/proc` empty. A
+# component reads files a container, a hardened host or a masked mount can all
+# remove; reading nothing is ordinary and must exit cleanly, while dying on a
+# signal is a read the component never checked — the failure a restricted
+# vantage produces first. `KASLD_SYSROOT` points at an empty directory and each
+# component binary runs directly. Cross targets are the point: ten components
+# compile to a zero-byte file on x86_64, so a native-only sweep steps over them
+# with `[ -x ]` and they had never been run with `/proc` missing on any host —
+# four of those are the KASLR-off signal emitters, whose safety property is
+# precisely that a failed read yields no signal. Where `make cross` has been
+# run and qemu-user is present each target is swept under it, in parallel;
+# absent toolchains and absent qemu binaries are named rather than failing the
+# guard, and a qemu binary that does not start is named apart from an absent
+# one
+#
+# -- end of published summary (docs/testing.md) --
 #
 # A component reads files that a container, a hardened host or a masked mount
 # can all remove. Reading nothing is an ordinary outcome and must exit cleanly:

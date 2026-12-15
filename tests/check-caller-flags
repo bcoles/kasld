@@ -1,8 +1,14 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-caller-flags — EXTRA_CFLAGS / EXTRA_LDFLAGS belong to whoever invoked
-# make, and the Makefile never writes to them.
+# check-caller-flags — `EXTRA_CFLAGS` / `EXTRA_LDFLAGS` carry what the caller
+# asked for and the Makefile never assigns them: a recursive make invocation
+# that sets one on its own command line replaces the caller's value rather than
+# adding to it, so a `-Werror` supplied to `make cross` would reach the native
+# build and vanish from every cross target, and both variables still reach
+# `ALL_CFLAGS` / `ALL_LDFLAGS` so what is passed is read by something
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The build has two flag channels: EXTRA_* carries what the caller asked for,
 # CROSS_* carries what a target triple's toolchain requires. They are separate

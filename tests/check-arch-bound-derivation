@@ -1,8 +1,12 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-arch-bound-derivation — guard against a rule DERIVING a bound from an
-# arch constant that does not hold for every kernel.
+# check-arch-bound-derivation — an engine rule *derives* a bound only from the
+# invariant `_ANY_CONFIG` window constants; a default-build or `_PLAUSIBLE_`
+# constant may be compared against but not derived from, and each rule that
+# does derive from one is on a reviewed allowlist recording what makes it safe
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The arch headers carry three kinds of window constant, and they answer three
 # different questions:

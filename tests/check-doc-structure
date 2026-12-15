@@ -1,7 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-doc-structure — a document's own scaffolding stays intact.
+# check-doc-structure — every committed `.md` has balanced code fences, a
+# complete table of contents where it has one, and a stated section count that
+# matches its numbered sections
+#
+# -- end of published summary (docs/testing.md) --
 #
 # Three failures that markdown accepts silently and a reader meets as a broken
 # page. None needs a build; all are pure text over the committed .md files.

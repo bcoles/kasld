@@ -1,11 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-text-provenance — a component may claim REGION_KERNEL_TEXT in the sound
-# band only where its SOURCE establishes the address is in the kernel image.
-# Where the region rests on a range test, it must come from
-# kasld_addr_classify(), which returns REGION_KERNEL_TEXT_BAND wherever the
-# windows are not exclusive.
+# check-text-provenance — a component may claim `REGION_KERNEL_TEXT` in the
+# sound band only where its *source* establishes image membership; a range test
+# must yield `REGION_KERNEL_TEXT_BAND` instead
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The text window is the KASLR-ADMISSIBLE range, not the image's extent, so on
 # most architectures it contains the linear map, the module band, or both: on

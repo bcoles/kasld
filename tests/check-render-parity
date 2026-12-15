@@ -1,10 +1,14 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-render-parity — the text readout, the markdown report and JSON must
-# name the SAME set of resolved quantities for a given run, agree on every count
-# AND on the set each count is measured against, and every region the readout
-# evidences must reach the markdown report.
+# check-render-parity — the text readout, the markdown report and JSON name the
+# same set of resolved quantities for a given run, agree on every candidate
+# count and on the set each is measured against, and every region the readout
+# lists evidence for is carried by the markdown report under its section name;
+# the host runs are compared under `--verbose` as well, where the markdown
+# report's per-result table and disposition list must agree with JSON
+#
+# -- end of published summary (docs/testing.md) --
 #
 # The Layout row model exists so no two formats can describe the same resolved
 # state differently, but it only binds a format that consults it. The

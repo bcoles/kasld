@@ -1,8 +1,12 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-test-checks — a test's checks may not be written in a construct the
-# preprocessor can remove.
+# check-test-checks — no test check is written with `assert()`, which the
+# preprocessor removes wherever `NDEBUG` is defined — a suite of removable
+# checks reports a full pass on a broken tree, and `NDEBUG` reaches the tests
+# through `CFLAGS`. Checks use `TH_CHECK`
+#
+# -- end of published summary (docs/testing.md) --
 #
 # assert() is specified to expand to nothing wherever NDEBUG is defined, and
 # NDEBUG reaches the test binaries through CFLAGS, which `make help` advertises

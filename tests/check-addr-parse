@@ -1,7 +1,11 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-addr-parse — guard that kernel addresses are parsed width-checked.
+# check-addr-parse — kernel addresses are converted with `kasld_addr_parse`
+# outside a reviewed allowlist — `sscanf("%lx")` reports success on an address
+# wider than the word and hands back a truncated one
+#
+# -- end of published summary (docs/testing.md) --
 #
 # A component reads addresses out of kernel-supplied text. The C library's
 # usual conversions both fail badly when the text names an address wider than

@@ -1,7 +1,17 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-component-announces — every component accounts for itself.
+# check-component-announces — every component accounts for itself. A blank
+# section under a component header says neither "not applicable here" nor
+# "refused" nor "found nothing", and those are different facts about the
+# target. Two assertions: every source calls `kasld_info` at least once, and
+# every component still writes something when run against a sysroot holding
+# nothing — the second is what catches an announce placed after the early
+# returns, which reads as correct in source and goes silent the moment a source
+# is missing. Live probes skip under a sysroot and are held to the static
+# assertion alone
+#
+# -- end of published summary (docs/testing.md) --
 #
 # A run prints a header per component and then whatever that component emitted.
 # Where a component emits nothing the header stands over a blank space, and the
