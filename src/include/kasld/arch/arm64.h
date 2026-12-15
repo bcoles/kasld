@@ -351,36 +351,45 @@ static inline int arm64_modern_layout_proven(unsigned long witness,
 // headroom. Adding it there too would merely loosen them.
 #define ARM64_PHYS_GRAFT_MAX (2ul * MB)
 
-// Head gap _stext - _text: arm64 places .head.text (EFI header + early vectors)
-// before _stext, and .text is ALIGN(SEGMENT_ALIGN), so _stext = _text + 0x10000
-// wherever SEGMENT_ALIGN is SZ_64K. The engine solves the image base (_text);
-// _stext is projected from it with STEXT_OFFSET.
+// Head gap _stext - _text: arm64 places .head.text -- the boot header, plus the
+// EFI PE/COFF header where CONFIG_EFI is set -- before _stext. The engine
+// solves the image base (_text); _stext is projected from it with STEXT_OFFSET.
 //
-// SEGMENT_ALIGN is not architectural. Before v5.7 it was SZ_2M under
-// CONFIG_DEBUG_ALIGN_RODATA (asm/memory.h, removed by e16e65a02913 "arm64:
-// remove CONFIG_DEBUG_ALIGN_RODATA feature", 2020-03-29), so a pre-5.7 kernel
-// built with it has a gap of up to 2 MiB. The option lived in Kconfig.debug,
-// depended on STRICT_KERNEL_RWX and defaulted off, so it means a hand-built
-// kernel -- but the version cannot be consulted to tell the two apart, and
-// every arm64 build measured here is 5.15 or later, which structurally cannot
-// exhibit it. So the ceiling covers both: 0x10000 wherever the align is SZ_64K,
-// up to 0x200000 where it is SZ_2M.
+// Four separate mechanisms have set that distance, each from a different
+// revision of arch/arm64/kernel/vmlinux.lds.S, so the gap is a RANGE and
+// STEXT_OFFSET is only the value the great majority of builds carry:
 //
-// The cost is confined to a vantage that publishes _stext without _text, since
-// emit_pin prefers the lower witness and _text wins wherever it exists. No
-// arm64 kernel observed here is in that vantage: all eight cells
-// across 5.15/6.6/7.0 and every VA variant publish _text, as do both fixtures
-// carrying kallsyms. The gap takes one of two values and nothing between them:
-// it is ALIGN(sizeof(.head.text), SEGMENT_ALIGN), the head is comfortably under
-// 64 KiB (the boot protocol constrains it, and 0x10000 was measured across
-// 5.15/6.6/7.0 and every VA variant), and SEGMENT_ALIGN is the only term that
-// moves -- SZ_64K today, SZ_2M under the pre-v5.7 CONFIG_DEBUG_ALIGN_RODATA.
-// Two aligns, two gaps. Enumerating them leaves a _stext witness admitting two
-// bases instead of the 31 grid positions the range alone allows, on the same
-// head-size assumption the single constant already carried.
-#define STEXT_GAP_CANDIDATES {0x10000ul, 0x200000ul}
+//   * `.text : ALIGN(SEGMENT_ALIGN)` -- e2a073dde921 "arm64: omit [_text,
+//     _stext) from permanent kernel mapping", 2020-11-17. SEGMENT_ALIGN is
+//     SZ_64K (asm/memory.h), so _stext lands 0x10000 above _text whatever the
+//     head holds. This is the estimate.
+//   * the EFI header's own padding, which a2d50c1c77aa "arm64: efi: increase
+//     EFI PE/COFF header padding to 64 KB", 2020-10-27, widened from
+//     `.align 12` to `.balign SEGMENT_ALIGN`. Before it an EFI build's head
+//     ends on a 4 KiB boundary and .text carries no align of its own, putting
+//     the gap at 0x1000 -- a sixteenth of the align era's, and measured on
+//     builds of that era. A floor of 0x10000 would put such a build's window
+//     0xf000 below its true base. This is the floor's reason for being 0.
+//   * `ALIGN_DEBUG_RO_MIN(PAGE_SIZE)` between .head.text and .text, which stood
+//     from da141706aea5 "arm64: add better page protections to arm64",
+//     2015-01-21, to 97740051dd31 "arm64: simplify kernel segment mapping
+//     granularity", 2016-03-30. Under CONFIG_DEBUG_ALIGN_RODATA it expands to
+//     `. = ALIGN(1 << SECTION_SHIFT)`; SECTION_SHIFT is PMD_SHIFT and the
+//     option depends on ARM64_4K_PAGES, fixing that align at 2 MiB. This is
+//     the ceiling, and it is the only mechanism that reaches it.
+//   * none of them, which is every other era: the gap is then whatever
+//     .head.text occupies, bounded below only by the boot header itself.
+//
+// So a _stext witness bounds the image base rather than pinning it, and the two
+// edges are the whole of what can be stated soundly. A floor above 0 excludes
+// the builds padded to 4 KiB or less, leaving a guaranteed window a gap away
+// from the truth -- the failure the range exists to stop -- and no enumeration
+// closes the span either, since the unpadded gap is the head section's own size
+// and no configuration fixes it. The width falls only on a vantage publishing
+// _stext without _text: emit_pin takes the image witness wherever one exists,
+// and proc_kallsyms publishes _text beside _stext.
 #define STEXT_OFFSET 0x10000ul
-#define STEXT_OFFSET_MIN 0x10000ul
+#define STEXT_OFFSET_MIN 0ul
 #define STEXT_OFFSET_MAX 0x200000ul
 
 // Plausible physical address range for kernel image. PHYS_PLAUSIBLE_MAX is a

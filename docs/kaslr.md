@@ -97,13 +97,17 @@ system.
 
 The "default text base" here is the **image base** (`_text`) — the start of
 the kernel image, which is what KASLR aligns and what KASLD reports. The
-familiar `_stext` (start of the code section) sits a fixed *head gap* above
+familiar `_stext` (start of the code section) sits a *head gap* above
 `_text`: zero on most architectures (so `_text == _stext`), but non-zero wherever
-a header precedes the code — arm64's `.head.text` (`0x10000`), and likewise on
-arm32, LoongArch and the MIPS pair. KASLD solves the
-image base and shows `_stext` as a derived line only when the two differ; a
-leaked `_stext` (e.g. from `/proc/kallsyms`) is normalized back to the image
-base when it is consumed, so the slide is always measured against `_text`.
+a header precedes the code — arm64's `.head.text` (`0x10000` on current
+kernels), and likewise on arm32, LoongArch and the MIPS pair. On those four the
+gap is a range rather than a constant: an alignment over configurations the
+architecture admits, and on arm64 a distance the linker script has set four
+different ways. KASLD solves the image base and shows `_stext` as a
+derived line only when the two differ; a leaked `_stext` (e.g. from
+`/proc/kallsyms`) is normalized back to the image base when it is consumed —
+exactly where the gap is a single value, and as a bracket where the
+architecture admits a range — so the slide is always measured against `_text`.
 
 How much entropy that randomisation is worth spans an order of magnitude across
 the set — from five bits to thirty-nine, and none at all on three architectures:
@@ -558,7 +562,7 @@ For KASLD's own engine and tool vocabulary (quantity, estimate, covering, rule,
   KASLR is disabled; the baseline the slide is measured against. See
   [Default text base](#default-text-base-and-kaslr-alignment).
 - **image base (`_text`)** — the start of the kernel image: the address KASLR
-  aligns and KASLD solves. `_stext` (code-section start) sits a fixed *head gap*
+  aligns and KASLD solves. `_stext` (code-section start) sits a *head gap*
   above it, zero on most architectures. See
   [Default text base](#default-text-base-and-kaslr-alignment).
 - **grain / KASLR slot** — the randomization granularity. The kernel lands

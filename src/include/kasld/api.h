@@ -1292,11 +1292,10 @@ static inline unsigned long kasld_page_offset_if_known(void) {
 /* STEXT_GAP_CANDIDATES — the gap is a SET, where an arch can close one.
  *
  * The range above states how far the gap can reach. It does not say the gap can
- * take every value in between, and on the arches that widened it, it cannot:
- * the gap is an ALIGN over a handful of config values, so the admissible bases
- * are a few points rather than a span. Stating the range alone throws that
- * away, and the cost is real -- on arm64 a _stext witness bounds the base to 31
- * grid positions where only two are reachable.
+ * take every value in between, and where the gap is an ALIGN over a handful of
+ * config values the admissible bases are a few points rather than a span.
+ * Stating the range alone throws that away: a _stext witness then admits every
+ * grid position the span holds, rather than the few the ALIGN can produce.
  *
  * An arch that can enumerate its gaps declares them here, lowest first, and the
  * two edges are derived from the list so the three cannot disagree. The engine
@@ -1309,8 +1308,10 @@ static inline unsigned long kasld_page_offset_if_known(void) {
  * replaces, because it excludes a real build while looking tight -- the exact
  * failure the widening removed. Where a gap depends on something the header
  * cannot close (arm32's TEXT_OFFSET varies with CONFIG_ARM_MPU; loongarch64's
- * head section has no fixed size), leave it enumerated by nothing and keep the
- * range. Same shape as PAGE_OFFSET_CANDIDATES, which sits beside
+ * head section has no fixed size; arm64 has eras whose head carries no padding
+ * at all, so the gap is the section's own size), leave it enumerated by nothing
+ * and keep the range -- which is where every arch stands today, none declaring
+ * a set. Same shape as PAGE_OFFSET_CANDIDATES, which sits beside
  * PAGE_OFFSET_MIN/MAX for the same reason. */
 #ifdef STEXT_GAP_CANDIDATES
 #define STEXT_GAP_ENUMERATED 1

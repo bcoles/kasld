@@ -1603,16 +1603,16 @@ static void test_full_engine_arm64_va39_sub48(void) {
    * widened VIRT_TEXT_MAX_ANY_CONFIG admits it. */
   TH_CHECK(t_text > (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG);
   /* The witness is _stext with no _text alongside it, so the base is pinned
-   * only where the arch fixes the head gap. arm64's SEGMENT_ALIGN was SZ_2M
-   * under the pre-5.7 CONFIG_DEBUG_ALIGN_RODATA, so it declares a ceiling and
-   * the same witness bounds instead -- the upper edge is still exactly _text,
-   * which is what this case is about: the sub-48 base sits above the old
-   * ceiling and only the widened one admits it. */
-  TH_CHECK(vt->hi == t_text);
+   * only where the arch fixes the head gap. arm64 states a range instead --
+   * the head pad has taken several values across linker-script eras -- so the
+   * same witness bounds the base, and the truth has to sit between the edges.
+   * Either way the case is the ceiling: the sub-48 base sits above the old one
+   * and only the widened one admits it. */
+  TH_CHECK(vt->lo <= t_text && t_text <= vt->hi);
   if (STEXT_GAP_EXACT) {
-    TH_CHECK(vt->lo == t_text);
+    TH_CHECK(vt->lo == t_text && vt->hi == t_text);
   } else {
-    TH_CHECK(vt->lo <= t_text);
+    TH_CHECK(vt->hi == t_stext - (unsigned long)STEXT_OFFSET_MIN);
     TH_CHECK(vt->lo >= t_stext - (unsigned long)STEXT_OFFSET_MAX);
   }
 #endif
@@ -1780,13 +1780,13 @@ static void test_full_engine_arm64_old_layout_sound(void) {
  *
  * Tagging it REGION_KERNEL_TEXT instead is what this guards against: that
  * region means _stext, and the rule normalises such a witness DOWN by the head
- * gap. With the gap enumerated as a set the witness would bound the base to
- * [witness - 0x200000, witness - 0x10000] and carve the span between, leaving
- * a guaranteed window whose every candidate sits strictly below the witness --
- * 64 KiB clear of the truth at the nearest edge. arm64 is the only
- * architecture where both conditions meet: the component is inert where kernel
- * text tracks the direct map, leaving x86_64, riscv64, s390 and arm64 live,
- * and of those only arm64 declares a head gap.
+ * gap, which arm64 states as a range rather than a value. The witness would
+ * bound the base to [witness - 0x200000, witness] instead of fixing it -- a
+ * 2 MiB guaranteed window around an address that determines the base exactly.
+ * arm64 is the only architecture
+ * where both conditions meet: the component is inert where kernel text tracks
+ * the direct map, leaving x86_64, riscv64, s390 and arm64 live, and of those
+ * only arm64 declares a head gap.
  *
  * No unprivileged run reaches this: /proc/kcore is mode 0400 and the open
  * needs CAP_SYS_RAWIO in the initial user namespace, and no replay fixture
@@ -2123,9 +2123,10 @@ static void test_full_engine_property_arm64(void) {
     /* The head gap from _text to _stext. Written out rather than read from
      * STEXT_OFFSET / STEXT_OFFSET_MAX, since a generator drawing from the
      * constant under test cannot contradict it: 64 KiB is the granule the head
-     * is rounded to, and 2 MiB the segment alignment a kernel that aligns
-     * rodata to a section boundary produces. */
-    const unsigned long heads[] = {0x10000ul, 0x200000ul};
+     * is rounded to, 2 MiB the segment alignment a kernel that aligns rodata to
+     * a section boundary produces, and 4 KiB the page the head pad rounded to
+     * before it was widened to the segment granule. */
+    const unsigned long heads[] = {0x1000ul, 0x10000ul, 0x200000ul};
     unsigned long head =
         heads[prop_rand(&r) % (sizeof(heads) / sizeof(heads[0]))];
     unsigned long gap =
