@@ -1289,35 +1289,16 @@ static inline unsigned long kasld_page_offset_if_known(void) {
  */
 #define KASLD_STEXT_GAP_UNBOUNDED (~0ul)
 
-/* STEXT_GAP_CANDIDATES — the gap is a SET, where an arch can close one.
- *
- * The range above states how far the gap can reach. It does not say the gap can
- * take every value in between, and where the gap is an ALIGN over a handful of
- * config values the admissible bases are a few points rather than a span.
- * Stating the range alone throws that away: a _stext witness then admits every
- * grid position the span holds, rather than the few the ALIGN can produce.
- *
- * An arch that can enumerate its gaps declares them here, lowest first, and the
- * two edges are derived from the list so the three cannot disagree. The engine
- * then carves the space between consecutive candidates out of the estimate,
- * which is sound for the same reason the range is: every configuration the arch
- * admits is still inside.
- *
- * The bar for declaring one is COMPLETENESS over every configuration, not over
- * the ones that have been seen. An incomplete set is worse than the range it
- * replaces, because it excludes a real build while looking tight -- the exact
- * failure the widening removed. Where a gap depends on something the header
- * cannot close (arm32's TEXT_OFFSET varies with CONFIG_ARM_MPU; loongarch64's
- * head section has no fixed size; arm64 has eras whose head carries no padding
- * at all, so the gap is the section's own size), leave it enumerated by nothing
- * and keep the range -- which is where every arch stands today, none declaring
- * a set. Same shape as PAGE_OFFSET_CANDIDATES, which sits beside
- * PAGE_OFFSET_MIN/MAX for the same reason. */
-#ifdef STEXT_GAP_CANDIDATES
-#define STEXT_GAP_ENUMERATED 1
-#else
-#define STEXT_GAP_ENUMERATED 0
-#endif
+/* The range is the whole of what an arch states about a gap its linker does not
+ * fix. A set of admissible values would be tighter where one exists, but on
+ * each arch whose gap is a range some term is outside the header's reach --
+ * arm32's TEXT_OFFSET varies with CONFIG_ARM_MPU, loongarch64's head section
+ * has no fixed size, and arm64 has eras whose head carries no padding at all,
+ * leaving the gap as that section's own size. Where a set could be closed the
+ * span is narrower than the base grid and carving it buys nothing: mips admits
+ * 0 or 0x400 against a 64 KiB grid. An incomplete set is worse than the range
+ * it replaces, because it excludes a real build while looking tight.
+ */
 
 /* 1 when a _stext witness determines the image base, 0 when it only bounds it.
  * Keyed on the two SOUND edges: the estimate sits between them and says nothing

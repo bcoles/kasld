@@ -1410,7 +1410,6 @@ lint :
 	    $(TEST_DIR)/check-render-model-only \
 	    $(TEST_DIR)/check-render-no-acquire \
 	    $(TEST_DIR)/check-property-arches \
-	    $(TEST_DIR)/check-stext-gap \
 	    $(TEST_DIR)/check-baseline \
 	    $(TEST_DIR)/check-render-parity \
 	    $(TEST_DIR)/check-render-color \

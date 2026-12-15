@@ -258,7 +258,6 @@ note below, and is derived from whether that note exists.
 | `check-render-model-only` | no renderer reads a resolved quantity — a base, count, slide or entropy figure — from the summary struct; the report model is the only source, so a format cannot present a value the model withheld or a figure the engine did not compute |
 | `check-render-no-acquire` | no renderer acquires a fact about the target — no file probe, no `sysconf()`, no `uname()`; every fact reaches the render layer through the summary, the report model or the environment snapshot, so all formats answer from one moment and a replayed tree is described rather than the machine replaying it |
 | `check-property-arches` | every supported architecture has BOTH whole-engine property tests — `test_full_engine_property_<arch>` and `..._floor` — defined and wired into the `RUN()` list † |
-| `check-stext-gap` | the three statements of an architecture's `_text`→`_stext` head gap agree: `STEXT_OFFSET`, `STEXT_OFFSET_MIN`/`_MAX`, and `STEXT_GAP_CANDIDATES` † |
 | `check-baseline` | the no-component baseline (`-s '*'`) renders in every output mode and exits with the no-results status, and a run that gathers evidence resolves a window *inside* it † |
 | `check-render-parity` | the text readout, the markdown report and JSON name the same set of resolved quantities for a given run, agree on every candidate count and on the set each is measured against, and every region the readout lists evidence for is carried by the markdown report under its section name; the host runs are compared under `--verbose` as well, where the markdown report's per-result table and disposition list must agree with JSON † |
 | `check-render-color` | coloured output is byte-identical to plain output once the escape sequences are removed, and markdown, JSON and oneline carry no escapes at all † |
@@ -428,20 +427,6 @@ suite stays green — the same shape as the hand-maintained fuzz-target list tha
 silently stopped building a harness. Makes the arch headers the inventory and
 the test file answer to them; a definition nothing calls counts as missing.
 Pure text, no build.
-
-**`check-stext-gap`** — The three statements of an architecture's
-`_text`→`_stext` head gap agree: `STEXT_OFFSET` (the value this build most
-likely has), `STEXT_OFFSET_MIN`/`_MAX` (the sound edges where the linker does
-not fix it), and `STEXT_GAP_CANDIDATES` (the admissible values where the arch
-can close the set). One fact, up to three declarations, nothing in the compiler
-holding them together.
-
-The list must ascend, start at MIN and end at MAX, and carry more than one
-entry. The asymmetry is the point: ends that disagree merely bound the base by
-one set while carving it by another, but a multi-valued list with `MIN == MAX`
-reads as an exact gap, so a `_stext` witness pins instead of bounding — the
-unsoundness the range was introduced to remove, silently reinstated. Pure text,
-no build.
 
 **`check-confidence-floor`** — Every engine rule that emits a *collapsing*
 constraint — one that reduces a quantity to a point (`C_EQUALS`), a residue

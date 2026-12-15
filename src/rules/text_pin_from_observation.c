@@ -131,55 +131,7 @@ static int emit_pin(const struct evidence_set *ev, enum kasld_addr_type type,
     cl->derived_from[0] = src;
     cl->lineage_count = 1;
     snprintf(cl->origin, ORIGIN_LEN, "text_pin_from_observation");
-    int n = 2;
-
-#if STEXT_GAP_ENUMERATED
-    /* Where the arch can enumerate its gaps, the bases between consecutive
-     * candidates are not merely unlikely -- no configuration produces them --
-     * so the span between them comes out. The bounds above already fix the two
-     * ends; each exclude removes one interior span, and the ranges the reader
-     * assembles are the candidate points themselves.
-     *
-     * Sound on the same footing as the bounds: the candidate list is required
-     * to be complete over every configuration the arch admits, so a base this
-     * carves away is one no build of it can have. */
-    {
-      static const unsigned long gaps[] = STEXT_GAP_CANDIDATES;
-      const int ngaps = (int)(sizeof(gaps) / sizeof(gaps[0]));
-      /* The edges come from the list, not from the MIN/MAX macros, so the two
-       * statements of the same fact cannot drift apart: an arch that adds a
-       * candidate without touching its edges would otherwise bound the base by
-       * one set and carve it by another. The macros still answer the separate
-       * question of whether the gap is fixed at all. */
-      if (ngaps > 0) {
-        cu->value = base - gaps[0];
-        cl->value = base - gaps[ngaps - 1];
-        if (cu->value > base || cl->value > cu->value)
-          return 0; /* the witness sits below its own gap */
-      }
-      /* Candidates ascend, so the bases they imply descend; walk the list
-       * downward to visit the bases in ascending order. */
-      for (int g = ngaps - 1; g > 0 && slot + n < out_max; g--) {
-        unsigned long hole_lo = base - gaps[g] + 1; /* just above base(g)   */
-        unsigned long hole_hi =
-            base - gaps[g - 1] - 1; /* just below the next */
-        if (gaps[g] <= gaps[g - 1] || hole_lo > hole_hi)
-          continue; /* adjacent candidates, or an unsorted list: nothing between
-                     */
-        struct constraint *cx = &out[slot + n++];
-        memset(cx, 0, sizeof(*cx));
-        cx->q = q;
-        cx->op = C_EXCLUDE;
-        cx->value = hole_lo;
-        cx->value2 = hole_hi;
-        cx->conf = conf;
-        cx->derived_from[0] = src;
-        cx->lineage_count = 1;
-        snprintf(cx->origin, ORIGIN_LEN, "text_pin_from_observation");
-      }
-    }
-#endif
-    return n;
+    return 2;
   }
 
   base = kasld_image_base_from(base, base_is_stext);
