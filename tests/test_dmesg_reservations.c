@@ -66,6 +66,7 @@ int cma_main(void);
 #include <assert.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
@@ -205,6 +206,73 @@ static void test_cma_size_absent_fallback(void) {
   TH_CHECK(strstr(cap, "lo=0x60000000 hi=") == NULL);
 }
 
+/* --- A scan releases the log it mapped.
+ *
+ * mmap_syslog() maps the whole kernel log, and dmesg_search() is called once
+ * per needle -- dmesg_crashkernel scans three. A scan that keeps its mapping
+ * leaves one copy of the log resident per needle, so a component's footprint
+ * tracks the needle count instead of the log size, and a container memory
+ * limit stops a run the log alone would fit inside. The staged log matches
+ * both hex needles, so the MB-only fallback is skipped and the run makes two
+ * scans. Measured as resident bytes either side of the run: the allowance is
+ * under a single copy, because a scan that released its mapping leaves the
+ * parser's own few kilobytes and nothing that scales with the needle count.
+ * -------------------------------------------------------------------------*/
+static long resident_bytes(void) {
+  /* Plain fopen: this reads the test process's own accounting rather than a
+   * kernel fact about the analysed target, so it is not a sysroot path. */
+  FILE *f = fopen("/proc/self/statm", "r");
+  if (f == NULL)
+    return -1;
+  long pages_total = 0;
+  long pages_resident = 0;
+  int got = fscanf(f, "%ld %ld", &pages_total, &pages_resident);
+  fclose(f);
+  if (got != 2 || pages_resident < 0)
+    return -1;
+  return pages_resident * (long)getpagesize();
+}
+
+static void test_scan_releases_its_mapping(void) {
+  enum { LOG_BYTES = 1024 * 1024 };
+  static const char filler[] =
+      "systemd[1]: a line no crashkernel needle matches\n";
+  const size_t fill_len = sizeof(filler) - 1;
+  const char *tail =
+      "crashkernel reserved: 0x0000000027e00000 - 0x000000003fe00000 (384 MB)\n"
+      "crashkernel low memory reserved: 0x0000000004000000 - "
+      "0x0000000008000000 (64 MB)\n";
+
+  char *log = malloc(LOG_BYTES + strlen(tail) + 1);
+  TH_CHECK(log != NULL);
+  size_t at = 0;
+  while (at + fill_len <= (size_t)LOG_BYTES) {
+    memcpy(log + at, filler, fill_len);
+    at += fill_len;
+  }
+  memcpy(log + at, tail, strlen(tail) + 1);
+  th_sysroot_write_n("/var/log/dmesg", log, at + strlen(tail));
+  free(log);
+
+  long before = resident_bytes();
+  if (before < 0) {
+    printf("    SKIP: /proc/self/statm unreadable, cannot measure residency\n");
+    return;
+  }
+
+  run_capture(crashkernel_main);
+
+  long after = resident_bytes();
+  TH_CHECK(after >= 0);
+  /* The parse must still have happened: a run that found nothing would hold no
+   * mapping either, and would pass the bound below while proving nothing. */
+  TH_CHECK(strstr(cap, "lo=0x27e00000 hi=0x3fdfffff") != NULL);
+  /* Half a copy: the scan touches the whole staged megabyte, so a mapping it
+   * kept would be resident in full, while a released one leaves only the
+   * kilobytes the parser and the capture allocate. */
+  TH_CHECK(after - before < (long)LOG_BYTES / 2);
+}
+
 int main(void) {
   th_sysroot_init("dmesg_reservations");
 
@@ -215,5 +283,6 @@ int main(void) {
   RUN(test_crashkernel_two_disjoint_bands);
   RUN(test_cma_size_to_range);
   RUN(test_cma_size_absent_fallback);
+  RUN(test_scan_releases_its_mapping);
   return TEST_DONE();
 }

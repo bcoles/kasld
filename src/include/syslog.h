@@ -46,8 +46,11 @@ static size_t kasld_syslog_alloc(long len) {
 
 /* Read /var/log/dmesg into an mmap'd buffer.
  * Fallback when klogctl() is denied (dmesg_restrict=1).
+ *
+ * On success *alloc is the length of the mapping, which syslog_release()
+ * takes to unmap it.
  */
-static int read_dmesg_log_file(char **buffer, int *size) {
+static int read_dmesg_log_file(char **buffer, int *size, size_t *alloc_out) {
   FILE *f;
   long len;
   size_t alloc;
@@ -90,6 +93,7 @@ static int read_dmesg_log_file(char **buffer, int *size) {
     return 1;
   }
 
+  *alloc_out = alloc;
   return 0;
 }
 
@@ -101,13 +105,18 @@ static int read_dmesg_log_file(char **buffer, int *size) {
  * buffer by line and terminate the last one in place. Both sources establish
  * that through kasld_syslog_alloc().
  *
+ * *alloc is the length of the mapping, which syslog_release() takes to unmap
+ * it. A scan that maps the log more than once holds a copy per call until it
+ * does: the ring reaches 2 GiB under log_buf_len, and a captured
+ * /var/log/dmesg is whatever length the tree says.
+ *
  * Copied from exploit code by xairy:
  * https://github.com/xairy/kernel-exploits/blob/master/CVE-2017-1000112/poc.c
  *
  * Defined static: each component is compiled as a standalone binary,
  * so header-embedded implementations are the intended pattern.
  */
-static int mmap_syslog(char **buffer, int *size) {
+static int mmap_syslog(char **buffer, int *size, size_t *alloc_out) {
   size_t alloc;
   int ring;
 
@@ -117,33 +126,33 @@ static int mmap_syslog(char **buffer, int *size) {
    * klogctl-first path below (the live ring buffer is authoritative; the file
    * is only the fallback when klogctl is denied). */
   if (kasld_fact_source() == KASLD_FACTS_CAPTURE)
-    return read_dmesg_log_file(buffer, size);
+    return read_dmesg_log_file(buffer, size, alloc_out);
 
   /* The reported ring size is held apart from *size until the read succeeds,
    * so a fallback to the log file never inherits a size from the ring. */
   ring = klogctl(SYSLOG_ACTION_SIZE_BUFFER, 0, 0);
   if (ring < 0) {
     kasld_errno("klogctl(SYSLOG_ACTION_SIZE_BUFFER)");
-    return read_dmesg_log_file(buffer, size);
+    return read_dmesg_log_file(buffer, size, alloc_out);
   }
 
   /* A ring can be raised to 2 GiB by the log_buf_len boot parameter, which is
    * past what the rounded size can report as a positive int. */
   alloc = kasld_syslog_alloc(ring);
   if (alloc == 0)
-    return read_dmesg_log_file(buffer, size);
+    return read_dmesg_log_file(buffer, size, alloc_out);
 
   *buffer = (char *)mmap(NULL, alloc, PROT_READ | PROT_WRITE,
                          MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
   if (*buffer == MAP_FAILED) {
-    return read_dmesg_log_file(buffer, size);
+    return read_dmesg_log_file(buffer, size, alloc_out);
   }
 
   *size = klogctl(SYSLOG_ACTION_READ_ALL, *buffer, (int)alloc);
   if (*size < 0) {
     kasld_errno("klogctl(SYSLOG_ACTION_READ_ALL)");
     munmap(*buffer, alloc);
-    return read_dmesg_log_file(buffer, size);
+    return read_dmesg_log_file(buffer, size, alloc_out);
   }
 
   /* alloc is strictly above the size the kernel reported, so a full read still
@@ -153,7 +162,15 @@ static int mmap_syslog(char **buffer, int *size) {
   if ((size_t)*size >= alloc)
     *size = (int)alloc - 1;
 
+  *alloc_out = alloc;
   return 0;
+}
+
+/* Unmap a buffer mmap_syslog() produced. A caller holding a pointer into the
+ * buffer must not outlive this. */
+static void syslog_release(char *buffer, size_t alloc) {
+  if (buffer != NULL && alloc != 0)
+    munmap(buffer, alloc);
 }
 
 #endif /* KASLD_SYSLOG_H */

@@ -62,11 +62,12 @@ typedef int (*dmesg_match_fn)(const char *line, void *ctx);
 static int dmesg_search(const char *needle, dmesg_match_fn fn, void *ctx) {
   char *syslog;
   int size;
+  size_t alloc = 0;
   int calls = 0;
   int had_source = 0;
 
   /* --- Source 1: klogctl syslog ring buffer --- */
-  if (!mmap_syslog(&syslog, &size)) {
+  if (!mmap_syslog(&syslog, &size, &alloc)) {
     had_source = 1;
     char *ptr = syslog;
     while ((ptr = strstr(ptr, needle)) != NULL) {
@@ -96,6 +97,12 @@ static int dmesg_search(const char *needle, dmesg_match_fn fn, void *ctx) {
       if (!cont)
         break;
     }
+
+    /* The callback has returned and nothing below reads the buffer, so the
+     * mapping goes back here: a component scanning several needles calls this
+     * once per needle, and each call would otherwise hold a copy of the log
+     * until the process exits. */
+    syslog_release(syslog, alloc);
   }
 
   if (calls > 0)

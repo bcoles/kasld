@@ -368,15 +368,21 @@ static void on_line(char *line, void *vctx) {
  * mmap_syslog gives a single ordered source so line order — hence dump-block
  * structure — is preserved: klogctl on a live system, or the captured
  * /var/log/dmesg under KASLD_SYSROOT (mmap_syslog handles that redirect). The
- * mapping is left to be reclaimed at process exit — these components are
- * one-shot. Returns 0 on success, -1 if no source is accessible. */
+ * mapping goes back once the walk is done; the callback is handed each line in
+ * turn and retains none of them. Returns 0 on success, -1 if no source is
+ * accessible. */
 typedef void (*line_fn)(char *line, void *ctx);
 static int foreach_dmesg_line(line_fn fn, void *ctx) {
   char *buf;
   int size;
+  size_t alloc = 0;
 
-  if (mmap_syslog(&buf, &size) != 0 || size <= 0)
+  if (mmap_syslog(&buf, &size, &alloc) != 0)
     return -1;
+  if (size <= 0) {
+    syslog_release(buf, alloc);
+    return -1;
+  }
 
   /* The mmap allocation is page-rounded strictly above `size`, so buf[size] is
    * a valid, writable byte — the buffer is safe to treat as line-terminable. */
@@ -391,6 +397,8 @@ static int foreach_dmesg_line(line_fn fn, void *ctx) {
       break;
     p += len + 1;
   }
+
+  syslog_release(buf, alloc);
   return 0;
 }
 
