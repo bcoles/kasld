@@ -11,12 +11,17 @@
 # (arm64 +0x10000, loongarch64 +0x20000), excluding the truth. This exact
 # mistake hit perf_event_open / prefetch and a riscv dmesg "kernel :" entry.
 #
-# Fails if a component emits a KERNEL_TEXT *base* (kasld_result_base /
-# kasld_result_sized, or an LK_BASE table entry) outside the reviewed allowlist
+# Fails if a component emits a KERNEL_TEXT *base* outside the reviewed allowlist
 # of components whose KERNEL_TEXT base genuinely is _stext. A new such emitter
 # forces the author to confirm the value is _stext (allowlist it) or switch to
-# REGION_KERNEL_IMAGE. Interior samples (kasld_result_sample) are unaffected —
-# they are not bases, so text_pin ignores them.
+# REGION_KERNEL_IMAGE.
+#
+# A base is any emission carrying pos=base, which text_pin_from_observation
+# reads: kasld_result_base, kasld_result_sized and kasld_result_range all print
+# it, as does an LK_BASE table entry. The rest make no base claim and are not
+# matched — kasld_result_sample (pos=interior), kasld_result_top (pos=top) and
+# kasld_result_extent (pos=extent, routed out-of-band into the engine's
+# coverings).
 #
 # Usage: tests/check-text-region   (also run by `make test`)
 # ---
@@ -34,27 +39,29 @@ fi
 
 # Components whose REGION_KERNEL_TEXT base is genuinely _stext (reviewed):
 #   proc_kallsyms                 — emits _stext (and _text as KERNEL_IMAGE)
-#   proc_kcore                    — the KCORE_TEXT PT_LOAD p_vaddr is _stext
-# (dmesg_mem_init_kernel_layout's ".text : 0x" line is _text, the image base, so
-#  it is tagged REGION_KERNEL_IMAGE — not KERNEL_TEXT — and is not listed here.)
-ALLOW="proc_kallsyms proc_kcore"
+# Two components read a value the kernel built from _text and so tag it
+# REGION_KERNEL_IMAGE rather than appearing here: dmesg_mem_init_kernel_layout's
+# ".text : 0x" line, and proc_kcore's KCORE_TEXT PT_LOAD p_vaddr
+# (fs/proc/kcore.c builds that segment from _text, not _stext).
+ALLOW="proc_kallsyms"
 
-# Literal base emission tagged KERNEL_TEXT (drop // and block-comment lines so a
-# comment naming the region does not trip the guard).
+# Literal base emission tagged KERNEL_TEXT, over the three pos=base emitters
+# (drop // and block-comment lines so a comment naming the region does not trip
+# the guard).
 #
 # REGION_KERNEL_TEXT is matched as a whole token. Without the boundary it also
 # matches REGION_KERNEL_TEXT_BAND, and a band base would then be reported as an
 # unreviewed _stext emitter — pointing at the wrong remedy, since a base derived
 # from a range verdict should not exist at all rather than be allowlisted. That
 # case is caught separately below.
-lit=$(grep -rnE 'kasld_result_(base|sized)\(.*REGION_KERNEL_TEXT([^A-Za-z0-9_]|$)' "$COMP" 2>/dev/null \
+lit=$(grep -rnE 'kasld_result_(base|sized|range)\(.*REGION_KERNEL_TEXT([^A-Za-z0-9_]|$)' "$COMP" 2>/dev/null \
       | grep -vE ':[0-9]+:[[:space:]]*(//|\*)' \
       | sed 's/:.*//')
 
 # A BASE tagged with the band region: the position claims "this is _stext" while
 # the region admits the source never established the address is in the image.
 # There is no reviewed form of that, so it is rejected outright.
-band_base=$(grep -rnE 'kasld_result_(base|sized)\(.*REGION_KERNEL_TEXT_BAND' "$COMP" 2>/dev/null \
+band_base=$(grep -rnE 'kasld_result_(base|sized|range)\(.*REGION_KERNEL_TEXT_BAND' "$COMP" 2>/dev/null \
       | grep -vE ':[0-9]+:[[:space:]]*(//|\*)' \
       | sed 's/:.*//' | sort -u)
 if [ -n "$band_base" ]; then
