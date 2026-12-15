@@ -129,38 +129,39 @@ static void run_capture(int (*fn)(void)) {
   unlink(tmpl);
 }
 
-/* A plausible randomized x86_64 _stext, and direct-map / vmalloc decoys that
- * live below the kernel-text window. */
-#define STEXT 0xffffffff81234000UL
+/* A plausible randomized x86_64 _text, and direct-map / vmalloc decoys that
+ * live below the kernel-text window. The KCORE_TEXT segment is built from
+ * _text, so the p_vaddr this parses is the image base. */
+#define IMAGE_BASE 0xffffffff81234000UL
 static const unsigned long DECOYS[] = {0xffff888000000000UL,
                                        0xffffc90000000000UL};
 
-static void test_pins_stext_over_decoys(void) {
-  unsigned long v[] = {DECOYS[0], DECOYS[1], STEXT};
+static void test_pins_image_base_over_decoys(void) {
+  unsigned long v[] = {DECOYS[0], DECOYS[1], IMAGE_BASE};
   make_kcore(v, 3, 1);
   run_capture(kcore_run);
-  TH_CHECK(strstr(cap, "kernel_text:_stext pos=base conf=parsed "
+  TH_CHECK(strstr(cap, "kernel_image:_text pos=base conf=parsed "
                        "lo=0xffffffff81234000") != NULL);
 }
 
 static void test_ignores_nontext_segments(void) {
   make_kcore(DECOYS, 2, 1); /* nothing in the text window */
   run_capture(kcore_run);
-  TH_CHECK(strstr(cap, "kernel_text") == NULL);
+  TH_CHECK(strstr(cap, "kernel_image") == NULL);
 }
 
 static void test_lowest_text_window_vaddr(void) {
-  unsigned long v[] = {0xffffffff82000000UL, STEXT}; /* both in window */
+  unsigned long v[] = {0xffffffff82000000UL, IMAGE_BASE}; /* both in window */
   make_kcore(v, 2, 1);
   run_capture(kcore_run);
   TH_CHECK(strstr(cap, "lo=0xffffffff81234000") != NULL);
 }
 
 static void test_malformed_core_emits_nothing(void) {
-  unsigned long v[] = {STEXT};
+  unsigned long v[] = {IMAGE_BASE};
   make_kcore(v, 1, 0); /* bad magic */
   run_capture(kcore_run);
-  TH_CHECK(strstr(cap, "kernel_text") == NULL);
+  TH_CHECK(strstr(cap, "kernel_image") == NULL);
 }
 
 #if PHYS_OFFSET_EXACT
@@ -170,11 +171,11 @@ static void test_malformed_core_emits_nothing(void) {
 #define DM_BASE 0xffff8b6d00000000UL
 
 static void test_pins_directmap_base(void) {
-  unsigned long v[] = {DM_BASE + 0x1000, DM_BASE + 0x100000000UL, STEXT};
+  unsigned long v[] = {DM_BASE + 0x1000, DM_BASE + 0x100000000UL, IMAGE_BASE};
   unsigned long p[] = {0x1000, 0x100000000UL, 0};
   make_kcore_pp(v, p, 3, 1);
   run_capture(kcore_run);
-  TH_CHECK(strstr(cap, "kernel_text:_stext pos=base conf=parsed "
+  TH_CHECK(strstr(cap, "kernel_image:_text pos=base conf=parsed "
                        "lo=0xffffffff81234000") != NULL);
   /* The exact left edge is bridged as the SF_VIRT_PAGE_OFFSET scalar, not a
    * REGION_DIRECTMAP base (which would only upper-bound page_offset_base). */
@@ -185,18 +186,18 @@ static void test_pins_directmap_base(void) {
 /* RAM segments whose p_vaddr - p_paddr disagree (an unreliable p_paddr) must
  * not pin a base, though the text segment still resolves. */
 static void test_directmap_conflict_rejected(void) {
-  unsigned long v[] = {DM_BASE + 0x1000, DM_BASE + 0x100000000UL, STEXT};
+  unsigned long v[] = {DM_BASE + 0x1000, DM_BASE + 0x100000000UL, IMAGE_BASE};
   unsigned long p[] = {0x1000, 0x200000000UL, 0}; /* second disagrees */
   make_kcore_pp(v, p, 3, 1);
   run_capture(kcore_run);
-  TH_CHECK(strstr(cap, "kernel_text:_stext") != NULL);
+  TH_CHECK(strstr(cap, "kernel_image:_text") != NULL);
   TH_CHECK(strstr(cap, "virt_page_offset") == NULL);
 }
 
 /* A direct-map-window header with p_paddr 0 (vmalloc/vmemmap shape) carries no
  * physical base, so no direct-map base can be derived from it. */
 static void test_directmap_zero_paddr_ignored(void) {
-  unsigned long v[] = {DM_BASE, STEXT};
+  unsigned long v[] = {DM_BASE, IMAGE_BASE};
   unsigned long p[] = {0, 0};
   make_kcore_pp(v, p, 2, 1);
   run_capture(kcore_run);
@@ -209,7 +210,7 @@ int main(void) {
 
   TEST_SUITE("test_kcore");
   BEGIN_CATEGORY("proc_kcore ELF program-header scan");
-  RUN(test_pins_stext_over_decoys);
+  RUN(test_pins_image_base_over_decoys);
   RUN(test_ignores_nontext_segments);
   RUN(test_lowest_text_window_vaddr);
   RUN(test_malformed_core_emits_nothing);

@@ -1,16 +1,18 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Leak the kernel virtual text base (_stext) — and, where recoverable, the
+// Leak the kernel virtual image base (_text) — and, where recoverable, the
 // direct-map base (page_offset_base) — from /proc/kcore's ELF program headers.
 //
 // /proc/kcore is the ELF core image of kernel virtual memory. It carries one
 // PT_LOAD program header per kernel VA region (direct/linear map, vmalloc,
 // vmemmap, and — on architectures where the kernel text has its own high
-// mapping — the text). The header for the text region is built from _stext
-// verbatim (fs/proc/kcore.c: kclist_add(&kcore_text, _stext, _end - _stext,
-// KCORE_TEXT)), so its p_vaddr is the randomized virtual text base. Only the
-// ELF header + program headers are read — never the (huge, sparse) segment
-// data — so this touches a few kilobytes, not gigabytes of kernel memory.
+// mapping — the text). The header for the text region is built from _text
+// verbatim (fs/proc/kcore.c: kclist_add(&kcore_text, _text, _end - _text,
+// KCORE_TEXT)), so its p_vaddr is the randomized IMAGE base, not _stext: it is
+// the start of .head.text, which on an architecture declaring a head gap sits
+// below _stext by that gap. Only the ELF header + program headers are read —
+// never the (huge, sparse) segment data — so this touches a few kilobytes,
+// not gigabytes of kernel memory.
 //
 // The linear-map (KCORE_RAM) headers additionally carry both the direct-map VA
 // (p_vaddr) and the physical base (p_paddr) of each RAM region. The linear map
@@ -22,7 +24,7 @@
 // (PHYS_OFFSET_EXACT — x86_64); a p_paddr of 0/-1, an implausible result, or
 // disagreement across segments is rejected rather than pinned.
 //
-//   Data leaked:      _stext (virtual text base); page_offset_base (direct-map
+//   Data leaked:      _text (virtual image base); page_offset_base (direct-map
 //                     base, where PHYS_OFFSET_EXACT)
 //   Kernel subsystem: fs/proc/kcore — ELF program headers
 //   Address type:     virtual (kernel text; direct map)
@@ -40,10 +42,10 @@
 // Sound only where the kernel text has a dedicated high mapping distinct from
 // the direct map (TEXT_TRACKS_DIRECTMAP == 0: x86_64, arm64, riscv64, s390).
 // There, the text window contains exactly one PT_LOAD — the KCORE_TEXT segment
-// — whose p_vaddr is _stext; the direct/linear map, vmalloc and vmemmap
+// — whose p_vaddr is _text; the direct/linear map, vmalloc and vmemmap
 // segments sit at distinct, lower VAs outside the text window. On coupled
 // architectures the text lives inside the direct map, where a RAM segment's
-// p_vaddr can fall in the text window below _stext, so the parse would be
+// p_vaddr can fall in the text window below _text, so the parse would be
 // unsound — the component is inert there.
 // ---
 // <bcoles@gmail.com>
@@ -61,8 +63,8 @@
 
 KASLD_EXPLAIN(
     "Reads the ELF program headers of /proc/kcore, the core image of kernel "
-    "virtual memory. The text region's PT_LOAD header is built from _stext, so "
-    "its p_vaddr is the randomized virtual text base; only the headers are "
+    "virtual memory. The text region's PT_LOAD header is built from _text, so "
+    "its p_vaddr is the randomized kernel image base; only the headers are "
     "read, never the segment data. On x86_64 the linear-map headers also carry "
     "each RAM segment's virtual and physical base, recovering page_offset_base "
     "exactly. Opening /proc/kcore needs CAP_SYS_RAWIO and is blocked by kernel "
@@ -100,12 +102,12 @@ int main(int argc, char **argv) {
   }
 
   /* Scan the PT_LOAD program headers. The kernel-text segment's p_vaddr is
-   * _stext (take the lowest text-window p_vaddr defensively — the text mapping
+   * _text (take the lowest text-window p_vaddr defensively — the text mapping
    * starts at its lowest address). Where PHYS_OFFSET is exact, a RAM segment's
    * p_vaddr - p_paddr + PHYS_OFFSET is page_offset_base. e_phnum is bounded so
    * a garbage header cannot spin. */
   unsigned int nph = eh.e_phnum > 8192 ? 8192 : eh.e_phnum;
-  unsigned long stext = 0;
+  unsigned long image_base = 0;
 #if PHYS_OFFSET_EXACT
   unsigned long directmap_base = 0;
   int directmap_conflict = 0;
@@ -119,8 +121,8 @@ int main(int argc, char **argv) {
       continue;
     unsigned long va = (unsigned long)ph.p_vaddr;
     if (kasld_addr_is_kernel_text(va)) {
-      if (stext == 0 || va < stext)
-        stext = va;
+      if (image_base == 0 || va < image_base)
+        image_base = va;
       continue;
     }
 #if PHYS_OFFSET_EXACT
@@ -145,9 +147,14 @@ int main(int argc, char **argv) {
   close(fd);
 
   int found = 0;
-  if (stext != 0) {
-    kasld_found("kernel _stext from /proc/kcore program headers: 0x%lx", stext);
-    kasld_result_base(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, stext, "_stext",
+  if (image_base != 0) {
+    kasld_found("kernel image base (_text) from /proc/kcore program headers: "
+                "0x%lx",
+                image_base);
+    /* REGION_KERNEL_IMAGE, because the value IS the image base. A KERNEL_TEXT
+     * base is read as _stext and normalised down by the head gap, which on an
+     * arch declaring one lands below _text and excludes the true base. */
+    kasld_result_base(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, image_base, "_text",
                       CONF_PARSED);
     found = 1;
   }

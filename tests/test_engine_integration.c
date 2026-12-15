@@ -1768,6 +1768,56 @@ static void test_full_engine_arm64_old_layout_sound(void) {
 #endif
 }
 
+/* An arm64 /proc/kcore text witness is the IMAGE BASE, not _stext, so it pins
+ * Q_VIRT_IMAGE_BASE outright.
+ *
+ * CONFIG_ARCH_PROC_KCORE_TEXT is unconditional on arm64 and the KCORE_TEXT
+ * segment is built from _text (fs/proc/kcore.c), while the arm64 linker opens
+ * .head.text at _text and places _stext after the head text, a gap above it.
+ * The p_vaddr proc_kcore reads is therefore the image base, and the component
+ * emits it as REGION_KERNEL_IMAGE -- the region text_pin_from_observation
+ * takes as the base directly.
+ *
+ * Tagging it REGION_KERNEL_TEXT instead is what this guards against: that
+ * region means _stext, and the rule normalises such a witness DOWN by the head
+ * gap. With the gap enumerated as a set the witness would bound the base to
+ * [witness - 0x200000, witness - 0x10000] and carve the span between, leaving
+ * a guaranteed window whose every candidate sits strictly below the witness --
+ * 64 KiB clear of the truth at the nearest edge. arm64 is the only
+ * architecture where both conditions meet: the component is inert where kernel
+ * text tracks the direct map, leaving x86_64, riscv64, s390 and arm64 live,
+ * and of those only arm64 declares a head gap.
+ *
+ * No unprivileged run reaches this: /proc/kcore is mode 0400 and the open
+ * needs CAP_SYS_RAWIO in the initial user namespace, and no replay fixture
+ * stages a kcore ELF, so the witness is planted here as the component emits
+ * it -- POS_BASE, REGION_KERNEL_IMAGE, named "_text", at CONF_PARSED. */
+static void test_full_engine_arm64_kcore_text_witness_sound(void) {
+#if defined(__aarch64__)
+  struct engine e;
+  engine_init(&e);
+  add_scalar(&e, SF_EFI_PRESENT, 0x0); /* KASLR on: no disabled signal */
+  add_addr_conf(&e, KASLD_TYPE_VIRT, REGION_PAGE_OFFSET,
+                arm64_page_offset_for(48ul), 0, CONF_INFERRED, NULL);
+  /* _text on a 48-bit kernel: KIMAGE_VADDR = _PAGE_END(48) + 2 GiB plus a
+   * slide, 64 KiB-aligned as the granule and the slide both are. */
+  const unsigned long t_text =
+      arm64_page_end_for(48ul) + 0x80000000ul + 0x200000ul;
+  add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, t_text, 0, "_text");
+
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+  engine_run_full(&e, rules, nr, vrules, nv);
+
+  const struct estimate *vt = &e.est[Q_VIRT_IMAGE_BASE];
+  TH_CHECK(!estimate_is_bottom(vt, &quantities[Q_VIRT_IMAGE_BASE]));
+  TH_CHECK(vt->lo <= t_text && t_text <= vt->hi);
+  /* An image-base witness carries no gap, so it pins rather than brackets. */
+  TH_CHECK(vt->lo == t_text && vt->hi == t_text);
+#endif
+}
+
 /* Pre-v6.8 s390 runs identity-mapped: kernel text near address 0 (image base at
  * the bottom of RAM, _stext at IMAGE_BASE_OFFSET = 0x100000). With no text /
  * module leak (the hardened file-only floor) Q_VIRT_IMAGE_BASE and
@@ -3628,6 +3678,7 @@ int main(void) {
   RUN(test_full_engine_arm64_va48_kaslr_window);
   RUN(test_full_engine_arm64_va39_kaslr_window);
   RUN(test_full_engine_arm64_old_layout_sound);
+  RUN(test_full_engine_arm64_kcore_text_witness_sound);
   RUN(test_full_engine_s390_old_identity_map_sound);
   RUN(test_full_engine_s390_vas_top_module_band_sound);
   RUN(test_full_engine_s390_vas_top_module_band_no_leak_sound);
