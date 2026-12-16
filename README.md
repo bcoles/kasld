@@ -76,9 +76,9 @@ build/<arch>/
   components/        <- the same techniques as standalone binaries
 ```
 
-The component binaries are a development convenience — one technique can be run
-on its own, and `KASLD_COMPONENT_DIR` runs a directory of them in place of the
-built-in set. They are not installed and nothing looks for them.
+The component binaries support two uses: one technique can be run on its own,
+and `KASLD_COMPONENT_DIR` runs a directory of them in place of the built-in
+set. They are not installed and nothing looks for them.
 
 A hardened configuration (`kernel.dmesg_restrict=1`,
 `kernel.kptr_restrict=1`, `kernel.perf_event_paranoid=2` or higher,
@@ -181,6 +181,88 @@ attempted, never the sound layout the evidence proves. The verbose (`-v`),
 JSON (`-j`), and Markdown (`-m`) outputs report the detected vantage —
 container, confinement, readable oracles, and the capability-gated leaks
 reachable from the current capabilities.
+
+## FAQ
+
+**Why does the output show a window and a slot count instead of an address?**
+
+A window is the result. The base is pinned outright only where a leak or side
+channel hands it over; otherwise the guaranteed window is what the evidence
+proves, and the true base lies inside it. The slot count is the number of
+placements KASLR could still have chosen. A `likely` row beneath it is the best
+single estimate and may be wrong: only a `guaranteed` row narrowed to one
+candidate is a fact to act on.
+
+**Nothing was recovered. Does that mean KASLR is intact?**
+
+No. KASLD is sound but not complete: a negative result means its implemented
+techniques did not succeed on this host, from this vantage, in this moment — not
+that the base is out of reach. Exit status `1` is that case and is not an error;
+only `2` and `3` mean no scan happened.
+[docs/limitations.md](docs/limitations.md) covers the asymmetry.
+
+**Why do two runs on the same host report different windows?**
+
+Timing side channels are probabilistic: load, frequency scaling, an SMT
+neighbour or an interrupt can suppress a signal a quieter run surfaces. Several
+sources are transient — a log line scrolls out of the kernel ring buffer, a
+module is not loaded, a device is absent. Every guaranteed window contains the
+true base; its width depends on which sources were readable and which signals
+surfaced.
+
+**KASLD reports KASLR as off. Is that a bug?**
+
+Not necessarily. Not every supported architecture and configuration randomizes,
+`nokaslr` on the kernel command line disables it, and a boot that found no
+entropy source can fail to randomize with the feature compiled in. The report
+separates the three states (`disabled`, `unsupported`, `randomization_failed`).
+Where nothing randomized, the engine locates the bootloader-chosen load address
+instead.
+
+**Is root required?**
+
+No. KASLD assumes few privileges by default and uses whatever the vantage
+grants. Root widens what is attempted, never what is guaranteed, and measures a
+different threat model: for the posture an unprivileged attacker sees, run it
+unprivileged. [Vantage](#vantage) covers the three axes.
+
+**Can one technique be compiled and run on its own?**
+
+Yes. Every component in `src/components/` is a complete program and compiles on
+its own. `prefetch` is the most common case:
+
+```sh
+cc -o prefetch src/components/prefetch.c -I src -static
+./prefetch
+```
+
+A standalone run has no engine behind it: the tagged line it prints is one piece
+of raw evidence, with nothing to bound, corroborate or reject it, and a
+`conf=timing` result is a lead rather than a measurement.
+[docs/usage.md](docs/usage.md#building-one-component-on-its-own) covers the
+output, the exit codes, and the components that want an extra flag.
+
+**Can a host be analysed without running `kasld` on it?**
+
+Yes. `extra/collect` freezes a host's KASLR-relevant state into a portable
+bundle, `extra/prepare-bundle` turns it into a sysroot, and `KASLD_SYSROOT`
+points a run at that tree. The result describes the tree that was read rather
+than the kernel underneath it, which matters for a bundle assembled elsewhere.
+
+**Is it safe to run on a production host, and will it be noticed?**
+
+It is non-destructive and time-bounded: no destructive brute force, and each
+component is killed at its timeout. It is also loud by design — one run starts
+over a hundred short-lived children that touch nearly every KASLR-relevant
+sensitive interface within seconds, and there is no stealth mode.
+[docs/footprint.md](docs/footprint.md) gives the behavioural signature.
+
+**Which kernel versions are supported?**
+
+There is no version gate. Distributions backport, so a version string orders
+nothing — an Ubuntu 6.8 kernel is not newer than a mainline 6.2 one — and no
+decision is taken from one. What a run recovers follows from the facts observed
+on the target.
 
 ## Documentation
 

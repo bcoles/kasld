@@ -18,6 +18,7 @@ together see [architecture.md](architecture.md).
 ## Table of Contents
 
 - [Quick start](#quick-start)
+  - [Building one component on its own](#building-one-component-on-its-own)
 - [Vantage](#vantage)
 - [Command-line options](#command-line-options)
   - [Accessibility](#accessibility)
@@ -67,9 +68,56 @@ build/<arch>/
   components/        <- the same techniques as standalone binaries
 ```
 
-The component binaries are a development convenience — one technique can be run
-on its own, and `KASLD_COMPONENT_DIR` runs a directory of them in place of the
-built-in set. They are not installed and nothing looks for them.
+The component binaries support two uses: one technique can be run on its own,
+and `KASLD_COMPONENT_DIR` runs a directory of them in place of the built-in
+set. They are not installed and nothing looks for them.
+
+### Building one component on its own
+
+Every component is a complete program, so one compiles without the build
+system:
+
+```sh
+cc -o prefetch src/components/prefetch.c -I src -static
+```
+
+`-static` is optional and makes the binary portable to a target with no matching
+libc. Release tarballs carry the `kasld` binary alone, so a standalone component
+is always a source build.
+
+A standalone binary writes its progress to stderr and one tagged line — the
+record the orchestrator parses — to stdout:
+
+```
+$ ./prefetch 2>/dev/null
+V kernel_image pos=base conf=timing lo=0xffffffffa8c00000
+```
+
+It exits `0` whether or not it found anything, `69` where the data source or
+hardware feature is absent, and `77` where access was denied. A component that
+found nothing prints no result line, and may print a disposition record saying
+why.
+
+Differences from a `make` build:
+
+- **Architecture gates.** A component that applies to one architecture or word
+  size fails to compile elsewhere ("Architecture is not supported") rather than
+  building into a binary that cannot work. A cross-compiler in place of `cc`
+  builds a component the target architecture supports; `prefetch` is x86_64-only.
+- **Optimization.** The timing and speculation components are built without
+  optimization in the tree, so the compiler cannot reorder a measurement. A bare
+  `cc` with no `-O` flag already matches that; a standalone compile should not
+  add `-O2`.
+- **Optional libraries.** `proc_config` and `kernel_image_facts` decompress gzip
+  in-process when built with `-DHAVE_ZLIB … -lz`, and spawn `zcat` without it.
+  `kernelsnitch` needs `-lpthread` on a libc that keeps pthreads separate.
+- **No inference.** A standalone component emits raw evidence. Nothing bounds it
+  against the architecture's invariants, cross-checks it against another source,
+  or applies the confidence floor, so a timing result carries none of the gating
+  the full run applies.
+
+A build restricted to one technique keeps the engine and the report:
+`make COMPONENTS='prefetch'`.
 
 A hardened configuration (`kernel.dmesg_restrict=1`, `kernel.kptr_restrict=1`,
 `kernel.perf_event_paranoid=2` or higher, `kernel.unprivileged_bpf_disabled=1`,
