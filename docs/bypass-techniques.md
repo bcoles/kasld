@@ -221,6 +221,7 @@ The following KASLD components read from `/sys`:
 * [sysfs_devicetree_mmio.c](../src/components/sysfs_devicetree_mmio.c) — physical MMIO register bases from every device node in `/sys/firmware/devicetree/base/` (world-readable `0444`, not subject to `kptr_restrict`)
 * [sysfs_efi_runtime_map.c](../src/components/sysfs_efi_runtime_map.c) — EFI runtime map virtual and physical addresses from `/sys/firmware/efi/runtime-map/`
 * [sysfs_firmware_memmap.c](../src/components/sysfs_firmware_memmap.c) — firmware memory map from `/sys/firmware/memmap/`
+* [firmware_memmap.c](../src/components/firmware_memmap.c) — the same `/sys/firmware/memmap` map read as a complete covering rather than for its edges: every `System RAM` span is emitted, so the gaps between them stay gaps and a physical image base can be excluded from every range firmware does not report as RAM
 * [sysfs_iommu_reserved_regions.c](../src/components/sysfs_iommu_reserved_regions.c) — physical DRAM addresses of IOMMU reserved regions from `/sys/kernel/iommu_groups/*/reserved_regions`
 * [sysfs_iscsi_transport_handle.c](../src/components/sysfs_iscsi_transport_handle.c) — iSCSI transport handle from `/sys/class/iscsi_transport/`
 * [sysfs_kernel_notes_xen.c](../src/components/sysfs_kernel_notes_xen.c) — Xen notes from `/sys/kernel/notes`
@@ -247,6 +248,8 @@ The following KASLD components read boot configuration:
 * [boot_config.c](../src/components/boot_config.c) — reads `/boot/config-*` for `CONFIG_RELOCATABLE`, `CONFIG_RANDOMIZE_BASE`, and `CONFIG_PAGE_OFFSET`
 * [proc_config.c](../src/components/proc_config.c) — reads `/proc/config.gz` for the same configuration options
 * [proc_cmdline.c](../src/components/proc_cmdline.c) — reads `/proc/cmdline` to check for `nokaslr`
+* [cmdline_region.c](../src/components/cmdline_region.c) — the physical extent of the command line itself, from `boot_params` (x86): the boot-time placement code refuses to position the kernel image overlapping it, so the span is excluded as a physical base
+* [cmdline_memmap.c](../src/components/cmdline_memmap.c) — the reservations named by `memmap=` on the command line (x86) — the `$`, `!` and `#` forms, not `@`, which marks usable RAM — excluded the same way: the placement code adds each to the intervals it will not overlap
 * [hibernation_nokaslr.c](../src/components/hibernation_nokaslr.c) — checks whether hibernation resume has disabled KASLR
 
 ## Side-channels
@@ -392,6 +395,7 @@ The following KASLD components exploit syscall and interface leaks:
 * [bpf_verifier_log.c](../src/components/bpf_verifier_log.c) — a kernel direct-map address from unmasked pointers in the BPF verifier log (requires `kernel.unprivileged_bpf_disabled=0`, or `CAP_BPF`)
 * [bpf_verifier_ksym.c](../src/components/bpf_verifier_ksym.c) — kernel `.text` addresses from the BPF verifier log, resolved against BTF from `/sys/kernel/btf/vmlinux` (requires `kernel.unprivileged_bpf_disabled=0`, or `CAP_BPF`)
 * [alsa_seq_ext_ptr.c](../src/components/alsa_seq_ext_ptr.c) — a kernel direct-map address from an ALSA sequencer variable-length event echoed back through `/dev/snd/seq` (unprivileged with `audio`-group device access; independent of `kptr_restrict`; present in every kernel in git history, fixed in v7.2)
+* [keyring_index_order.c](../src/components/keyring_index_order.c) — the kernel image base from the order `KEYCTL_READ` returns a keyring's key serial numbers in: the associative array holding them indexes each key by an unseeded hash of the key's type pointer, a truncated domain-tag pointer and its description, so the traversal order is a deterministic function of two kernel-image addresses and testing candidate bases against the observed order recovers the one that reproduces it (CVE-2026-99223; unprivileged and independent of `kptr_restrict`; fixed in v7.4)
 * [mincore.c](../src/components/mincore.c) — `mincore()` heap page disclosure via uninitialized memory (CVE-2017-16994; patched in v4.15)
 * [bcm_msg_head_struct.c](../src/components/bcm_msg_head_struct.c) — CAN BCM `bcm_msg_head` struct uninitialized 4-byte padding hole leaks kernel stack pointer via `recvmsg()` (CVE-2021-34693; patched in v5.12)
 * [pppd_kallsyms.c](../src/components/pppd_kallsyms.c) — set-uid-root `pppd` opens and reads `/proc/kallsyms` as root: pre-v4.8 the `kptr_restrict` `%pK` check ran at `read()` time, which `pppd` performs with root credentials, so the symbols are unrestricted; v4.8 moved the check to `open()`
@@ -466,6 +470,7 @@ space directly, without reading any files or exploiting vulnerabilities.
 The following KASLD components use brute-force probing:
 
 * [mmap_brute_vmsplit.c](../src/components/mmap_brute_vmsplit.c) — locates the user/kernel split (`TASK_SIZE`) on 32-bit systems by binary-searching the address space for the lowest page `mmap` refuses, which is `PAGE_OFFSET` (vmsplit) itself on x86_32 and a lower bound on it elsewhere
+* [mmap_riscv64_va_bits.c](../src/components/mmap_riscv64_va_bits.c) — distinguishes the riscv64 paging mode from two `MAP_FIXED` probes: the kernel refuses a mapping at or above `TASK_SIZE`, which is `1 << (VA_BITS - 1)` there, so whether the SV39 and SV48 boundaries are mappable separates all three supported modes. That pins `PAGE_OFFSET` exactly under SV48 and SV57 and brackets it between two values under SV39
 
 ## Weak entropy
 

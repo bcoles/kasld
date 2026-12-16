@@ -1,0 +1,120 @@
+#!/bin/sh
+# This file is part of KASLD - https://github.com/bcoles/kasld
+#
+# check-component-docs — every component that discloses an address is named in
+# the public catalogue, and every component the catalogue names exists
+#
+# -- end of published summary (docs/testing.md) --
+#
+# docs/bypass-techniques.md catalogues the techniques, each entry linking the
+# component that implements it. Nothing tied the catalogue to the component
+# directory, and five components that ship on x86_64 were in no public document
+# at all -- a keyctl(2) leak recovering the image base among them. A technique
+# nobody can read about is one nobody evaluates, and the gap is invisible from
+# either side: the document reads as complete, and the component runs.
+#
+# WHAT IS REQUIRED, and why that line. A component declares what it discloses
+# (KASLD_META discloses:), and an entry is required of everything that is not
+# `facts` -- virtual, physical or both. That is the contract the document
+# already keeps: it is organised around where an address comes from, and most
+# components declaring `facts` have never had an entry. So `facts` is exempted
+# because the catalogue does not attempt them, not because they matter less; a
+# page-size or image-size reader supplies a scalar the engine needs, and no
+# entry describes one. Raising the bar to every component is a documentation
+# decision, not a check to be tightened quietly.
+#
+# A component is matched by its PATH, never by its name alone. One in-tree name
+# is a suffix of another -- firmware_memmap and sysfs_firmware_memmap, two
+# components reading one file under different contracts -- so a bare-name search
+# reports the shorter one as documented by the longer one's entry, which is the
+# wrong answer in the direction that passes.
+#
+# The converse is checked in the same pass: a link naming a component that no
+# longer exists is a dangling entry, and a renamed component leaves one at the
+# moment it stops being documented. One direction without the other is half a
+# parity check and reads exactly like a whole one from its output.
+#
+# A component declaring no `discloses:` at all cannot be classified here. It is
+# reported rather than assumed either way; what is wrong with it belongs to the
+# guard that holds the metadata vocabulary.
+#
+# Usage: tests/check-component-docs   (also run by `make lint` / `make test`)
+# ---
+# <bcoles@gmail.com>
+
+set -u
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+# shellcheck source=tests/lib/guard-output.sh
+. "$ROOT/tests/lib/guard-output.sh"
+
+DOC=$ROOT/docs/bypass-techniques.md
+SRC=$ROOT/src/components
+
+[ -f "$DOC" ] || { guard_fail "$DOC does not exist"; exit 1; }
+[ -d "$SRC" ] || { guard_fail "$SRC does not exist"; exit 1; }
+
+fail=0
+missing=
+dangling=
+# The converse walk runs in a pipeline, so its findings come back through a file
+# rather than a variable the subshell would discard.
+dangling_f=$(mktemp)
+trap 'rm -f "$dangling_f"' EXIT
+unclassified=
+n_req=0
+n_exempt=0
+
+# Required: declares an address, and the catalogue does not link it.
+for c in "$SRC"/*.c; do
+  [ -f "$c" ] || continue
+  n=${c##*/}
+  n=${n%.c}
+  d=$(grep -oE 'discloses:[a-z]+' "$c" | head -1 | cut -d: -f2)
+  case $d in
+  '')
+    unclassified="$unclassified $n"
+    continue
+    ;;
+  facts)
+    n_exempt=$((n_exempt + 1))
+    continue
+    ;;
+  esac
+  n_req=$((n_req + 1))
+  # The leading slash is what keeps sysfs_<name> from answering for <name>.
+  grep -qF "/components/$n.c" "$DOC" || missing="$missing $n"
+done
+
+# The converse: the catalogue links a component that is not there.
+grep -oE '/components/[a-z0-9_]+\.c' "$DOC" | sort -u | while IFS= read -r l; do
+  n=${l##*/}
+  [ -f "$SRC/$n" ] || printf '%s\n' "${n%.c}"
+done >"$dangling_f"
+dangling=$(tr '\n' ' ' <"$dangling_f")
+
+if [ -n "$unclassified" ]; then
+  guard_fail "a component declares no discloses: key, so it cannot be classified"
+  for n in $unclassified; do
+    printf '  %s -- add discloses: to its KASLD_META\n' "$n" >&2
+  done
+  fail=1
+fi
+
+if [ -n "$missing" ]; then
+  guard_fail "a component discloses an address and the catalogue does not name it"
+  for n in $missing; do
+    printf '  %s -- add an entry to docs/bypass-techniques.md\n' "$n" >&2
+  done
+  fail=1
+fi
+
+if [ -n "$dangling" ]; then
+  guard_fail "the catalogue names a component that does not exist"
+  for n in $dangling; do
+    printf '  %s -- the entry is stale; remove or retarget it\n' "$n" >&2
+  done
+  fail=1
+fi
+
+[ "$fail" -eq 0 ] || exit 1
+guard_ok "$n_req address-disclosing components catalogued, $n_exempt declaring facts exempt"

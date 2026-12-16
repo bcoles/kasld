@@ -1364,6 +1364,7 @@ lint :
 	    $(TEST_DIR)/check-component-announces \
 	    $(TEST_DIR)/check-component-meta \
 	    $(TEST_DIR)/check-component-tests \
+	    $(TEST_DIR)/check-component-docs \
 	    $(TEST_DIR)/check-component-cap \
 	    $(TEST_DIR)/check-components-built \
 	    $(TEST_DIR)/check-component-sections \
