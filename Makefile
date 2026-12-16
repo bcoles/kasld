@@ -1340,6 +1340,7 @@ LINT_RUNNER := $(TEST_DIR)/run-guards
 docs :
 	@$(SCRIPT_DIR)/gen-guard-table.sh write
 	@$(SCRIPT_DIR)/gen-usage-options.sh write
+	@$(SCRIPT_DIR)/gen-region-table.sh write
 
 .PHONY: lint
 lint :

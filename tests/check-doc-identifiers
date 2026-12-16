@@ -1,9 +1,10 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-doc-identifiers — documentation names things that exist: project
-# identifiers cited in backticks resolve somewhere in the tree, and every
-# documented `KASLD_META` key is read by the code
+# check-doc-identifiers — documentation names things that exist, and names all
+# of them: project identifiers cited in backticks resolve somewhere in the tree,
+# every documented `KASLD_META` key is read by the code, and the region
+# vocabulary is the one `api.h` defines
 #
 # -- end of published summary (docs/testing.md) --
 #
@@ -124,8 +125,19 @@ done
 
 rm -f "$tree"
 
+# The converse of the first parity, for the one vocabulary that claims to be
+# complete. A citation check asks whether each name resolves; it cannot ask what
+# the document left out, and the region table calls itself the complete
+# vocabulary. It is assembled from KASLD_REGION_LIST by
+# scripts/gen-region-table.sh, so this re-runs it and compares.
 if [ "$fail" -eq 0 ]; then
-  printf '%scheck-doc-identifiers: OK%s (%d citations, %d metadata keys)\n' \
+  if ! "$ROOT/scripts/gen-region-table.sh" check; then
+    fail=1
+  fi
+fi
+
+if [ "$fail" -eq 0 ]; then
+  printf '%scheck-doc-identifiers: OK%s (%d citations, %d metadata keys, regions complete)\n' \
     "$GREEN" "$RESET" "$n" "$nk"
 else
   printf '%scheck-doc-identifiers: FAIL%s\n' "$RED" "$RESET"

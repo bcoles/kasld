@@ -110,11 +110,13 @@ Adding a new component should normally require zero new region constants.
 The complete vocabulary is defined in
 [`src/include/kasld/api.h`](src/include/kasld/api.h):
 
+<!-- generated: scripts/gen-region-table.sh -->
 | Group | Constants |
 |---|---|
-| Physical landmarks | `REGION_RAM`, `REGION_DMA`, `REGION_DMA32`, `REGION_INITRD`, `REGION_CMDLINE`, `REGION_CMDLINE_MEMMAP`, `REGION_RESERVED_MEM`, `REGION_SWIOTLB`, `REGION_VMCOREINFO`, `REGION_CRASHKERNEL`, `REGION_PMEM`, `REGION_ACPI_TABLE`, `REGION_ACPI_NVS`, `REGION_EFI_MEMMAP`, `REGION_EFI_LOADER_IMAGE`, `REGION_NUMA_NODE`, `REGION_MMIO`, `REGION_PCI_MMIO` |
+| Physical landmarks | `REGION_RAM`, `REGION_DMA`, `REGION_DMA32`, `REGION_INITRD`, `REGION_CMDLINE`, `REGION_CMDLINE_MEMMAP`, `REGION_RESERVED_MEM`, `REGION_DRAM_CARVEOUT`, `REGION_SWIOTLB`, `REGION_VMCOREINFO`, `REGION_CRASHKERNEL`, `REGION_PMEM`, `REGION_ACPI_TABLE`, `REGION_ACPI_NVS`, `REGION_EFI_MEMMAP`, `REGION_EFI_LOADER_IMAGE`, `REGION_NUMA_NODE`, `REGION_MMIO`, `REGION_PCI_MMIO` |
 | Kernel image | `REGION_KERNEL_TEXT`, `REGION_KERNEL_TEXT_BAND`, `REGION_KERNEL_DATA`, `REGION_KERNEL_BSS`, `REGION_KERNEL_IMAGE`, `REGION_MODULE`, `REGION_MODULE_BAND` |
 | Direct-map / virtual landmarks | `REGION_DIRECTMAP`, `REGION_DIRECTMAP_BAND`, `REGION_PAGE_OFFSET`, `REGION_VMALLOC`, `REGION_VMEMMAP` |
+<!-- end generated -->
 
 Edge-ness (RAM_BASE vs. RAM_TOP, DMA_TOP, etc.) is encoded via the
 emitter helper (`kasld_result_base` vs. `kasld_result_top`), not via
