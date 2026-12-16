@@ -134,6 +134,24 @@ endif
 ifdef kasld_compiling
 KASLD_WARN_FLAGS   := $(foreach f,$(KASLD_WARN_FLAGS_WANTED),$(call cc-option,$(f)))
 KASLD_HARDEN_FLAGS := $(foreach f,$(KASLD_HARDEN_FLAGS_WANTED),$(call cc-option,$(f)))
+
+# Build-path normalisation. -ffile-prefix-map rewrites the build directory to
+# `.` in debug info and in __FILE__ expansions, so the same source compiled from
+# two different directories yields identical objects. Without it the absolute
+# build path is recorded in .debug_str and the compilation unit's comp_dir, and
+# a build is reproducible only against itself.
+#
+# -fdebug-prefix-map is the older spelling and covers debug info alone, leaving
+# __FILE__ (assert) carrying the path. It is the fallback where the newer flag
+# is absent; $(or ...) probes it only in that case, so the common path forks
+# $(CC) once.
+#
+# The map is scoped to $(CURDIR). Paths outside the tree -- a cross toolchain's
+# sysroot and its own include directories -- are recorded by the compiler and
+# this flag does not reach them; removing those is what install-strip and the
+# release packaging's strip step do.
+KASLD_REPRO_FLAGS  := $(or $(call cc-option,-ffile-prefix-map=$(CURDIR)=.),\
+                           $(call cc-option,-fdebug-prefix-map=$(CURDIR)=.))
 endif
 
 # Two flag channels, appended rather than substituted: a caller adding a flag
@@ -161,7 +179,7 @@ CROSS_CFLAGS =
 CROSS_LDFLAGS =
 
 ALL_CFLAGS = -std=c99 $(CFLAGS) $(CROSS_CFLAGS) $(EXTRA_CFLAGS) \
-             $(KASLD_WARN_FLAGS) $(KASLD_HARDEN_FLAGS)
+             $(KASLD_WARN_FLAGS) $(KASLD_HARDEN_FLAGS) $(KASLD_REPRO_FLAGS)
 LDFLAGS =
 ALL_LDFLAGS = $(LDFLAGS) $(CROSS_LDFLAGS) $(EXTRA_LDFLAGS)
 
