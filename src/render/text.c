@@ -1539,7 +1539,10 @@ void render_system_config(int replay) {
      * the resolved path in every case. */
     const char *name =
         kasld_oracles[i].label ? kasld_oracles[i].label : vant->oracle_path[i];
-    char label[64];
+    /* Sized from the path bound rather than the column width: the heading is
+     * built from a path of up to KASLD_ORACLE_PATH_MAX, and a buffer sized to
+     * the 30-column field would truncate one. */
+    char label[KASLD_ORACLE_PATH_MAX + sizeof("Readable :")];
     snprintf(label, sizeof(label), "Readable %s:", name);
     /* A refusal is the target's hardening and a missing file is not, so the
      * row answers with the reason where the probe established one. "unknown"
