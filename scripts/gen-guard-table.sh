@@ -43,8 +43,10 @@ TESTS=$ROOT/tests
 # every guard; check-guard-docs holds them in step.
 CUT='# -- end of published summary (docs/testing.md) --'
 
-BEGIN_MARK='<!-- generated: scripts/gen-guard-table.sh -->'
-END_MARK='<!-- end generated -->'
+CMD=scripts/gen-guard-table.sh
+
+# shellcheck source=scripts/lib/doc-block.sh
+. "$ROOT/scripts/lib/doc-block.sh"
 
 mode=${1:-check}
 case $mode in
@@ -123,7 +125,6 @@ summary_of() {
 }
 
 render() {
-  printf '%s\n' "$BEGIN_MARK"
   printf '| Guard | Asserts |\n'
   printf '|-------|---------|\n'
   printf '%s\n' "$guards" | while IFS= read -r g; do
@@ -134,37 +135,33 @@ render() {
     # shellcheck disable=SC2016  # the backticks are markdown, not a subshell
     printf '| `%s` | %s |\n' "$g" "$s"
   done || exit 1
-  printf '%s\n' "$END_MARK"
 }
 
 out=$(render) || exit 1
 
 tmp=$(mktemp)
 new=$(mktemp)
-trap 'rm -f "$tmp" "$new"' EXIT
+trap 'rm -f "$tmp" "$new" "$tmp.want"' EXIT
+
+printf '%s\n' "$out" >"$new"
 
 if [ "$mode" = check ]; then
-  awk -v b="$BEGIN_MARK" -v e="$END_MARK" '
-    $0 == b { inblock = 1 }
-    inblock { print }
-    $0 == e { exit }' "$DOC" >"$tmp"
-  [ -s "$tmp" ] || die "no generated block in $DOC (expected $BEGIN_MARK)"
-  printf '%s\n' "$out" >"$new"
-  if cmp -s "$tmp" "$new"; then
+  doc_block_read "$DOC" "$CMD" >"$tmp" ||
+    die "no generated block in $DOC (expected $(doc_block_begin "$CMD"))"
+  {
+    doc_block_begin "$CMD"
+    cat "$new"
+    doc_block_end
+  } >"$tmp.want"
+  if cmp -s "$tmp" "$tmp.want"; then
     exit 0
   fi
   echo "gen-guard-table.sh: the guard table in $DOC is not what the guards say." >&2
   echo "  Run \`make docs\` to bring it back in step." >&2
-  diff -u "$tmp" "$new" >&2 || :
+  diff -u "$tmp" "$tmp.want" >&2 || :
   exit 3
 fi
 
 printf '%s\n' "$out" >"$tmp"
-awk -v b="$BEGIN_MARK" -v e="$END_MARK" -v blk="$tmp" '
-  $0 == b { while ((getline line < blk) > 0) print line; close(blk); skip = 1; next }
-  $0 == e { skip = 0; next }
-  !skip   { print }' "$DOC" >"$new"
-[ -s "$new" ] || die "refusing to write an empty $DOC"
-grep -qF "$BEGIN_MARK" "$new" || die "refusing to write a $DOC with no generated block"
-cat "$new" >"$DOC"
+doc_block_replace "$DOC" "$CMD" "$new" || die "could not rewrite the block in $DOC"
 echo "  GEN   docs/testing.md guard table ($(printf '%s\n' "$guards" | wc -l | tr -d ' ') guards)"

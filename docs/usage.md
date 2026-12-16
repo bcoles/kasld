@@ -100,35 +100,41 @@ the vantage. See [limitations.md](limitations.md).
 
 ## Command-line options
 
+<!-- generated: scripts/gen-usage-options.sh -->
 ```
--j, --json          Machine-readable JSON output
--1, --oneline       Single-line summary output (shell-pipeable)
--m, --markdown      Markdown table output (for issue trackers)
--b, --base          Best-guess kernel base as one bare address (may be wrong)
--c, --color         Colorize text output (auto-detected for TTYs)
--a, --ascii         ASCII-only output: no Unicode glyphs or banner
-                    (auto-enabled in a non-UTF-8 locale)
--q, --quiet         Suppress banner, progress, and warnings
--v, --verbose       Add banner, system-config block, per-component logs,
-                    per-region Results table, KASLR analysis, and the
-                    virtual + physical memory-layout maps. The default
-                    text mode prints a tight ~15-line answer-first
-                    readout; -v restores the full detail.
--e, --explain       Show technique explanations before each component
--f, --fast          Use 2s per-component timeout (`--timeout` wins if both given)
--w, --workers N     Parallel component workers (default: nproc; 0 = sequential)
--x, --experimental  Enable experimental components
--s, --skip PATTERN  Skip matching components (glob, comma-separated; multiple --skip flags accumulate)
--H, --hardening     Append the hardening assessment to text/markdown output
-    --map           Draw the address-space diagram (implied by --verbose)
--t, --timeout N     Per-component timeout in seconds (default: 30)
--V, --version       Print version and exit
--h, --help          Show this help
-```
+Output format (mutually exclusive):
+  -j, --json          Machine-readable JSON output
+  -1, --oneline       Single-line summary output
+  -m, --markdown      Markdown table output
+  -b, --base          Best-guess kernel base as one bare address (may be wrong)
 
-Single-dash short flags may be bundled: `-fq` is `-f -q`, `-vj` is `-v -j`. A
-value-taking flag (`-s`/`-t`/`-w`) may appear only as the last flag in a bundle,
-taking the next argument — `-fqt 2` is `-f -q -t 2`.
+Output detail:
+  -v, --verbose       Show component output, KASLR analysis, address-space diagram
+  -e, --explain       Show technique explanations before each component (implies --verbose)
+  -q, --quiet         Suppress banner, progress, and warnings
+  -c, --color         Colourize text output (auto for TTYs; honours NO_COLOR / CLICOLOR)
+  -a, --ascii         ASCII-only output: no Unicode glyphs or banner (auto in a non-UTF-8 locale)
+  -H, --hardening     Append the hardening assessment to text/markdown output
+      --map           Draw the address-space diagram (implied by --verbose)
+
+Component control:
+  -x, --experimental  Enable experimental components
+  -s, --skip PATTERN  Skip matching components (glob, comma-separated; flag may repeat)
+  -t, --timeout N     Per-component timeout in seconds (default: 30)
+  -f, --fast          Shortcut for a 2s per-component timeout (--timeout wins if both given)
+  -w, --workers N     Parallel component workers (default: nproc; 0 = sequential)
+
+Misc:
+  -V, --version       Print version and exit
+  -h, --help          Show this help
+
+Short flags may be combined: -fq is -f -q. A value-taking flag (-s/-t/-w)
+may appear only last, taking the next argument.
+```
+<!-- end generated -->
+
+Only the single-dash short flags combine, and `--map` has no short form.
+Further examples: `-vj` is `-v -j`, and `-fqt 2` is `-f -q -t 2`.
 
 ### Accessibility
 

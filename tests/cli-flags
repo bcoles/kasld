@@ -1,7 +1,7 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# cli-flags — the argument parser, chiefly short-flag bundling (`-fq` == `-f
+# cli-flags — the argument parser, chiefly short-flag combining (`-fq` == `-f
 # -q`), which `main()`'s option loop cannot be unit-tested for (`main` is
 # compiled out under `-DKASLD_TESTING`), and the exit status of a run in which
 # no component could be started, which is 2 rather than the 1 of a host that
@@ -10,7 +10,7 @@
 # -- end of published summary (docs/testing.md) --
 #
 # Most cases use early-exit flags (-V version / -h help) or parse errors, so no
-# component pipeline runs; a single effect check confirms a bundled format flag
+# component pipeline runs; a single effect check confirms a combined format flag
 # actually takes effect, driven with all components skipped (-s '*') for
 # determinism, so it needs no fixture.
 #
@@ -73,20 +73,20 @@ expect() {
 
 # Bundling accepted (early-exit flags, so no pipeline runs).
 expect 0 -Vq   # -V -q : version wins, quiet parsed
-expect 0 -hf   # -h -f : help parsed alongside a bundled flag
-expect 0 -Vt 2 # value-taking flag last in a bundle takes the next arg
+expect 0 -hf   # -h -f : help parsed alongside a combined flag
+expect 0 -Vt 2 # value-taking flag last in a combination takes the next arg
 # Whole-token and long options unaffected.
 expect 0 -V
 expect 0 --version
 expect 2 -w # value-taking flag missing its value
 # Bundling rejections.
-expect 2 -tq 2 # value-taking flag not last in the bundle
-expect 2 -fz   # unknown char inside a bundle
+expect 2 -tq 2 # value-taking flag not last in the combination
+expect 2 -fz   # unknown char inside a combination
 expect 2 -zq   # unknown leading char
 # Long options are never unpacked into short flags.
 expect 2 --fq
 
-# Effect check: a bundled format flag actually takes effect. -vj must emit
+# Effect check: a combined format flag actually takes effect. -vj must emit
 # JSON. Skipping every component keeps the run fast and its output determined
 # by the flags alone, so the check needs no fixture and always runs.
 first=$("$BIN" -q -s '*' -vj 2>/dev/null | head -c1)
@@ -170,5 +170,5 @@ if [ "$fail" -ne 0 ]; then
     "$RED" "$RESET" >&2
   exit 1
 fi
-printf '%scli-flags: OK%s (short-flag bundling + option parsing)\n' \
+printf '%scli-flags: OK%s (short-flag combining + option parsing)\n' \
   "$GREEN" "$RESET"

@@ -3,7 +3,8 @@
 #
 # check-manpages — the set of long options in each program's `--help` exactly
 # matches the set its man page documents, so a new or removed flag cannot skip
-# its manual entry
+# its manual entry, and the options block `usage.md` quotes is what the binary
+# prints
 #
 # -- end of published summary (docs/testing.md) --
 #
@@ -134,8 +135,19 @@ if command -v groff >/dev/null 2>&1; then
   done
 fi
 
+# The third copy of the flag list. The man page is held to the same SET of long
+# options above; the reference page quotes the help text itself, so it is held
+# to the bytes by re-running the generator that produces it. Both copies are the
+# same question asked of different granularity, and a guard apiece would mean
+# two rows in the guard table for one subject.
 if [ "$fail" -eq 0 ]; then
-  printf '%scheck-manpages: OK%s (kasld.1 / ksymoff.1 in sync with --help)\n' \
+  if ! "$ROOT/scripts/gen-usage-options.sh" check; then
+    fail=1
+  fi
+fi
+
+if [ "$fail" -eq 0 ]; then
+  printf '%scheck-manpages: OK%s (kasld.1 / ksymoff.1 in sync with --help; usage.md quotes it)\n' \
     "$GREEN" "$RESET"
 fi
 exit "$fail"

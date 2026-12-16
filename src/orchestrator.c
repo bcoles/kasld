@@ -3541,9 +3541,8 @@ static void usage(const char *progname) {
   printf("Usage: %s [OPTIONS]\n\n", progname);
   for (int s = 0; s < OPT_SECT__COUNT; s++)
     usage_print_section((enum opt_section)s, col);
-  printf("Short flags may be bundled: -fq is -f -q. A value-taking flag "
-         "(-s/-t/-w)\nmay appear only last in a bundle, taking the next "
-         "argument.\n");
+  printf("Short flags may be combined: -fq is -f -q. A value-taking flag "
+         "(-s/-t/-w)\nmay appear only last, taking the next argument.\n");
 }
 
 /* Look up an option by its short or long name. Returns NULL if no match. */
@@ -3559,7 +3558,7 @@ static const struct opt *opt_find(const char *arg) {
 /* Apply option `o`, consuming argv[*i + 1] as its value if it takes one (and
  * advancing *i past it). Returns the handler's exit code (0 = ok), or 2 if a
  * value-taking option is missing its value. Shared by the whole-token and the
- * bundled-short-flag paths in main(). */
+ * combined-short-flag paths in main(). */
 static int apply_opt(const struct opt *o, int *i, int argc, char *argv[]) {
   const char *val = NULL;
   if (o->takes_arg) {

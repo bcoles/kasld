@@ -225,7 +225,7 @@ note below, and is derived from whether that note exists.
 | `check-dram-base` | where physical RAM begins is read only through `evidence_lowest_dram_base()`, never re-scanned in a rule † |
 | `check-fdt-unflatten` | round-trip test for `tests/fdt-unflatten`: build a known DTB, expand it to the `/proc/device-tree` layout, assert nodes and values survive |
 | `check-ksymoff` | known-answer tests for `extra/ksymoff` |
-| `check-manpages` | the set of long options in each program's `--help` exactly matches the set its man page documents, so a new or removed flag cannot skip its manual entry |
+| `check-manpages` | the set of long options in each program's `--help` exactly matches the set its man page documents, so a new or removed flag cannot skip its manual entry, and the options block `usage.md` quotes is what the binary prints |
 | `check-readout-docs` | documented sample output uses the renderer's current vocabulary; the readout blocks among them fit 100 columns; and a block marked as replayed appears verbatim and contiguously in the output of the command the document prints beside it (live output is measured separately by `check-render-width`) † |
 | `check-doc-structure` | every committed `.md` has balanced code fences, a complete table of contents where it has one, and a stated section count that matches its numbered sections † |
 | `check-doc-identifiers` | documentation names things that exist: project identifiers cited in backticks resolve somewhere in the tree, and every documented `KASLD_META` key is read by the code † |
@@ -265,7 +265,7 @@ note below, and is derived from whether that note exists.
 | `check-sysroot-containment` | a `KASLD_SYSROOT` too long to build a fact path with fails the read instead of falling back to the analysing host's own `/proc` and `/sys` † |
 | `check-uname-release` | `KASLD_UNAME_RELEASE` applies only alongside `KASLD_SYSROOT`: it names the kernel a capture came from, so a live run reports the kernel it is actually running rather than the one the variable names † |
 | `hardening-fixtures` | the `-H` hardening advisor holds its structural invariants when driven over the captured x86_64 sysroots, and its markdown report states the same gates, suggestions, components and CVEs as its JSON † |
-| `cli-flags` | the argument parser, chiefly short-flag bundling (`-fq` == `-f -q`), which `main()`'s option loop cannot be unit-tested for (`main` is compiled out under `-DKASLD_TESTING`), and the exit status of a run in which no component could be started, which is 2 rather than the 1 of a host that yielded nothing. Same note on the name as above |
+| `cli-flags` | the argument parser, chiefly short-flag combining (`-fq` == `-f -q`), which `main()`'s option loop cannot be unit-tested for (`main` is compiled out under `-DKASLD_TESTING`), and the exit status of a run in which no component could be started, which is 2 rather than the 1 of a host that yielded nothing. Same note on the name as above |
 <!-- end generated -->
 
 `check-truncation` needs `i686-linux-gnu-gcc`, `check-shellcheck` needs

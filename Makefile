@@ -1321,6 +1321,7 @@ LINT_RUNNER := $(TEST_DIR)/run-guards
 # discovered.
 docs :
 	@$(SCRIPT_DIR)/gen-guard-table.sh write
+	@$(SCRIPT_DIR)/gen-usage-options.sh write
 
 .PHONY: lint
 lint :
