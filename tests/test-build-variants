@@ -1,0 +1,299 @@
+#!/bin/sh
+# This file is part of KASLD - https://github.com/bcoles/kasld
+#
+# test-build-variants — build the tree several ways and assert the analysis is
+# the same every way.
+#
+# `make test` builds once, with one compiler at one optimisation level. A result
+# that depends on how the binary was compiled would pass it. This harness builds
+# the product repeatedly with the optimisation level, the stack protector, the
+# PIE mode and the compiler varied, replays every host-arch fixture through each
+# build, and requires the rendered analysis to agree byte for byte with the
+# baseline build's in every output mode.
+#
+# What a disagreement means: the engine, a parser or a renderer depends on
+# something the C standard leaves to the implementation -- evaluation order
+# within an expression, signed overflow, an alignment assumption, reading a
+# field through an incompatible type -- and the baseline build only happens to
+# render the answer that is wanted. A disagreement is therefore a soundness
+# finding, not a build-configuration preference, and the variant that disagrees
+# names the axis to investigate.
+#
+# The side-channel components are deliberately NOT varied. Their recipe pins
+# -O0 because precise instruction ordering around rdtsc/rdtscp, speculative
+# gadgets and volatile cache probes do not survive an optimiser, so compiling
+# them any other way would not be a variant of the same program. The pin is
+# asserted rather than assumed: under an optimisation-axis variant each
+# side-channel binary must be codegen-identical to the baseline's, which holds
+# only if the appended -O0 still won.
+#
+# Comparing those binaries takes two normalisations. Debug info records the
+# whole flag list in DW_AT_producer, so a variant's -Os appears there even when
+# -O0 governed codegen; and the linker hashes the build-id over output that
+# therefore differed. Stripping removes the first and the build-id note the
+# second, leaving only code and data to compare.
+#
+# Each variant builds into its own BUILD_DIR, so no variant invalidates another
+# and the tree's ordinary build/ is untouched. That matters beyond tidiness:
+# make tracks the Makefile as a prerequisite but not the value of a flag passed
+# on its command line, so reusing one directory across variants would leave
+# every object standing and compare a build against itself.
+#
+# Fixture sysroots are reconstructed once and reused by every variant. Live
+# probes skip themselves because KASLD_SYSROOT is set, which is what makes the
+# output comparable at all: a timing or /proc/self result would describe the
+# analysis host and differ run to run. The one volatile field left in JSON is
+# the per-component elapsed_ms and the report's generated_utc stamp, both of
+# which are filtered. The text modes carry no clock reading at all.
+#
+# Usage:  tests/test-build-variants [VARIANT ...]   (default: every variant)
+# Env:    JOBS=<n>   parallel make jobs (default 6)
+#         KEEP=1     keep the scratch sysroots and per-variant output
+#
+# Exit status is non-zero if any variant fails to build, renders an analysis
+# that disagrees with the baseline, or breaks the -O0 pin. A variant whose
+# compiler is absent is skipped and named. Like tests/replay and
+# tests/test-cross, this is a local/CI aid, not part of the host `make test`.
+# ---
+# <bcoles@gmail.com>
+
+set -u
+
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+# shellcheck source=tests/lib/guard-output.sh
+. "$ROOT/tests/lib/guard-output.sh"
+# shellcheck source=tests/lib/host-build.sh
+. "$ROOT/tests/lib/host-build.sh"
+
+JOBS=${JOBS:-6}
+VARIANT_ROOT=$ROOT/build/variants
+
+# name|CC|EXTRA_CFLAGS|EXTRA_LDFLAGS|pin-must-hold
+#
+# The delimiter is a pipe, not a tab: a tab is IFS whitespace, so read coalesces
+# consecutive tabs into one separator and an empty field -- a variant that adds
+# no link flags -- disappears, shifting every later column left.
+#
+# pin-must-hold marks the optimisation axis, where the side-channel recipe's
+# -O0 is appended after the variant's flag and so must still govern codegen.
+# The other axes reach that recipe too (a stack protector or PIE mode applies at
+# -O0 as well), so their side-channel binaries legitimately differ and only the
+# rendered analysis is compared.
+variant_table() {
+  cat <<'TABLE'
+opt-0|cc|-O0 -U_FORTIFY_SOURCE||yes
+opt-s|cc|-Os||yes
+opt-3|cc|-O3||yes
+no-ssp|cc|-fno-stack-protector||no
+uchar|cc|-funsigned-char||no
+no-pie|cc|-fno-PIE|-no-pie|no
+clang|clang|||no
+TABLE
+}
+
+# The fixture tree is keyed by architecture family, which is not uname's
+# spelling. Only the host's own family can be replayed natively: the binary
+# carries one architecture's header, so another family's capture is not
+# something this build can analyse.
+case $(uname -m) in
+  x86_64|amd64) fixture_arch=x86_64 ;;
+  i386|i486|i586|i686) fixture_arch=x86_32 ;;
+  aarch64|arm64) fixture_arch=arm64 ;;
+  armv7*|armv6*|arm) fixture_arch=arm32 ;;
+  riscv64) fixture_arch=riscv64 ;;
+  ppc64le|ppc64) fixture_arch=ppc64 ;;
+  s390x) fixture_arch=s390 ;;
+  loongarch64) fixture_arch=loongarch64 ;;
+  mips64*) fixture_arch=mips64 ;;
+  *) fixture_arch= ;;
+esac
+
+if [ -z "$fixture_arch" ] || [ ! -d "$ROOT/tests/fixtures/$fixture_arch" ]; then
+  guard_skip "no fixtures for this host's architecture ($(uname -m))"
+  exit 0
+fi
+
+fixtures=$(find "$ROOT/tests/fixtures/$fixture_arch" -mindepth 1 -maxdepth 1 -type d | sort)
+if [ -z "$fixtures" ]; then
+  guard_skip "tests/fixtures/$fixture_arch holds no fixture"
+  exit 0
+fi
+
+WORK=$(mktemp -d) || exit 1
+cleanup() {
+  if [ "${KEEP:-0}" = 1 ]; then
+    echo "      kept scratch tree: $WORK"
+  else
+    rm -rf "$WORK"
+  fi
+}
+trap cleanup EXIT INT TERM
+
+# Reconstruct each fixture's sysroot once. extra/prepare-bundle owns what that
+# takes, so this harness and an operator preparing the same bundle by hand read
+# the same tree.
+prepared=
+for d in $fixtures; do
+  name=${d##*/}
+  if "$ROOT/extra/prepare-bundle" "$d" "$WORK/sysroot/$name" >/dev/null 2>&1; then
+    prepared="$prepared $name"
+  else
+    guard_fail "fixture $name could not be prepared"
+    exit 1
+  fi
+done
+nfix=$(echo "$prepared" | wc -w)
+
+# Build one variant into its own directory. Echoes the directory holding the
+# built tree, or nothing if the build failed.
+build_variant() {
+  bv_name=$1; bv_cc=$2; bv_cflags=$3; bv_ldflags=$4
+  bv_dir=$VARIANT_ROOT/$bv_name
+  bv_log=$WORK/build-$bv_name.log
+  ( cd "$ROOT" && make -j"$JOBS" \
+      CC="$bv_cc" \
+      BUILD_DIR="./build/variants/$bv_name" \
+      EXTRA_CFLAGS="$bv_cflags" \
+      EXTRA_LDFLAGS="$bv_ldflags" ) >"$bv_log" 2>&1 || return 1
+  # build_triple names the directory a build with this CC writes into; a triple
+  # assembled from the machine name is the host's on a glibc host and no other,
+  # and clang's spelling differs from gcc's for the same machine.
+  bv_arch=$(CC="$bv_cc" build_triple)
+  [ -x "$bv_dir/$bv_arch/kasld" ] || return 1
+  echo "$bv_dir/$bv_arch"
+}
+
+# Render every fixture through one build, into $2. The JSON mode's per-component
+# elapsed_ms and generated_utc are wall-clock and filtered; nothing else in any
+# mode varies between two runs of the same binary. A same-second pair of runs
+# hides generated_utc, so determinism must be confirmed across a second
+# boundary, not by repeating a fast run.
+#
+# timed_out is deliberately NOT filtered. It is load-sensitive, so it can flake,
+# but a component that times out in one build and not another is a difference
+# worth seeing rather than hiding.
+render_all() {
+  ra_tree=$1; ra_out=$2
+  mkdir -p "$ra_out"
+  for ra_fix in $prepared; do
+    for ra_mode in -v -1 -j; do
+      KASLD_SYSROOT="$WORK/sysroot/$ra_fix" "$ra_tree/kasld" "$ra_mode" 2>/dev/null \
+        | grep -vE '"(elapsed_ms|generated_utc)"' >"$ra_out/$ra_fix$ra_mode"
+    done
+  done
+}
+
+# Codegen comparison for the -O0 pin: strip the recorded flag list out of debug
+# info, then drop the build-id the linker hashed over it.
+normalise() {
+  cp "$1" "$2" || return 1
+  strip "$2" 2>/dev/null
+  objcopy --remove-section=.note.gnu.build-id "$2" 2>/dev/null
+}
+
+have_binutils=yes
+command -v strip >/dev/null 2>&1 && command -v objcopy >/dev/null 2>&1 || have_binutils=no
+
+printf 'test-build-variants: %s fixture(s) under tests/fixtures/%s, 3 output modes each\n' \
+  "$nfix" "$fixture_arch"
+
+base_tree=$(build_variant baseline cc "" "")
+if [ -z "$base_tree" ]; then
+  guard_fail "the baseline build failed; see $WORK/build-baseline.log"
+  KEEP=1
+  exit 1
+fi
+render_all "$base_tree" "$WORK/out/baseline"
+printf '  %-8s %s\n' baseline "built and rendered ($(basename "$(dirname "$base_tree")")/$(basename "$base_tree"))"
+
+sidechannel=$(grep -l KASLD_BUILD_NO_OPTIMIZE "$ROOT"/src/components/*.c 2>/dev/null \
+              | sed 's|.*/||; s|\.c$||' | sort)
+
+want=${*:-}
+variant_table | while IFS='|' read -r vname vcc vcflags vldflags vpin; do
+  [ -n "$vname" ] || continue
+  case " $want " in
+    "  ") ;;
+    *" $vname "*) ;;
+    *) continue ;;
+  esac
+
+  if ! command -v "$vcc" >/dev/null 2>&1; then
+    printf '  %-8s SKIP (no %s on PATH)\n' "$vname" "$vcc"
+    continue
+  fi
+
+  vtree=$(build_variant "$vname" "$vcc" "$vcflags" "$vldflags")
+  if [ -z "$vtree" ]; then
+    printf '  %-8s FAIL (build failed; see %s)\n' "$vname" "$WORK/build-$vname.log"
+    echo fail >>"$WORK/verdicts"; continue
+  fi
+
+  render_all "$vtree" "$WORK/out/$vname"
+
+  # The analysis must agree byte for byte with the baseline's, per fixture and
+  # per output mode.
+  bad=0
+  for f in $prepared; do
+    for m in -v -1 -j; do
+      cmp -s "$WORK/out/baseline/$f$m" "$WORK/out/$vname/$f$m" || {
+        bad=$((bad + 1))
+        printf '    DIFFERS  %s %s\n' "$f" "$m"
+      }
+    done
+  done
+
+  # The -O0 pin, on the axis where it must hold. `na` is the starting value so
+  # that an axis which does not test the pin cannot report that it held.
+  pin=na
+  if [ "$vpin" = yes ] && [ "$have_binutils" = yes ]; then
+    pin=ok
+    for c in $sidechannel; do
+      [ -f "$vtree/components/$c" ] && [ -f "$base_tree/components/$c" ] || continue
+      normalise "$base_tree/components/$c" "$WORK/pin-a" || continue
+      normalise "$vtree/components/$c" "$WORK/pin-b" || continue
+      cmp -s "$WORK/pin-a" "$WORK/pin-b" || {
+        pin=broken
+        printf '    PIN BROKEN  %s was not compiled at -O0 under %s\n' "$c" "$vname"
+      }
+    done
+  elif [ "$vpin" = yes ]; then
+    pin=unchecked
+  fi
+
+  if [ "$bad" -eq 0 ] && [ "$pin" != broken ]; then
+    case $pin in
+      ok)        printf '  %-8s OK (analysis identical; -O0 pin holds)\n' "$vname" ;;
+      unchecked) printf '  %-8s OK (analysis identical; -O0 pin unchecked, no binutils)\n' "$vname" ;;
+      *)         printf '  %-8s OK (analysis identical; pin not on this axis)\n' "$vname" ;;
+    esac
+    echo pass >>"$WORK/verdicts"
+  else
+    printf '  %-8s FAIL (%s disagreeing render(s)%s)\n' \
+      "$vname" "$bad" "$(if [ "$pin" = broken ]; then echo ', -O0 pin broken'; fi)"
+    echo fail >>"$WORK/verdicts"
+  fi
+done
+
+# The loop above runs in a subshell (it is the right-hand side of a pipe), so
+# its verdicts come back through the file rather than through variables.
+# `grep -c` prints its count AND exits 1 when that count is zero, so a trailing
+# `|| echo 0` appends a second line and the comparisons below see "0\n0". The
+# file's absence is the only case needing a default.
+tested=0
+failed=0
+if [ -f "$WORK/verdicts" ]; then
+  tested=$(tr -cd '\n' <"$WORK/verdicts" | wc -c | tr -d ' ')
+  failed=$(grep -c '^fail$' "$WORK/verdicts" || true)
+fi
+
+if [ "$tested" -eq 0 ]; then
+  guard_skip "no variant was testable on this host"
+  exit 0
+fi
+if [ "$failed" -gt 0 ]; then
+  guard_fail "$failed of $tested variants disagree with the baseline build"
+  KEEP=1
+  exit 1
+fi
+guard_ok "$tested build variants, $nfix fixtures, 3 output modes: one analysis"

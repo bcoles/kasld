@@ -1,6 +1,6 @@
 # Testing
 
-KASLD has seven test layers, in increasing order of setup cost:
+KASLD has eight test layers, in increasing order of setup cost:
 
 1. **Host unit + integration tests + static guards** — pure C over synthetic
    evidence, plus grep/shellcheck source-invariant guards (`make lint`). No deps
@@ -20,6 +20,10 @@ KASLD has seven test layers, in increasing order of setup cost:
 7. **Container / cgroup execution** (`make test-container`) — runs kasld under a
    masked `/proc`, a seccomp filter, and cpu/memory/pids caps. Opt-in; snapshots
    the live host, so it is not part of the hermetic `make test`.
+8. **Build-variation sweep** (`make test-build-variants`) — builds the product
+   several ways and requires every build to render the same analysis over the
+   host-arch fixtures. Needs no cross toolchain or qemu, but costs one full
+   build per variant, so it is not part of `make test`.
 
 Quick start (everything that needs no cross toolchain or qemu):
 
@@ -42,6 +46,7 @@ KASLD_NATIVE=1 tests/replay tests/fixtures/x86_64/* tests/fixtures/x86_32/*
 - [5. Live cross-architecture validation (`tests/vm/run`)](#5-live-cross-architecture-validation-testsvmrun)
 - [6. Parser fuzz harnesses (`tests/fuzz/`)](#6-parser-fuzz-harnesses-testsfuzz)
 - [7. Container / cgroup execution (`make test-container`)](#7-container--cgroup-execution-make-test-container)
+- [8. Build-variation sweep (`make test-build-variants`)](#8-build-variation-sweep-make-test-build-variants)
 - [Prerequisites](#prerequisites)
 - [CI](#ci)
 - [Architecture coverage](#architecture-coverage)
@@ -1243,6 +1248,72 @@ and the any-other-fatal-signal→`crashed` one that must not swallow it, is
 unit-tested in `test_outcome`; the verbose block reporting confinement for a
 capture that cannot be named is unit-tested in `test_render`. See
 `tests/container/README.md`.
+
+---
+
+## 8. Build-variation sweep (`make test-build-variants`)
+
+```sh
+make test-build-variants                  # every variant
+tests/test-build-variants opt-s clang     # named variants only
+JOBS=12 make test-build-variants          # parallel make jobs (default 6)
+```
+
+`make test` builds once, with one compiler at one optimisation level. A result
+that depended on how the binary was compiled would pass it. This layer builds the
+product repeatedly with the optimisation level, the stack protector, the PIE
+mode, `char` signedness and the compiler varied, replays every host-arch fixture
+through each build, and requires the rendered analysis to agree byte for byte
+with the baseline build's in `-v`, `-1` and `-j`.
+
+| Variant | Flags | Bug class it reaches |
+| --- | --- | --- |
+| `opt-0` | `-O0 -U_FORTIFY_SOURCE` | behaviour the optimiser's value ranges hide, and diagnostics only `-O0` can raise |
+| `opt-s` | `-Os` | size-driven transformations of the same code |
+| `opt-3` | `-O3` | vectorisation and aggressive reassociation |
+| `no-ssp` | `-fno-stack-protector` | a read past a local that a canary absorbs |
+| `uchar` | `-funsigned-char` | a parser assuming a signed `char`, as every arm target disproves |
+| `no-pie` | `-fno-PIE -no-pie` | dependence on the tool's own load address |
+| `clang` | `CC=clang` | undefined behaviour one compiler happens to make benign |
+
+A disagreement means the engine, a parser or a renderer rests on something the C
+standard leaves to the implementation — evaluation order within an expression,
+signed overflow, an alignment assumption, a field read through an incompatible
+type — and the baseline build only happens to render the wanted answer. It is a
+soundness finding, and the variant that disagrees names the axis to investigate.
+
+The side-channel components are deliberately not varied. Their recipe pins `-O0`
+because precise instruction ordering around `rdtsc`/`rdtscp`, speculative gadgets
+and volatile cache probes do not survive an optimiser, so compiling them any
+other way would not be a variant of the same program. The pin is asserted rather
+than assumed: on the optimisation axis every side-channel binary must be
+codegen-identical to the baseline's, which holds only if the appended `-O0` still
+won. Two normalisations make that comparison possible — debug info records the
+whole flag list in `DW_AT_producer`, so a variant's `-Os` appears there even
+where `-O0` governed codegen, and the linker hashes the build-id over output that
+therefore differed. Stripping removes the first and the build-id note the second.
+
+Each variant builds into its own `BUILD_DIR` under `build/variants`, leaving
+`build/` untouched. That is not only tidiness: make tracks the Makefile as a
+prerequisite but not the value of a flag passed on its command line, so reusing
+one directory across variants would leave every object standing and compare a
+build against itself. `make clean` removes the variant trees with the rest of
+`build/`.
+
+Fixture sysroots are reconstructed once and shared by every variant. Live probes
+skip themselves because `KASLD_SYSROOT` is set, which is what makes the output
+comparable at all: a timing or `/proc/self` result would describe the analysis
+host. The only volatile fields left are the per-component `elapsed_ms` and the
+report's `generated_utc`, both filtered; a same-second pair of runs hides the
+latter, so determinism is confirmed across a second boundary rather than by
+repeating a fast run. `timed_out` is deliberately not filtered — it is
+load-sensitive, but a component that times out in one build and not another is
+worth seeing.
+
+Cost is one full build per variant: about two and a half minutes for the whole
+sweep on a cold tree, under a minute incrementally. Not part of `make test`.
+A variant whose compiler is absent is skipped and named, and the sweep SKIPs
+where the host's architecture has no fixtures.
 
 ---
 

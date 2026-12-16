@@ -1493,6 +1493,17 @@ test-sysfs-parsers : $(TEST_PARSERS_BIN)
 test-cross :
 	$(TEST_DIR)/test-cross
 
+# Build-variation sweep: build the product several ways (optimisation level,
+# stack protector, PIE mode, compiler) and assert every build renders the same
+# analysis over the host-arch fixtures. A disagreement is implementation-defined
+# behaviour the baseline build happens to render favourably, so this is a
+# soundness gate, not a build-configuration preference. Each variant builds into
+# its own BUILD_DIR under build/variants, leaving build/ alone. Standalone: one
+# full build per variant, so it is not part of `make test`.
+.PHONY: test-build-variants
+test-build-variants :
+	$(TEST_DIR)/test-build-variants
+
 # Offline soundness gate: run extra/validate-bundle over the truth-bearing
 # fixtures (meta anonymized: 0) and assert the resolved window contains the real
 # base. Standalone (needs jq, the per-arch binaries from `make cross`, and
@@ -2149,6 +2160,7 @@ help:
 	@echo "      lint                   Static guards (shellcheck, self-edge, floors, ...)"
 	@echo "      test-integration       End-to-end integration test"
 	@echo "      test-cross             Arch-gated engine tests under qemu-user (QEMU_DIR)"
+	@echo "      test-build-variants    Build several ways; assert one analysis (soundness)"
 	@echo "      test-fixtures          Offline soundness: resolved window contains truth"
 	@echo "      test-fixtures-perturb  Truth-free soundness: window stable vs faked container inputs"
 	@echo "      test-container         Container/cgroup execution checks (live; seccomp/ns/cpuset)"
