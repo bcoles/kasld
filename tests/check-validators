@@ -166,6 +166,21 @@ for row in "$@"; do
   while IFS= read -r line; do
     note "$script: $fn() accepted ${line#ACCEPTED }"
   done <"$tmp"
+
+  # A MULTI-LINE value is a class of its own, which a corpus read line by line
+  # cannot express. The pattern tests are line-oriented: one valid line admits
+  # the whole string, and a validator that reformats then emits a value PER
+  # LINE where every caller expects one. A ground-truth extraction that matched
+  # a loadable module's symbol alongside the kernel's produced exactly that, and
+  # the extra value widened a range check rather than failing it.
+  ml=$(printf 'deadbeef\nffffffffc0a56e80')
+  if [ "$conv" = echo ]; then
+    out=$(printf '%s\n' "$def" "$fn \"\$1\"" | sh -s -- "$ml" 2>/dev/null)
+    [ -z "$out" ] || note "$script: $fn() accepted a multi-line value, emitting $(printf '%s' "$out" | tr '\n' ' ')"
+  else
+    printf '%s\n' "$def" "$fn \"\$1\"" | sh -s -- "$ml" 2>/dev/null &&
+      note "$script: $fn() accepted a multi-line value"
+  fi
 done
 
 # A validator added later must not escape the corpus. The marker sits at each

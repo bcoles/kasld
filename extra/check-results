@@ -94,6 +94,13 @@ hex16() {
   # carry shell/arithmetic metacharacters into a later `$(( 0x... ))` — the same
   # class numeric() guards. Callers today pass only /proc-sourced hex; this keeps
   # hex16 self-contained. A rejected value yields empty output (treated as absent).
+  # Refused before the pattern test for the same reason numeric() refuses it:
+  # the test is line-oriented, and the reformat below emits a value PER LINE,
+  # so a two-line input yields two addresses where the caller expects one.
+  case $1 in
+  *'
+'*) return 0 ;;
+  esac
   printf '%s' "$1" | grep -qiE '^(0x)?[0-9a-f]+$' || return 0
   # s/^$/0/ restores a lone zero after the leading-zero strip: an all-zero input
   # (a phys base at address 0 -- arm64 System RAM starts there) would otherwise
@@ -149,6 +156,15 @@ get_field() {
 # @arith-validator — see the note on hex16() above; all four are reviewed
 # together.
 numeric() {
+  # A multi-line value is refused before the pattern test, which is
+  # line-oriented: one valid line would admit the whole string and the caller
+  # would receive several values where it expects one. The pattern is a literal
+  # newline so the test needs no subprocess and the function stays
+  # self-contained.
+  case $1 in
+  *'
+'*) return 0 ;;
+  esac
   printf '%s' "$1" | grep -qiE '^(0x)?[0-9a-f]+$' && printf '%s' "$1"
   return 0 # never fail the substitution (a rejected value is just empty output)
 }
@@ -232,6 +248,22 @@ validate_inferred() {
         return ;;
     esac
   fi
+  # A RESOLVED base renders as `<addr> slide +<offset>`, not as two edges. The
+  # second hex token is then the slide, and reading it as the window's top both
+  # false-fails a correct pin (observed on arm64, where the slide is numerically
+  # below the base) and passes one unchecked wherever base and slide happen to
+  # be equal (observed on the same host's physical row, both 0x200000). A pin is
+  # the strongest result the engine can give, so it is held to equality.
+  case "$_line" in
+  *' slide +'*)
+    _b=$(hex16 "$_rlo")
+    if [ "$_truth" = "$_b" ]; then
+      pass "$_label — real base 0x$_truth pinned exactly"
+    else
+      fail "$_label — pinned 0x$_b but real base is 0x$_truth"
+    fi
+    return ;;
+  esac
   if [ -z "$_rlo" ] || [ -z "$_rhi" ]; then
     skip "$_label — unparsable range"
     return
@@ -304,11 +336,18 @@ echo
 
 # -------------------------------------------------------------------------
 # Extract ground truth from /proc/kallsyms
+#
+# `NF == 3` restricts each match to a KERNEL symbol. A line reads
+# `addr type name` for the kernel and `addr type name [module]` for a loadable
+# module, so a module exporting a symbol of the same name matches the name test
+# just as the kernel's does -- observed with `_end` on a distro kernel, which
+# left two addresses in one variable. `exit` makes a duplicate impossible even
+# where a kernel lists one twice: a ground-truth value is one address or none.
 # -------------------------------------------------------------------------
-truth_text=$(awk '$3 == "_text" { print $1 }' /proc/kallsyms 2>/dev/null)
-truth_stext=$(awk '$3 == "_stext" { print $1 }' /proc/kallsyms 2>/dev/null)
-truth_etext=$(awk '$3 == "_etext" { print $1 }' /proc/kallsyms 2>/dev/null)
-truth_sdata=$(awk '$3 == "_sdata" { print $1 }' /proc/kallsyms 2>/dev/null)
+truth_text=$(awk '$3 == "_text" && NF == 3 { print $1; exit }' /proc/kallsyms 2>/dev/null)
+truth_stext=$(awk '$3 == "_stext" && NF == 3 { print $1; exit }' /proc/kallsyms 2>/dev/null)
+truth_etext=$(awk '$3 == "_etext" && NF == 3 { print $1; exit }' /proc/kallsyms 2>/dev/null)
+truth_sdata=$(awk '$3 == "_sdata" && NF == 3 { print $1; exit }' /proc/kallsyms 2>/dev/null)
 
 # Check for zeroed-out symbols (kptr_restrict=2 or similar)
 case "$truth_stext" in
@@ -324,8 +363,8 @@ if [ -n "$truth_etext" ]; then truth_etext=$(hex16 "$truth_etext"); fi
 if [ -n "$truth_sdata" ]; then truth_sdata=$(hex16 "$truth_sdata"); fi
 
 # BSS boundaries
-truth_bss_start=$(awk '$3 == "__bss_start" { print $1 }' /proc/kallsyms 2>/dev/null)
-truth_end=$(awk '$3 == "_end" { print $1 }' /proc/kallsyms 2>/dev/null)
+truth_bss_start=$(awk '$3 == "__bss_start" && NF == 3 { print $1; exit }' /proc/kallsyms 2>/dev/null)
+truth_end=$(awk '$3 == "_end" && NF == 3 { print $1; exit }' /proc/kallsyms 2>/dev/null)
 case "$truth_bss_start" in
   0000000000000000|00000000) truth_bss_start="" ;;
 esac
@@ -340,9 +379,40 @@ if [ -r /proc/modules ]; then
   # Field 6 is the address; $NF may be taint flags like (OE)
   mod_addrs=$(awk '$6 ~ /^0x/ { print $6 }' /proc/modules 2>/dev/null | \
     sed 's/^0x//' | tr 'A-F' 'a-f' | sort)
+  # The top edge is the highest module's base PLUS ITS SIZE, not the highest
+  # base: field 6 is where a module starts and field 2 is how far it extends, so
+  # a range built from bases alone ends inside the last module and reads an
+  # address in its body as outside the band. A privileged arm64 run hit exactly
+  # that, 0x2074 past the highest base. Computed in awk, which has the width for
+  # a 64-bit sum; `%x` of a float-backed value is exact below 2^53 and these are
+  # VAs, so the addition is done on the low half and carried explicitly.
+  # No strtonum (a gawk extension absent from mawk and busybox awk) and no shell
+  # arithmetic: a kernel VA exceeds 2^63, which is why this file compares hex as
+  # strings throughout. The address is split into 32-bit halves, each exact in
+  # awk's numbers, and the size is added to the low half with an explicit carry.
+  mod_top=$(awk '
+    function h2d(s,   i, c, n) {
+      n = 0
+      for (i = 1; i <= length(s); i++) {
+        c = index("0123456789abcdef", substr(s, i, 1))
+        if (c == 0) return -1
+        n = n * 16 + (c - 1)
+      }
+      return n
+    }
+    $6 ~ /^0x/ {
+      a = substr($6, 3)
+      while (length(a) < 16) a = "0" a
+      hi = h2d(substr(a, 1, 8)); lo = h2d(substr(a, 9, 8))
+      if (hi < 0 || lo < 0) next
+      lo += $2 + 0
+      while (lo >= 4294967296) { lo -= 4294967296; hi += 1 }
+      if (hi > thi || (hi == thi && lo > tlo)) { thi = hi; tlo = lo; seen = 1 }
+    }
+    END { if (seen) printf "%08x%08x\n", thi, tlo }' /proc/modules 2>/dev/null)
   if [ -n "$mod_addrs" ]; then
     truth_mod_lo=$(hex16 "$(printf '%s\n' "$mod_addrs" | head -1)")
-    truth_mod_hi=$(hex16 "$(printf '%s\n' "$mod_addrs" | tail -1)")
+    truth_mod_hi=$(hex16 "${mod_top:-$(printf '%s\n' "$mod_addrs" | tail -1)}")
   fi
 fi
 
@@ -771,18 +841,27 @@ printf '%s\n' "$tagged_lines" | while IFS= read -r line; do
   case "${type} ${region}" in
     # ---- Virtual: kernel image regions ---------------------------------
     "V kernel_text"|"V kernel_image")
-      if [ -z "$truth_stext" ]; then
-        skip "$desc — no _stext ground truth"
+      # The floor differs by region. kernel_image is the IMAGE base, which on an
+      # architecture with a head gap sits BELOW _stext -- arm64 by 0x10000 -- so
+      # holding it to _stext false-fails a correct value, and did on the first
+      # privileged arm64 run. kernel_text is _stext itself. Fall back to _stext
+      # where _text was not readable, which only loses the gap's worth of floor.
+      case "$region" in
+      kernel_image) _vfloor=${truth_text:-$truth_stext} ;;
+      *)            _vfloor=$truth_stext ;;
+      esac
+      if [ -z "$_vfloor" ]; then
+        skip "$desc — no _text/_stext ground truth"
         continue
       fi
-      if [ "$addr" = "$truth_stext" ]; then
-        pass "$desc — exact _stext match"
-      elif [ -n "$truth_end" ] && hex_in_range "$addr" "$truth_stext" "$truth_end"; then
+      if [ "$addr" = "$_vfloor" ]; then
+        pass "$desc — exact $( [ "$region" = kernel_image ] && echo _text || echo _stext) match"
+      elif [ -n "$truth_end" ] && hex_in_range "$addr" "$_vfloor" "$truth_end"; then
         pass "$desc — within kernel image"
-      elif [ -n "$truth_etext" ] && hex_in_range "$addr" "$truth_stext" "$truth_etext"; then
+      elif [ -n "$truth_etext" ] && hex_in_range "$addr" "$_vfloor" "$truth_etext"; then
         pass "$desc — within text section"
       else
-        fail "$desc — expected near 0x${truth_stext}"
+        fail "$desc — expected near 0x${_vfloor}"
       fi
       ;;
 
