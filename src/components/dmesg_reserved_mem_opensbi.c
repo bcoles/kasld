@@ -21,7 +21,7 @@
 //
 // Leak primitive:
 //   Data leaked:      physical DRAM base address (OpenSBI M-mode reservation)
-//   Kernel subsystem: drivers/of/fdt_reserved_mem — mmode_resv0 DT node
+//   Kernel subsystem: drivers/of/of_reserved_mem — mmode_resv0 DT node
 //   Data structure:   reserved memory node (physical address of DRAM base)
 //   Address type:     physical (DRAM); on linear-map-coupled RISC-V also a
 //                     derived virtual kernel-image landmark
@@ -30,7 +30,7 @@
 //   Access check:     do_syslog() → check_syslog_permissions(); gated by
 //                     dmesg_restrict
 //   Source:
-//   https://elixir.bootlin.com/linux/v6.1.1/source/drivers/of/fdt_reserved_mem.c
+//   https://elixir.bootlin.com/linux/v6.1.1/source/drivers/of/of_reserved_mem.c
 //
 // Mitigations:
 //   Access gated by dmesg_restrict (see dmesg.h for shared access gate
@@ -42,7 +42,7 @@
 //   readable /var/log/dmesg.
 //
 // References:
-// https://elixir.bootlin.com/linux/v6.1.1/source/drivers/of/fdt_reserved_mem.c
+// https://elixir.bootlin.com/linux/v6.1.1/source/drivers/of/of_reserved_mem.c
 // https://github.com/riscv-software-src/opensbi
 // ---
 // <bcoles@gmail.com>

@@ -1493,13 +1493,16 @@ void render_hardening_text(void) {
   default:
     break;
   }
+  /* Listed only when active, as every other defense in this block is: a row
+   * under this heading states that the defense is in force. An inactive
+   * lockdown is reported where it bears on the result -- the suggestion below
+   * names the mode to set and what it would silence, whenever a lockdown-gated
+   * component ran -- and the JSON carries `hardening.lockdown` either way, so
+   * nothing here is the only record of the state. */
   if (lockdown_str) {
     any_active = 1;
     printf("  %-34s        %s%s%s  %s mode\n", "Kernel lockdown", c(C_GREEN),
            GLYPH_OK, c(C_RESET), lockdown_str);
-  } else {
-    printf("  %-34s        %s%s%s  inactive\n", "Kernel lockdown", c(C_DIM),
-           GLYPH_FAIL, c(C_RESET));
   }
 
   if (!any_active)

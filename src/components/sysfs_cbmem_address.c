@@ -11,7 +11,8 @@
 //   /sys/bus/coreboot/devices/cbmem-<id>/size      (region size)
 //
 // The 'address' attribute is created with DEVICE_ATTR_RO (S_IRUGO, 0444)
-// in drivers/firmware/google/cbmem.c — no capability check,
+// in drivers/firmware/coreboot/cbmem.c (drivers/firmware/google/ before the
+// directory was renamed in v7.4) — no capability check,
 // world-readable. The value is cbmem_entry.address (uint64_t physical
 // address of the CBMEM region in DRAM).
 //
@@ -24,14 +25,14 @@
 //
 // Leak primitive:
 //   Data leaked:      physical DRAM address of coreboot CBMEM entries
-//   Kernel subsystem: drivers/firmware/google — /sys/bus/coreboot/devices/
+//   Kernel subsystem: drivers/firmware/coreboot — /sys/bus/coreboot/devices/
 //   Data structure:   struct lb_cbmem_entry → address (uint64_t)
 //   Address type:     physical (DRAM)
 //   Method:           parsed (sysfs text attribute)
 //   Status:           unfixed (information exposure by design)
 //   Access check:     none (world-readable via DEVICE_ATTR_RO / S_IRUGO)
 //   Source:
-//   https://elixir.bootlin.com/linux/latest/source/drivers/firmware/google/cbmem.c
+//   https://elixir.bootlin.com/linux/latest/source/drivers/firmware/coreboot/cbmem.c
 //
 // Mitigations:
 //   CONFIG_GOOGLE_CBMEM=n removes the sysfs entries. On x86_64 with
@@ -43,7 +44,7 @@
 // - coreboot firmware with CBMEM entries
 //
 // References:
-// https://elixir.bootlin.com/linux/latest/source/drivers/firmware/google/cbmem.c
+// https://elixir.bootlin.com/linux/latest/source/drivers/firmware/coreboot/cbmem.c
 // https://www.coreboot.org/CBMEM
 // ---
 // <bcoles@gmail.com>
