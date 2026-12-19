@@ -1732,7 +1732,15 @@ EOF
 # pair internally coherent; the span the rows span is disclosed beneath the table,
 # because the remaining incoherence is between pairs and a reader has to see it.
 #
-# Sweep ids are UTC stamps, so lexical order is chronological.
+# Which sweep is most recent is read off the ledger's ORDER, never off the id:
+# the sweep that recorded a pair last is the one that pair's last record names.
+# An id is a UTC stamp only by default -- SWEEP takes any string, so that a run
+# split over several invocations can stamp them all as one sweep -- and a label
+# holds no position in a chronology. Ordering ids as strings hands every later
+# sweep to whichever label sorts highest: `verify-fix` outranks every stamp
+# beginning with a digit, and goes on outranking them however many sweeps follow.
+# The ledger is append-only and each boot appends its own record, so position is
+# boot order; keep_live_log reads a pair's last record the same way.
 ledger_current() {
   awk -F'\t' -v want="$REC_FIELDS" -v least="$REC_FIELDS_MIN" '
     # A record from an earlier shape is short at the END. Pad it here rather
@@ -1741,7 +1749,7 @@ ledger_current() {
       line = $0
       for (pad = NF; pad < want; pad++) line = line FS "-"
       key = $3 FS $4
-      if ($1 > latest[key]) latest[key] = $1
+      latest[key] = $1
       row[NR] = line; k[NR] = key; sw[NR] = $1
     }
     END { for (i = 1; i <= NR; i++) if (i in row && sw[i] == latest[k[i]]) print row[i] }

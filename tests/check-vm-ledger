@@ -15,7 +15,9 @@
 # two boots of one cell that disagree render as a span rather than as whichever
 # was last, the number of boots behind the figures is stated, a truncated line
 # is ignored rather than read with its fields shifted, and a matrix pooling
-# records from different sweeps says so. A boot truncates its pair's live log
+# records from different sweeps says so. The sweep a row comes from is the one
+# that recorded it last, never the one whose id sorts highest, a sweep id being
+# a label and a UTC stamp only by default. A boot truncates its pair's live log
 # as qemu starts, so the check also drives the step that runs first: a log
 # never archived is kept before it is overwritten, named by its ledger record
 # only when its own `_text` proves it is that boot, never kept twice or over an
@@ -100,13 +102,29 @@ render() { # ledger-contents -> stdout, status in $?
   LEDGER="$TMP/ledger" "$RUN" table 2>"$TMP/err"
 }
 
+# One matrix row for $CELL, whole, as the renderer prints it. The columns either
+# side of the scenario restate the sound record's own release, source and KASLR
+# fields, and `coupled` is what a record carrying no independent physical axis
+# renders, so changing that record means changing this.
+#
+# Matched whole because `table` appends the speculative-narrowing table, whose
+# rows are read from the boot logs of the live tree and carry bit figures of
+# their own. A bare "<n> bits" is satisfied by one of those, and so is
+# "| ppc32 |" followed by "<n> bits": the arch matches in the matrix, the figure
+# in the table below it. Either passes while the matrix row states a DIFFERENT
+# figure, which is the one thing these cases exist to read -- and passes just as
+# well when the row is missing from the matrix altogether.
+matrix_row() { # scenario virt-residual -> the row as rendered
+  printf '| ppc32 | 7.0.0 | mainline | %s | on | %s | coupled |' "$1" "$2"
+}
+
 out=$(render "$sound") || {
   guard_fail "a sound record did not render"
   sed 's/^/    /' "$TMP/err" >&2
   fail=1
 }
 case $out in
-*"| ppc32 |"*"12 bits"*) ;;
+*"$(matrix_row default '12 bits')"*) ;;
 *)
   guard_fail "a sound record rendered no row for $CELL at 12 bits"
   fail=1 ;;
@@ -165,7 +183,7 @@ done
 # test still applies.
 out=$(render "$sound") || { guard_fail "a record predating the virtual verdict did not render"; fail=1; }
 case $out in
-*"| ppc32 |"*"12 bits"*) ;;
+*"$(matrix_row default '12 bits')"*) ;;
 *) guard_fail "an older-shape record stopped rendering"; fail=1 ;;
 esac
 
@@ -173,7 +191,7 @@ esac
 out=$(render "$sound
 $wider") || { guard_fail "two boots of one cell did not render"; fail=1; }
 case $out in
-*"12–14 bits"*) ;;
+*"$(matrix_row default '12–14 bits')"*) ;;
 *)
   guard_fail "two boots at 12 and 14 bits did not render as a span"
   printf 'A residual is a sample wherever the evidence moved the window, and a\n' >&2
@@ -181,7 +199,7 @@ case $out in
   fail=1 ;;
 esac
 case $out in
-*"booted 2 time(s)"*) ;;
+*"Each cell was booted 2 time(s)."*) ;;
 *) guard_fail "the number of boots behind the figures was not stated"; fail=1 ;;
 esac
 
@@ -189,7 +207,7 @@ esac
 out=$(render "$sound
 truncated	line") || { guard_fail "a truncated line broke the render"; fail=1; }
 case $out in
-*"12 bits"*) ;;
+*"$(matrix_row default '12 bits')"*) ;;
 *) guard_fail "a truncated line displaced the record beside it"; fail=1 ;;
 esac
 
@@ -202,6 +220,30 @@ case $out in
 *)
   guard_fail "a matrix pooling two sweeps did not say so"
   printf 'A figure that moved between sweeps moved for a reason no column names.\n' >&2
+  fail=1 ;;
+esac
+
+# --- 5b. the sweep a pair's LAST record names is the one that renders ------
+# SWEEP takes any string, so an id is not necessarily a stamp, and ordering ids
+# as strings lets a label outrank every stamp beginning with a digit -- for good,
+# however many sweeps follow it. The labelled record is written FIRST here, so
+# only reading the ledger's own order selects the stamped sweep over it.
+labelled=$(printf '%s' "$sound" | awk -F'\t' 'BEGIN{OFS="\t"} {$1="verify-fix"; $12=20; print}')
+out=$(render "$labelled
+$sound") || { guard_fail "a labelled sweep beside a stamped one did not render"; fail=1; }
+case $out in
+*"$(matrix_row default '20 bits')"*)
+  guard_fail "a labelled sweep outranked the stamped sweep recorded after it"
+  printf 'An id is a label, not a position in a chronology. The ledger is\n' >&2
+  printf 'append-only, so the sweep that recorded a pair LAST is its current one.\n' >&2
+  fail=1 ;;
+*"$(matrix_row default '12 bits')"*) ;;
+*) guard_fail "neither sweep rendered a figure for $CELL"; fail=1 ;;
+esac
+case $out in
+*"one sweep, 20260101T000000Z"*) ;;
+*)
+  guard_fail "the rendered row did not come from the stamped sweep alone"
   fail=1 ;;
 esac
 
@@ -346,4 +388,4 @@ elif ! printf '%s\n' "$body" | sed -n "${guard_at},$((guard_at + 3))p" | grep -q
 fi
 
 [ "$fail" = 0 ] || exit 1
-guard_ok "record shape agrees in 3 places ($declared fields); the gate refuses a truth outside its window; disagreeing boots render as a span; short lines and mixed sweeps are handled; a live log is kept before a boot overwrites it, or the boot is refused"
+guard_ok "record shape agrees in 3 places ($declared fields); the gate refuses a truth outside its window; disagreeing boots render as a span; short lines and mixed sweeps are handled; a label does not outrank a later sweep; a live log is kept before a boot overwrites it, or the boot is refused"
