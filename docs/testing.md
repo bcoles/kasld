@@ -1342,6 +1342,10 @@ where the host's architecture has no fixtures.
   dependencies.
 - **Layer 7**: nothing mandatory — each live check note-skips when its facility
   (seccomp, unprivileged user namespaces, `systemd --user`, ≥2 CPUs) is absent.
+- **Layer 8**: nothing beyond layer 1's compiler. `clang` is optional — that
+  variant is skipped and named when its compiler is absent, as any variant's is.
+  The cost is one full build per variant rather than a dependency, which is why
+  it sits outside `make test`.
 - **`extra/validate-bundle`** (bundle-validation tool, not a layer): `jq`;
   foreign-arch bundles also need the cross toolchains + qemu-user from
   layers 2–3.
@@ -1356,8 +1360,8 @@ Per-push, `.github/workflows/build.yml`:
   equivalent, x86) → a fixture-perturbation negative control
   (`validate-fixtures --perturb`, which must *reject* a corrupted fixture). The
   job installs the full guard toolchain — `gcc-i686-linux-gnu`, `shellcheck`,
-  `jq`, `libxml2-utils`, `python3` and a `-fsanitize=fuzzer` `clang` — so all six
-  tool-gated guards run for real rather than skipping. Steps bail on the first
+  `jq`, `libxml2-utils`, `python3` and a `-fsanitize=fuzzer` `clang` — so every
+  tool-gated guard runs for real rather than skipping. Steps bail on the first
   failure — fastest checks first.
 - **cross-compile** job (`needs: build`, so the slow emulation only runs once the
   fast host job passes): calls the reusable `_cross-build.yml` — one job per arch,
