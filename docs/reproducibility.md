@@ -126,11 +126,10 @@ builds, `1` on Alpine). The other profiles move away from that booted baseline:
   the boot log records the knob as `absent`. On the 5.15 mainline cells that do
   have `CONFIG_BPF_SYSCALL` the forced lock did not take, so those boot with
   unprivileged `bpf()` already permitted and `default` measures the same vantage
-  `bpf-open` does.
-  On a mainline cell that does have `bpf()`, the verifier-log components would
-  still report `unavailable`: their offset table is keyed by `uname` and built
-  from a corpus of published distro kernels, which a locally built `7.0.0` is
-  not in.
+  `bpf-open` does. On a mainline cell that does have `bpf()`, the verifier-log
+  components would still report `unavailable`: their offset table is keyed by
+  `uname` and built from a corpus of published distro kernels, which a locally
+  built `7.0.0` is not in.
 - `hardened` — `kptr_restrict=2`, `dmesg_restrict=1`, `perf_event_paranoid=3`,
   `unprivileged_bpf_disabled=2`: the realistic attacker floor, where only
   file-derived facts survive.
@@ -335,14 +334,14 @@ the *decoupled* arches; elsewhere it reads `coupled`, and the virtual result
 already determines it.
 
 `CONFIG_PHYSICAL_ALIGN` is a build choice, not a property of the architecture.
-Alpine sets it to 16 MiB on x86 where the mainline builds take the 2 MiB
-default — eight times coarser, so an Alpine image base starts with 3 bits less
-entropy for anything to strip. The `alpine` x86 rows therefore report fewer bits
-than the `mainline` rows beside them because of how they were built, not because
-of the release. Those 3 bits are the whole of the shortfall on i686 and on the
-x86_64 physical axis; where a gap is wider, the rest is a difference in what that
-release leaked. See
-[x86 slot granularity (CONFIG_PHYSICAL_ALIGN)](kaslr.md#x86-slot-granularity-config_physical_align).
+Alpine sets it to 16 MiB on x86 where the mainline builds take the 2 MiB default
+— eight times coarser, so an Alpine image base starts with 3 bits less entropy
+for anything to strip. The `alpine` x86 rows therefore report fewer bits than
+the `mainline` rows beside them because of how they were built, not because of
+the release. Those 3 bits are the whole of the shortfall on i686 and on the
+x86_64 physical axis; where a gap is wider, the rest is a difference in what
+that release leaked. See [x86 slot granularity
+(CONFIG_PHYSICAL_ALIGN)](kaslr.md#x86-slot-granularity-config_physical_align).
 
 The bits are a **floor, not a ceiling**: they are the most KASLR entropy that
 survives sound, reproducible inference, and a microarchitectural oracle can

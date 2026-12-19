@@ -40,10 +40,10 @@ were read. It assumes those files are that kernel's own.
 Ordinary confinement is accounted for. Upstream `/proc/meminfo` is not
 cgroup-aware, but a container runtime that overlays those files reports the
 cgroup's limit through them, so a container can read a `MemTotal` far below the
-machine's — and
-that value is deliberately held below the sound floor, where it shapes only the
-speculative window. `make test-fixtures-perturb` asserts exactly this across the
-whole fixture corpus: shrinking `MemTotal` must not move the guaranteed window.
+machine's — and that value is deliberately held below the sound floor, where it
+shapes only the speculative window. `make test-fixtures-perturb` asserts exactly
+this across the whole fixture corpus: shrinking `MemTotal` must not move the
+guaranteed window.
 
 A substituted fact source goes further. On x86, the no-KASLR base is fixed
 exactly by `CONFIG_PHYSICAL_START` together with a kernel alignment, so a source

@@ -449,12 +449,12 @@ V kernel_image pos=interior conf=parsed sample=0xffffffff81f41000
 ```
 
 That single `V …` line is the component's entire contract with the engine — the
-orchestrator reads it from stdout and the rest is automatic. KASLD ships a fuller
-version of this technique as `dmesg_free_reserved_area.c`, which additionally
-classifies the address by range and derives the physical address on coupled
-architectures. To see this exact result flow through a rule, the engine, and the
-rendered output, follow
-[the end-to-end walkthrough](docs/architecture.md#a-leak-from-end-to-end).
+orchestrator reads it from stdout and the rest is automatic. KASLD ships a
+fuller version of this technique as `dmesg_free_reserved_area.c`, which
+additionally classifies the address by range and derives the physical address on
+coupled architectures. To see this exact result flow through a rule, the engine,
+and the rendered output, follow [the end-to-end
+walkthrough](docs/architecture.md#a-leak-from-end-to-end).
 
 Components that leak a physical address with a known extent (e.g. a
 `/proc/iomem` region) should use `kasld_result_range` to convey both
@@ -508,11 +508,10 @@ KASLD_EXPLAIN("Searches dmesg for 'Freeing ... memory' messages from "
               "free_reserved_area() that print kernel virtual addresses.");
 ```
 
-**`KASLD_META(text)`** — machine-readable key:value metadata, stored the
-same way (a `.kasld_meta` section in the standalone binary). The orchestrator
-reads this to determine the
-component's leak primitive, address type, applicable mitigations, and
-CVE associations. Used by the `--hardening` assessment.
+**`KASLD_META(text)`** — machine-readable key:value metadata, stored the same
+way (a `.kasld_meta` section in the standalone binary). The orchestrator reads
+this to determine the component's leak primitive, address type, applicable
+mitigations, and CVE associations. Used by the `--hardening` assessment.
 
 ```c
 KASLD_META(
@@ -706,9 +705,9 @@ its honest top. The fixpoint re-runs every rule, so depend only on `ev` and
 ### A minimal rule
 
 This complete rule turns an interior leak into a sound ceiling on the kernel
-image base — the rule the
-[end-to-end walkthrough](docs/architecture.md#a-leak-from-end-to-end) traces.
-(The shipped `range_from_interior` is this plus the parallel physical quantity.)
+image base — the rule the [end-to-end
+walkthrough](docs/architecture.md#a-leak-from-end-to-end) traces. (The shipped
+`range_from_interior` is this plus the parallel physical quantity.)
 
 ```c
 // src/rules/text_ceiling_from_interior.c
@@ -775,8 +774,8 @@ ops), and a confidence. Pick the op for what the evidence actually proves:
 
 `C_EXCLUDE` and `C_STRIDE` carry a second bound in `value2`; the others use
 `value` alone. Interior `C_EXCLUDE` holes are carved at read time, not stored —
-see
-[Estimate narrowing and the store-vs-read seam](docs/architecture.md#estimate-narrowing-and-the-store-vs-read-seam).
+see [Estimate narrowing and the store-vs-read
+seam](docs/architecture.md#estimate-narrowing-and-the-store-vs-read-seam).
 
 ### Choosing a constraint's confidence
 
@@ -901,15 +900,14 @@ too narrow excludes a legitimate kernel from its own window.
 the architecture admits, taken from the `HAVE_PAGE_SIZE_*` selectors in the
 kernel's own `arch/<arch>/Kconfig` rather than from what a distro ships. Six of
 the twelve supported architectures fix one size and six do not: arm64,
-loongarch64, mips and 64-bit powerpc reach 64 KiB, and 32-bit powerpc
-reaches 256 KiB. Equal
-values mean the analysing binary knows the target's page size, which is what
-gates `pfn_to_phys()` — a page-frame number counts the *target* kernel's pages,
-so converting one to a byte address with this build's constant is wrong by up to
-64x where the two differ. Where they differ the multiplier must come from the
-`SF_PAGE_SIZE` observation, and a rule with neither declines rather than
-guessing: the quantities built on such a span are bounds, and an understated
-span moves a bound past the truth it is supposed to contain.
+loongarch64, mips and 64-bit powerpc reach 64 KiB, and 32-bit powerpc reaches
+256 KiB. Equal values mean the analysing binary knows the target's page size,
+which is what gates `pfn_to_phys()` — a page-frame number counts the *target*
+kernel's pages, so converting one to a byte address with this build's constant
+is wrong by up to 64x where the two differ. Where they differ the multiplier
+must come from the `SF_PAGE_SIZE` observation, and a rule with neither declines
+rather than guessing: the quantities built on such a span are bounds, and an
+understated span moves a bound past the truth it is supposed to contain.
 
 **`LINEAR_MAP_ANCHOR`** — where the physical address the kernel maps at
 `PAGE_OFFSET` comes from, since a rule pairing a direct-map virtual with a

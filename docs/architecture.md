@@ -64,11 +64,11 @@ identical path. Only the front-end component differs.
 Freeing unused kernel memory: 1476K (ffffffff81f41000 - ffffffff820b2000)
 ```
 
-**2. The component** (`dmesg_free_reserved_area`; the same leak is illustrated by
-the minimal component in
-[CONTRIBUTING → Minimal component](../CONTRIBUTING.md#minimal-component)) finds
-the line, parses the start address, recognises it as an address inside the kernel
-image, and prints one tagged line to stdout:
+**2. The component** (`dmesg_free_reserved_area`; the same leak is illustrated
+by the minimal component in [CONTRIBUTING → Minimal
+component](../CONTRIBUTING.md#minimal-component)) finds the line, parses the
+start address, recognises it as an address inside the kernel image, and prints
+one tagged line to stdout:
 
 ```
 V kernel_image pos=interior conf=parsed sample=0xffffffff81f41000
@@ -795,9 +795,11 @@ KASLD's engine and tool vocabulary. For KASLR and kernel-memory-layout terms
 (slide, vmsplit, directmap, vmemmap, …), see
 [kaslr.md → Glossary](kaslr.md#glossary).
 
-- **observation** — a single tagged-line witness of a point or bound
-  (`pos=base`/`top`/`interior`/`unknown`). Observations of the same
-  `(type, region, name)` corroborate and merge. See
+- **observation** (also **witness**) — a single tagged-line witness of a point
+  or bound (`pos=base`/`top`/`interior`/`unknown`). Observations of the same
+  `(type, region, name)` corroborate and merge. The two words are used
+  interchangeably throughout: a witness is one observation offered in support
+  of a quantity. See
   [Coverings vs observations](#coverings-vs-observations).
 - **covering** — a complete, single-source map of a region (e.g. a whole RAM map)
   emitted as `pos=extent`. Never merged, routed out-of-band; the kernel-relevant

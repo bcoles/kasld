@@ -640,11 +640,16 @@ Exploiting uninitialized stack variables:
 
 VT console font uninitialized heap leak. `con_font_get()` in `drivers/tty/vt/vt.c` allocated a font data buffer with `kmalloc()` and copied it to userspace without fully initializing it when the font width is not byte-aligned. Stale slab data could be read by any user with access to a virtual terminal (tty group). Affects v6.3 to v6.12:
 
-  * [drivers: tty: vt: Fix a font data leak](https://github.com/torvalds/linux/commit/f956052e00de14f22e4b01766c7f2780a7e4a737) (2024)
+  * [vt: prevent kernel-infoleak in con_font_get()](https://github.com/torvalds/linux/commit/f956052e00de211b5c9ebaa1958366c23f82ee9e) (2024)
 
-AMD IBS (Instruction-Based Sampling) uninitialized perf stack leak. `perf_ibs_handle_irq()` in `arch/x86/events/amd/ibs.c` did not fully initialize the `struct perf_ibs_data` on-stack buffer before copying it to the perf ring buffer. On AMD CPUs with IBS support, stale kernel stack data (potentially containing kernel pointers) leaked to unprivileged perf readers. Affects v6.13 to v6.15 (AMD CPUs only):
+AMD IBS (Instruction-Based Sampling) uninitialized perf stack leak. `perf_ibs_handle_irq()` in `arch/x86/events/amd/ibs.c` did not fully initialize the `struct perf_ibs_data` on-stack buffer before copying it to the perf ring buffer. On AMD CPUs with IBS support, stale kernel stack data (potentially containing kernel pointers) leaked to unprivileged perf readers. Introduced and fixed inside one development cycle: the `Fixes:` ancestor landed in v6.14-rc1 and the fix in v6.14 itself, so no released kernel carries this variant — unlike the register leak below, which shares that ancestor and stayed open for nine releases (AMD CPUs only):
 
-  * [perf/x86/amd/ibs: Fix stack uninit access](https://github.com/torvalds/linux/commit/50a53b60e141b36e316dd1d1f5a4231486c8dc2d) (2025)
+  * [perf/amd/ibs: Prevent leaking sensitive data to userspace](https://github.com/torvalds/linux/commit/50a53b60e141d7e31368a87e222e4dd5597bd4ae) (2025)
+
+AMD IBS kernel register leak via `PERF_SAMPLE_REGS_USER` / `PERF_SAMPLE_REGS_INTR`. IBS captures a sample and raises an NMI, which can be delivered after a privilege change; since IBS reports only the sample RIP, the kernel recorded the general-purpose registers from the NMI's own `pt_regs`, which hold kernel state when the switch happened in between. An unprivileged profiler sampling user code therefore received kernel register values — among them kernel addresses — through either sample type. The same commit that relaxed the IBS privilege filter introduced it, and the fix arrived nine releases later, so it is open on v6.14 through v7.3 — most deployed AMD kernels (AMD CPUs only):
+
+  * [perf/x86: Relax privilege filter restriction on AMD IBS](https://github.com/torvalds/linux/commit/d29e744c71673a71da8f8522799ee02744cad6c9) (2024, introduced)
+  * [perf/amd/ibs: Fix kernel address leak via REGS_USER and REGS_INTR](https://github.com/torvalds/linux/commit/b61c12527223423ab66891b2e8131da0d66537c4) (2025, fixed in v7.4)
 
 memfd hugetlb non-zeroed folio leak. `memfd_alloc_folio()` in `mm/memfd.c` allocated hugetlb pool folios for memfds without zeroing, bypassing the page-fault path's normal `folio_zero_user()` call. Folios allocated via `memfd_pin_folios()` (currently only invoked by the `udmabuf` driver's `UDMABUF_CREATE` / `UDMABUF_CREATE_LIST` ioctls) retained whatever the prior hugetlb pool occupant left on them — up to 2 MiB of stale kernel or user data per folio, readable by any process holding the memfd via `mmap()` or `read()`. Requires `vm.nr_hugepages > 0` (root sysctl, common on KVM hosts and DPDK / SPDK servers) and `/dev/udmabuf` RW access (default mode 0600; widened by some compositor / video udev rules). Affects v6.11 to v6.18:
 

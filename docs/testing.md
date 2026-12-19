@@ -1135,14 +1135,13 @@ tests/vm/run               # boot each supported arch, default profile
 tests/vm/run all hardened  # repeat under the unprivileged floor
 ```
 
-Boots a real, publicly-fetchable kernel per architecture under
-`qemu-system` (with KVM where the guest matches the host), runs the
-cross-built `kasld` against the running kernel, and checks that the
-inferred range contains the kernel's true text base. Where
-`extra/validate-bundle` validates a single captured system offline, this
-validates live kernels
-across architectures and reader-privilege profiles
-(`default` / `kptr-hidden` / `perf-open` / `dmesg-open` / `bpf-open` / `hardened` / `nokaslr`).
+Boots a real, publicly-fetchable kernel per architecture under `qemu-system`
+(with KVM where the guest matches the host), runs the cross-built `kasld`
+against the running kernel, and checks that the inferred range contains the
+kernel's true text base. Where `extra/validate-bundle` validates a single
+captured system offline, this validates live kernels across architectures and
+reader-privilege profiles (`default` / `kptr-hidden` / `perf-open` /
+`dmesg-open` / `bpf-open` / `hardened` / `nokaslr`).
 
 Unlike replay (layer 2) — which runs offline over captured fixtures and
 only checks that KASLD parses and runs — this boots a real kernel, so it

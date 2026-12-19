@@ -227,17 +227,23 @@ The Layout table carries one row per quantity and basis:
 | `Quantity` | what is being located — a *base*, a single address, not a region, with one exception: `Paging Level` reports the address-space width in bits (48 = four-level paging, 57 = five-level), and its `Candidates` counts the widths still admissible rather than placements |
 | `Certainty` | `guaranteed` (proven; contains the true base) or `likely` (the all-signals estimate, a subset of the guaranteed window, and may be wrong) |
 | `Window` | the addresses: a window, a single address where the quantity is pinned, or a one-sided `>=` / `<=` bound. A concrete base carries its `slide` from the compile-time default |
-| `Candidates` | how many placements remain, against the set the row narrows — a `guaranteed` row against the window the kernel randomized over, a `likely` row against the `guaranteed` count printed directly above it. Reported whether or not evidence narrowed it, so a baseline run states the size of the problem. A `guaranteed` row states that set as `N of M`; a `likely` row states the count alone, because its set is the line above and the two are read vertically. `N of M` appears whenever the set is modelled, **including `N of N`**, which says the set is known and evidence excluded nothing from it. A bare `N` means the opposite: no set is modelled for this quantity, so there is nothing to state the count against — as on the memory-KASLR regions outside x86_64, and on any row whose modelled set is smaller than the count and therefore cannot serve as its denominator. `-` means no window is modelled at all, and `- of N` means no count could be taken — the quantity sits on no modelled grid, or its admissible set was carved away entirely — while `N` is still the set the row narrows |
+| `Candidates` | how many placements remain, against the set the row narrows. Reported whether or not evidence narrowed it, so a baseline run states the size of the problem. The forms are given below |
 | `Grain` | the spacing the candidates sit on, which is what reconciles the count with the window. Prefixed `>=` where it is only a lower bound, so a coarser true spacing means fewer real candidates than stated and the count beside it is a ceiling. Unprefixed where the spacing is the pitch itself and the count is exact — either because the architecture fixes it, as the memory-randomization grid does, or because the run resolved it: an image base's slot granularity is a build option (`CONFIG_PHYSICAL_ALIGN` on x86), so a run that read it reports an exact grain and one that did not reports the architectural minimum as a floor. Whether this column is prefixed is therefore a property of the run, not only of the target |
 
-A key naming a quantity reports one of exactly three things: `0xADDR` where the
-engine resolved it, `[0xLO..0xHI]` where it only bounded it (a missing edge is
-omitted, as `[..0xHI]`), or `na` where nothing is known. A bare address is the
-signal to act on, and the absence of a `[` is how to test for it — a window's
-floor is not the base, and translating an address through one gives a wrong
-answer rather than an approximate one. Keys carrying a measurement or a property
-of the run rather than an answer — `arch`, `kaslr`, `entropy`, `pentropy`,
-`dram`, `results` — are always present and follow their own forms.
+The `Candidates` forms carry the distinction between a count and the set it is
+measured against. A `guaranteed` row states that set as `N of M`; a `likely` row
+states the count alone, its set being the `guaranteed` line directly above it, so
+the two are read vertically. `N of M` appears whenever the set is modelled,
+**including `N of N`**, which says the set is known and evidence excluded nothing
+from it.
+
+A bare `N` means the opposite: no set is modelled for this quantity, so there is
+nothing to state the count against — as on the memory-KASLR regions outside
+x86_64, and on any row whose modelled set is smaller than the count and therefore
+cannot serve as its denominator. `-` means no window is modelled at all, and
+`- of N` means no count could be taken, the quantity sitting on no modelled grid
+or its admissible set having been carved away entirely, while `N` is still the
+set the row narrows.
 
 The `likely` basis is deliberately conservative — "may be wrong" is a worst-case
 caveat, not a coin toss. KASLD is build-agnostic: it never trusts a version string
@@ -598,6 +604,15 @@ arch=x86_64 kaslr=on text=0xffffffffa2e00000 stext=na slide=+0x21e00000(56832819
 | `dram` | physical DRAM extent, `[0xLO..0xHI]`. The span's size is not printed beside it: it is derivable from the edges, and a bracketed size carried a space, which made this the one value a whitespace tokenizer could not split into a key and a value |
 | `results` | count of merged result records (not the raw component count) |
 | `replay` | `yes` \| `no` — whether the facts were read from a captured tree (`KASLD_SYSROOT`) rather than the running system. A replayed line names the captured kernel throughout, so nothing else on it separates a capture from a live snapshot |
+
+A key naming a quantity reports one of exactly three things: `0xADDR` where the
+engine resolved it, `[0xLO..0xHI]` where it only bounded it (a missing edge is
+omitted, as `[..0xHI]`), or `na` where nothing is known. A bare address is the
+signal to act on, and the absence of a `[` is how to test for it — a window's
+floor is not the base, and translating an address through one gives a wrong
+answer rather than an approximate one. Keys carrying a measurement or a property
+of the run rather than an answer — `arch`, `kaslr`, `entropy`, `pentropy`,
+`dram`, `results` — are always present and follow their own forms.
 
 `na` carries the same "no value asserted" guarantee the human formats
 express by omitting a row; `extra/ksymoff` anchors on `text=0x…`, so a
@@ -967,16 +982,14 @@ In JSON, the assessment is the top-level `hardening` object, with fields
 when the kernel-text order is determined, carrying `class` and
 `symbol_resolution` (the JSON form of the Function-layout block above).
 
-Each `active_defenses` and `available_hardening` entry carries a
-`surface` — the enforcement lever the change lives on (`sysctl`,
-`boot_param`, `lsm`, `mac`, `file_permissions`, `seccomp`, or `config`) — so a
-report
-can route each item to the team that owns it. Kernel lockdown and a MAC policy
-are both LSMs but are different levers, so they carry `lsm` and `mac`
-separately.
-A denial is credited to the `mac` surface only when the component declares
-sysctl gates and none of them accounts for it, so an ordinary file-permission
-denial is never reported as a policy decision.
+Each `active_defenses` and `available_hardening` entry carries a `surface` — the
+enforcement lever the change lives on (`sysctl`, `boot_param`, `lsm`, `mac`,
+`file_permissions`, `seccomp`, or `config`) — so a report can route each item to
+the team that owns it. Kernel lockdown and a MAC policy are both LSMs but are
+different levers, so they carry `lsm` and `mac` separately. A denial is credited
+to the `mac` surface only when the component declares sysctl gates and none of
+them accounts for it, so an ordinary file-permission denial is never reported as
+a policy decision.
 
 Those checks resolve against the initial user namespace — `capable()` is
 `ns_capable(&init_user_ns, …)` — so a capability set held only in a nested
@@ -1104,9 +1117,9 @@ The exit status reports whether the scan *ran*, not whether the host passed:
   are still written.
 - `2` — usage error, conflicting output-format flags, a `KASLD_COMPONENT_DIR`
   that could not be opened, or none of the components due to run could be
-  started.
-  In the last case the summary is still written, and its windows are the
-  architecture's defaults, not a measurement; the others write the error alone.
+  started. In the last case the summary is still written, and its windows are
+  the architecture's defaults, not a measurement; the others write the error
+  alone.
 
 `--base` is the one mode where the status is the answer rather than metadata
 about the scan: there `0` means an address was printed and `1` means no single

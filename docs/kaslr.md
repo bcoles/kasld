@@ -438,11 +438,11 @@ decoupled architectures like x86_64, each section is randomized independently
 direct map base (`virt_page_offset`) is randomized separately.
 
 RISC-V64 is notable: the module region is anchored to the kernel image
-(`MODULES_VADDR = PFN_ALIGN(&_end) - SZ_2G`, `MODULES_END = PFN_ALIGN(&_start)`),
-so modules shift with the randomized kernel rather than occupying a fixed
-region. See
-[architecture.md → Cross-region derivation](architecture.md#cross-region-derivation)
-for how KASLD exploits this.
+(`MODULES_VADDR = PFN_ALIGN(&_end) - SZ_2G`, `MODULES_END =
+PFN_ALIGN(&_start)`), so modules shift with the randomized kernel rather than
+occupying a fixed region. See [architecture.md → Cross-region
+derivation](architecture.md#cross-region-derivation) for how KASLD exploits
+this.
 
 ## Virtual memory split (vmsplit)
 

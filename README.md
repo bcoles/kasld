@@ -80,15 +80,13 @@ The component binaries support two uses: one technique can be run on its own,
 and `KASLD_COMPONENT_DIR` runs a directory of them in place of the built-in
 set. They are not installed and nothing looks for them.
 
-A hardened configuration (`kernel.dmesg_restrict=1`,
-`kernel.kptr_restrict=1`, `kernel.perf_event_paranoid=2` or higher,
-`kernel.unprivileged_bpf_disabled=1`, and `%pK` pointer hashing) narrows the
-filesystem-oracle
-path, but is only one axis of the vantage:
-side-channel, weak-entropy, and capability-granted techniques are
-independent of these sysctls. For testing, the
-[extra/weaken-kernel-hardening](extra/weaken-kernel-hardening) script
-can temporarily relax these settings (requires root).
+A hardened configuration (`kernel.dmesg_restrict=1`, `kernel.kptr_restrict=1`,
+`kernel.perf_event_paranoid=2` or higher, `kernel.unprivileged_bpf_disabled=1`,
+and `%pK` pointer hashing) narrows the filesystem-oracle path, but is only one
+axis of the vantage: side-channel, weak-entropy, and capability-granted
+techniques are independent of these sysctls. For testing, the
+[extra/weaken-kernel-hardening](extra/weaken-kernel-hardening) script can
+temporarily relax these settings (requires root).
 
 ## Example output
 
@@ -198,7 +196,7 @@ candidate is a fact to act on.
 No. KASLD is sound but not complete: a negative result means its implemented
 techniques did not succeed on this host, from this vantage, in this moment — not
 that the base is out of reach. Exit status `1` is that case and is not an error;
-only `2` and `3` mean no scan happened.
+only `2` means no scan happened.
 [docs/limitations.md](docs/limitations.md) covers the asymmetry.
 
 **Why do two runs on the same host report different windows?**
