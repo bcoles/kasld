@@ -234,7 +234,7 @@ const char *kasld_group_name(const struct kasld_vantage *v, int i) {
 }
 
 const struct kasld_cap_leak kasld_cap_leaks[KASLD_N_CAP_LEAKS] = {
-    {17, "CAP_SYS_RAWIO", "/proc/kcore _stext"},
+    {17, "CAP_SYS_RAWIO", "/proc/kcore image base and direct map"},
     {21, "CAP_SYS_ADMIN", "/proc/iomem physical addresses"},
     {34, "CAP_SYSLOG", "/proc/kallsyms (kptr_restrict unmasked)"},
     {38, "CAP_PERFMON", "perf_event_open kernel sampling"},
