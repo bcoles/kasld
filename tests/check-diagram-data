@@ -21,12 +21,16 @@
 #   kaslr-adoption.svg   vs the KASLR history table in docs/kaslr.md
 #   vmsplit.svg          vs the vmsplit table in docs/kaslr.md
 #
-# What is asserted is MEMBERSHIP, not the plotted values: every architecture the
-# table names appears in the diagram and vice versa, and every constant the table
-# fixes appears verbatim. Residual bit counts are a sample that moves with each
-# harness run, so pinning them here would fail on every honest re-run; the set of
-# things plotted does not move, and a diagram plotting something the table never
-# mentioned is the failure worth catching.
+# What is asserted against a source table is MEMBERSHIP, not the plotted values:
+# every architecture the table names appears in the diagram and vice versa, and
+# every constant the table fixes appears verbatim. Residual bit counts are a
+# sample that moves with each harness run, so pinning them against a table would
+# fail on every honest re-run; the set of things plotted does not move, and a
+# diagram plotting something the table never mentioned is the failure worth
+# catching. The entropy chart's figures are held to its OWN bars instead: its
+# alt text restates each one by hand, the bars are generated, and the two change
+# in the same pass, so they can be required to agree without pinning either to a
+# figure that moves on its own.
 #
 # The remaining fifteen diagrams are conceptual -- they illustrate a mechanism
 # rather than plot a table -- so they have no source to be checked against. They
@@ -167,6 +171,47 @@ if [ -f "$SVG" ]; then
       fail=1
     }
   done
+
+  # The alt text restates every bar's figure, and it is written by hand while
+  # the bars are generated. So the two must agree with EACH OTHER, which is a
+  # different claim from pinning either against the matrix: that was declined
+  # above because a residual moves with every run, and it still is. These two
+  # move together -- regenerating the chart is what changes a bar, and the
+  # sentence describing it has to follow in the same pass. A regeneration that
+  # moved one bar and left the sentence behind would read as a figure the chart
+  # never drew, and nothing else looks at the alt text at all.
+  alt=$(sed -n 's|^!\[\(.*\)\](diagrams/residual-entropy-by-arch\.svg)$|\1|p' "$MTX" | head -1)
+  if [ -z "$alt" ]; then
+    printf '%s  the entropy chart has no alt text to check against its bars%s\n' "$RED" "$RESET"
+    fail=1
+  else
+    # Each bar's label and the figure drawn beside it, in the order emitted.
+    awk '
+      /class="arch"/ { a = $0; sub(/^[^>]*>/, "", a); sub(/<.*/, "", a); cur = a; next }
+      /class="val"/ && cur != "" { v = $0; sub(/^[^>]*>/, "", v); sub(/<.*/, "", v)
+                                   print cur "\t" v; cur = "" }' "$SVG" >"$TMP/bars"
+    require_rows "entropy chart bars" "$TMP/bars" || :
+    while IFS="$(printf '\t')" read -r a v; do
+      [ -n "$a" ] || continue
+      # Arch and figure must sit in the SAME comma-separated clause. A figure
+      # matched anywhere in the sentence would pass while standing next to the
+      # wrong architecture, which is the mistake a hand edit actually makes.
+      printf '%s' "$alt" | tr ',' '\n' | grep -w -- "$a" >"$TMP/clause" || {
+        printf '%s  chart bar missing from the alt text%s: %s\n' "$RED" "$RESET" "$a"
+        fail=1
+        continue
+      }
+      # A span is drawn with an en dash and written out as a range, so each of
+      # its numbers is required rather than the string as drawn.
+      for n in $(printf '%s' "$v" | sed 's/&#8211;/ /g; s/\xe2\x80\x93/ /g'); do
+        grep -qF -- "$n" "$TMP/clause" || {
+          printf '%s  alt text does not give %s as %s%s: clause reads "%s"\n' \
+            "$RED" "$a" "$n" "$RESET" "$(tr -d '\n' <"$TMP/clause")"
+          fail=1
+        }
+      done
+    done <"$TMP/bars"
+  fi
 fi
 
 # ---- kaslr-adoption.svg vs the KASLR history table -----------------------
@@ -215,7 +260,7 @@ if [ -f "$SVG" ]; then
 fi
 
 if [ "$fail" -eq 0 ]; then
-  printf '%scheck-diagram-data: OK%s (%d diagrams; 3 checked against their source tables)\n' \
+  printf '%scheck-diagram-data: OK%s (%d diagrams; 3 checked against their source tables, and the entropy chart against its own alt text)\n' \
     "$GREEN" "$RESET" "$nd"
 else
   printf '%scheck-diagram-data: FAIL%s\n' "$RED" "$RESET"

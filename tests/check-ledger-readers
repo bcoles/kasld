@@ -1,0 +1,224 @@
+#!/bin/sh
+# This file is part of KASLD - https://github.com/bcoles/kasld
+#
+# check-ledger-readers — the readers that turn a boot log into a ledger record
+# take each figure from the block that states it, and record a dash where a
+# block states none. A reader scoped by the key names it expected to follow a
+# block walked into the next one instead, and published a module region's
+# residual entropy in the physical base's column for a whole release; the same
+# shape reads a speculative window's figure as a guaranteed one. Synthetic logs
+# put each case to the reader: a block carrying its count, a block stating a
+# window with no count followed by a sibling that carries one, a guaranteed
+# window with no count followed by the speculative subset of itself, and a block
+# carrying only the baseline the count is measured against. Nothing may be
+# substituted for an absent figure — not a sibling's, and not the same quantity
+# re-resolved beside the hardening posture — and the absence is named on stderr
+# rather than passed on silently, since a dash in a table says nothing about
+# which key was missing. Every count a reader does return is held against a real
+# JSON parse of the same document, so the shell scan cannot drift from the
+# format it reads
+#
+# -- end of published summary (docs/testing.md) --
+#
+# The fixtures are written here rather than taken from tests/vm/*/logs: an
+# archived log is a host artefact, absent on a machine that has never swept, and
+# a guard that silently passes where its input is missing is the dependency that
+# hides. They are shaped like the emitter's output — siblings of `kaslr` at four
+# spaces, their members at six — because that indentation is what the reader's
+# block detection keys on.
+# ---
+# <bcoles@gmail.com>
+
+set -u
+
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+RUN="$ROOT/tests/vm/run"
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"' EXIT INT TERM
+
+if [ -t 1 ]; then RED=$(printf '\033[31m'); GREEN=$(printf '\033[32m')
+  RESET=$(printf '\033[0m'); else RED=; GREEN=; RESET=; fi
+
+fail=0
+note() { printf '  %s\n' "$1" >&2; }
+bad() { printf '%sFAIL%s %s\n' "$RED" "$RESET" "$1" >&2; fail=1; }
+
+# read-figure prints the reader's answer on stdout and names an absent figure on
+# stderr, so the two are captured apart.
+read_figure() { # log axis
+  "$RUN" read-figure "$1" "$2" 2>"$TMP/err"
+}
+
+# A log carrying both counts, with the siblings that the old scan fell into
+# sitting right behind each of them.
+cat >"$TMP/counted.json" <<'EOF'
+{
+  "kaslr": {
+    "inferred": {
+      "range_min": "0xffffffff81000000",
+      "range_max": "0xffffffffbc800000",
+      "slots": 477,
+      "slots_initial": 477,
+      "entropy_bits_initial": 9,
+      "entropy_bits": 9
+    },
+    "likely": {
+      "range_min": "0xffffffff81000000",
+      "range_max": "0xffffffff82000000",
+      "slots": 17,
+      "entropy_bits": 4,
+      "speculative": true
+    },
+    "inferred_physical": {
+      "range_min": "0x0000000000000000",
+      "range_max": "0x000000003e800000",
+      "slots": 1001,
+      "entropy_bits_initial": 10,
+      "entropy_bits": 10
+    },
+    "module_base": {
+      "min": "0x0000000000000000",
+      "max": "0x000003ff80000000",
+      "slots": 1073217537,
+      "entropy_bits": 30,
+      "slots_upper_bound": true
+    },
+    "memory_kaslr": {
+      "virt_page_offset_base": { "min": "0x0", "max": "0x1000", "slots": 2, "entropy_bits": 1 }
+    }
+  },
+  "hardening": {
+    "projected_posture": {
+      "current": { "virt_base_entropy_bits": 0, "phys_base_entropy_bits": 0 }
+    }
+  }
+}
+EOF
+
+# 1. A stated count is read from the block that states it, not from a sibling.
+got=$(read_figure "$TMP/counted.json" virt)
+[ "$got" = 9 ] || bad "the virtual count read $got, not the 9 its own block states"
+got=$(read_figure "$TMP/counted.json" phys)
+[ "$got" = 10 ] || {
+  bad "the physical count read $got, not the 10 its own block states"
+  [ "$got" = 30 ] && note "30 is module_base's figure — the block after it"
+}
+got=$(read_figure "$TMP/counted.json" slots)
+[ "$got" = 477 ] || bad "the slot count read $got, not 477"
+
+# 2. Every count a reader returns agrees with a real parse of the same document.
+# The shell scan is a scan; this is the format's own reading of it.
+if command -v python3 >/dev/null 2>&1; then
+  for axis in virt phys; do
+    case $axis in
+      virt) key=inferred ;;
+      phys) key=inferred_physical ;;
+    esac
+    want=$(python3 -c "
+import json,sys
+d=json.load(open('$TMP/counted.json'))
+print(d['kaslr']['$key']['entropy_bits'])
+" 2>/dev/null)
+    got=$(read_figure "$TMP/counted.json" "$axis")
+    [ "$got" = "$want" ] || bad "the $axis reader says $got where the document says $want"
+  done
+else
+  note "python3 absent: the cross-parse half of this guard did not run"
+fi
+
+# 3. A window stated with no count records a dash, and says which key was
+# missing. module_base carries a count directly behind it and the posture
+# carries the same quantity re-resolved; neither may answer for this one.
+cat >"$TMP/uncounted-phys.json" <<'EOF'
+{
+  "kaslr": {
+    "virtual": {
+      "image_base": "0x0000000000100000",
+      "slide_bytes": -4397509640192,
+      "entropy_bits": 0,
+      "slots": 1,
+      "slots_upper_bound": false
+    },
+    "inferred_physical": {
+      "range_min": "0x0000000000000000",
+      "range_max": "0x000000003e800000"
+    },
+    "module_base": {
+      "min": "0x0000000000000000",
+      "max": "0x000003ff80000000",
+      "slots": 1073217537,
+      "entropy_bits": 30,
+      "slots_upper_bound": true
+    }
+  },
+  "hardening": {
+    "projected_posture": {
+      "current": { "virt_base_entropy_bits": 0, "phys_base_entropy_bits": 0 }
+    }
+  }
+}
+EOF
+got=$(read_figure "$TMP/uncounted-phys.json" phys)
+if [ -n "$got" ]; then
+  bad "a window stated with no count answered $got"
+  [ "$got" = 30 ] && note "30 is module_base's — the published defect exactly"
+  [ "$got" = 0 ] && note "0 is the posture's re-resolve, and states a base pinned exactly"
+elif ! grep -q 'inferred_physical states a window with no entropy_bits' "$TMP/err"; then
+  bad "the absent physical figure was not named on stderr"
+  note "a dash in the table does not say which key was missing"
+fi
+
+# 4. The same on the virtual axis, where the block behind it is the SPECULATIVE
+# subset of the very window being read — a figure that is not gated to contain
+# the truth standing in for one that is.
+cat >"$TMP/uncounted-virt.json" <<'EOF'
+{
+  "kaslr": {
+    "inferred": {
+      "range_min": "0xffffffff81000000",
+      "range_max": "0xffffffffbc800000"
+    },
+    "likely": {
+      "range_min": "0xffffffff81000000",
+      "range_max": "0xffffffff82000000",
+      "slots": 17,
+      "entropy_bits": 4,
+      "speculative": true
+    }
+  }
+}
+EOF
+got=$(read_figure "$TMP/uncounted-virt.json" virt)
+if [ -n "$got" ]; then
+  bad "a guaranteed window stated with no count answered $got"
+  [ "$got" = 4 ] && note "4 is the speculative window's figure, which is not gated to contain the truth"
+fi
+
+# 5. The baseline a count is measured against is not the count. `slots_initial`
+# and `entropy_bits_initial` precede their own figures in the emitter's output,
+# so a reader matching the stem rather than the whole key reads the denominator.
+cat >"$TMP/baseline-only.json" <<'EOF'
+{
+  "kaslr": {
+    "inferred": {
+      "range_min": "0xffffffff81000000",
+      "range_max": "0xffffffffbc800000",
+      "slots_initial": 477,
+      "entropy_bits_initial": 9
+    }
+  }
+}
+EOF
+got=$(read_figure "$TMP/baseline-only.json" virt)
+[ -z "$got" ] || {
+  bad "a block carrying only the baseline answered $got"
+  [ "$got" = 9 ] && note "9 is entropy_bits_initial, the set the residual is measured against"
+}
+
+if [ "$fail" -ne 0 ]; then
+  printf '%scheck-ledger-readers: FAIL%s (a figure was taken from the wrong block)\n' \
+    "$RED" "$RESET" >&2
+  exit 1
+fi
+printf '%scheck-ledger-readers: OK%s (a stated count is read from its own block and agrees with a real parse; an absent one records a dash and is named, with a sibling count, a speculative subset, a posture re-resolve and a baseline all declining to answer for it)\n' \
+  "$GREEN" "$RESET"

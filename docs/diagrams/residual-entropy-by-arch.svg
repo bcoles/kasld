@@ -46,9 +46,9 @@
   <rect x="190" y="252" width="307.5" height="18" fill="#2e7d32" opacity="0.85" rx="2"/>
   <text class="val" x="507.5" y="265">14.0</text>
   <text class="arch" x="168" y="296" text-anchor="end">ppc32</text>
-  <rect x="190" y="283" width="253.5" height="18" fill="#2e7d32" opacity="0.85" rx="2"/>
-  <rect x="443.5" y="283" width="54.5" height="18" fill="#2e7d32" opacity="0.30"/>
-  <text class="val" x="508.0" y="296">11.5&#8211;14.0</text>
+  <rect x="190" y="283" width="230.9" height="18" fill="#2e7d32" opacity="0.85" rx="2"/>
+  <rect x="420.9" y="283" width="77.1" height="18" fill="#2e7d32" opacity="0.30"/>
+  <text class="val" x="508.0" y="296">10.5&#8211;14.0</text>
   <text class="arch" x="168" y="327" text-anchor="end">mips</text>
   <rect x="190" y="314" width="285.1" height="18" fill="#2e7d32" opacity="0.85" rx="2"/>
   <text class="val" x="485.1" y="327">13.0</text>

@@ -13,11 +13,12 @@
 # because every committed boot log is sound — which is exactly why a gate that
 # had stopped working would look identical to one that had not. Also asserted:
 # two boots of one cell that disagree render as a span rather than as whichever
-# was last, the number of boots behind the figures is stated, a truncated line
-# is ignored rather than read with its fields shifted, and a matrix pooling
-# records from different sweeps says so. The sweep a row comes from is the one
-# that recorded it last, never the one whose id sorts highest, a sweep id being
-# a label and a UTC stamp only by default. A boot truncates its pair's live log
+# was last, the fewest boots behind any figure is stated, and a truncated line
+# is ignored rather than read with its fields shifted. The sweep a row comes
+# from is the one that recorded it last, never the one whose id sorts highest,
+# a sweep id being a label and a UTC stamp only by default, and the boot floor
+# the matrix discloses is that of the rows it prints rather than of every pair
+# the ledger holds. A boot truncates its pair's live log
 # as qemu starts, so the check also drives the step that runs first: a log
 # never archived is kept before it is overwritten, named by its ledger record
 # only when its own `_text` proves it is that boot, never kept twice or over an
@@ -199,7 +200,7 @@ case $out in
   fail=1 ;;
 esac
 case $out in
-*"Each cell was booted 2 time(s)."*) ;;
+*"Every cell was booted at least 2 time(s)."*) ;;
 *) guard_fail "the number of boots behind the figures was not stated"; fail=1 ;;
 esac
 
@@ -209,18 +210,6 @@ truncated	line") || { guard_fail "a truncated line broke the render"; fail=1; }
 case $out in
 *"$(matrix_row default '12 bits')"*) ;;
 *) guard_fail "a truncated line displaced the record beside it"; fail=1 ;;
-esac
-
-# --- 5. rows from different sweeps are disclosed --------------------------
-older=$(printf '%s' "$sound" | awk -F'\t' 'BEGIN{OFS="\t"} {$1="20250101T000000Z"; $4="hardened"; print}')
-out=$(render "$sound
-$older") || { guard_fail "records from two sweeps did not render"; fail=1; }
-case $out in
-*"sweeps between 20250101T000000Z and 20260101T000000Z"*) ;;
-*)
-  guard_fail "a matrix pooling two sweeps did not say so"
-  printf 'A figure that moved between sweeps moved for a reason no column names.\n' >&2
-  fail=1 ;;
 esac
 
 # --- 5b. the sweep a pair's LAST record names is the one that renders ------
@@ -240,10 +229,29 @@ case $out in
 *"$(matrix_row default '12 bits')"*) ;;
 *) guard_fail "neither sweep rendered a figure for $CELL"; fail=1 ;;
 esac
+
+# --- 5c. the floor is the fewest boots the table PRINTS ------------------
+# The ledger holds pairs the matrix filters out: the nokaslr control, and a
+# paging parameter on an architecture that ignores it. Counted into the footer
+# they describe boots no row rests on, and because the footer states a FLOOR a
+# shallow filtered pair drags it below every row printed. Here the printed pair
+# is booted three times and the filtered one once, so a footer reading the
+# ledger states a floor of one while a footer reading the table states three --
+# the direction that matters, since understating the floor understates what
+# every figure above it rests on. ppc32 is neither x86_64 nor riscv64, so
+# `no5lvl` on it is filtered: as the matrix says, the parameter is ignored
+# there and the boot is a repeat of `default`.
+filtered=$(printf '%s' "$sound" | awk -F'\t' 'BEGIN{OFS="\t"} {$1="20250101T000000Z"; $4="no5lvl"; print}')
+deep=$(printf '%s' "$sound" | awk -F'\t' 'BEGIN{OFS="\t"} {for (r = 1; r <= 3; r++) { $2 = r; print }}')
+out=$(render "$filtered
+$deep") || { guard_fail "a ledger carrying a filtered pair did not render"; fail=1; }
 case $out in
-*"one sweep, 20260101T000000Z"*) ;;
+*"Every cell was booted at least 3 time(s)."*) ;;
 *)
-  guard_fail "the rendered row did not come from the stamped sweep alone"
+  guard_fail "the boot floor counted pairs the table does not print"
+  printf 'The footer states what the FIGURES rest on, so it counts the rows the\n' >&2
+  printf 'table prints -- not every pair the ledger happens to hold.\n' >&2
+  printf '%s\n' "$out" | sed -n 's/^Every cell was booted.*/    &/p' >&2
   fail=1 ;;
 esac
 
@@ -388,4 +396,4 @@ elif ! printf '%s\n' "$body" | sed -n "${guard_at},$((guard_at + 3))p" | grep -q
 fi
 
 [ "$fail" = 0 ] || exit 1
-guard_ok "record shape agrees in 3 places ($declared fields); the gate refuses a truth outside its window; disagreeing boots render as a span; short lines and mixed sweeps are handled; a label does not outrank a later sweep; a live log is kept before a boot overwrites it, or the boot is refused"
+guard_ok "record shape agrees in 3 places ($declared fields); the gate refuses a truth outside its window; disagreeing boots render as a span; short lines and mixed sweeps are handled; a label does not outrank a later sweep; the boot floor counts the printed rows; a live log is kept before a boot overwrites it, or the boot is refused"

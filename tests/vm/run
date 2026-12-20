@@ -1527,18 +1527,60 @@ EOF
   verdict "$log" "$name" "$mode" "$SWEEP"
 }
 
-# Virtual-side KASLR residual entropy from a boot log's -j JSON, or empty.
-# entropy_bits appears in both the virt and phys kaslr sub-objects; take the
-# virt one (before the physical/memory markers).
+# One numeric field from ONE named block of the kaslr object in a boot log's -j
+# JSON, or empty. Scoped by brace depth rather than by a list of the keys that
+# may follow the block: `kaslr` carries a `module_base` sibling between
+# `inferred_physical` and `memory_kaslr`, and a reader that stopped only at the
+# names it knew walked straight into it and reported the module band's residual
+# entropy as the physical base's. A depth count cannot go stale as the object
+# gains members.
+#
+# The block names are matched with their opening quote, so `physical` does not
+# match `inferred_physical`. `entropy_bits` is matched with its closing quote,
+# so it does not match `entropy_bits_initial`, which json prints first.
+kaslr_block_field() { # log block field
+  awk -v want="$2" -v field="$3" '
+    index($0, "\"" want "\": {") { inb = 1 }
+    inb {
+      depth += gsub(/\{/, "{") - gsub(/\}/, "}")
+      if ($0 ~ ("\"" field "\":")) { gsub(/[^0-9]/, ""); print; exit }
+      if (depth <= 0) exit
+    }' "$1"
+}
+
+# Is a named block present at all? A block the log never emitted and a block
+# that states a window without a count are different failures, and only the
+# second is suspicious: a window with no count beside it is the shape that let a
+# neighbouring figure be published as this one.
+kaslr_block_present() { # log block
+  awk -v want="$2" 'index($0, "\"" want "\": {") { found = 1; exit }
+                    END { exit !found }' "$1"
+}
+
+# Say so when a block states a window but carries no figure for it. The readers
+# below record a dash for that, which is correct and silent -- too silent: the
+# same absence, papered over by a reader that fell through to whatever figure
+# came next in the log, put a module-band count in the physical column for a
+# whole release. The cost of being wrong here is a wrong number in a published
+# document, so the absence is named on stderr where a sweep log keeps it.
+note_absent_figure() { # log block field
+  kaslr_block_present "$1" "$2" || return 0
+  printf 'vm: %s: %s states a window with no %s; recording a dash rather than a figure from elsewhere in the log\n' \
+    "$1" "$2" "$3" >&2
+}
+
+# Virtual-side KASLR residual entropy, or empty. `virtual` carries the figure
+# where the engine committed to a base and `inferred` where it resolved only a
+# window; where both are printed the former states the same guaranteed count.
 bits_of() {
-  _vbits=$(awk '/"kaslr": *\{/{ink=1}
-       ink && /"(physical|inferred_physical|memory_kaslr)":/{ink=0}
-       ink && /"entropy_bits":/{gsub(/[^0-9]/,""); print; exit}' "$1")
-  # The kaslr object omits slots/entropy_bits when it cannot count -- a window
-  # with an unstated edge. The figure is still reported alongside the posture,
-  # so read it from there rather than treating the absence as an answer.
-  [ -n "$_vbits" ] || _vbits=$(grep -am1 -oE '"virt_base_entropy_bits": *[0-9]+' "$1" |
-    grep -oE '[0-9]+$')
+  _vbits=$(kaslr_block_field "$1" virtual entropy_bits)
+  [ -n "$_vbits" ] || _vbits=$(kaslr_block_field "$1" inferred entropy_bits)
+  # No fallback to the figure beside the hardening posture. That is a separate
+  # re-resolve of the same quantity, and substituting it here is the same move
+  # as falling through to the next figure in the log: it answers "what does this
+  # window admit" with a number this window did not produce. Where the block
+  # states no figure the row records a dash and says which key was missing.
+  [ -n "$_vbits" ] || note_absent_figure "$1" inferred entropy_bits
   printf '%s' "$_vbits"
 }
 
@@ -1548,20 +1590,19 @@ bits_of() {
 # There is no posture fallback as there is for the bits -- a run that could not
 # count has no count to report, and the reader records a dash.
 slots_of() { # log
-  awk '/"kaslr": *\{/{ink=1}
-       ink && /"(physical|inferred_physical|memory_kaslr)":/{ink=0}
-       ink && /"slots":/{gsub(/[^0-9]/,""); print; exit}' "$1"
+  _vslots=$(kaslr_block_field "$1" virtual slots)
+  [ -n "$_vslots" ] || _vslots=$(kaslr_block_field "$1" inferred slots)
+  [ -n "$_vslots" ] || note_absent_figure "$1" inferred slots
+  printf '%s' "$_vslots"
 }
 
 # Physical-side KASLR residual entropy: the entropy_bits inside the phys sub-tree
 # ("physical" / "inferred_physical"), or empty when absent.
 phys_bits_of() {
-  _phbits=$(awk '/"(physical|inferred_physical)": *\{/{inp=1}
-       inp && /"(likely_physical|memory_kaslr)":/{inp=0}
-       inp && /"entropy_bits":/{gsub(/[^0-9]/,""); print; exit}' "$1")
-  # Same fallback as bits_of, on the physical axis.
-  [ -n "$_phbits" ] || _phbits=$(grep -am1 -oE '"phys_base_entropy_bits": *[0-9]+' "$1" |
-    grep -oE '[0-9]+$')
+  _phbits=$(kaslr_block_field "$1" physical entropy_bits)
+  [ -n "$_phbits" ] || _phbits=$(kaslr_block_field "$1" inferred_physical entropy_bits)
+  # No posture fallback, for the reason bits_of gives.
+  [ -n "$_phbits" ] || note_absent_figure "$1" inferred_physical entropy_bits
   printf '%s' "$_phbits"
 }
 
@@ -1893,6 +1934,9 @@ EOF
 
   body=
   rows=0
+  # The boots behind the rows this table PRINTS, as the footer's input: the
+  # ledger holds more than the table shows, and the footer describes the table.
+  shown_boots=
   for a in $arches; do
     case " $unrunnable " in *" ${a%%-*} "*) continue ;; esac
     arch_disp=${a%%-*}
@@ -1917,6 +1961,7 @@ EOF
       no4lvl) [ "$arch_disp" = riscv64 ] || continue ;;
       la57) [ "$arch_disp" = x86_64 ] || continue ;;
       esac
+      shown_boots="${shown_boots}$(printf '%s' "$line" | cut -f8)${nl}"
       rel=$(printf '%s' "$line" | cut -f3)
       src=$(printf '%s' "$line" | cut -f4)
       kas=$(printf '%s' "$line" | cut -f5)
@@ -1948,24 +1993,21 @@ EOF
   # shellcheck disable=SC2016  # backticks are literal markdown, not a subshell
   printf '\nEvery cell is sound: the true base lies inside the guaranteed window, on BOTH the virtual and (where independently resolved) the physical axis, in every boot. `source` = `alpine` (distro kernel) or `mainline` (mainline kernel.org build). `virt residual` / `phys residual` = how much KASLR entropy KASLD could not strip from the virtual text base / physical image base: `exact` = base recovered, KASLR defeated (a byte-exact pin and a below-granularity sub-slot window are the same outcome — the randomized slot is known); `<n> bits` = KASLR-randomized, n bits of the slot still unknown; `<lo>–<hi> bits` = the boots of that cell did not agree, and the span they covered; `—` = KASLR off (nothing randomized to strip). In the `phys residual` column, `coupled` marks an architecture whose physical image base is a fixed projection of the virtual text base (no independent physical axis — recovering the virtual base already determines it); only the decoupled arches (x86-64, arm64, riscv64, s390) carry an independent `exact` / `<n> bits` physical result.\n'
 
-  # What the figures rest on: how many boots each cell got, and how far apart the
-  # sweeps they came from were. A range is only as good as the number of draws
-  # behind it, and a matrix assembled over weeks is a different claim from one
-  # assembled in an hour -- neither can be read off the rows themselves.
-  bmin=$(printf '%s\n' "$agg" | cut -f8 | sort -n | head -1)
-  bmax=$(printf '%s\n' "$agg" | cut -f8 | sort -n | tail -1)
-  smin=$(printf '%s\n' "$sel" | cut -f1 | sort | head -1)
-  smax=$(printf '%s\n' "$sel" | cut -f1 | sort | tail -1)
-  if [ "$bmin" = "$bmax" ]; then
-    printf '\nEach cell was booted %s time(s).' "$bmin"
-  else
-    printf '\nCells were booted between %s and %s times.' "$bmin" "$bmax"
-  fi
-  if [ "$smin" = "$smax" ]; then
-    printf ' Every row comes from one sweep, %s.\n' "$smin"
-  else
-    printf ' Rows come from sweeps between %s and %s: a figure that moved between them moved for a reason the profile column does not name.\n' "$smin" "$smax"
-  fi
+  # What the figures rest on: the fewest boots behind any row the table prints.
+  # A range is only as good as the number of draws behind it, and the floor is
+  # the one figure that qualifies every row at once. Some cells are booted
+  # deeper than others -- the ones whose window the evidence actually narrows
+  # are worth more draws, and the rest would spend them reproducing a constant
+  # -- but a cell booted above the floor rests on more draws than the floor
+  # claims, never fewer, so the floor understates no row and needs no per-cell
+  # accounting beside it.
+  #
+  # Counted over the pairs the table PRINTS. The ledger also holds the pairs
+  # filtered out above -- the nokaslr control, and a paging parameter on an
+  # architecture that ignores it -- and counting those in describes boots no row
+  # rests on.
+  bmin=$(printf '%s' "$shown_boots" | sort -n | head -1)
+  printf '\nEvery cell was booted at least %s time(s).\n' "$bmin"
 
   # An arch that cannot run the payload is disclosed rather than dropped
   # silently, so the matrix cannot be read as having covered it.
@@ -2333,8 +2375,202 @@ flush_batch() {
 arches=$(echo "$TABLE" | awk -F'|' 'NF>1{gsub(/ /,"",$1); print $1}' |
   awk -F- '{print $1"\t"$0}' | LC_ALL=C sort -s -k1,1 | cut -f2)
 
+# `summary`: the condensed per-cell table that leads docs/reproducibility.md,
+# which states each cell's `default` and `perf-open` results and nothing else.
+#
+# A projection of the rendered matrix rather than a second pass over the ledger,
+# so the two cannot disagree by construction -- which is the whole failure the
+# table invites: regenerate the matrix, paste it, forget the summary, and the
+# page states two different results for one run. check-matrix-summary keeps its
+# own derivation and compares the document against it, so a fault in this
+# projection still has a second reader rather than agreeing with itself.
+#
+# Which two scenarios the table carries is an editorial choice the page makes
+# and this reproduces: `default` is the ordinary unprivileged vantage and
+# `perf-open` the one that moves the answer on most architectures.
+cmd_summary() {
+  _sm=$(mktemp) || return 1
+  cmd_table >"$_sm" || { rm -f "$_sm"; return 1; }
+  awk -F'|' -v scens="default kptr-hidden perf-open dmesg-open bpf-open hardened tracefs-open nokaslr no5lvl no4lvl la57" '
+    BEGIN { n = split(scens, a, " "); for (i = 1; i <= n; i++) ok[a[i]] = 1
+      print "| arch | release | source | KASLR | default (virt / phys) | perf-open (virt / phys) |"
+      print "|------|---------|--------|-------|-----------------------|-------------------------|" }
+    /^\| arch \| release \| source \| scenario \| KASLR \|/ { inmx = 1; next }
+    /^Every cell was booted/ { inmx = 0 }
+    inmx && /^\|/ && NF >= 8 {
+      for (i = 2; i < NF; i++) gsub(/^[ \t]+|[ \t]+$/, "", $i)
+      if (!($5 in ok)) next
+      c = $2 "|" $3 "|" $4
+      # First appearance fixes the order, so the summary lists cells exactly as
+      # the matrix does without sorting them a second way.
+      if (!(c in seen)) { seen[c] = 1; order[++rows] = c }
+      if ($5 == "default") { kaslr[c] = $6; d[c] = $7 " / " $8 }
+      if ($5 == "perf-open") { p[c] = $7 " / " $8 }
+    }
+    END { for (i = 1; i <= rows; i++) { c = order[i]; split(c, f, "|")
+        printf "| %s | %s | %s | %s | %s | %s |\n", f[1], f[2], f[3], kaslr[c], d[c], p[c] } }' "$_sm"
+  rm -f "$_sm"
+}
+
+# `table --diff <document>`: what this render changes in an already-published
+# matrix. A claim that a change leaves published results untouched is checkable
+# rather than assertable, and the last claim of that kind was wrong -- two rows
+# moved under it.
+#
+# Figures are compared at BOTH edges and reported apart. A span's high edge is
+# the figure the headline and the soundness claim rest on, and it moves only
+# when something real changes. Its low edge is the luckiest boot in the sample,
+# so it moves whenever the sample does and says nothing about the kernel. Rows
+# are keyed on the four columns that name the pair, so a row added or dropped is
+# reported as that rather than as a figure that moved.
+matrix_rows() { # markdown-file -> key<TAB>virt<TAB>phys
+  # Bounded to the matrix region: between its own header and the provenance
+  # line that closes it. The speculative-narrowing table beneath carries the
+  # same four naming columns and the same scenario names, so a scan keyed only
+  # on those reads its `likely` and `via` columns as this table's residuals and
+  # overwrites the real rows under identical keys. The two headers differ --
+  # this one names KASLR, that one names `guaranteed` -- so the opening is what
+  # distinguishes them, not the rows.
+  awk -F'|' -v scens="default kptr-hidden perf-open dmesg-open bpf-open hardened tracefs-open nokaslr no5lvl no4lvl la57" '
+    BEGIN { n = split(scens, a, " "); for (i = 1; i <= n; i++) ok[a[i]] = 1 }
+    /^\| arch \| release \| source \| scenario \| KASLR \|/ { inmx = 1; next }
+    /^Every cell was booted/ { inmx = 0 }
+    inmx && /^\|/ && NF >= 8 {
+      for (i = 2; i < NF; i++) gsub(/^[ \t]+|[ \t]+$/, "", $i)
+      if (!($5 in ok)) next
+      print $2 "|" $3 "|" $4 "|" $5 "\t" $7 "\t" $8
+    }' "$1"
+}
+
+cmd_table_diff() { # published-document
+  [ -f "${1:-}" ] || { echo "table --diff: no such document: ${1:-}" >&2; return 2; }
+  _td_new=$(mktemp) || return 1
+  cmd_table >"$_td_new" || { rm -f "$_td_new"; return 1; }
+  matrix_rows "$1" >"$_td_new.old"
+  matrix_rows "$_td_new" >"$_td_new.cur"
+  awk -F'\t' '
+    # The first number in a cell is its low edge and the last its high edge, so
+    # one split on non-digits reads "exact", "9 bits" and "11-14 bits" alike,
+    # whatever dash the renderer used. A cell with no digits -- "coupled", an em
+    # dash -- states no figure and is skipped rather than read as zero.
+    function lov(s,   n, a, i) { n = split(s, a, /[^0-9]+/); for (i = 1; i <= n; i++) if (a[i] != "") return a[i] + 0; return (s == "exact" ? 0 : -1) }
+    function hiv(s,   n, a, i) { n = split(s, a, /[^0-9]+/); for (i = n; i >= 1; i--) if (a[i] != "") return a[i] + 0; return (s == "exact" ? 0 : -1) }
+    NR == FNR { ov[$1] = $2; op[$1] = $3; next }
+    {
+      if (!($1 in ov)) { added = added "\n  " $1; na++; next }
+      seen[$1] = 1
+      for (ax = 0; ax < 2; ax++) {
+        o = ax ? op[$1] : ov[$1]; c = ax ? $3 : $2
+        if (o == c) { same++; continue }
+        nm = ax ? "phys" : "virt"
+        if (lov(o) < 0 || lov(c) < 0) continue
+        if (hiv(o) != hiv(c))
+          worst = worst sprintf("\n  %-45s %-5s %14s  ->  %s", $1, nm, o, c)
+        else
+          edge = edge sprintf("\n  %-45s %-5s %14s  ->  %s", $1, nm, o, c)
+      }
+    }
+    END {
+      for (k in ov) if (!(k in seen)) { dropped = dropped "\n  " k; nd++ }
+      printf "figures unchanged: %d\n", same
+      printf "\nWORST CASE MOVED -- the figure the headline rests on:%s\n", (worst ? worst : "\n  none")
+      printf "\nspan edge only -- the sample, not the bound:%s\n", (edge ? edge : "\n  none")
+      if (na) printf "\nrows added (%d):%s\n", na, added
+      if (nd) printf "\nrows dropped (%d):%s\n", nd, dropped
+    }' "$_td_new.old" "$_td_new.cur"
+  rm -f "$_td_new" "$_td_new.old" "$_td_new.cur"
+}
+
+# Two-pass sweep. Pass 1 boots every applicable pair a few times -- enough to
+# state each figure and to expose a pair whose boots disagree. Pass 2 boots only
+# those pairs, to depth.
+#
+# Equal depth everywhere spends most of its boots reproducing constants. A
+# figure the evidence never narrowed is the architecture's own prior: it repeats
+# identically however often it is drawn, and no number of boots will move it. A
+# figure read off an observed address is a sample of where the base landed, and
+# it is the only kind worth more draws -- its low edge is the luckiest landing
+# seen, so it keeps falling as draws are added and seven of them settle nothing.
+# Depth belongs there and nowhere else.
+#
+# The paging modes are narrowed here rather than by hand. `no5lvl` and `no4lvl`
+# append a command-line token only x86_64 and riscv64 parse, and `la57` changes
+# only the accelerator, so on any other cell they boot exactly as `default`
+# would and record it under a profile naming a configuration the guest never
+# had.
+#
+# SWEEP stamps both passes, so a pair deepened in pass 2 carries its pass-1
+# boots too and the matrix spans all of them.
+sweep_pass() { # cells mode reps sweep
+  [ -n "$1" ] || return 0
+  echo "[*] $2 x$3"
+  # shellcheck disable=SC2086  # $1 is a deliberately split cell list
+  SWEEP="$4" REPEATS="$3" "$0" "$1" "$2"
+}
+
+cmd_sweep() {
+  _sw=${SWEEP:-$(date -u +%Y%m%dT%H%M%SZ)}
+  _probe=${PROBE_REPS:-3}
+  _deep=${DEEP_REPS:-17}
+  _sel=${1:-all}
+  _x86=$(printf '%s\n' "$arches" | grep '^x86_64-' | tr '\n' ' ')
+  _rv=$(printf '%s\n' "$arches" | grep '^riscv64-' | tr '\n' ' ')
+  echo "[*] sweep $_sw: pass 1 at $_probe boots, pass 2 at $_deep where boots disagree"
+
+  for _m in default kptr-hidden perf-open dmesg-open bpf-open hardened \
+    tracefs-open nokaslr; do
+    sweep_pass "$_sel" "$_m" "$_probe" "$_sw" || return 1
+  done
+  if [ "$_sel" = all ]; then
+    sweep_pass "$_x86 $_rv" no5lvl "$_probe" "$_sw" || return 1
+    sweep_pass "$_rv" no4lvl "$_probe" "$_sw" || return 1
+    sweep_pass "$_x86" la57 "$_probe" "$_sw" || return 1
+  fi
+
+  # A pair whose boots disagree on either axis. Read from the ledger rather than
+  # from the logs: the record is what the matrix renders, so the figures it
+  # disagrees on are the ones a reader would see disagree.
+  _vary=$(awk -F'\t' -v s="$_sw" '
+    $1 == s {
+      k = $3 "\t" $4; v = $12 "\t" $15
+      if (!(k in seen)) seen[k] = v; else if (seen[k] != v) vary[k] = 1
+    }
+    END { for (k in vary) print k }' "$LEDGER" | sort)
+  _n=$(printf '%s' "$_vary" | grep -c . || true)
+  echo "[*] pass 2: $_n pair(s) disagreed across $_probe boots"
+  [ "$_n" -gt 0 ] || return 0
+
+  for _m in default kptr-hidden perf-open dmesg-open bpf-open hardened \
+    tracefs-open nokaslr no5lvl no4lvl la57; do
+    _cells=$(printf '%s\n' "$_vary" | awk -F'\t' -v m="$_m" '$2 == m { printf "%s ", $1 }')
+    sweep_pass "$_cells" "$_m" "$_deep" "$_sw" || return 1
+  done
+}
+
+# Test seam: print what the ledger readers make of one boot log, so a guard can
+# hold them against a real JSON parser rather than against a second awk scan.
+# Not part of a sweep; it boots nothing and reads only the file named.
+cmd_read_figure() { # log virt|phys|slots
+  case ${2:-} in
+    virt)  bits_of "$1" ;;
+    phys)  phys_bits_of "$1" ;;
+    slots) slots_of "$1" ;;
+    *) echo "read-figure: want virt, phys or slots" >&2; return 2 ;;
+  esac
+  printf '\n'
+}
+
 case "${1:-}" in
-  table | --table)           cmd_table; exit $? ;;
+  summary | --summary)       cmd_summary; exit $? ;;
+  sweep | --sweep)           shift; cmd_sweep "$@"; exit $? ;;
+  read-figure)               shift; cmd_read_figure "$@"; exit $? ;;
+  table | --table)
+    shift
+    case "${1:-}" in
+      --diff) shift; cmd_table_diff "${1:-}"; exit $? ;;
+      '')     cmd_table; exit $? ;;
+      *)      echo "table: unknown argument: $1" >&2; exit 2 ;;
+    esac ;;
   spec-table | --spec-table) cmd_spec_table; exit $? ;;
   chart | --chart)           cmd_chart; exit $? ;;
   fetch-modules)             shift; cmd_fetch_modules "$@"; exit $? ;;
@@ -2369,8 +2605,15 @@ if [ -z "$JOBS" ]; then
 fi
 [ "$mode" = capture ] && JOBS=1
 # One named cell is someone watching one boot, where buffering its output until
-# the end is the wrong trade however many cores are free.
-[ "$sel" = all ] || JOBS=1
+# the end is the wrong trade however many cores are free. A named LIST is batch
+# work and gets the same concurrency as `all`: cells are independent, each holds
+# its own lock, and serialising them is what made a depth pass over eight cells
+# spend ten hours on boots the wide sweep does in under two. The depth pass of
+# `sweep` names its cells by construction, so a list is the ordinary case rather
+# than the exception.
+if [ "$sel" != all ] && [ "$(printf '%s' "$sel" | wc -w)" -le 1 ]; then
+  JOBS=1
+fi
 
 # Hold a cell for the duration of its run. Concurrent runs of the SAME cell share
 # its boot log and its staging directory, and what comes out is not a harness

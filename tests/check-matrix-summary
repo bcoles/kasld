@@ -137,6 +137,16 @@ elif [ "$exc_stated" != "$exc_actual" ]; then
   note "the prose says $exc_stated rows depart from default; the matrix has $exc_actual"
 fi
 
+num_word() { # n -> English, 0..99
+  awk -v n="$1" 'BEGIN {
+    split("zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen", o, " ")
+    split("twenty thirty forty fifty sixty seventy eighty ninety", t, " ")
+    if (n < 20) { print o[n + 1]; exit }
+    r = n % 10
+    printf "%s%s\n", t[int(n / 10) - 1], (r ? "-" o[r + 1] : "")
+  }'
+}
+
 # How many pairs disagreed across their boots, and over how many cells. Both
 # are a function of the fold alone -- a pair disagreed exactly when its row
 # carries a span -- so the prose must not drift from it. The boot count itself
@@ -147,8 +157,7 @@ span_cells=$(awk -F'\t' '$6 ~ /–/ || $7 ~ /–/ { print $1 "|" $2 "|" $3 }' "$
   sort -u | wc -l | tr -d ' ')
 span_stated=$(sed -n 's|.* \([0-9][0-9]*\) of the [0-9][0-9]* pairs returned figures.*|\1|p' "$DOC" | head -1)
 cells_stated=$(sed -n 's|.*spread over \([a-z][a-z]*\) cells.*|\1|p' "$DOC" | head -1)
-words="zero one two three four five six seven eight nine ten"
-cells_word=$(printf '%s' "$words" | awk -v n="$span_cells" '{ print $(n+1) }')
+cells_word=$(num_word "$span_cells")
 if [ -z "$span_stated" ]; then
   note "the sentence stating how many pairs disagreed was reworded — restore the phrasing or update this guard"
 elif [ "$span_stated" != "$span_rows" ]; then
@@ -160,9 +169,130 @@ elif [ "$cells_stated" != "$cells_word" ]; then
   note "the prose says the spans cover $cells_stated cells; the matrix has $span_cells ($cells_word)"
 fi
 
+# --- the figures the vantage-sensitivity prose states -----------------------
+# Everything above this point was already held to the fold. These are the rest
+# of the page's derived numbers, and until now nothing read them: the arch
+# breakdown behind the span count, the two sysctl paragraphs, and every figure
+# in the tracefs extremes table. All are a function of the fold alone, so none
+# of them needs a second source -- only a reader.
+#
+# Not covered, because the fold does not carry it: the sentence comparing how
+# many cells each tracefs file contributes on. That counts component outcomes,
+# which live in the boot logs rather than in any table on the page.
+# Span cells per architecture, as "<word> `<arch>`" -- the form the sentence
+# uses. A breakdown that names an arch carrying no span, or omits one that
+# does, is the drift worth catching: the totals can agree while the split does
+# not.
+awk -F'\t' '$6 ~ /–/ || $7 ~ /–/ { print $1 }' "$TMP/full" | sort -u >"$TMP/sarch"
+while IFS= read -r a; do
+  [ -n "$a" ] || continue
+  n=$(awk -F'\t' -v a="$a" '($6 ~ /–/ || $7 ~ /–/) && $1 == a { print $1 "|" $2 "|" $3 }' \
+    "$TMP/full" | sort -u | wc -l | tr -d ' ')
+  w=$(num_word "$n")
+  grep -q "$w \`$a\`" "$DOC" ||
+    note "the span breakdown does not state \"$w \`$a\`\"; the matrix has $n span cell(s) on $a"
+done <"$TMP/sarch"
+
+# The width of the widest and narrowest span, which the same sentence states.
+span_w=$(awk -F'\t' '
+  function lo(s,  n, a, i) { if (s == "exact") return 0; n = split(s, a, /[^0-9]+/); for (i = 1; i <= n; i++) if (a[i] != "") return a[i] + 0; return -1 }
+  function hi(s,  n, a, i) { if (s == "exact") return 0; n = split(s, a, /[^0-9]+/); for (i = n; i >= 1; i--) if (a[i] != "") return a[i] + 0; return -1 }
+  { for (c = 6; c <= 7; c++) { w = hi($c) - lo($c); if (w > 0) { if (!mn || w < mn) mn = w; if (w > mx) mx = w } } }
+  END { print mn " " mx }' "$TMP/full")
+sw_lo=$(num_word "${span_w% *}"); sw_hi=$(num_word "${span_w#* }")
+grep -q "by between $sw_lo and $sw_hi bits" "$DOC" ||
+  note "the sentence stating the span widths does not say \"by between $sw_lo and $sw_hi bits\""
+
+# kptr_restrict: how many KASLR-on cells read identically under it, how many
+# move, and the arches they sit on. The paragraph's whole argument is that the
+# movers are cells whose own boots disagree, so the split is the claim.
+# Read rather than eval'd: a generated assignment string is one quoting slip
+# away from running whatever a cell name contains.
+read -r kp_same kp_tot kp_moved kp_arch <<EOF
+$(awk -F'\t' '
+  { c = $1 "|" $2 "|" $3; arch[c] = $1
+    if ($4 == "default") { d[c] = $6 " / " $7; on[c] = $5 }
+    if ($4 == "kptr-hidden") k[c] = $6 " / " $7 }
+  END { for (c in on) { if (on[c] != "on") continue; tot++
+      if (d[c] == k[c]) same++; else { moved++; ma[arch[c]]++ } }
+    printf "%d %d %d", same, tot, moved
+    for (a in ma) printf " %s:%d", a, ma[a]; printf "\n" }' "$TMP/full")
+EOF
+grep -q "leaves $kp_same of the $kp_tot KASLR-on cells identical" "$DOC" ||
+  note "the kptr_restrict sentence does not say \"leaves $kp_same of the $kp_tot KASLR-on cells identical\""
+kp_w=$(num_word "$kp_moved")
+grep -q "the $kp_w that" "$DOC" ||
+  note "the kptr_restrict sentence does not say \"the $kp_w that\" move; the matrix has $kp_moved"
+for pair in $kp_arch; do
+  a=${pair%:*}; n=${pair#*:}; w=$(num_word "$n")
+  grep -q "$w \`$a\`" "$DOC" ||
+    note "the kptr_restrict breakdown does not state \"$w \`$a\`\"; the matrix has $n on $a"
+done
+
+# tracefs: how many cells it NARROWS, over how many arches, and the smallest
+# and largest narrowing. A cell that merely reads differently under the two
+# profiles is not one of them -- a span collapsing onto its own floor gives up
+# nothing -- and conflating the two overstated this count by one.
+read -r tf_n tf_tot tf_arch tf_lo tf_hi <<EOF
+$(awk -F'\t' '
+  function lo(s,  n, a, i) { if (s == "exact") return 0; n = split(s, a, /[^0-9]+/); for (i = 1; i <= n; i++) if (a[i] != "") return a[i] + 0; return -1 }
+  { c = $1 "|" $2 "|" $3; arch[c] = $1
+    if ($4 == "default") { dv[c] = $6; on[c] = $5 }
+    if ($4 == "tracefs-open") t[c] = $6 }
+  END { for (c in on) { if (on[c] != "on") continue; tot++
+      if (t[c] == "" || t[c] == dv[c]) continue
+      g = lo(dv[c]) - lo(t[c]); if (g <= 0) continue
+      nar++; ta[arch[c]] = 1
+      if (!mn || g < mn) mn = g; if (g > mx) mx = g }
+    na = 0; for (a in ta) na++
+    printf "%d %d %d %d %d\n", nar, tot, na, mn, mx }' "$TMP/full")
+EOF
+tf_aw=$(num_word "$tf_arch"); tf_lw=$(num_word "$tf_lo"); tf_hw=$(num_word "$tf_hi")
+grep -q "narrows $tf_n of the $tf_tot KASLR-on cells" "$DOC" ||
+  note "the tracefs sentence does not say \"narrows $tf_n of the $tf_tot KASLR-on cells\""
+grep -q "across $tf_aw architectures" "$DOC" ||
+  note "the tracefs sentence does not say \"across $tf_aw architectures\"; the matrix has $tf_arch"
+grep -q "from $tf_lw bit to $tf_hw" "$DOC" ||
+  note "the tracefs sentence does not say \"from $tf_lw bit to $tf_hw\""
+
+# The extremes table beneath it. Which rows it shows is an editorial choice and
+# is not checked; what each row STATES is not. Every row must name a cell of
+# that architecture whose own default and tracefs-open figures are the two it
+# quotes, and its third column must be the difference between their floors.
+awk -F'|' '
+  /^\| cell \| default \| tracefs-open \| given up \|/ { intab = 1; next }
+  intab && !/^\|/ { exit }
+  intab && /^\|[ \t]*-/ { next }
+  intab {
+    for (i = 2; i <= 5; i++) gsub(/^[ \t]+|[ \t]+$/, "", $i)
+    arch = $2; sub(/^`/, "", arch); sub(/`.*/, "", arch)
+    print arch "\t" $3 "\t" $4 "\t" $5
+  }' "$DOC" >"$TMP/extremes"
+while IFS="$(printf '\t')" read -r a dflt tfo given; do
+  [ -n "$a" ] || continue
+  awk -F'\t' -v a="$a" -v d="$dflt" -v t="$tfo" -v g="$given" '
+    function lo(s,  n, b, i) { if (s == "exact") return 0; n = split(s, b, /[^0-9]+/); for (i = 1; i <= n; i++) if (b[i] != "") return b[i] + 0; return -1 }
+    { c = $1 "|" $2 "|" $3
+      if ($4 == "default") dv[c] = $6
+      if ($4 == "tracefs-open") tv[c] = $6
+      arch[c] = $1 }
+    END { for (c in arch) if (arch[c] == a && dv[c] == d && tv[c] == t) {
+            want = lo(d) - lo(t)
+            printf "%s\n", (g == want " bits" || g == want " bit") ? "ok" : "badgap " want
+            exit }
+          print "nocell" }' "$TMP/full" | {
+    read -r verdict rest
+    case $verdict in
+      ok) ;;
+      badgap) note "the extremes row for $a ($dflt -> $tfo) says it gives up $given; the floors differ by $rest" ;;
+      *) note "the extremes row for $a quotes $dflt / $tfo, which no $a cell in the matrix reports" ;;
+    esac
+  }
+done <"$TMP/extremes"
+
 # The renderer's own provenance line must be present, because the prose no
 # longer states the boot count anywhere else.
-if ! grep -qE '^(Each cell was booted [0-9]+ time\(s\)|Cells were booted between [0-9]+ and [0-9]+ times)\.' "$DOC"; then
+if ! grep -qE '^Every cell was booted at least [0-9]+ time\(s\)\.' "$DOC"; then
   note "the generated line stating how many boots each figure rests on is missing from the page"
 fi
 

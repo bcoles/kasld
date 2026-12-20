@@ -1424,6 +1424,7 @@ lint :
 	    $(TEST_DIR)/check-cross-triple \
 	    $(TEST_DIR)/check-cross-skips \
 	    $(TEST_DIR)/check-vm-ledger \
+	    $(TEST_DIR)/check-ledger-readers \
 	    $(TEST_DIR)/check-zlib-components \
 	    $(TEST_DIR)/check-component-prune \
 	    $(TEST_DIR)/check-builtin-components \

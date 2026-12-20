@@ -231,7 +231,7 @@ table varies every axis, the chart holds all but one still: a single kernel line
 defconfig, every figure read at the default vantage. What is left differing
 between the bars is the architecture:
 
-![How much kernel address entropy survives, by architecture - one horizontal bar per architecture giving the sound residual in the kernel image base on a single kernel line, each architecture built from its own upstream defconfig and read by an unprivileged user at the default vantage: aarch64 30.6 bits, s390x 28.0, loongarch64 15.4, mips64el 14.0, ppc32 11.5 to 14.0, mips and mipsel 13.0, riscv64 9.0, x86_64 8.9, i686 7.9. Five further architectures - armeb, armv7, powerpc64, ppc64le and riscv32 - do not randomise the kernel image in this configuration and are listed beneath the bars rather than plotted, there being nothing to measure. The axis is scaled in bits along the top and in the slot counts those bits stand for along the bottom, from 1 slot to 1Gi. Bars and figures are unrounded, and the matrix states the same windows rounded up to whole bits. Each bar covers the same boots as its matrix row; where the boots of one disagreed the bar reaches the highest figure any of them left, drawn solid for what survived every boot and faint for what survived some](diagrams/residual-entropy-by-arch.svg)
+![How much kernel address entropy survives, by architecture - one horizontal bar per architecture giving the sound residual in the kernel image base on a single kernel line, each architecture built from its own upstream defconfig and read by an unprivileged user at the default vantage: aarch64 30.6 bits, s390x 28.0, loongarch64 15.4, mips64el 14.0, ppc32 10.5 to 14.0, mips and mipsel 13.0, riscv64 9.0, x86_64 8.9, i686 7.9. Five further architectures - armeb, armv7, powerpc64, ppc64le and riscv32 - do not randomise the kernel image in this configuration and are listed beneath the bars rather than plotted, there being nothing to measure. The axis is scaled in bits along the top and in the slot counts those bits stand for along the bottom, from 1 slot to 1Gi. Bars and figures are unrounded, and the matrix states the same windows rounded up to whole bits. Each bar covers the same boots as its matrix row; where the boots of one disagreed the bar reaches the highest figure any of them left, drawn solid for what survived every boot and faint for what survived some](diagrams/residual-entropy-by-arch.svg)
 
 Each bar is one machine, not an average. No figure in it is a total, a mean or
 a distribution across cells: the matrix is a convenience sample whose shape
@@ -278,17 +278,22 @@ reach.
 
 One consequence is that the bars are reproducible for the wrong reason. A figure
 that is a prior is a constant, so it repeats exactly; a figure the evidence
-actually moves need not. 25 of the 452 pairs returned figures their boots did
-not agree on, spread over eight cells — three `ppc32`, two `x86_64`, two `i686`
-and one `riscv64` — by between one and three bits. In each the lower bound and
-the prior hold still and only the ceiling moves, that ceiling being read off an
-observed address which the draw itself placed: land low and it cuts hard, land
-high and it barely cuts.
+actually moves need not. 30 of the 452 pairs returned figures their boots did
+not agree on, spread over eleven cells — four `i686`, three `ppc32`,
+two `riscv64` and two `x86_64` — by between one and three bits. In every one
+of them the boots that gave the narrow figure are those whose base landed near
+an end of the randomization range rather than in its middle: one edge of the
+window is that range's own bound and the other is read off an observed
+address, so a base landing close to the bound leaves less between the two.
+Every narrowing boot sits in the outer eighth of its cell's range. Which end
+clips is not uniform — `ppc32` narrows at the bottom of its range under every
+vantage but `tracefs`, which clips at the top and, on one release, at both;
+the other three architectures narrow only at the top.
 
 What predicts it is not the architecture. `x86_64` is among them and is
 decoupled, while `mips`, `mipsel` and `mips64el` — which seed from
 `random_get_entropy()` rather than a device-tree value — do not vary at all.
-What the eight have in common is that the evidence narrowed their window: a
+What the eleven have in common is that the evidence narrowed their window: a
 figure left at its starting window cannot move, and a figure the evidence set
 is a function of where the base landed.
 
@@ -377,7 +382,7 @@ The summary names the two scenarios that carry the result: `default` is the
 ordinary unprivileged vantage, and `perf-open` is the one that moves the answer
 on most architectures. The remaining scenarios — `kptr-hidden`, `dmesg-open`,
 `bpf-open`, `hardened`, and the x86 paging modes — restate their cell's
-`default` in all but 45 rows, and the fold beneath carries every one of them.
+`default` in all but 43 rows, and the fold beneath carries every one of them.
 
 | arch | release | source | KASLR | default (virt / phys) | perf-open (virt / phys) |
 |------|---------|--------|-------|-----------------------|-------------------------|
@@ -421,7 +426,7 @@ on most architectures. The remaining scenarios — `kptr-hidden`, `dmesg-open`,
 | powerpc64 | 7.0.0 | mainline | off | — / — | — / — |
 | ppc32 | 5.15.211 | mainline | on | 11–14 bits / coupled | exact / coupled |
 | ppc32 | 6.6.144 | mainline | on | 11–14 bits / coupled | exact / coupled |
-| ppc32 | 7.0.0 | mainline | on | 12–14 bits / coupled | exact / coupled |
+| ppc32 | 7.0.0 | mainline | on | 11–14 bits / coupled | exact / coupled |
 | ppc64le | 6.12.81-0-lts | alpine | off | — / — | — / — |
 | ppc64le | 5.15.211 | mainline | off | — / — | — / — |
 | ppc64le | 6.6.144 | mainline | off | — / — | — / — |
@@ -434,14 +439,14 @@ on most architectures. The remaining scenarios — `kptr-hidden`, `dmesg-open`,
 | riscv64 | 6.6.144 | mainline | on | exact / 9 bits | exact / 9 bits |
 | riscv64 | 7.0.0 | mainline | on | 9 bits / 9 bits | exact / 9 bits |
 | s390x | 6.12.81-0-lts | alpine | on | 39 bits / 10 bits | exact / 10 bits |
-| s390x | 5.15.211 | mainline | on | 16 bits / 10 bits | exact / 9 bits |
-| s390x | 6.6.144 | mainline | on | 16 bits / 10 bits | exact / 9 bits |
+| s390x | 5.15.211 | mainline | on | 16 bits / 10 bits | exact / 10 bits |
+| s390x | 6.6.144 | mainline | on | 16 bits / 10 bits | exact / 10 bits |
 | s390x | 7.0.0 | mainline | on | 28 bits / 10 bits | exact / 10 bits |
 | s390x | 7.0.0 (4level) | mainline | on | 39 bits / 10 bits | exact / 10 bits |
 | x86_64 | 6.12.81-0-virt | alpine | on | 2 bits / 6 bits | exact / 6 bits |
 | x86_64 | 4.19.325 | mainline | on | 4 bits / 9 bits | exact / 9 bits |
 | x86_64 | 5.15.211 | mainline | on | 4–5 bits / 9 bits | exact / 9 bits |
-| x86_64 | 6.6.144 | mainline | on | 5 bits / 9 bits | exact / 9 bits |
+| x86_64 | 6.6.144 | mainline | on | 4–5 bits / 9 bits | exact / 9 bits |
 | x86_64 | 7.0.0 | mainline | on | 9 bits / 9 bits | exact / 9 bits |
 
 <details>
@@ -595,21 +600,21 @@ on most architectures. The remaining scenarios — `kptr-hidden`, `dmesg-open`,
 | i686 | 6.6.144 | mainline | dmesg-open | on | 8 bits | coupled |
 | i686 | 6.6.144 | mainline | bpf-open | on | 8 bits | coupled |
 | i686 | 6.6.144 | mainline | hardened | on | 8 bits | coupled |
-| i686 | 6.6.144 | mainline | tracefs-open | on | 4 bits | coupled |
+| i686 | 6.6.144 | mainline | tracefs-open | on | 3–4 bits | coupled |
 | i686 | 7.0.0 | mainline | default | on | 8 bits | coupled |
 | i686 | 7.0.0 | mainline | kptr-hidden | on | 8 bits | coupled |
 | i686 | 7.0.0 | mainline | perf-open | on | exact | coupled |
 | i686 | 7.0.0 | mainline | dmesg-open | on | 8 bits | coupled |
 | i686 | 7.0.0 | mainline | bpf-open | on | 8 bits | coupled |
 | i686 | 7.0.0 | mainline | hardened | on | 8 bits | coupled |
-| i686 | 7.0.0 | mainline | tracefs-open | on | 4 bits | coupled |
+| i686 | 7.0.0 | mainline | tracefs-open | on | 3–4 bits | coupled |
 | i686 | 7.0.0 (vmsplit2g) | mainline | default | on | 8 bits | coupled |
 | i686 | 7.0.0 (vmsplit2g) | mainline | kptr-hidden | on | 8 bits | coupled |
 | i686 | 7.0.0 (vmsplit2g) | mainline | perf-open | on | exact | coupled |
 | i686 | 7.0.0 (vmsplit2g) | mainline | dmesg-open | on | 8 bits | coupled |
 | i686 | 7.0.0 (vmsplit2g) | mainline | bpf-open | on | 8 bits | coupled |
 | i686 | 7.0.0 (vmsplit2g) | mainline | hardened | on | 8 bits | coupled |
-| i686 | 7.0.0 (vmsplit2g) | mainline | tracefs-open | on | 3–4 bits | coupled |
+| i686 | 7.0.0 (vmsplit2g) | mainline | tracefs-open | on | 2–4 bits | coupled |
 | loongarch64 | 6.18.44-0-lts | alpine | default | on | 9 bits | coupled |
 | loongarch64 | 6.18.44-0-lts | alpine | kptr-hidden | on | 9 bits | coupled |
 | loongarch64 | 6.18.44-0-lts | alpine | perf-open | on | exact | coupled |
@@ -725,17 +730,17 @@ on most architectures. The remaining scenarios — `kptr-hidden`, `dmesg-open`,
 | ppc32 | 6.6.144 | mainline | default | on | 11–14 bits | coupled |
 | ppc32 | 6.6.144 | mainline | kptr-hidden | on | 11–14 bits | coupled |
 | ppc32 | 6.6.144 | mainline | perf-open | on | exact | coupled |
-| ppc32 | 6.6.144 | mainline | dmesg-open | on | 12–14 bits | coupled |
+| ppc32 | 6.6.144 | mainline | dmesg-open | on | 11–14 bits | coupled |
 | ppc32 | 6.6.144 | mainline | bpf-open | on | 12–14 bits | coupled |
 | ppc32 | 6.6.144 | mainline | hardened | on | 11–14 bits | coupled |
 | ppc32 | 6.6.144 | mainline | tracefs-open | on | 9–11 bits | coupled |
-| ppc32 | 7.0.0 | mainline | default | on | 12–14 bits | coupled |
+| ppc32 | 7.0.0 | mainline | default | on | 11–14 bits | coupled |
 | ppc32 | 7.0.0 | mainline | kptr-hidden | on | 11–14 bits | coupled |
 | ppc32 | 7.0.0 | mainline | perf-open | on | exact | coupled |
 | ppc32 | 7.0.0 | mainline | dmesg-open | on | 11–14 bits | coupled |
 | ppc32 | 7.0.0 | mainline | bpf-open | on | 11–14 bits | coupled |
 | ppc32 | 7.0.0 | mainline | hardened | on | 11–14 bits | coupled |
-| ppc32 | 7.0.0 | mainline | tracefs-open | on | 11 bits | coupled |
+| ppc32 | 7.0.0 | mainline | tracefs-open | on | 10–11 bits | coupled |
 | ppc64le | 6.12.81-0-lts | alpine | default | off | — | — |
 | ppc64le | 6.12.81-0-lts | alpine | kptr-hidden | off | — | — |
 | ppc64le | 6.12.81-0-lts | alpine | perf-open | off | — | — |
@@ -818,7 +823,7 @@ on most architectures. The remaining scenarios — `kptr-hidden`, `dmesg-open`,
 | riscv64 | 7.0.0 | mainline | dmesg-open | on | 9 bits | 9 bits |
 | riscv64 | 7.0.0 | mainline | bpf-open | on | 9 bits | 9 bits |
 | riscv64 | 7.0.0 | mainline | hardened | on | 9 bits | 9 bits |
-| riscv64 | 7.0.0 | mainline | tracefs-open | on | 4 bits | 9 bits |
+| riscv64 | 7.0.0 | mainline | tracefs-open | on | 2–4 bits | 9 bits |
 | riscv64 | 7.0.0 | mainline | no5lvl | on | 9 bits | 9 bits |
 | riscv64 | 7.0.0 | mainline | no4lvl | on | 16 bits | 9 bits |
 | s390x | 6.12.81-0-lts | alpine | default | on | 39 bits | 10 bits |
@@ -830,14 +835,14 @@ on most architectures. The remaining scenarios — `kptr-hidden`, `dmesg-open`,
 | s390x | 6.12.81-0-lts | alpine | tracefs-open | on | 28 bits | 10 bits |
 | s390x | 5.15.211 | mainline | default | on | 16 bits | 10 bits |
 | s390x | 5.15.211 | mainline | kptr-hidden | on | 16 bits | 10 bits |
-| s390x | 5.15.211 | mainline | perf-open | on | exact | 9 bits |
+| s390x | 5.15.211 | mainline | perf-open | on | exact | 10 bits |
 | s390x | 5.15.211 | mainline | dmesg-open | on | 16 bits | 10 bits |
 | s390x | 5.15.211 | mainline | bpf-open | on | 16 bits | 10 bits |
 | s390x | 5.15.211 | mainline | hardened | on | 16 bits | 10 bits |
 | s390x | 5.15.211 | mainline | tracefs-open | on | 11 bits | 10 bits |
 | s390x | 6.6.144 | mainline | default | on | 16 bits | 10 bits |
 | s390x | 6.6.144 | mainline | kptr-hidden | on | 16 bits | 10 bits |
-| s390x | 6.6.144 | mainline | perf-open | on | exact | 9 bits |
+| s390x | 6.6.144 | mainline | perf-open | on | exact | 10 bits |
 | s390x | 6.6.144 | mainline | dmesg-open | on | 16 bits | 10 bits |
 | s390x | 6.6.144 | mainline | bpf-open | on | 16 bits | 10 bits |
 | s390x | 6.6.144 | mainline | hardened | on | 16 bits | 10 bits |
@@ -880,17 +885,17 @@ on most architectures. The remaining scenarios — `kptr-hidden`, `dmesg-open`,
 | x86_64 | 5.15.211 | mainline | dmesg-open | on | 5 bits | 9 bits |
 | x86_64 | 5.15.211 | mainline | bpf-open | on | 5 bits | 9 bits |
 | x86_64 | 5.15.211 | mainline | hardened | on | 5 bits | 9 bits |
-| x86_64 | 5.15.211 | mainline | tracefs-open | on | 3–4 bits | 9 bits |
-| x86_64 | 5.15.211 | mainline | no5lvl | on | 3–5 bits | 9 bits |
+| x86_64 | 5.15.211 | mainline | tracefs-open | on | 4 bits | 9 bits |
+| x86_64 | 5.15.211 | mainline | no5lvl | on | 4–5 bits | 9 bits |
 | x86_64 | 5.15.211 | mainline | la57 | on | 4–5 bits | 9 bits |
-| x86_64 | 6.6.144 | mainline | default | on | 5 bits | 9 bits |
+| x86_64 | 6.6.144 | mainline | default | on | 4–5 bits | 9 bits |
 | x86_64 | 6.6.144 | mainline | kptr-hidden | on | 5 bits | 9 bits |
 | x86_64 | 6.6.144 | mainline | perf-open | on | exact | 9 bits |
 | x86_64 | 6.6.144 | mainline | dmesg-open | on | 5 bits | 9 bits |
 | x86_64 | 6.6.144 | mainline | bpf-open | on | 5 bits | 9 bits |
 | x86_64 | 6.6.144 | mainline | hardened | on | 5 bits | 9 bits |
-| x86_64 | 6.6.144 | mainline | tracefs-open | on | 4 bits | 9 bits |
-| x86_64 | 6.6.144 | mainline | no5lvl | on | 3–5 bits | 9 bits |
+| x86_64 | 6.6.144 | mainline | tracefs-open | on | 3–4 bits | 9 bits |
+| x86_64 | 6.6.144 | mainline | no5lvl | on | 4–5 bits | 9 bits |
 | x86_64 | 6.6.144 | mainline | la57 | on | 5 bits | 9 bits |
 | x86_64 | 7.0.0 | mainline | default | on | 9 bits | 9 bits |
 | x86_64 | 7.0.0 | mainline | kptr-hidden | on | 9 bits | 9 bits |
@@ -902,7 +907,7 @@ on most architectures. The remaining scenarios — `kptr-hidden`, `dmesg-open`,
 | x86_64 | 7.0.0 | mainline | no5lvl | on | 9 bits | 9 bits |
 | x86_64 | 7.0.0 | mainline | la57 | on | 9 bits | 9 bits |
 
-Cells were booted between 7 and 90 times. Every row comes from one sweep, 20261001T103923Z.
+Every cell was booted at least 7 time(s).
 
 Where the boots of a row agreed it states one figure; where they did not it
 states the span they covered, because the residual is not a constant of the
@@ -913,7 +918,7 @@ constant.
 
 Two consequences follow for reading the table. A difference between two profile
 rows of one cell that is no larger than that cell's own spread may be the draw
-rather than the profile, since the rows are separate boots; the eight cells with
+rather than the profile, since the rows are separate boots; the eleven cells with
 a span are where that applies. A difference in the *narrowing* direction under a
 more restrictive profile is always the draw and never the profile, because
 withholding a source can only widen a guaranteed window. A profile effect shows
@@ -977,9 +982,8 @@ The module region base is gated the same way on the two architectures that
 publish its value rather than computing it: s390 assigns `MODULES_VADDR` in the
 boot decompressor, and loongarch derives the address from the exported
 `vm_map_base`. Elsewhere it is a compile-time expression, so there is no runtime
-value to read. The loongarch rows in this snapshot carry that gate; the s390x
-rows do not, because the s390 route postdates the sweep they were booted in, so
-every one of their records reads `N/A` on the region axis.
+value to read. Both carry that gate in this snapshot: every loongarch and
+s390x record states a region verdict rather than `N/A`.
 
 The per-region *residual entropy* is not tabulated here, though every run
 publishes a region's candidate count and residual bits beside its window. On the
@@ -1012,41 +1016,44 @@ kernel that leaves perf open to unprivileged callers has no image-base entropy t
 defend, whatever its architecture would otherwise supply.
 
 The mitigation reached for first is the one that does least. `kptr_restrict`
-leaves 40 of the 42 KASLR-on cells identical, and both that move — one `ppc32`,
-one `x86_64` — are cells whose own boots disagree, one reporting a span a bit
-narrower than its unmitigated one and the other a bit wider. Movement in both
-directions at once is not a mitigation taking effect, and which two cells move
-changes with the sample. Nothing here is attributable to
+leaves 40 of the 42 KASLR-on cells identical, and both of the two that
+move — two `x86_64` — are cells whose own boots disagree, each reading
+under the mitigation as the ceiling of the span its unmitigated boots covered.
+A figure that moves outward is not a mitigation taking effect, and which cells
+move changes with the sample. Nothing here is attributable to
 `kptr_restrict`. The routes that matter either parse the kernel's own boot log
 or recover an address from a pointer hash, and neither is what `%pK`
 suppresses. Hiding pointers does not hide the base.
 
 With perf shut, what remains is interface-specific and unevenly spread. Opening
-`tracefs` alone moves 23 of the 42 KASLR-on cells, across nine architectures, by
-anything from one bit to twenty-seven. Every one of the 23 falls below the floor
-of its own cell's spread, so none of it is the draw. The widest and the
+`tracefs` alone narrows 22 of the 42 KASLR-on cells, across nine architectures,
+by anything from one bit to twenty-seven. Every one of the 22 falls below the
+floor of its own cell's spread, so none of it is the draw. A twenty-third cell
+reads differently under the two profiles without narrowing — its span collapses
+onto its own floor — which is the draw and is counted out. The widest and the
 narrowest, with a few in between:
 
 | cell | default | tracefs-open | given up |
 |------|---------|--------------|----------|
 | `s390x` 4-level paging | 39 bits | 12 bits | 27 bits |
 | `aarch64` with function tracing | 31 bits | 7 bits | 24 bits |
+| `aarch64` (Alpine) | 32 bits | 9 bits | 23 bits |
 | `s390x` | 28 bits | 12 bits | 16 bits |
+| `s390x` (Alpine) | 39 bits | 28 bits | 11 bits |
 | `mips64el` | 14 bits | 8 bits | 6 bits |
-| `riscv64` | 9 bits | 4 bits | 5 bits |
-| `x86_64` | 9 bits | 5 bits | 4 bits |
-| `i686` | 8 bits | 4 bits | 4 bits |
-| `x86_64` (older line) | 5 bits | 4 bits | 1 bit |
+| `riscv64` | 9 bits | 2–4 bits | 7 bits |
+| `x86_64` (older line) | 4–5 bits | 3–4 bits | 1 bit |
 
 Two files account for it, and neither is a `%pK` consumer.
 `available_filter_functions_addrs` publishes a byte-exact table of text
 addresses, and exists only where `DYNAMIC_FTRACE` is built in: the `s390`
 defconfig enables function tracing and carries it as shipped, while the `arm64`
-defconfig turns tracing off explicitly, which is why the `aarch64` figure above
-comes from a cell built to have it. `printk_formats` needs no tracing
-configuration at all and is what narrows the rest, `i686` among them; across the
-matrix it contributes on 46 cells against the address table's 12, and no third
-tracefs file contributes anywhere. Neither is named in any of the sysctls above,
+defconfig turns tracing off explicitly, which is why the mainline `aarch64` row
+above comes from a cell built to have it and no other `aarch64` cell carries the
+table at all. `printk_formats` needs no tracing configuration and narrows the
+rest — the Alpine `aarch64` row above gives up 23 bits to it, and `i686` is
+narrowed by it too; across the matrix it contributes on 46 cells against the
+address table's 12, and no third tracefs file contributes anywhere. Neither is named in any of the sysctls above,
 and which of the two a kernel carries follows from a tracing option rather than
 from a hardening decision.
 
