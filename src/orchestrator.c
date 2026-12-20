@@ -2802,6 +2802,11 @@ void kasld_project_posture(const char *const *exclude, int n_exclude,
   const rule_fn *rules = engine_rules(&n_rules);
   const verdict_fn *vrules = engine_verdict_rules(&n_vrules);
   memset(out, 0, sizeof(*out));
+  /* Unknown until counted. An architecture with no physical-base model never
+   * reaches the phys block below, and zero left there by the memset would
+   * report a base pinned exactly on every such arch. */
+  out->vbits = KASLD_POSTURE_BITS_UNKNOWN;
+  out->pbits = KASLD_POSTURE_BITS_UNKNOWN;
   engine_init(&pe);
   engine_build_evidence(&pe.ev, exclude, n_exclude, EV_SCOPE_ALL);
   engine_run_full_floored(&pe, KASLD_SOUND_FLOOR, rules, n_rules, vrules,
@@ -2811,14 +2816,14 @@ void kasld_project_posture(const char *const *exclude, int n_exclude,
     unsigned long slots = quantity_slots(
         Q_VIRT_IMAGE_BASE, &pe.est[Q_VIRT_IMAGE_BASE], KASLD_SOUND_FLOOR,
         pe.constraints, pe.n_constraints, layout.virt_kaslr_align);
-    out->vbits = slots > 0 ? ilog2(slots) : 0;
+    out->vbits = slots > 0 ? ilog2(slots) : KASLD_POSTURE_BITS_UNKNOWN;
   }
 #ifdef KERNEL_PHYS_DEFAULT
   {
     unsigned long slots = quantity_slots(
         Q_PHYS_IMAGE_BASE, &pe.est[Q_PHYS_IMAGE_BASE], KASLD_SOUND_FLOOR,
         pe.constraints, pe.n_constraints, layout.phys_kaslr_align);
-    out->pbits = slots > 0 ? ilog2(slots) : 0;
+    out->pbits = slots > 0 ? ilog2(slots) : KASLD_POSTURE_BITS_UNKNOWN;
   }
 #endif
 }
@@ -2838,14 +2843,25 @@ void kasld_project_posture(const char *const *exclude, int n_exclude,
  *   3 = set-membership: one component ("c_critical") is the sole base pin, so
  *       the base is recoverable (9 bits) only when it is excluded and other
  *       leaks are redundant — exercises the load-bearing and not-required
- *       verdicts in one report. */
+ *       verdicts in one report;
+ *   4 = neither axis counted — the projection is available but the window
+ *       admits no candidate count, so the advisor must state no figure at all
+ *       rather than the zero a memset would leave behind. */
 int kasld_test_projection = 0;
 void kasld_project_posture(const char *const *exclude, int n_exclude,
                            struct projected_posture *out) {
   memset(out, 0, sizeof(*out));
-  if (!kasld_test_projection)
+  if (!kasld_test_projection) {
+    out->vbits = KASLD_POSTURE_BITS_UNKNOWN;
+    out->pbits = KASLD_POSTURE_BITS_UNKNOWN;
     return;
+  }
   out->available = 1;
+  if (kasld_test_projection == 4) {
+    out->vbits = KASLD_POSTURE_BITS_UNKNOWN;
+    out->pbits = KASLD_POSTURE_BITS_UNKNOWN;
+    return;
+  }
   out->pbits = kasld_test_projection == 3 ? 9 : 8;
   if (kasld_test_projection == 2) {
     out->vbits = 9;

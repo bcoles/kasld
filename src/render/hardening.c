@@ -1120,6 +1120,36 @@ static const char *symbol_resolution_json(enum kasld_text_order o) {
   }
 }
 
+/* The entropy one omission forfeits on a single axis, or
+ * KASLD_POSTURE_BITS_UNKNOWN where either posture was uncounted: a delta
+ * against an unknown is unknown, not zero. Callers test it with `> 0`, so an
+ * uncounted axis reads as "nothing shown to be forfeited" rather than as a
+ * load-bearing leak. */
+static int posture_forfeit(int all, int skip) {
+  if (!KASLD_POSTURE_BITS_KNOWN(all) || !KASLD_POSTURE_BITS_KNOWN(skip))
+    return KASLD_POSTURE_BITS_UNKNOWN;
+  return all - skip;
+}
+
+/* Hardening recovers guaranteed bits on an axis only where both postures were
+ * counted. An uncounted current posture is not a smaller number but no number,
+ * and comparing the sentinel against a real figure would report a recoverable
+ * base from the absence of evidence for one. */
+static int posture_exposes(int all, int cur) {
+  return KASLD_POSTURE_BITS_KNOWN(all) && KASLD_POSTURE_BITS_KNOWN(cur) &&
+         all > cur;
+}
+
+/* A bit figure the engine did not count prints as null, exactly as an unstated
+ * address edge does: a consumer keying on the number has to be able to tell an
+ * uncounted window from a base pinned at zero bits. */
+static void json_print_bits_value(int bits) {
+  if (KASLD_POSTURE_BITS_KNOWN(bits))
+    printf("%d", bits);
+  else
+    printf("null");
+}
+
 /* One suggestion's leave-one-out verdict row, indented under it. `silences` is
  * how many base-leaks it removes; skip_* is the posture with every OTHER
  * suggestion applied, so all_* - skip_* is the entropy forfeited by omitting
@@ -1129,7 +1159,7 @@ static const char *symbol_resolution_json(enum kasld_text_order o) {
  * them. */
 static void print_necessity(int silences, int exposure, int all_v, int skip_v,
                             int all_p, int skip_p) {
-  int fv = all_v - skip_v, fp = all_p - skip_p;
+  int fv = posture_forfeit(all_v, skip_v), fp = posture_forfeit(all_p, skip_p);
   if (silences == 0) {
     printf("    no base-leak behind this - recovers nothing\n");
   } else if (fv > 0 || fp > 0) {
@@ -1192,10 +1222,15 @@ static void json_print_projected(int silences, int all_v, int skip_v, int all_p,
                                  int skip_p) {
   printf("        \"silences\": %d,\n", silences);
   printf("        \"projected\": {\n");
-  printf("          \"virt_base_entropy_if_omitted_bits\": %d,\n", skip_v);
-  printf("          \"virt_base_entropy_forfeited\": %d,\n", all_v - skip_v);
-  printf("          \"phys_base_entropy_if_omitted_bits\": %d,\n", skip_p);
-  printf("          \"phys_base_entropy_forfeited\": %d\n", all_p - skip_p);
+  printf("          \"virt_base_entropy_if_omitted_bits\": ");
+  json_print_bits_value(skip_v);
+  printf(",\n          \"virt_base_entropy_forfeited\": ");
+  json_print_bits_value(posture_forfeit(all_v, skip_v));
+  printf(",\n          \"phys_base_entropy_if_omitted_bits\": ");
+  json_print_bits_value(skip_p);
+  printf(",\n          \"phys_base_entropy_forfeited\": ");
+  json_print_bits_value(posture_forfeit(all_p, skip_p));
+  printf("\n");
   printf("        }\n");
 }
 
@@ -1204,7 +1239,7 @@ static void json_print_projected(int silences, int all_v, int skip_v, int all_p,
  * a dash continuation). */
 static void md_print_necessity(int silences, int exposure, int all_v,
                                int skip_v, int all_p, int skip_p) {
-  int fv = all_v - skip_v, fp = all_p - skip_p;
+  int fv = posture_forfeit(all_v, skip_v), fp = posture_forfeit(all_p, skip_p);
   if (silences == 0)
     printf(" - recovers nothing (no base-leak behind it)");
   else if (fv > 0 || fp > 0)
@@ -1517,13 +1552,21 @@ void render_hardening_text(void) {
    * below is then scored by how much of that gap it is load-bearing for (its
    * leave-one-out forfeit), not a marginal-from-here delta. `exposure` is set
    * when hardening can recover any guaranteed bits at all. */
-  int exposure = rep.all_vbits > rep.cur_vbits || rep.all_pbits > rep.cur_pbits;
-  if (rep.has_projection && exposure)
+  int exposure = posture_exposes(rep.all_vbits, rep.cur_vbits) ||
+                 posture_exposes(rep.all_pbits, rep.cur_pbits);
+  /* Both lines state the virtual figure, so neither is printed where that axis
+   * went uncounted -- suppressed exactly as an unavailable projection is,
+   * rather than printed as 0 bits. The two figures stand or fall together: the
+   * fully-hardened window is a widening of the current one, so a counted
+   * `cur` is never paired with an uncounted `all`. */
+  int vstated = rep.has_projection && KASLD_POSTURE_BITS_KNOWN(rep.cur_vbits) &&
+                KASLD_POSTURE_BITS_KNOWN(rep.all_vbits);
+  if (vstated && exposure)
     printf("  %sbase recoverable: %d bits now %s %d bits with all of "
            "the "
            "below applied%s\n",
            c(C_DIM), rep.cur_vbits, GLYPH_ARROW, rep.all_vbits, c(C_RESET));
-  else if (rep.has_projection)
+  else if (vstated)
     printf("  %sguaranteed base already at %d bits; the below silence "
            "speculative-only leaks%s\n",
            c(C_DIM), rep.cur_vbits, c(C_RESET));
@@ -1990,13 +2033,16 @@ void render_hardening_json(void) {
    */
   if (rep.has_projection) {
     printf("    \"projected_posture\": {\n");
-    printf("      \"current\": { \"virt_base_entropy_bits\": %d, "
-           "\"phys_base_entropy_bits\": %d },\n",
-           rep.cur_vbits, rep.cur_pbits);
-    printf(
-        "      \"all_suggestions_applied\": { \"virt_base_entropy_bits\": %d, "
-        "\"phys_base_entropy_bits\": %d, \"components_silenced\": %d }\n",
-        rep.all_vbits, rep.all_pbits, rep.all_impact);
+    printf("      \"current\": { \"virt_base_entropy_bits\": ");
+    json_print_bits_value(rep.cur_vbits);
+    printf(", \"phys_base_entropy_bits\": ");
+    json_print_bits_value(rep.cur_pbits);
+    printf(" },\n");
+    printf("      \"all_suggestions_applied\": { \"virt_base_entropy_bits\": ");
+    json_print_bits_value(rep.all_vbits);
+    printf(", \"phys_base_entropy_bits\": ");
+    json_print_bits_value(rep.all_pbits);
+    printf(", \"components_silenced\": %d }\n", rep.all_impact);
     printf("    },\n");
   }
 
@@ -2217,12 +2263,16 @@ void render_hardening_markdown(void) {
 
   /* Available hardening */
   printf("### Available hardening\n\n");
-  int exposure = rep.all_vbits > rep.cur_vbits || rep.all_pbits > rep.cur_pbits;
-  if (rep.has_projection && exposure)
+  int exposure = posture_exposes(rep.all_vbits, rep.cur_vbits) ||
+                 posture_exposes(rep.all_pbits, rep.cur_pbits);
+  /* Suppressed on an uncounted virtual axis, as in the plain renderer. */
+  int vstated = rep.has_projection && KASLD_POSTURE_BITS_KNOWN(rep.cur_vbits) &&
+                KASLD_POSTURE_BITS_KNOWN(rep.all_vbits);
+  if (vstated && exposure)
     printf("Base recoverable: %d bits now %s %d bits with all of the "
            "below applied.\n\n",
            rep.cur_vbits, GLYPH_ARROW, rep.all_vbits);
-  else if (rep.has_projection)
+  else if (vstated)
     printf("Guaranteed base already at %d bits; the below silence "
            "speculative-only leaks.\n\n",
            rep.cur_vbits);

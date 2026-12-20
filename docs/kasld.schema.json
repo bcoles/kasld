@@ -710,10 +710,10 @@
                   "phys_base_entropy_forfeited"
                 ],
                 "properties": {
-                  "virt_base_entropy_if_omitted_bits": { "type": "integer" },
-                  "virt_base_entropy_forfeited": { "type": "integer" },
-                  "phys_base_entropy_if_omitted_bits": { "type": "integer" },
-                  "phys_base_entropy_forfeited": { "type": "integer" }
+                  "virt_base_entropy_if_omitted_bits": { "type": ["integer", "null"], "description": "Residual entropy in bits, or null where the engine could not count the window. Null is not zero: zero states a base pinned exactly, which is the strongest claim the advisor can make, so an uncounted axis must not borrow it." },
+                  "virt_base_entropy_forfeited": { "type": ["integer", "null"], "description": "Bits forfeited by omitting this suggestion, or null where either posture it is measured between went uncounted - a delta against an unknown is unknown, not zero." },
+                  "phys_base_entropy_if_omitted_bits": { "type": ["integer", "null"], "description": "Residual entropy in bits, or null where the engine could not count the window. Null is not zero: zero states a base pinned exactly, which is the strongest claim the advisor can make, so an uncounted axis must not borrow it." },
+                  "phys_base_entropy_forfeited": { "type": ["integer", "null"], "description": "Bits forfeited by omitting this suggestion, or null where either posture it is measured between went uncounted - a delta against an unknown is unknown, not zero." }
                 }
               }
             }
@@ -730,8 +730,8 @@
               "additionalProperties": false,
               "required": ["virt_base_entropy_bits", "phys_base_entropy_bits"],
               "properties": {
-                "virt_base_entropy_bits": { "type": "integer" },
-                "phys_base_entropy_bits": { "type": "integer" }
+                "virt_base_entropy_bits": { "type": ["integer", "null"], "description": "Residual entropy in bits, or null where the engine could not count the window. Null is not zero: zero states a base pinned exactly, which is the strongest claim the advisor can make, so an uncounted axis must not borrow it." },
+                "phys_base_entropy_bits": { "type": ["integer", "null"], "description": "Residual entropy in bits, or null where the engine could not count the window. Null is not zero: zero states a base pinned exactly, which is the strongest claim the advisor can make, so an uncounted axis must not borrow it." }
               }
             },
             "all_suggestions_applied": {
@@ -743,8 +743,8 @@
                 "components_silenced"
               ],
               "properties": {
-                "virt_base_entropy_bits": { "type": "integer" },
-                "phys_base_entropy_bits": { "type": "integer" },
+                "virt_base_entropy_bits": { "type": ["integer", "null"], "description": "Residual entropy in bits, or null where the engine could not count the window. Null is not zero: zero states a base pinned exactly, which is the strongest claim the advisor can make, so an uncounted axis must not borrow it." },
+                "phys_base_entropy_bits": { "type": ["integer", "null"], "description": "Residual entropy in bits, or null where the engine could not count the window. Null is not zero: zero states a base pinned exactly, which is the strongest claim the advisor can make, so an uncounted axis must not borrow it." },
                 "components_silenced": { "type": "integer" }
               }
             }

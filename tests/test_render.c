@@ -6495,6 +6495,71 @@ static void test_hardening_projection_redundant(void) {
   num_scalar_facts = 0;
 }
 
+/* An axis the engine could not count. quantity_slots returns 0 both for "no
+ * candidate survives" and for a window it cannot put a grid on, and the
+ * projection used to fold that onto 0 bits -- which the advisor states as a
+ * base pinned exactly, the strongest claim it can make, from the least
+ * evidence. The uncounted stub (kasld_test_projection == 4) makes the
+ * projection available while neither axis carries a figure, so the anchor line
+ * is withheld and json emits null rather than a number no reader can tell from
+ * a pin. */
+static void test_hardening_projection_uncounted(void) {
+  reset_results();
+  reset_comp_logs();
+  stage_likely_reset();
+  num_scalar_facts = 0;
+  kasld_env.hardening.kptr_restrict = 1;
+  kasld_env.hardening.lockdown = LOCKDOWN_NONE;
+
+  struct component_log *c = hr_seed_comp("c_lockdown_leak", OUTCOME_SUCCESS);
+  hr_seed_meta(c, "method", "parsed");
+  hr_seed_meta(c, "lockdown", "yes");
+  hr_seed_meta(c, "discloses", "virtual");
+
+  kasld_test_projection = 4;
+
+  struct hardening_report rep;
+  build_hardening_report(&rep);
+
+  /* Available, but neither axis states a figure. */
+  TH_CHECK(rep.has_projection);
+  TH_CHECK(!KASLD_POSTURE_BITS_KNOWN(rep.cur_vbits));
+  TH_CHECK(!KASLD_POSTURE_BITS_KNOWN(rep.cur_pbits));
+  TH_CHECK(!KASLD_POSTURE_BITS_KNOWN(rep.all_vbits));
+  TH_CHECK(!KASLD_POSTURE_BITS_KNOWN(rep.all_pbits));
+
+  /* Neither anchor is printed: an uncounted axis is withheld exactly as an
+   * unavailable projection is, and in particular is never stated as 0 bits. */
+  set_render_mode(OUT_TEXT);
+  capture_stdout(wrap_render_hardening_text, NULL);
+  TH_CHECK(strstr(render_cap, "base recoverable") == NULL);
+  TH_CHECK(strstr(render_cap, "guaranteed base already at") == NULL);
+  TH_CHECK(strstr(render_cap, "0 bits") == NULL);
+  /* An uncounted axis forfeits nothing that can be shown, so no suggestion is
+   * ranked load-bearing off the sentinel. */
+  TH_CHECK(strstr(render_cap, "load-bearing") == NULL);
+
+  set_render_mode(OUT_MARKDOWN);
+  capture_stdout(wrap_render_hardening_markdown, NULL);
+  TH_CHECK(strstr(render_cap, "Base recoverable") == NULL);
+  TH_CHECK(strstr(render_cap, "Guaranteed base already at") == NULL);
+
+  set_render_mode(OUT_JSON);
+  capture_stdout(wrap_render_hardening_json, NULL);
+  TH_CHECK(strstr(render_cap, "\"virt_base_entropy_bits\": null") != NULL);
+  TH_CHECK(strstr(render_cap, "\"phys_base_entropy_bits\": null") != NULL);
+  TH_CHECK(strstr(render_cap, "\"virt_base_entropy_bits\": 0") == NULL);
+  TH_CHECK(strstr(render_cap, "\"phys_base_entropy_bits\": 0") == NULL);
+
+  kasld_test_projection = 0;
+  set_render_mode(OUT_TEXT);
+  kasld_env.hardening.kptr_restrict = 0;
+  kasld_env.hardening.lockdown = LOCKDOWN_NONE;
+  reset_comp_logs();
+  stage_likely_reset();
+  num_scalar_facts = 0;
+}
+
 /* The pointer-hashing gate: a %pK leak tagged sysctl:hashed_pointers is gated
  * by kernel pointer hashing. With hashing on (the modern default) the gate is
  * active, the leak yields nothing (hashed ids fail the kernel-VAS filter), and
@@ -7017,6 +7082,7 @@ int main(void) {
   RUN(test_render_hardening_headline_and_vuln_lines);
   RUN(test_hardening_projection_no_exposure);
   RUN(test_hardening_projection_redundant);
+  RUN(test_hardening_projection_uncounted);
   RUN(test_render_hardening_pointer_hashing_gate);
   RUN(test_group_gate_table_is_complete);
   RUN(test_vantage_group_gate_needs_the_resolved_name);

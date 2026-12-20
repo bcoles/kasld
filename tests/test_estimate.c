@@ -1048,6 +1048,34 @@ static void test_quantity_slots_with_stride(void) {
   TH_CHECK(slots == 9);
 }
 
+/* The first class member inside the window IS address 0.
+ * stride_first_at_or_above returns 0 both for that member and for an overflow,
+ * so a caller reading the return as a bare sentinel drops the range entirely
+ * and reports no candidates where there are 1001 -- a window the renderer then
+ * states without a count, and a posture projection that reads the missing count
+ * as a pinned base. The s390 physical window floors at 0 and its segment
+ * coupling admits residue 0, so both halves of the condition are architectural
+ * rather than contrived. */
+static void test_quantity_slots_stride_member_at_zero(void) {
+  struct constraint cs[1];
+  cs[0] = mk_stride(Q_PHYS_IMAGE_BASE, 0x0ul, 0x100000ul, 1);
+  struct estimate e;
+  quantities[Q_PHYS_IMAGE_BASE].init_top(&e);
+  e.stride = 0x100000ul; /* 1 MiB */
+  e.stride_offset = 0x0ul;
+  e.lo = 0x0ul;
+  e.hi = 0x3e800000ul; /* 1000 MiB above the floor */
+  TH_CHECK(quantity_slots(Q_PHYS_IMAGE_BASE, &e, CONF_BRUTE, cs, 1, 0x4000ul) ==
+           1001);
+
+  /* Lifting the floor one stride off zero drops exactly the member at 0, which
+   * is what pins the count above to that member rather than to an off-by-one
+   * in the closed-range arithmetic. */
+  e.lo = 0x100000ul;
+  TH_CHECK(quantity_slots(Q_PHYS_IMAGE_BASE, &e, CONF_BRUTE, cs, 1, 0x4000ul) ==
+           1000);
+}
+
 int main(void) {
   TEST_SUITE("test_estimate");
 
@@ -1080,6 +1108,7 @@ int main(void) {
   RUN(test_stride_crt_unrepresentable_lcm_declines);
   RUN(test_stride_no_intersection_with_interval_bottom);
   RUN(test_quantity_slots_with_stride);
+  RUN(test_quantity_slots_stride_member_at_zero);
 
   BEGIN_CATEGORY("Greedy resolver");
   RUN(test_resolve_stronger_wins);

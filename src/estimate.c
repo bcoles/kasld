@@ -707,7 +707,15 @@ unsigned long quantity_slots(enum kasld_quantity q, const struct estimate *e,
       /* Stride-pitched: count residue-class members in [lo, hi]. */
       unsigned long first =
           stride_first_at_or_above(rs[i].lo, e->stride, e->stride_offset);
-      if (first == 0 || first > rs[i].hi)
+      /* Disambiguate the sentinel from a legitimate member at address 0,
+       * exactly as stride_intersects_interval does: a 0 return means "no
+       * member" only where the floor's residue differs from the class, which
+       * is the one case the helper overflowed in. Reading every 0 as the
+       * sentinel dropped the whole range, so a window floored at 0 whose class
+       * contains 0 counted no candidates at all. */
+      if ((first == 0 &&
+           (rs[i].lo % e->stride) != (e->stride_offset % e->stride)) ||
+          first > rs[i].hi)
         continue;
       slots += (rs[i].hi - first) / e->stride + 1;
     } else {
