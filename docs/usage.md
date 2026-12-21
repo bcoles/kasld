@@ -209,7 +209,7 @@ about the verbose mode. No banner, no system config, no memory-layout diagram.
 The first line is the answer:
 
 ```
-Kernel image base: 0xffffffff93400000  (likely)
+Kernel image base: 0xffffffffa8c00000  (likely)
 ```
 
 The grade is `guaranteed` where the proven window names that one address,
@@ -298,37 +298,35 @@ the costume of a 64-bit kernel pointer. They are right-aligned instead, so the
 endpoints still form columns.
 
 ```
-KASLD 0.4.3-dev  --  Kernel Address Space Layout Derandomization
+KASLD 0.5.0  --  Kernel Address Space Layout Derandomization
 Target: x86_64 / 7.0.0
 
 Running 109 of 112 components (3 experimental skipped; use -x to enable)...
-[####################] 100%  109/109  40.9s
-1 component timed out after 30s and was killed (prefetch_directmap)
+[####################] 100%  109/109  34.5s
 
-Kernel image base: 0xffffffff93400000  (likely)
+Kernel image base: 0xffffffffa8c00000  (likely)
 
   Quantity             Certainty   Window                                   Candidates        Grain
   -------------------  ----------  ---------------------------------------  ----------------  -----
-  Virtual Image Base   guaranteed  0xffffffff81000000 - 0xffffffffbd400000        483 of 512  2 MiB
-  Virtual Image Base   likely      0xffffffff93400000 slide +0x12400000                    1  2 MiB
-  Physical Image Base  guaranteed           0x1000000 -         0x3d400000               474  2 MiB
-  Physical Image Base  likely               0x1000000 -         0x3c29d000               474  2 MiB
-  Direct Map Base      guaranteed  0xffff800000000000 - 0xffffa4aa80000000            37,547  1 GiB
+  Virtual Image Base   guaranteed  0xffffffff81000000 - 0xffffffffbc800000        477 of 477  2 MiB
+  Virtual Image Base   likely      0xffffffffa8c00000 slide +0x27c00000                    1  2 MiB
+  Physical Image Base  guaranteed           0x1000000 -        0x33c800000    5,715 of 6,081  2 MiB
+  Physical Image Base  likely               0x1000000 -         0x29886400               325  2 MiB
+  Direct Map Base      guaranteed  0xffff880000000000 - 0xffffa4aa80000000  29,355 of 29,355  1 GiB
   Vmalloc Base         guaranteed  0xffff898000000000 - 0xffffd6d580000000  79,191 of 79,191  1 GiB
-  Vmemmap Base         guaranteed  0xffffa98040000000 - 0xfffffd0000000000            85,504  1 GiB
-  Module Region Base   guaranteed  0xffffffffa0000000 - 0xffffffffff000000           389,121  4 KiB
-  Module Region Base   likely      0xffffffffc0000000 - 0xffffffffc0400000             1,025  4 KiB
+  Vmemmap Base         guaranteed  0xffffa98040000000 - 0xfffffd0000000000  85,504 of 85,504  1 GiB
+  Module Region Base   guaranteed  0xffffffffc0000000 - 0xffffffffc0400000    1,025 of 1,025  4 KiB
   Paging Level         guaranteed  48                                                 1 of 2  -
 
   Note: physical and virtual text randomize independently
 
-  Note: 1 sub-range excluded from the windows above; the counts
+  Note: 2 sub-ranges excluded from the windows above; the counts
         already reflect them (-v lists the ranges).
 
 Evidence  (1 finding, 2 components)
   Region             Position  Address             Sources
   -----------------  --------  ------------------  -------
-  virt kernel image  base      0xffffffff93400000        2
+  virt kernel image  base      0xffffffffa8c00000        2
 
 [-v: detailed results, memory map, system info]  [-H: hardening assessment]
 ```
@@ -420,7 +418,7 @@ extra/prepare-bundle $F /tmp/r && KASLD_SYSROOT=/tmp/r ./build/<arch>/kasld -v
     ███▐██▄     ███    ███          ███ ███       ███    ███
     ███ ▀███▄   ███    ███    ▄█    ███ ███▌    ▄ ███   ▄███
     ███   ▀█▀   ███    █▀   ▄████████▀  █████▄▄██ ████████▀
-    ▀                                   ▀ v0.4.3-dev
+    ▀                                   ▀ v0.5.0
 
 Kernel release:               5.15.119-android13-8-00034-gd34029c8258b-ab10871489
 Kernel version:               #1 SMP PREEMPT Wed Sep 27 18:42:24 UTC 2023
