@@ -32,10 +32,14 @@
  * that changed nothing it reads.
  *
  * MINOR increments are additive only -- a new key, a new member of an open
- * vocabulary, or a conditional key becoming unconditional. MAJOR increments
- * where a key is removed or renamed, a value's type or meaning changes, or an
- * unconditional key becomes conditional. A consumer dispatches on MAJOR,
- * ignores keys it does not know, and must not reject a higher MINOR.
+ * vocabulary, a conditional key becoming unconditional, or a value's type
+ * widening to admit `null` where null states that no answer was reached. MAJOR
+ * increments where a key is removed or renamed, a value's type narrows or its
+ * meaning changes, or an unconditional key becomes conditional. A consumer
+ * dispatches on MAJOR, ignores keys it does not know, and must not reject a
+ * higher MINOR -- so a consumer that rejects an unexpected `null` validates
+ * against the schema of the release that wrote the document, not an earlier
+ * one.
  *
  * docs/kasld.schema.json describes exactly this version and pins it as a
  * `const`, so the two cannot disagree; tests/check-json-schema compares them.
