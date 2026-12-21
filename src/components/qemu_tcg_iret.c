@@ -63,6 +63,7 @@
 #error "Architecture is not supported (x86-64 only)"
 #endif
 
+#include "include/entry_text_era.h"
 #include "include/kasld/api.h"
 #include "include/kasld/cli.h"
 #include "include/kasld/hash.h"
@@ -396,10 +397,31 @@ int main(void) {
   // it at CONF_HEURISTIC — the recovery trusts the uname build fingerprint, not
   // proof, so it pins only the likely window; the CONF_PARSED sample above
   // still bounds the guaranteed window soundly if the table is ever stale.
+  int pinned = 0;
   if (de_sym) {
     unsigned long base = kasld_floor_text_base(addr - de_off);
     if (kasld_addr_is_kernel_text(base) && addr >= base) {
       kasld_found("recovered image base: %lx", base);
+      kasld_result_base(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, base, "_text",
+                        CONF_HEURISTIC);
+      pinned = 1;
+    }
+  }
+
+  // No base from a row — either the build has none, which is the ordinary case
+  // on the newest kernels a uname-keyed table cannot cover, or its row produced
+  // an address outside kernel text and was dropped above. Where the entry stubs
+  // sit at the front of .text the offset is not needed: the #DE stub is then
+  // within one KASLR slot of the image base, so the floored sample IS _text.
+  // Reported at the same confidence a row gets -- it rests on a measured layout
+  // bound rather than a proof, so it pins the likely window only, and the
+  // CONF_PARSED sample above goes on bounding the guaranteed window either way.
+  if (!pinned && kasld_entry_text_era() == ENTRY_TEXT_ERA_FRONT) {
+    unsigned long base = kasld_floor_text_base(addr);
+    if (kasld_addr_is_kernel_text(base)) {
+      kasld_found("recovered image base: %lx (entry text at the front "
+                  "of .text)",
+                  base);
       kasld_result_base(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, base, "_text",
                         CONF_HEURISTIC);
     }
