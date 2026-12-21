@@ -192,12 +192,26 @@ if [ "$b_arch" != "$c_arch" ] &&
 fi
 
 # The boot-stable posture: everything a regression gate should compare, and
-# nothing that re-randomizes per boot. Missing blocks (an older kasld -j, KASLR
-# off) coalesce to safe neutral values.
-posture='{
+# nothing that re-randomizes per boot. A missing block coalesces to a safe
+# neutral value where one exists: the posture state defaults to "active", the
+# BEST state, so defaulting it cannot hide a move away from it. An entropy
+# figure has no such value -- 0 is a base pinned exactly, the strongest claim on
+# the scale -- so an absent one stays absent and is handled where it is read.
+#
+# shellcheck disable=SC2016
+posture='
+  # The guaranteed residual on one axis. `inferred` states it wherever a window
+  # was reported. Where that window names exactly one placement the block is
+  # suppressed and the document states the resolved point instead, which carries
+  # the same figure, so the point is a fallback rather than a different
+  # quantity. A window whose candidate set the engine could not count states no
+  # figure at all, and null is what that is.
+  def guar_bits($w; $p):
+    if ($w | type) == "object" then $w.entropy_bits else $p.entropy_bits end;
+{
   kaslr:        (.hardening.kaslr_posture.state // "active"),
-  guar_bits:    (.kaslr.inferred.entropy_bits // 0),
-  pguar_bits:   (.kaslr.inferred_physical.entropy_bits // 0),
+  guar_bits:    guar_bits(.kaslr.inferred; .kaslr.virtual),
+  pguar_bits:   guar_bits(.kaslr.inferred_physical; .kaslr.physical),
   unpatched:    ([(.hardening.patched_vulnerabilities.possibly_unpatched // [])[].component] | sort),
   defenses_off: ([(.hardening.active_defenses // [])[] | select(.active == false) | .gate] | sort),
   confirmed:    ([(.hardening.confirmed_mitigations // [])[].gate] | sort | unique)
@@ -215,12 +229,24 @@ findings=$(jq -rn --argjson b "$b_posture" --argjson c "$c_posture" '
   # a gate must not get wrong -- so an unrankable CHANGE is reported instead,
   # while an unrankable state that stayed put is not a change at all.
   def rank: {"active": 2, "randomization_failed": 1, "disabled": 1, "unsupported": 0}[.];
-  ( if $c.guar_bits < $b.guar_bits
-    then "guaranteed entropy dropped: \($b.guar_bits) -> \($c.guar_bits) bits (virtual)"
-    else empty end ),
-  ( if $c.pguar_bits < $b.pguar_bits
-    then "guaranteed entropy dropped: \($b.pguar_bits) -> \($c.pguar_bits) bits (physical)"
-    else empty end ),
+  # An axis one side did not count cannot be subtracted from the other. Treated
+  # exactly as an unrankable posture state is: the CHANGE is reported, while two
+  # uncounted snapshots are not a change at all. Reporting it is what keeps the
+  # gate from certifying a comparison it did not make -- an uncounted baseline
+  # against a current pinned at 0 bits is the collapse this file exists to
+  # catch, and subtracting one from the other scores it as no change.
+  def bits_or_absent: if . == null then "not counted" else "\(.) bits" end;
+  def bits_finding($bb; $cc; $axis):
+    if $bb == null or $cc == null
+    then ( if $bb != $cc
+           then "guaranteed entropy cannot be compared (\($axis)): baseline "
+                + ($bb | bits_or_absent) + ", current " + ($cc | bits_or_absent)
+           else empty end )
+    elif $cc < $bb
+    then "guaranteed entropy dropped: \($bb) -> \($cc) bits (\($axis))"
+    else empty end;
+  bits_finding($b.guar_bits; $c.guar_bits; "virtual"),
+  bits_finding($b.pguar_bits; $c.pguar_bits; "physical"),
   ( if ($b.kaslr | rank) == null or ($c.kaslr | rank) == null
     then ( if $c.kaslr != $b.kaslr
            then "KASLR posture state changed and cannot be ranked: \($b.kaslr) -> \($c.kaslr)"

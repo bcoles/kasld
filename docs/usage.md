@@ -1201,6 +1201,16 @@ refused the same way: the KASLR grid and the residual entropy are measured per
 architecture, so subtracting one from the other reports a change of scale as
 drift.
 
+Residual entropy is compared only where both snapshots state it. A proven window
+whose candidate set the engine could not count carries its range and no figure,
+and an axis one side did not count is reported as uncomparable rather than
+subtracted: zero bits is a base pinned exactly, the strongest claim on the
+scale, so reading an absent count as zero would let a collapse to a pinned base
+pass as no change. Two snapshots that both omit the figure are not a change at
+all. Where the base is resolved outright the document states it as a point
+rather than a window, and the residual is read from there, so a host whose base
+is pinned still compares as the figure it reports.
+
 ### Fleet summary (`extra/posture-summary`)
 
 To scan a whole estate at once, [extra/posture-summary](../extra/posture-summary)
@@ -1232,6 +1242,14 @@ and because a replayed snapshot states no host of its own. Output is an aligned
 text table by default, or `--markdown` (issue trackers), `--csv`
 (spreadsheets), or `--json` (further tooling). A file that is not a valid
 `kasld -j` snapshot is skipped with a warning rather than aborting the report.
+
+`vbits` and `pbits` are the guaranteed residual on each axis, read from the
+proven window or, where the base is resolved outright and the document states a
+point instead, from that point. A window the engine could not count states no
+figure, which the table renders as `-` (`null` in `--json`, an empty field in
+`--csv`) rather than as `0b`: a host with nothing left to search and a host
+whose residual is unknown are different states, and printing both as zero bits
+makes the stronger claim from the weaker evidence.
 
 `src` is the snapshot's fact source — `live`, `replay`, or `?` for a snapshot
 predating the field. It qualifies every column to its right: a replay reaches

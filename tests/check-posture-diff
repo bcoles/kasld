@@ -52,8 +52,10 @@ cat >"$base" <<'EOF'
   "replay": false,
   "arch": "x86_64",
   "kaslr": {
-    "inferred": { "entropy_bits": 9 },
-    "inferred_physical": { "entropy_bits": 31 },
+    "inferred": { "range_min": "0xffffffff81000000", "range_max": "0xffffffffc0000000",
+                  "slots": 512, "entropy_bits": 9 },
+    "inferred_physical": { "range_min": "0x1000000", "range_max": "0x80000000",
+                           "slots": 2097152, "entropy_bits": 31 },
     "virtual": { "image_base": "0xffffffff81000000", "slide_bytes": 16777216 }
   },
   "hardening": {
@@ -100,6 +102,21 @@ mk noschema  'del(.schema_version)'
 # A posture state outside the ranked set. Reported when it changes, silent when
 # it does not; never scored as the best state, which would pass a real move.
 mk unranked '.hardening.kaslr_posture.state = "quarantined"'
+# A window the engine could not count: the emitter states its range and no
+# count. 0 would be a base pinned exactly -- the strongest claim on the scale --
+# so an absent figure cannot be subtracted from a real one in either direction.
+mk uncounted  'del(.kaslr.inferred.slots) | del(.kaslr.inferred.entropy_bits)'
+mk puncounted 'del(.kaslr.inferred_physical.slots) | del(.kaslr.inferred_physical.entropy_bits)'
+# A base genuinely pinned: one placement left, zero bits. Against an uncounted
+# baseline this is the collapse the gate exists to catch, and it is
+# indistinguishable from it once an absent count is read as zero.
+mk pinned '.kaslr.inferred.slots = 1 | .kaslr.inferred.entropy_bits = 0'
+# The base resolved exactly: the window names one placement, so the emitter
+# suppresses the window block and the document states the point instead. The
+# residual is in the point, and a gate that cannot read it there reports every
+# derandomized host as uncomparable.
+mk point 'del(.kaslr.inferred)
+  | .kaslr.virtual += { "entropy_bits": 0, "slots": 1, "slots_upper_bound": false }'
 echo 'not json{' >"$TMP/broken.json"
 # Valid JSON, but not a kasld snapshot: must error, NOT report a false
 # "entropy dropped to 0" regression.
@@ -118,6 +135,18 @@ want() {
   if [ "$_got" -ne "$_exp" ]; then
     printf '%scheck-posture-diff: FAIL%s — %s: exit %s, want %s\n' \
       "$RED" "$RESET" "$_desc" "$_got" "$_exp" >&2
+    fails=$((fails + 1))
+  fi
+}
+
+# finding BASELINE CURRENT TEXT DESC -- assert a finding line on STDOUT. The
+# verdict alone cannot separate "dropped" from "cannot be compared": both are a
+# finding, so both exit 1, and which one is reported is the whole question on an
+# axis one snapshot did not count.
+finding() {
+  if ! "$TOOL" "$1" "$2" 2>/dev/null | grep -q "$3"; then
+    printf '%scheck-posture-diff: FAIL%s — %s: no finding matching "%s"\n' \
+      "$RED" "$RESET" "$4" "$3" >&2
     fails=$((fails + 1))
   fi
 }
@@ -148,11 +177,17 @@ want 1 "$base" "$TMP/cve.json" "new CVE-class leak"
 want 1 "$base" "$TMP/defoff.json" "defense turned off"
 want 1 "$base" "$TMP/posture.json" "KASLR posture downgraded"
 want 1 "$base" "$TMP/unranked.json" "KASLR posture moved to an unrankable state"
+# An axis one side did not count: reported when it CHANGES, silent when both
+# sides are uncounted -- the treatment an unrankable posture state already gets.
+want 1 "$base" "$TMP/uncounted.json" "current states no virtual entropy count"
+want 1 "$base" "$TMP/puncounted.json" "current states no physical entropy count"
+want 1 "$TMP/uncounted.json" "$TMP/pinned.json" "a base pinned at 0 bits behind an uncounted baseline"
 # 0 = no regression, fact sources agree or cannot be compared
 want 0 "$TMP/replayed.json" "$TMP/replayed.json" "both snapshots replayed"
 want 0 "$base" "$TMP/unstated.json" "current states no fact source"
 want 0 "$TMP/unstated.json" "$TMP/replayed.json" "one side states no fact source"
 want 0 "$TMP/unranked.json" "$TMP/unranked.json" "unrankable posture state, unchanged"
+want 0 "$TMP/uncounted.json" "$TMP/uncounted.json" "both snapshots state no virtual entropy count"
 want 0 "$base" "$TMP/noarch.json" "current states no architecture"
 # 2 = error
 want 2 "$base" "$TMP/replayed.json" "live baseline against a replayed current"
@@ -163,6 +198,20 @@ want 0 "$base" "$TMP/noschema.json" "current states no schema_version"
 want 2 "$base" "$TMP/newmajor.json" "current states a schema MAJOR this tool does not read"
 want 2 "$base" "$TMP/oldmajor.json" "current predates this tool's schema MAJOR"
 want 2 "$base" "$TMP/badschema.json" "current states an unreadable schema_version"
+
+# A collapse to a pinned base must not read as no change, and an uncomparable
+# axis must not read as a drop to zero. Both are exit 1, so the text is what
+# separates them.
+finding "$TMP/uncounted.json" "$TMP/pinned.json" \
+  "cannot be compared (virtual)" "an uncounted baseline is not subtracted from"
+finding "$base" "$TMP/uncounted.json" \
+  "cannot be compared (virtual)" "an uncounted current is not read as 0 bits"
+finding "$base" "$TMP/puncounted.json" \
+  "cannot be compared (physical)" "the physical axis is reported on its own terms"
+# The resolved point carries the same figure the suppressed window would have,
+# so a host whose base is pinned compares as 0 bits rather than as uncomparable.
+finding "$base" "$TMP/point.json" \
+  "dropped: 9 -> 0 bits (virtual)" "the residual is read from the resolved point"
 
 say "$TMP/newmajor.json" "newer than this tool" "a newer snapshot names the tool as stale"
 say "$TMP/oldmajor.json" "predates this tool" "an older snapshot names itself as stale"
@@ -175,5 +224,5 @@ if [ "$fails" -ne 0 ]; then
   exit 1
 fi
 
-printf '%scheck-posture-diff: OK%s (27 cases; reboot ignored, regressions caught)\n' \
+printf '%scheck-posture-diff: OK%s (35 cases; reboot ignored, regressions caught)\n' \
   "$GREEN" "$RESET"

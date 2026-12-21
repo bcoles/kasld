@@ -92,14 +92,26 @@ command -v jq >/dev/null 2>&1 || {
 }
 
 # Per-host posture object. Boot-stable fields only; the resolved base address /
-# slide are never read. Missing blocks (older -j, KASLR off) coalesce safely.
+# slide are never read. A missing block coalesces safely where a neutral value
+# exists; an entropy figure has none, since 0 is a base pinned exactly, so an
+# absent count stays null and each format renders it as no figure.
 # $host is a jq variable (bound with --arg below), not shell expansion.
 # The document format MAJOR the row query below assumes. See docs/usage.md,
 # JSON envelope, for what a MAJOR bump is allowed to change.
 SCHEMA_MAJOR=1
 
 # shellcheck disable=SC2016
-row='{
+row='
+  # The guaranteed residual on one axis. `inferred` states it wherever a window
+  # was reported. Where that window names exactly one placement the block is
+  # suppressed and the document states the resolved point instead, which carries
+  # the same figure, so the point is a fallback rather than a different
+  # quantity. A window whose candidate set the engine could not count states no
+  # figure at all, and null is what that is: a host reporting 0b and one
+  # reporting no count are different states and read differently in the table.
+  def guar_bits($w; $p):
+    if ($w | type) == "object" then $w.entropy_bits else $p.entropy_bits end;
+{
   host:   $host,
   arch:   (.arch // "?"),
   kernel: (.kernel.release // "?"),
@@ -107,8 +119,8 @@ row='{
              (if .replay then "replay" else "live" end)
            else "?" end),
   kaslr:  (.hardening.kaslr_posture.state // "active"),
-  vbits:  (.kaslr.inferred.entropy_bits // 0),
-  pbits:  (.kaslr.inferred_physical.entropy_bits // 0),
+  vbits:  guar_bits(.kaslr.inferred; .kaslr.virtual),
+  pbits:  guar_bits(.kaslr.inferred_physical; .kaslr.physical),
   leaks:  (.hardening.exposure.succeeded // 0),
   total:  (.hardening.exposure.total // 0),
   defenses: ([(.hardening.confirmed_mitigations // [])[].gate] | unique | length),
@@ -172,14 +184,16 @@ markdown)
   # a filename and the fix text is free-form, so neither is guaranteed to be
   # pipe-free; both are escaped to the table syntax.
   jq -rs 'def md: tostring | gsub("\\|"; "\\|");
-    sort_by(.host)[] | "| \(.host|md) | \(.arch|md) | \(.kernel|md) | \(.src|md) | \(.kaslr|md) | \(.vbits) | \(.pbits) | \(.leaks)/\(.total) | \(.defenses) | \(.cves) | \(.topfix|md) |"' "$tmp"
+    def bits: if . == null then "-" else tostring end;
+    sort_by(.host)[] | "| \(.host|md) | \(.arch|md) | \(.kernel|md) | \(.src|md) | \(.kaslr|md) | \(.vbits|bits) | \(.pbits|bits) | \(.leaks)/\(.total) | \(.defenses) | \(.cves) | \(.topfix|md) |"' "$tmp"
   ;;
 text)
   # Header + rows as tab-separated, then align each column to its widest cell.
   {
     echo "$HDR" | tr ' ' '\t'
-    jq -rs 'sort_by(.host)[] | [.host, .arch, .kernel, .src, .kaslr, "\(.vbits)b",
-      "\(.pbits)b", "\(.leaks)/\(.total)", .defenses, .cves, .topfix] | @tsv' "$tmp"
+    jq -rs 'def bits: if . == null then "-" else "\(.)b" end;
+      sort_by(.host)[] | [.host, .arch, .kernel, .src, .kaslr, (.vbits|bits),
+      (.pbits|bits), "\(.leaks)/\(.total)", .defenses, .cves, .topfix] | @tsv' "$tmp"
   } | awk -F'\t' '
     { for (i = 1; i <= NF; i++) { c[NR, i] = $i; if (length($i) > w[i]) w[i] = length($i) } nc = NF; nr = NR }
     END { for (r = 1; r <= nr; r++) { line = ""

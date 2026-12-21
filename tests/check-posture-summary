@@ -46,7 +46,12 @@ host_json() { # $1 = vbits
   "arch": "x86_64",
   "replay": false,
   "kernel": { "release": "6.8.0-test" },
-  "kaslr": { "inferred": { "entropy_bits": $1 }, "inferred_physical": { "entropy_bits": 31 } },
+  "kaslr": {
+    "inferred": { "range_min": "0xffffffff81000000", "range_max": "0xffffffffc0000000",
+                  "slots": 512, "entropy_bits": $1 },
+    "inferred_physical": { "range_min": "0x1000000", "range_max": "0x80000000",
+                           "slots": 2097152, "entropy_bits": 31 }
+  },
   "hardening": {
     "kaslr_posture": { "state": "active" },
     "exposure": { "succeeded": 2, "total": 68 },
@@ -59,11 +64,22 @@ EOF
 host_json 9 >"$TMP/web01.json"
 host_json 16 >"$TMP/db02.json"
 echo 'garbage{' >"$TMP/broken.json"
-# A KASLR-off host: no inferred window (0 bits), posture state present.
+# A KASLR-off host: the base is resolved, so the document states it as a point
+# and omits the window block entirely. The residual lives in the point, which is
+# where the roll-up has to read it from -- a host whose base is pinned reports
+# 0 bits, not "no figure". The shape matters: `kaslr` carrying neither a window
+# nor a point is one `kasld -j` does not emit, and a fixture shaped that way
+# asserts the roll-up's behaviour on a document that cannot arrive.
 cat >"$TMP/off03.json" <<'EOF'
 {
   "arch": "x86_64", "replay": true, "kernel": { "release": "6.8.0-test" },
-  "kaslr": { "disabled": true },
+  "kaslr": {
+    "disabled": true,
+    "virtual": { "image_base": "0xffffffff81000000", "slide_bytes": 0,
+                 "entropy_bits": 0, "slots": 1, "slots_upper_bound": false },
+    "physical": { "image_base": "0x1000000", "slide_bytes": 0,
+                  "entropy_bits": 0, "slots": 1, "slots_upper_bound": false }
+  },
   "hardening": {
     "kaslr_posture": { "state": "disabled" },
     "exposure": { "succeeded": 5, "total": 40 },
@@ -81,6 +97,17 @@ jq 'del(.replay)' "$TMP/web01.json" >"$TMP/legacy.json"
 # of skipping rather than refusing. A higher MINOR is additive and still read.
 jq '.schema_version = "2.0"' "$TMP/web01.json" >"$TMP/future.json"
 jq '.schema_version = "1.9"' "$TMP/db02.json" >"$TMP/minor.json"
+
+# A window the engine could not count: the emitter states its range and no
+# count, so the roll-up has no figure to print. Distinct from a base pinned at 0
+# bits, which is the strongest claim on the scale -- the two must not render
+# alike, or a fleet table cannot tell an unknown residual from a defeated one.
+jq 'del(.kaslr.inferred.slots) | del(.kaslr.inferred.entropy_bits)' \
+  "$TMP/web01.json" >"$TMP/unc04.json"
+# The same on the physical axis, which is where the carving rules that empty a
+# candidate set actually act.
+jq 'del(.kaslr.inferred_physical.slots) | del(.kaslr.inferred_physical.entropy_bits)' \
+  "$TMP/web01.json" >"$TMP/punc05.json"
 
 # An action carrying the markdown cell delimiter. The host label is a filename
 # and the fix text is free-form, so a `|` reaches the table from either; both
@@ -110,10 +137,29 @@ else
   fail "mixed input did not exit 0"
 fi
 
-# A non-active posture rolls up correctly: state shown, 0 residual bits.
+# A non-active posture rolls up correctly: state shown, 0 residual bits read
+# from the resolved point the document states in place of a window.
 off=$("$TOOL" --json "$TMP/off03.json" 2>/dev/null)
 echo "$off" | jq -e '.[0].kaslr == "disabled" and .[0].vbits == 0' >/dev/null ||
   fail "disabled host row wrong (kaslr/vbits)"
+
+# An uncounted window is not a base pinned at 0 bits. Asserted on BOTH axes and
+# in every format: --json states null, the three tabular formats withhold the
+# figure, and the host beside it still carries its own real count -- so the
+# absence is per axis and per host, not a blanked column.
+unc=$("$TOOL" --json "$TMP/unc04.json" "$TMP/punc05.json" "$TMP/web01.json" 2>/dev/null)
+echo "$unc" | jq -e 'map({(.host): [.vbits, .pbits]}) | add ==
+       {"unc04": [null, 31], "punc05": [9, null], "web01": [9, 31]}' >/dev/null ||
+  fail "an uncounted window did not stay null per axis"
+"$TOOL" "$TMP/unc04.json" "$TMP/web01.json" 2>/dev/null |
+  grep -qE '^unc04 .* -  *31b ' ||
+  fail "--text printed no no-figure token for an uncounted window"
+"$TOOL" --markdown "$TMP/unc04.json" 2>/dev/null | grep -q '| - | 31 |' ||
+  fail "--markdown printed no no-figure token for an uncounted window"
+# CSV states a missing number as an empty field rather than a dash: the column
+# is numeric, and a spreadsheet sums a blank where it cannot sum a token.
+"$TOOL" --csv "$TMP/unc04.json" 2>/dev/null | grep -q '"active",,31,' ||
+  fail "--csv did not state an uncounted window as an empty field"
 
 # The fact source is stated per row: live, replay, or unknown -- never guessed.
 "$TOOL" --json "$TMP/web01.json" "$TMP/off03.json" "$TMP/legacy.json" 2>/dev/null |
