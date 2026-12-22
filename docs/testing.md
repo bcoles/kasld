@@ -952,10 +952,10 @@ elsewhere, such as a self-built qemu in a non-standard prefix.
 make test-cross        # or: tests/test-cross
 ```
 
-Compiles eleven suites — `test_engine`, `test_engine_integration`,
+Compiles twelve suites — `test_engine`, `test_engine_integration`,
 `test_estimate`, `test_report`, `test_kasld`, `test_render`, `test_addr_parse`,
-`test_target_model`, `test_proc_kallsyms`, `test_arm64_no_seed` and
-`test_riscv64_no_seed` — with each cross toolchain and
+`test_target_model`, `test_proc_kallsyms`, `test_arm64_no_seed`,
+`test_riscv64_no_seed` and `test_kcore` — with each cross toolchain and
 runs them under qemu-user, so arch-gated rule bodies
 (`#if defined(__aarch64__)` …) execute on their own architecture instead of
 compiling to no-ops on the host. The engine tests are pure, syscall-free C, so

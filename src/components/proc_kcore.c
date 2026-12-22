@@ -14,6 +14,17 @@
 // never the (huge, sparse) segment data — so this touches a few kilobytes,
 // not gigabytes of kernel memory.
 //
+// The headers carry no label, so the image's has to be recognised. An address
+// inside the text window is not enough by itself: that window is where the
+// image MAY be, and on arm64, riscv64 and s390 it also admits the module
+// region, vmalloc or the linear map, any of which can lie below the image. The
+// image is recognised there by being mapped twice (is_second_mapping()). On
+// x86_64 nothing but the image and, above it, modules can be in the window
+// (TEXT_WINDOW_EXCLUSIVE), so its lowest header is the image's.
+//
+// A kernel built without CONFIG_ARCH_PROC_KCORE_TEXT has no header for the
+// image, and no base is reported.
+//
 // The linear-map (KCORE_RAM) headers additionally carry both the direct-map VA
 // (p_vaddr) and the physical base (p_paddr) of each RAM region. The linear map
 // satisfies __va(p) = page_offset_base + (p - PHYS_OFFSET), so for any RAM
@@ -39,14 +50,10 @@
 //                     the open, so it also fires if the file is readable for
 //                     any other reason.
 //
-// Sound only where the kernel text has a dedicated high mapping distinct from
+// Applies only where the kernel text has a mapping of its own, distinct from
 // the direct map (TEXT_TRACKS_DIRECTMAP == 0: x86_64, arm64, riscv64, s390).
-// There, the text window contains exactly one PT_LOAD — the KCORE_TEXT segment
-// — whose p_vaddr is _text; the direct/linear map, vmalloc and vmemmap
-// segments sit at distinct, lower VAs outside the text window. On coupled
-// architectures the text lives inside the direct map, where a RAM segment's
-// p_vaddr can fall in the text window below _text, so the parse would be
-// unsound — the component is inert there.
+// On coupled architectures the text lives inside the direct map and is mapped
+// once, so there is no header to recognise and the component is inert.
 // ---
 // <bcoles@gmail.com>
 
@@ -58,17 +65,21 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 KASLD_EXPLAIN(
     "Reads the ELF program headers of /proc/kcore, the core image of kernel "
     "virtual memory. The text region's PT_LOAD header is built from _text, so "
-    "its p_vaddr is the randomized kernel image base; only the headers are "
-    "read, never the segment data. On x86_64 the linear-map headers also carry "
-    "each RAM segment's virtual and physical base, recovering page_offset_base "
-    "exactly. Opening /proc/kcore needs CAP_SYS_RAWIO and is blocked by kernel "
-    "lockdown; the file is mode 0400 root.");
+    "its p_vaddr is the randomized kernel image base; the headers are "
+    "unlabelled, so it is recognised by its place in the text window or by a "
+    "physical range the linear map also covers. "
+    "Only the headers are read, never the segment data. On x86_64 the "
+    "linear-map headers also carry each RAM segment's virtual and physical "
+    "base, recovering page_offset_base exactly. Opening /proc/kcore needs "
+    "CAP_SYS_RAWIO and is blocked by kernel lockdown; the file is mode 0400 "
+    "root.");
 
 KASLD_META("method:parsed\n"
            "phase:inference\n"
@@ -78,6 +89,111 @@ KASLD_META("method:parsed\n"
            "bypass:CAP_SYS_RAWIO\n");
 
 #if !TEXT_TRACKS_DIRECTMAP
+
+/* Whether a header states a physical base. Regions made of scattered pages
+ * (vmalloc, vmemmap, modules) have none and carry -1. */
+static int has_phys(const Elf64_Phdr *h) {
+  return h->p_type == PT_LOAD && h->p_paddr != (Elf64_Addr)-1;
+}
+
+/* Whether header `i` is a second mapping of RAM that the linear map covers.
+ *
+ * Every RAM header belongs to the linear map, so all of them keep one distance
+ * between virtual and physical address. A second mapping has a distance no
+ * other header shares, and a physical range inside a RAM header's. The kernel
+ * image is one, and some x86_64 kernels list per-CPU entry code as others.
+ *
+ * A physical base of 0 is not accepted. Kernels that do not fill the field in
+ * leave 0 in every header, where it says nothing about the mapping. */
+static int is_second_mapping(const Elf64_Phdr *ph, int n, int i) {
+  const Elf64_Phdr *h = &ph[i];
+  int in_ram = 0;
+
+  if (!has_phys(h) || h->p_paddr == 0)
+    return 0;
+  for (int j = 0; j < n; j++) {
+    const Elf64_Phdr *r = &ph[j];
+    if (j == i || !has_phys(r))
+      continue;
+    if (r->p_vaddr - r->p_paddr == h->p_vaddr - h->p_paddr)
+      return 0;
+    if (h->p_paddr >= r->p_paddr &&
+        h->p_paddr + h->p_memsz <= r->p_paddr + r->p_memsz)
+      in_ram = 1;
+  }
+  return in_ram;
+}
+
+/* The image base, or 0 where no header is certain to be the image's. */
+static unsigned long find_image_base(const Elf64_Phdr *ph, int n) {
+  unsigned long base = 0;
+
+  for (int i = 0; i < n; i++) {
+    unsigned long va = (unsigned long)ph[i].p_vaddr;
+    if (ph[i].p_type != PT_LOAD || !kasld_addr_is_kernel_text(va))
+      continue;
+    if (TEXT_WINDOW_EXCLUSIVE) {
+      if (base == 0 || va < base)
+        base = va;
+    } else if (is_second_mapping(ph, n, i)) {
+      if (base != 0)
+        return 0; /* two candidates: neither can be preferred */
+      base = va;
+    }
+  }
+  return base;
+}
+
+#if PHYS_OFFSET_EXACT
+/* The direct-map base, or 0 where the headers state none or disagree.
+ *
+ * A linear-map header's p_vaddr is a direct-map VA and p_paddr its physical
+ * base. A header without a physical base (0 or -1), or a value that does not
+ * land at a plausible linear-map base, is skipped. So is a second mapping: it
+ * lies in the same range of addresses but outside the linear map. */
+static unsigned long find_directmap_base(const Elf64_Phdr *ph, int n) {
+  unsigned long base = 0;
+
+  for (int i = 0; i < n; i++) {
+    unsigned long va = (unsigned long)ph[i].p_vaddr;
+    unsigned long pa = (unsigned long)ph[i].p_paddr;
+    if (!has_phys(&ph[i]) || pa == 0 || pa >= va ||
+        !kasld_addr_is_directmap(va) || is_second_mapping(ph, n, i))
+      continue;
+    unsigned long cand = va - pa + (unsigned long)PHYS_OFFSET;
+    if (!kasld_addr_is_directmap(cand))
+      continue;
+    if (base != 0 && cand != base)
+      return 0;
+    base = cand;
+  }
+  return base;
+}
+#endif
+
+/* Read the whole program header table into a new allocation. Returns the number
+ * of headers, or 0 where the file is not a complete 64-bit ELF core. */
+static int read_phdrs(int fd, Elf64_Phdr **out) {
+  /* All decoupled-text arches are LP64, so kcore is a 64-bit ELF core. */
+  Elf64_Ehdr eh;
+  if (pread(fd, &eh, sizeof(eh), 0) != (ssize_t)sizeof(eh) ||
+      memcmp(eh.e_ident, ELFMAG, SELFMAG) != 0 ||
+      eh.e_ident[EI_CLASS] != ELFCLASS64 || eh.e_type != ET_CORE ||
+      eh.e_phentsize != sizeof(Elf64_Phdr) || eh.e_phnum == 0 ||
+      eh.e_phnum == PN_XNUM)
+    return 0;
+
+  size_t len = (size_t)eh.e_phnum * sizeof(Elf64_Phdr);
+  Elf64_Phdr *ph = malloc(len);
+  if (!ph)
+    return 0;
+  if (pread(fd, ph, len, (off_t)eh.e_phoff) != (ssize_t)len) {
+    free(ph);
+    return 0;
+  }
+  *out = ph;
+  return eh.e_phnum;
+}
 
 int main(int argc, char **argv) {
   kasld_cli(argc, argv);
@@ -89,62 +205,18 @@ int main(int argc, char **argv) {
     return (errno == EACCES || errno == EPERM) ? KASLD_EXIT_NOPERM
                                                : KASLD_EXIT_UNAVAILABLE;
 
-  /* All decoupled-text arches are LP64, so kcore is a 64-bit ELF core. */
-  Elf64_Ehdr eh;
-  if (pread(fd, &eh, sizeof(eh), 0) != (ssize_t)sizeof(eh) ||
-      memcmp(eh.e_ident, ELFMAG, SELFMAG) != 0 ||
-      eh.e_ident[EI_CLASS] != ELFCLASS64 || eh.e_type != ET_CORE ||
-      eh.e_phentsize < sizeof(Elf64_Phdr) || eh.e_phnum == 0 ||
-      eh.e_phnum == PN_XNUM) {
-    close(fd);
+  Elf64_Phdr *ph = NULL;
+  int n = read_phdrs(fd, &ph);
+  close(fd);
+  if (n == 0) {
     kasld_err("/proc/kcore is not a parseable 64-bit ELF core");
     return KASLD_EXIT_UNAVAILABLE;
   }
-
-  /* Scan the PT_LOAD program headers. The kernel-text segment's p_vaddr is
-   * _text (take the lowest text-window p_vaddr defensively — the text mapping
-   * starts at its lowest address). Where PHYS_OFFSET is exact, a RAM segment's
-   * p_vaddr - p_paddr + PHYS_OFFSET is page_offset_base. e_phnum is bounded so
-   * a garbage header cannot spin. */
-  unsigned int nph = eh.e_phnum > 8192 ? 8192 : eh.e_phnum;
-  unsigned long image_base = 0;
+  unsigned long image_base = find_image_base(ph, n);
 #if PHYS_OFFSET_EXACT
-  unsigned long directmap_base = 0;
-  int directmap_conflict = 0;
+  unsigned long directmap_base = find_directmap_base(ph, n);
 #endif
-  for (unsigned int i = 0; i < nph; i++) {
-    Elf64_Phdr ph;
-    off_t off = (off_t)eh.e_phoff + (off_t)i * eh.e_phentsize;
-    if (pread(fd, &ph, sizeof(ph), off) != (ssize_t)sizeof(ph))
-      break;
-    if (ph.p_type != PT_LOAD)
-      continue;
-    unsigned long va = (unsigned long)ph.p_vaddr;
-    if (kasld_addr_is_kernel_text(va)) {
-      if (image_base == 0 || va < image_base)
-        image_base = va;
-      continue;
-    }
-#if PHYS_OFFSET_EXACT
-    /* Linear-map segment: p_vaddr is a direct-map VA, p_paddr its physical
-     * base. vmalloc/vmemmap headers carry p_paddr 0 (skipped); a value that
-     * does not land at a plausible linear-map base, or that disagrees with an
-     * earlier RAM segment, is discarded rather than pinned. */
-    if (kasld_addr_is_directmap(va)) {
-      unsigned long pa = (unsigned long)ph.p_paddr;
-      if (pa == 0 || pa == (unsigned long)-1 || pa >= va)
-        continue;
-      unsigned long cand = va - pa + (unsigned long)PHYS_OFFSET;
-      if (!kasld_addr_is_directmap(cand))
-        continue;
-      if (directmap_base == 0)
-        directmap_base = cand;
-      else if (cand != directmap_base)
-        directmap_conflict = 1;
-    }
-#endif
-  }
-  close(fd);
+  free(ph);
 
   int found = 0;
   if (image_base != 0) {
@@ -159,7 +231,7 @@ int main(int argc, char **argv) {
     found = 1;
   }
 #if PHYS_OFFSET_EXACT
-  if (directmap_base != 0 && !directmap_conflict) {
+  if (directmap_base != 0) {
     kasld_found("direct-map base (page_offset_base) from /proc/kcore program "
                 "headers: 0x%lx",
                 directmap_base);
@@ -173,18 +245,13 @@ int main(int argc, char **argv) {
   }
 #endif
 
-  if (!found) {
-    kasld_err("no kernel-text or direct-map PT_LOAD segment found in "
+  if (!found)
+    kasld_err("no kernel-text or direct-map PT_LOAD segment identified in "
               "/proc/kcore");
-    return 0;
-  }
   return 0;
 }
 
-#else /* TEXT_TRACKS_DIRECTMAP: kernel text sits inside the direct map, so a   \
-       * kcore PT_LOAD p_vaddr in the text window could be a direct-map        \
-       * segment start below _stext — an unsound base. Inert on coupled      \
-       * arches. */
+#else /* TEXT_TRACKS_DIRECTMAP: the image has no mapping of its own */
 
 int main(void) { return 0; }
 
