@@ -100,10 +100,10 @@ static inline int kasld_mul_ovf(unsigned long a, unsigned long b,
  * - MODULES_START / _END:     Kernel module virtual address range.
  *
  *   CONTRACT: MODULES_START/END is the *validation UNION* across all in-scope
- *   kernel versions, not the snapshot of one. Narrower runtime windows are
- *   anchored from /proc/modules / /sys/module observations
- *   (engine_sync_authoritative); the static window must not exclude any
- *   address a real kernel might assign to a module -- silently rejecting
+ *   kernel versions, not the snapshot of one. Where the region follows the
+ *   image or PAGE_OFFSET, engine_sync_authoritative projects a runtime band
+ *   from what is resolved for that anchor. The static window must not exclude
+ *   any address a real kernel might assign to a module -- silently rejecting
  *   legitimate module leaks is the failure mode this guards against. A
  *   wider-than-truth window admits some non-module addresses (cosmetic where
  *   the band is not used to bound text); a narrower-than-truth window drops

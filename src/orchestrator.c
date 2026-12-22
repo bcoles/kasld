@@ -24,6 +24,7 @@
 #include "include/kasld/engine.h"
 #include "include/kasld/engine_rules.h"
 #include "include/kasld/internal.h"
+#include "include/kasld/memmap.h"
 #include "include/kasld/outcome.h"
 #include "include/kasld/randomize_memory.h"
 #include "include/kasld/regions.h"
@@ -1578,9 +1579,11 @@ static struct engine_resolution g_likely;
 static struct engine_resolution g_config;
 static int g_have_config;
 /* The report model for this run. Built once from the two resolutions above and
- * read by every format; nothing consumes it yet, and the formats migrate onto
- * it one section at a time. */
+ * read by every format. */
 static struct kasld_report g_report;
+#ifndef KASLD_TESTING
+static struct kasld_memmap g_memmap;
+#endif
 static int g_have_likely;
 #endif
 
@@ -3045,19 +3048,18 @@ static void engine_sync_authoritative(const struct engine *e) {
    * a kernel that puts them at the top of the address space would place the
    * rendered band terabytes from where it is.
    *
-   * Two cases, controlled by MODULES_BELOW_TEXT_START:
-   *   - unset (riscv64, "Case A"): MODULES_END is anchored near the kernel
-   *     image's _end (≈ text + image_size). For rendering, use the text
-   *     window's *upper* edge as a usable approximation (within image_size,
-   *     a few MiB on real kernels). Band low edge = upper edge − 2 GiB.
-   *   - set (s390, "Case B"): MODULES_END sits below the image start by up
-   *     to _SEGMENT_SIZE; band high edge ≈ text_min − IMAGE_BASE_OFFSET.
+   * The text base may be anywhere in its window, so the band is the union of
+   * where modules sit for each base the window still holds:
+   *   - low edge: the lowest base less MODULES_END_TO_TEXT_OFFSET, the furthest
+   *     a module lies below the image. module_base_from_text derives the
+   *     module base's floor from the same bound.
+   *   - high edge: the highest base. Where MODULES_BELOW_TEXT_START is set
+   *     (s390) the band ends IMAGE_BASE_OFFSET lower.
    *
-   * 2 GiB is the MODULES_LEN on both arches; absent a per-arch macro, use
-   * the literal constant with this rationale. Gated on virt_image_base_max
-   * being a meaningful (narrowed-or-pinned) value — the static band stays
-   * when the engine has not narrowed text. */
-#define KASLD_MODULES_LEN (2ul * 1024 * 1024 * 1024)
+   * Taking both edges from one end of the window would exclude every module on
+   * a kernel whose base is at the other end. Gated on the text window being a
+   * range, or resolved above the default -- the static band stays when the
+   * engine has not narrowed text. */
   int modules_track_text = 1;
 #if MODULES_ANCHOR_IS_RUNTIME
   {
@@ -3071,23 +3073,18 @@ static void engine_sync_authoritative(const struct engine *e) {
   if (modules_track_text &&
       (vt->hi > vt->lo ||
        vt->lo > (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG)) {
-#if MODULES_BELOW_TEXT_START
-    unsigned long band_end = vt->lo > (unsigned long)IMAGE_BASE_OFFSET
-                                 ? vt->lo - (unsigned long)IMAGE_BASE_OFFSET
-                                 : vt->lo;
-#else
     unsigned long band_end = vt->hi;
+#if MODULES_BELOW_TEXT_START
+    if (band_end > (unsigned long)IMAGE_BASE_OFFSET)
+      band_end -= (unsigned long)IMAGE_BASE_OFFSET;
 #endif
     unsigned long band_start =
-        (band_end > KASLD_MODULES_LEN) ? (band_end - KASLD_MODULES_LEN) : 0ul;
+        vt->lo > (unsigned long)MODULES_END_TO_TEXT_OFFSET
+            ? vt->lo - (unsigned long)MODULES_END_TO_TEXT_OFFSET
+            : 0ul;
     /* A projection is only worth adopting when it lands somewhere. When the
      * text window still reaches the bottom of the arch's kernel VAS the
-     * subtractions above saturate -- on MODULES_BELOW_TEXT_START arches
-     * IMAGE_BASE_OFFSET is itself the default text floor, so an unnarrowed
-     * vt->lo drives band_end to 0 and band_start with it -- and adopting that
-     * writes a degenerate band the map then draws as `modules (pinned)` at
-     * address 0: a pin claim at an address nothing was proven about, and a
-     * validation range that rejects every real module leak. Reject any
+     * subtraction above saturates and no floor is proven. Reject any
      * projection that collapses (inverted, empty, or anchored at 0) and keep
      * the static band instead; per the output contract an absent narrowing
      * says nothing was proven, which is exactly the state here. Stated as a
@@ -3098,12 +3095,7 @@ static void engine_sync_authoritative(const struct engine *e) {
       layout.modules_end = band_end;
     }
   }
-#undef KASLD_MODULES_LEN
 #endif
-
-  /* The module region's validation union. Compile-time by default. */
-  unsigned long mod_union_lo = (unsigned long)MODULES_START;
-  unsigned long mod_union_hi = (unsigned long)MODULES_END;
 
 #if MODULES_RELATIVE_TO_PAGE_OFFSET
   /* Re-derive the module band once the engine has something to say about
@@ -3150,67 +3142,12 @@ static void engine_sync_authoritative(const struct engine *e) {
        * above exists to prevent. Same wrap test that
        * rules/module_base_bounds.c applies to these edges. */
       if (kasld_module_band_floor_sane(po_lo, lo) && hi > lo) {
-        mod_union_lo = lo;
-        mod_union_hi = hi;
         layout.modules_start = lo;
         layout.modules_end = hi;
       }
     }
   }
 #endif
-
-  /* Runtime module-band anchoring (every arch).
-   *
-   * The compile-time MODULES_START/END is the validation UNION across all
-   * in-scope kernel-version layouts -- wide on purpose so no real module
-   * leak is silently rejected. When proc_modules or sysfs_module_sections
-   * have supplied actual module addresses (emitted as VIRT REGION_MODULE
-   * or REGION_MODULE_BAND observations), the runtime band lives in a
-   * much smaller span. Tightening the rendered/JSON layout to that
-   * observed span makes the diagram reflect reality on this kernel, and
-   * replaces the static MODULES_START/END display for arches whose true
-   * region is a fraction of the union (currently arm64 v6.2+ at ~2 GiB
-   * within a ~128 TiB static union).
-   *
-   * Soundness: the observed bounds are clamped to the validation union;
-   * the bounds never widen past what MODULES_START/END allows. If
-   * observations fall entirely outside the union (which would indicate an
-   * unmodelled kernel layout), keep the static window — surfacing the
-   * discrepancy via the wider rendering is more useful than silently
-   * shrinking to a single bogus point. */
-  {
-    unsigned long obs_lo = ULONG_MAX, obs_hi = 0;
-    for (int i = 0; i < e->ev.n_obs; i++) {
-      const struct observation *o = &e->ev.obs[i];
-      if (!o->valid || o->value_kind != OBS_ADDRESS ||
-          o->eff_type != KASLD_TYPE_VIRT)
-        continue;
-      if (o->eff_region != REGION_MODULE && o->eff_region != REGION_MODULE_BAND)
-        continue;
-      if (HAS_LO(o) && o->lo < obs_lo)
-        obs_lo = o->lo;
-      if (HAS_HI(o) && o->hi > obs_hi)
-        obs_hi = o->hi;
-      /* POS_BASE without HI / interior samples still pin the anchor. */
-      unsigned long a = obs_anchor(o);
-      if (a && a < obs_lo)
-        obs_lo = a;
-      if (a > obs_hi)
-        obs_hi = a;
-    }
-    /* Clamped to the validation union, which on a PAGE_OFFSET-relative arch is
-     * the re-derived one above rather than the compile-time macros: gating a
-     * runtime observation on the compile-time band is what dropped genuine
-     * module leaks from a moved-split kernel. mod_union_lo is a variable, so
-     * the s390 case (union floor 0, making the lower clause vacuous) no longer
-     * needs a preprocessor gate to avoid -Wtype-limits. */
-    int in_modules = obs_lo != ULONG_MAX && obs_lo <= obs_hi &&
-                     obs_hi <= mod_union_hi && obs_lo >= mod_union_lo;
-    if (in_modules) {
-      layout.modules_start = obs_lo;
-      layout.modules_end = obs_hi;
-    }
-  }
 
   /* Candidate counts, last: every window and alignment this reads is final by
    * here, and the count must be taken from the same resolution as the window it
@@ -3702,6 +3639,8 @@ static int emit_summary(void) {
   engine_sync_authoritative(&g_auth_engine);
   compute_kaslr_info(&s, &g_auth_engine, g_have_likely ? &g_likely : NULL,
                      g_have_config ? &g_config : NULL, &g_report);
+  kasld_memmap_build(&g_report, &g_memmap);
+  g_report.map = &g_memmap;
 #else
   compute_kaslr_info(&s, NULL, NULL, NULL, NULL);
 #endif

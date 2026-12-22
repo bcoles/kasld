@@ -35,18 +35,19 @@ static void md_print_cell(const char *s) {
   }
 }
 
-/* Print the unique contributing component origins for a (type, section) group,
- * comma-separated — the same source attribution the text readout shows inline
- * (e.g. "(perf_event_open, prefetch)"), so the compact markdown table credits
- * which techniques produced each leak rather than just counting them. */
-static void print_group_sources(enum kasld_addr_type type,
-                                const char *section) {
+/* Print the unique contributing component origins for a (type, section,
+ * optional region) group, comma-separated — the same source attribution the
+ * text readout shows inline (e.g. "(perf_event_open, prefetch)"), so the
+ * compact markdown table credits which techniques produced each leak rather
+ * than just counting them. */
+static void print_group_sources(enum kasld_addr_type type, const char *section,
+                                enum kasld_region region) {
   struct origin_set seen;
   memset(&seen, 0, sizeof(seen));
   for (int i = 0; i < num_results; i++) {
     struct result *r = &results[i];
     if (r->type != type || strcmp(result_section(r), section) != 0 ||
-        !in_bounds(r))
+        (region != REGION_UNKNOWN && r->region != region) || !in_bounds(r))
       continue;
     origin_set_union(&seen, &r->origins);
   }
@@ -59,6 +60,54 @@ static void print_group_sources(enum kasld_addr_type type,
   }
   if (!nseen)
     printf("-");
+}
+
+/* One compact evidence row for a (type, section, optional region) group, or
+ * nothing where the group holds no in-bounds record. */
+static void print_summary_row(enum kasld_addr_type type, const char *section,
+                              enum kasld_region region) {
+  const char *name = group_display_name(type, section, region);
+  char hbuf[32];
+  int count = 0;
+  for (int i = 0; i < num_results; i++) {
+    if (results[i].type == type &&
+        strcmp(result_section(&results[i]), section) == 0 &&
+        (region == REGION_UNKNOWN || results[i].region == region) &&
+        in_bounds(&results[i]))
+      count++;
+  }
+  if (!count)
+    return;
+
+  /* What kind of address a group resolves to. A group carrying an edge
+   * resolves to its consensus base: spanning it against the interior
+   * samples beside it would answer about the region's extent under a
+   * heading that answers about its position, and would print a resolved
+   * base as the low end of a range the engine never resolved. Only a
+   * group with no edge to name has an extent instead of a base.
+   *
+   * dram and mmio are the exception, and not an interior-only one: they
+   * are multi-segment coverings where every segment carries its own base,
+   * so the covering IS the answer and a single address would misreport
+   * it. Same rule the json group objects use. */
+  int interior_only = section_is_interior_only(type, section, region);
+  int covering = strcmp(section, "dram") == 0 || strcmp(section, "mmio") == 0;
+  unsigned long lo, hi;
+  section_range(type, section, region, &lo, &hi);
+
+  unsigned long edge = 0;
+  int has_edge = !covering && !interior_only &&
+                 section_edge_addr(type, section, region, &edge);
+  if (has_edge)
+    printf("| %s | `0x%016lx` | ", name, edge);
+  else if (hi && hi != lo)
+    printf("| %s | `0x%016lx` - `0x%016lx` (%s) | ", name, lo, hi,
+           human_size(hi - lo, hbuf, sizeof(hbuf)));
+  else
+    printf("| %s | `0x%016lx` | ", name,
+           section_consensus(type, section, region));
+  print_group_sources(type, section, region);
+  printf(" |\n");
 }
 
 /* The "no slide" image-base report, shared by the KASLR-unsupported and
@@ -488,54 +537,21 @@ void render_markdown(const struct summary *s) {
 
     for (int t = 0; type_order[t] != KASLD_TYPE_UNKNOWN; t++) {
       for (int si = 0; section_order[si]; si++) {
-        const char *name =
-            section_display_name(type_order[t], section_order[si]);
-        if (!name)
+        if (!section_display_name(type_order[t], section_order[si]))
           continue;
-        int count = 0;
-        for (int i = 0; i < num_results; i++) {
-          if (results[i].type == type_order[t] &&
-              strcmp(result_section(&results[i]), section_order[si]) == 0 &&
-              in_bounds(&results[i]))
-            count++;
+        if (strcmp(section_order[si], "directmap") != 0) {
+          print_summary_row(type_order[t], section_order[si], REGION_UNKNOWN);
+          continue;
         }
-        if (!count)
-          continue;
-
-        /* What kind of address a group resolves to. A group carrying an edge
-         * resolves to its consensus base: spanning it against the interior
-         * samples beside it would answer about the region's extent under a
-         * heading that answers about its position, and would print a resolved
-         * base as the low end of a range the engine never resolved. Only a
-         * group with no edge to name has an extent instead of a base.
-         *
-         * dram and mmio are the exception, and not an interior-only one: they
-         * are multi-segment coverings where every segment carries its own base,
-         * so the covering IS the answer and a single address would misreport
-         * it. Same rule the json group objects use. */
-        int interior_only = section_is_interior_only(
-            type_order[t], section_order[si], REGION_UNKNOWN);
-        int covering = strcmp(section_order[si], "dram") == 0 ||
-                       strcmp(section_order[si], "mmio") == 0;
-        unsigned long lo, hi;
-        section_range(type_order[t], section_order[si], REGION_UNKNOWN, &lo,
-                      &hi);
-
-        unsigned long edge = 0;
-        int has_edge = !covering && !interior_only &&
-                       section_edge_addr(type_order[t], section_order[si],
-                                         REGION_UNKNOWN, &edge);
-        if (has_edge)
-          printf("| %s | `0x%016lx` | ", name, edge);
-        else if (hi && hi != lo)
-          printf("| %s | `0x%016lx` - `0x%016lx` (%s) | ", name, lo, hi,
-                 human_size(hi - lo, hbuf, sizeof(hbuf)));
-        else
-          printf("| %s | `0x%016lx` | ", name,
-                 section_consensus(type_order[t], section_order[si],
-                                   REGION_UNKNOWN));
-        print_group_sources(type_order[t], section_order[si]);
-        printf(" |\n");
+        /* The regions this section carries have unrelated bases, so one row
+         * over all of them would report a vmalloc address as the direct
+         * map's. */
+        static const enum kasld_region dmap_regions[] = {
+            REGION_DIRECTMAP, REGION_DIRECTMAP_BAND, REGION_VMALLOC,
+            REGION_VMEMMAP};
+        for (size_t k = 0; k < sizeof(dmap_regions) / sizeof(dmap_regions[0]);
+             k++)
+          print_summary_row(type_order[t], section_order[si], dmap_regions[k]);
       }
     }
 
@@ -591,7 +607,7 @@ void render_markdown(const struct summary *s) {
       } else {
         printf("| %s | `0x%016lx` | ", name, consensus);
       }
-      print_group_sources(r->type, sec);
+      print_group_sources(r->type, sec, REGION_UNKNOWN);
       printf(" |\n");
     }
   }

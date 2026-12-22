@@ -94,7 +94,7 @@ static const char *pos_note(const struct result *r) {
  *                (type, section). The block heading shows just "<section>". */
 static void print_group(enum kasld_addr_type type, const char *section,
                         enum kasld_region region_filter) {
-  const char *name = section_display_name(type, section);
+  const char *name = group_display_name(type, section, region_filter);
   if (!name)
     return;
 

@@ -39,6 +39,7 @@
  * its lattice — so this TU carries estimate.c + quantities.c even though
  * -DKASLD_TESTING excludes the rest of the engine. */
 #include "../src/estimate.c"
+#include "../src/memmap.c"
 #include "../src/quantities.c"
 #include "../src/region_info.c"
 #include "../src/render.c"
@@ -48,6 +49,7 @@
 #include "../src/render/map.c"
 #include "../src/render/markdown.c"
 #include "../src/report.c"
+#include "../src/section_query.c"
 
 #include "../src/render/oneline.c"
 #pragma GCC diagnostic push
@@ -2465,11 +2467,9 @@ static void test_discard_project_engine_conflict_without_constraint(void) {
   kasld_discard_reset();
 }
 
-/* engine_sync_authoritative tightens layout.modules_start/end from observed
- * VIRT/REGION_MODULE_BAND addresses (when inside the validation union),
- * so the rendered band reflects the actual runtime module range rather than
- * the wide validation window. */
-static void test_engine_sync_anchors_module_band_to_observations(void) {
+/* layout.modules_start/end cover every address a module may occupy. Modules
+ * seen inside that range do not narrow it: others may lie on either side. */
+static void test_engine_sync_module_band_keeps_its_range(void) {
   struct engine e;
   memset(&e, 0, sizeof(e));
 
@@ -2507,10 +2507,15 @@ static void test_engine_sync_anchors_module_band_to_observations(void) {
   layout.modules_end = MODULES_END;
 
   engine_sync_authoritative(&e);
+  unsigned long with_lo = layout.modules_start, with_hi = layout.modules_end;
 
-  /* Tightened to observed range — diagram reflects real runtime band. */
-  TH_CHECK(layout.modules_start == obs_lo);
-  TH_CHECK(layout.modules_end == obs_hi);
+  e.ev.n_obs = 0;
+  layout.modules_start = MODULES_START;
+  layout.modules_end = MODULES_END;
+  engine_sync_authoritative(&e);
+
+  TH_CHECK(with_lo == layout.modules_start && with_hi == layout.modules_end);
+  TH_CHECK(with_hi - with_lo > obs_hi - obs_lo);
 }
 
 /* An out-of-union module observation must never be adopted as the rendered
@@ -2583,6 +2588,30 @@ static void test_engine_sync_module_band_never_degenerate(void) {
    * claim, and 0/0 is a pin claim about nothing. */
   TH_CHECK(layout.modules_end > layout.modules_start);
 }
+
+/* Where modules sit relative to the image, an unresolved text base leaves the
+ * band holding their place for every base still possible -- the lowest as well
+ * as the highest. Measured from the highest alone, the band excludes every
+ * module of a kernel that booted lower. */
+#if MODULES_MAY_TRACK_TEXT && !MODULES_ANCHOR_IS_RUNTIME
+static void test_engine_sync_module_band_spans_text_window(void) {
+  struct engine e;
+  struct kasld_layout sv = layout;
+  unsigned long hi = (unsigned long)VIRT_TEXT_MAX_ANY_CONFIG;
+  unsigned long lo = hi - 0x40000000ul;
+
+  memset(&e, 0, sizeof(e));
+  e.est[Q_VIRT_IMAGE_BASE].lo = lo;
+  e.est[Q_VIRT_IMAGE_BASE].hi = hi;
+  layout.modules_start = MODULES_START;
+  layout.modules_end = MODULES_END;
+  engine_sync_authoritative(&e);
+  TH_CHECK(layout.modules_start ==
+           lo - (unsigned long)MODULES_END_TO_TEXT_OFFSET);
+  TH_CHECK(layout.modules_end >= lo && layout.modules_end <= hi);
+  layout = sv;
+}
+#endif
 
 /* Where the arch defines its module band as a delta from PAGE_OFFSET, the band
  * must follow the PAGE_OFFSET the engine resolves, not the one this binary was
@@ -4197,9 +4226,12 @@ int main(void) {
   RUN(test_discard_project_engine_conflict_without_constraint);
   RUN(test_engine_sync_projects_slot_counts);
   RUN(test_engine_sync_selects_directmap_base_by_level);
-  RUN(test_engine_sync_anchors_module_band_to_observations);
+  RUN(test_engine_sync_module_band_keeps_its_range);
   RUN(test_engine_sync_module_band_rejects_out_of_union);
   RUN(test_engine_sync_module_band_never_degenerate);
+#if MODULES_MAY_TRACK_TEXT && !MODULES_ANCHOR_IS_RUNTIME
+  RUN(test_engine_sync_module_band_spans_text_window);
+#endif
   RUN(test_engine_sync_module_band_follows_page_offset);
 
   th_sysroot_fini();

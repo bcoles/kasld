@@ -30,7 +30,7 @@
   "properties": {
     "schema_version": {
       "description": "Format version of this document, MAJOR.MINOR. Not the tool's version.",
-      "const": "1.4"
+      "const": "1.5"
     },
     "version": {
       "description": "The kasld binary's version. A `-dev` suffix is not unique to a commit.",
@@ -218,8 +218,14 @@
         "directmap_static"
       ],
       "properties": {
-        "virt_kernel_vas_start": { "$ref": "#/$defs/address" },
-        "virt_kernel_vas_end": { "$ref": "#/$defs/address" },
+        "virt_kernel_vas_start": {
+          "description": "The lowest kernel address any configuration of this architecture admits. A build constant: it spans every paging level and does not narrow to the one in force.",
+          "$ref": "#/$defs/address"
+        },
+        "virt_kernel_vas_end": {
+          "description": "The highest kernel address any configuration of this architecture admits. A build constant, on the same terms as virt_kernel_vas_start.",
+          "$ref": "#/$defs/address"
+        },
         "virt_page_offset": { "$ref": "#/$defs/address" },
         "virt_page_offset_unrandomized": {
           "description": "Where the direct map would sit un-randomized, for the paging level the engine resolved. virt_page_offset minus this is the RANDOMIZE_MEMORY slide, which a consumer cannot otherwise recover. Zero where the level is unresolved or the architecture randomizes no region bases.",
@@ -236,8 +242,14 @@
         "phys_kaslr_text_min": { "$ref": "#/$defs/addressOrNull" },
         "phys_kaslr_text_max": { "$ref": "#/$defs/addressOrNull" },
         "phys_kaslr_align": { "$ref": "#/$defs/addressOrNull" },
-        "modules_start": { "$ref": "#/$defs/address" },
-        "modules_end": { "$ref": "#/$defs/address" },
+        "modules_start": {
+          "description": "The bottom of the band covering every address a module may occupy, as the address-space map draws it. It is not the span of the module addresses observed: those are listed with the results.",
+          "$ref": "#/$defs/address"
+        },
+        "modules_end": {
+          "description": "The top of the band that modules_start begins.",
+          "$ref": "#/$defs/address"
+        },
         "text_tracks_directmap": {
           "description": "true where kernel text sits at a fixed offset within the linear map, so a physical leak reveals the virtual text base.",
           "type": "boolean"
@@ -268,7 +280,7 @@
         "likely": { "$ref": "#/$defs/likelyWindow" },
         "likely_physical": { "$ref": "#/$defs/likelyWindow" },
         "module_base": {
-          "description": "Where the module region can START - not `layout.modules_start`, which spans every address a module may occupy. Present because the machine has the quantity, not because this run narrowed it.",
+          "description": "Where the module region can START - not `layout.modules_start`, which begins the band covering every address a module may occupy. Present because the machine has the quantity, not because this run narrowed it.",
           "$ref": "#/$defs/edgeWindow"
         },
         "memory_kaslr": {

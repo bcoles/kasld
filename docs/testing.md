@@ -79,7 +79,7 @@ that `make test` builds and runs is `TEST_ALL_BINS` in the Makefile.
 | `test_engine` | every rule in `src/rules/` over synthetic evidence | engine core + all rules |
 | `test_engine_integration` | the full production rule registry against leak-bearing evidence | engine core + `engine_rules.c` + all rules |
 | `test_kasld` | orchestrator internals (parse, merge, anchor select), the engine→layout projection, the environment gatherer, region_info | `orchestrator.c` / `capture.c` / `discard.c` / `meta.c` / `environment.c` / `region_info.c` under `-DKASLD_TESTING` |
-| `test_render` | the renderers (text / json / markdown / oneline / hardening / map) | `render.c` / `render/*.c` under `-DKASLD_TESTING` |
+| `test_render` | the renderers (text / json / markdown / oneline / hardening / map) and the address-space model the map is drawn from | `render.c` / `render/*.c` / `memmap.c` under `-DKASLD_TESTING` |
 | `test_align` | the text-base floor helpers (`kasld_floor_aligned_suboffset` / `kasld_floor_text_base`) | `api.h` (header-only) |
 | `test_text_order` | the kernel-text ordering classifier (`classify_text_order`) | `text_order.h` (header-only) |
 | `test_dmesg_layout` | the riscv `print_vm_layout` dump parser | `components/dmesg_mem_init_kernel_layout.c` (`#include`d, `main` renamed) |

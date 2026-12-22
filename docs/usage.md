@@ -509,41 +509,41 @@ Kernel image base: 0xffffffff8ea00000  (guaranteed)
   Direct map entropy:   ~15 of 15 bits
 
 ----------------------------------------
-Candidates within each resolved window (to scale):
-
-  Direct Map Base  29,355 of 29,355 candidates · ~15 of 15 bits · 1 GiB grain
-    0xffff880000000000 │████████████████████████████████████████████████│ 0xffffa4aa80000000
-
-  Module Region Base  1,025 of 1,025 candidates · ~11 of 11 bits · 4 KiB grain
-    0xffffffffc0000000 │████████████████████████████████████████████████│ 0xffffffffc0400000
+Key: █ observed or pinned   │ may lie here   ╎ unclaimed
 
 Virtual address space (decoupled, not to scale):
 
   0xffffffffffffffff ─┐
-                      ╎  1020 MiB gap
-  0xffffffffc0401000 ─┤
-                      █  modules
+                      ╎  16 MiB gap
+  0xffffffffff000000 ─┤
+                      █  modules (1,025 candidates)
                       █    leak hi: 0xffffffffc0401000
                       █    leak lo: 0xffffffffc0400000
-  0xffffffffc0400000 ─┤
-                      ╎  794 MiB gap
+  0xffffffffc0000000 ─┤
+                      ╎  749.7 MiB gap
+  0xffffffff91247fff ─┤
+                      █  kernel image (base guaranteed; extent derived)
+                      █    > bss   0xffffffff911b3000  +0x27b3000  derived
+                      █    > data  0xffffffff90600000  +0x1c00000  derived
+                      █    > text  0xffffffff8ea00000
   0xffffffff8ea00000 ─┤
-                      █  kernel text (pinned) -- leak 0xffffffff8ea00000
-  0xffffffff8ea00000 ─┤
-                      ╎  120 TiB gap
-                      ╎  ^ extent unknown
-                      │  direct map (base is a lower bound)
+                      ╎  234 MiB gap
+  0xffffffff80000000 ─┤
+                      │  memory regions (in this order; boundaries unknown)
+                      │    > vmemmap     85,504 candidates · struct page array
+                      │    > vmalloc     79,191 candidates · kernel stacks, ioremap, large allocations
+                      │    > direct map  29,355 candidates · all physical memory
   0xffff880000000000 ─┤
-                      ╎  63.9 PiB gap
-  0xff00000000000000 ─┘  (user space + non-canonical hole below)
+                      ╎  8 TiB gap
+  0xffff800000000000 ─┘  (user space + non-canonical hole below)
 
 Physical address space (not to scale):
 
   0x3ffdefff ─┐
               █  in DRAM
   0x3ee04000 ─┼  [dram] initrd
-  0x1bdb3000 ─┼  [bss] kernel_bss:kernel_bss
-  0x1b200000 ─┼  [data] kernel_data:kernel_data
+  0x1bdb3000 ─┼  [bss] kernel_bss
+  0x1b200000 ─┼  [data] kernel_data
   0x19600000 ─┼  [text] kernel
      0x20000 ─┼  [dram] cmdline
       0x1000 ─┼  [dram] ram
@@ -551,6 +551,38 @@ Physical address space (not to scale):
 ```
 
 </details>
+
+In the virtual column, an address joined to the rail is an edge of a band. What
+an unresolved band spans depends on the region. Until the image base is resolved,
+the kernel-text band covers where that base may be, so the image itself can reach
+past its top. The module band covers every address a module may occupy, including
+where some have been seen. The direct-map band starts at the lowest base still
+possible, and its extent is marked unknown unless it can be derived. Outside
+x86_64, vmalloc and vmemmap are drawn only where an address in them was seen, and
+only as far as those addresses reach.
+
+Bands can overlap, since each covers where its region may be. Where a lower band
+reaches past the one above it, the space it reaches into is marked `may lie here`
+with that region's name. Only space no band covers is called a gap. A gap is not
+proof that nothing is there: beside a vmalloc or vmemmap band drawn from observed
+addresses, it can hold more of the same region.
+
+Once the image base is resolved, the band is labelled `kernel image` and lists the
+data and bss sections whose addresses are known, each with its offset from the
+base. The offset is fixed for a given kernel build. `derived` marks an address
+worked out from the section's physical address: the image is mapped as one piece,
+so a section sits equally far above the base in both address spaces. This needs
+both image bases proven. `data` starts where the kernel's own "Kernel data"
+resource does, which on some architectures includes read-only data.
+
+A bar under "Candidates within each resolved window" is drawn only where part of
+the window has been ruled out or a likely value can be marked on it.
+
+`>` marks a region drawn inside another: kernel text inside the direct map where
+the architecture maps it there, or inside the module window where modules may be
+placed on either side of the image. On x86_64 the direct map, vmalloc and vmemmap
+share one band. Their order is fixed, so each row states how many candidates its
+base still admits, or the base itself once resolved.
 
 The slot and bit figures in the KASLR-analysis block are computed as
 `slots = range / alignment-step` and `bits = ceil(log2(slots))` — the count of
@@ -738,7 +770,7 @@ blocks.
 
 | field | value |
 |---|---|
-| `type` / `section` / `region` | the group's key; `display` carries the section's printed name |
+| `type` / `section` / `region` | the group's key; `display` is the printed heading, which names the section, or the region where a `directmap` group is not known to be the direct map (`vmalloc`, `vmemmap`, `directmap_band`). Match on `region`, not on `display` |
 | `consensus` | the most base-like address in the group |
 | `consensus_method` | the method of the consensus record, or `unknown` |
 | `consensus_sources` | how many distinct sources contributed |

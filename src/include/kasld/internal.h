@@ -44,7 +44,7 @@
  * docs/kasld.schema.json describes exactly this version and pins it as a
  * `const`, so the two cannot disagree; tests/check-json-schema compares them.
  */
-#define KASLD_JSON_SCHEMA_VERSION "1.4"
+#define KASLD_JSON_SCHEMA_VERSION "1.5"
 
 /* =========================================================================
  * Constants
@@ -151,10 +151,8 @@ struct kasld_layout {
   unsigned long virt_vmemmap_base_min;
   unsigned long virt_vmemmap_base_max;
   /* Q_MODULE_BASE's resolved window: where the module region can START. Kept
-   * apart from modules_start/end, which is the band the map draws — the base
-   * is bounded by the lowest module seen, while the band spans every address
-   * modules may occupy. Conflating them would report an observed allocation as
-   * the region's origin. */
+   * apart from modules_start/end, the band covering every address modules may
+   * occupy: the base is also bounded above by the lowest module seen. */
   unsigned long virt_module_base_min;
   unsigned long virt_module_base_max;
 

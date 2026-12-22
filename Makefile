@@ -367,6 +367,10 @@ REPORT_SRC     := $(SRC_DIR)/report.c
 RENDER_MODE_SRCS := $(wildcard $(SRC_DIR)/render/*.c)
 RENDER_MODE_OBJS := $(patsubst $(SRC_DIR)/render/%.c,$(OBJ_DIR)/render_%.o,$(RENDER_MODE_SRCS))
 REGIONS_SRC    := $(SRC_DIR)/region_info.c
+# The address-space model the map is drawn from, and the queries over collected
+# results that it shares with the formats.
+MEMMAP_SRC     := $(SRC_DIR)/memmap.c
+SECTION_SRC    := $(SRC_DIR)/section_query.c
 KASLD_BIN      := $(ARCH_DIR)/kasld
 
 # Layered inference engine: core translation units + the pure rules, all linked
@@ -389,7 +393,7 @@ RULE_SRCS        := $(wildcard $(SRC_DIR)/rules/*.c)
 # to what the orchestrator calls -- leaving a test that passes against code that
 # is no longer there. tests/check-make-deps holds every such rule to this.
 ENGINE_MODEL_SRCS := $(ESTIMATE_SRC) $(QUANTITIES_SRC) $(REGIONS_SRC) \
-                     $(REPORT_SRC)
+                     $(REPORT_SRC) $(MEMMAP_SRC) $(SECTION_SRC)
 
 ENGINE_CORE      := $(ESTIMATE_SRC) $(QUANTITIES_SRC) $(EVIDENCE_SRC) $(ENGINE_SRC)
 ENGINE_CORE_SRCS := $(ENGINE_CORE) $(ENGINE_RULES_SRC)
@@ -788,6 +792,7 @@ $(OBJ_DIR)/rule_%.o: $(SRC_DIR)/rules/%.c Makefile | $(OBJ_DIR)
 ORCH_OBJS := $(OBJ_DIR)/orchestrator.o $(OBJ_DIR)/self_exec.o \
     $(OBJ_DIR)/capture.o $(OBJ_DIR)/discard.o $(OBJ_DIR)/meta.o \
     $(OBJ_DIR)/environment.o $(OBJ_DIR)/render.o $(OBJ_DIR)/report.o \
+    $(OBJ_DIR)/memmap.o $(OBJ_DIR)/section_query.o \
     $(RENDER_MODE_OBJS) $(OBJ_DIR)/region_info.o $(ENGINE_OBJS)
 
 # The components are linked in, so this link reaches zlib where a component

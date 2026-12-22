@@ -218,8 +218,7 @@ static inline int arm64_modern_layout_proven(unsigned long witness,
 // leaves the weak REGION_MODULE_BAND tag carrying no information here, which
 // is why module_text_bracket consumes only the structurally-known
 // REGION_MODULE. A range-classified observation must not bound the text base
-// on this arch. The runtime band rendered to the user comes from observed
-// module addresses when available (engine_sync), not this validation window.
+// on this arch.
 // https://elixir.bootlin.com/linux/v6.6/source/arch/arm64/include/asm/memory.h
 // https://elixir.bootlin.com/linux/v6.9/source/arch/arm64/kernel/module.c#L32
 // Where the module band is anchored: a window CENTRED on the image;

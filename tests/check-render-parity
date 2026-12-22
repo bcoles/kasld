@@ -185,7 +185,8 @@ md_section_for() {
     echo "Kernel text (virtual)" ;;
   "virt kernel data") echo "Kernel data (virtual)" ;;
   "virt kernel BSS") echo "Kernel BSS (virtual)" ;;
-  "virt directmap" | "virt directmap region") echo "Direct map (virtual)" ;;
+  "virt directmap") echo "Direct map (virtual)" ;;
+  "virt directmap region") echo "Direct map region (virtual)" ;;
   "virt module" | "virt module region") echo "Kernel modules (virtual)" ;;
   "phys kernel text" | "phys kernel image") echo "Kernel text (physical)" ;;
   "phys kernel data") echo "Kernel data (physical)" ;;

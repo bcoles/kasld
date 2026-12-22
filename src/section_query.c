@@ -1,0 +1,297 @@
+// This file is part of KASLD - https://github.com/bcoles/kasld
+//
+// Questions asked of the collected results: which section a record belongs to,
+// whether it is in bounds, and what a (type, section, region) group of them
+// says about where a region is and how far it reaches.
+//
+// Neither a model nor a renderer. Both the address-space model and every output
+// format ask these, and an answer worked out twice is one that can differ.
+// ---
+// <bcoles@gmail.com>
+
+#include "include/kasld/section_query.h"
+
+#include <string.h>
+
+const char *result_method(const struct result *r) {
+  if (!r)
+    return "unknown";
+  return kasld_method_set_strongest(r->method_set);
+}
+
+const char *result_section(const struct result *r) {
+  if (!r)
+    return "";
+  return region_info[r->region].section_name;
+}
+
+int in_bounds(const struct result *r) { return result_in_bounds(r, &layout); }
+
+/* Span of the in-bounds results in a (type, section, optional region_filter).
+ * The filter scope MUST match what the caller displays, so the reported span
+ * describes the same records the consumer sees — the same requirement the
+ * consensus helpers carry. */
+void section_range(enum kasld_addr_type type, const char *section,
+                   enum kasld_region region_filter, unsigned long *out_lo,
+                   unsigned long *out_hi) {
+  section_range_above(type, section, region_filter, 0, out_lo, out_hi);
+}
+
+/* The same span, over the addresses at or above `floor`: a section proven to
+ * start there holds nothing lower, whatever a record says. Of a record that
+ * straddles the floor only the upper end counts, so both ends of the result are
+ * addresses some record states. */
+void section_range_above(enum kasld_addr_type type, const char *section,
+                         enum kasld_region region_filter, unsigned long floor,
+                         unsigned long *out_lo, unsigned long *out_hi) {
+  unsigned long lo = 0, hi = 0;
+  int found = 0;
+  for (int i = 0; i < num_results; i++) {
+    const struct result *r = &results[i];
+    if (r->type != type || strcmp(result_section(r), section) != 0)
+      continue;
+    if (region_filter != REGION_UNKNOWN && r->region != region_filter)
+      continue;
+    if (!in_bounds(r))
+      continue;
+    unsigned long rlo =
+        HAS_LO(r) ? r->lo : (HAS_SAMPLE(r) ? r->sample : anchor_addr(r));
+    unsigned long rhi =
+        HAS_HI(r) ? r->hi : (HAS_SAMPLE(r) ? r->sample : anchor_addr(r));
+    if (rhi < floor)
+      continue;
+    if (rlo < floor)
+      rlo = rhi;
+    if (!found || rlo < lo)
+      lo = rlo;
+    if (rhi > hi)
+      hi = rhi;
+    found = 1;
+  }
+  *out_lo = found ? lo : 0;
+  *out_hi = found ? hi : 0;
+}
+
+/* Pick the most-base-like in-bounds record for a (type, section, optional
+ * region_filter): every observation in a section satisfies
+ *
+ *     addr = region_base + non_negative_offset
+ *
+ * so the address closest to the base is the most informative consensus for
+ * "where does this region start?" — true for every section the renderer
+ * emits (text/data/bss start at their lowest address; directmap, dram,
+ * mmio, module each have an offset-from-base interpretation per
+ * observation). Address alone is fragile against a spurious low-confidence
+ * outlier, and confidence alone leaves ties to the order the records arrived
+ * in: of three CONF_PARSED dmesg observations, the direct map's consensus could
+ * be a NUMA top instead of its base. The ordering is therefore layered:
+ *
+ *   1. Highest CONF (an exact landmark trumps a dmesg snippet).
+ *   2. Prefer POS_BASE over POS_INTERIOR/POS_TOP at that confidence
+ *      (an explicit "base of this region" observation trumps a sample
+ *      that merely lives inside the region).
+ *   3. Lowest anchor address (closest to the base — the tightest
+ *      upper bound on the true base among same-grade observations).
+ *
+ * `region_filter`: REGION_UNKNOWN includes every region in the section;
+ * any other value restricts to that exact region. Subgroup-displayed
+ * blocks (e.g. "Physical DRAM / crashkernel") must pass the same filter
+ * they use for the displayed records, otherwise the printed `==>` value
+ * may not appear in the printed record list — exposed on ppc64 where the
+ * section-wide DRAM consensus (the lowest initrd record) was being
+ * displayed in the crashkernel subgroup's `==>` line.
+ *
+ * Returns NULL when no in-bounds record matches. Shared by
+ * section_consensus and section_consensus_info so the printed value and
+ * the printed source/conflict counts always describe the same record.
+ */
+static const struct result *
+section_consensus_pick(enum kasld_addr_type type, const char *section,
+                       enum kasld_region region_filter) {
+  const struct result *anchor = NULL;
+  int best_w = -1;
+  int best_is_base = 0;
+  unsigned long best_addr = 0;
+  for (int i = 0; i < num_results; i++) {
+    const struct result *r = &results[i];
+    if (r->type != type || strcmp(result_section(r), section) != 0)
+      continue;
+    if (region_filter != REGION_UNKNOWN && r->region != region_filter)
+      continue;
+    if (!in_bounds(r))
+      continue;
+    int w = conf_weight(r->conf);
+    int is_base = (r->pos == POS_BASE);
+    unsigned long a = anchor_addr(r);
+    int better = 0;
+    if (w > best_w)
+      better = 1; /* layer 1: higher confidence wins outright */
+    else if (w == best_w && is_base && !best_is_base)
+      better = 1; /* layer 2: prefer POS_BASE at this confidence */
+    else if (w == best_w && is_base == best_is_base &&
+             (!anchor || a < best_addr))
+      better = 1; /* layer 3: prefer the lowest anchor (closest to base) */
+    if (better) {
+      best_w = w;
+      best_is_base = is_base;
+      best_addr = a;
+      anchor = r;
+    }
+  }
+  return anchor;
+}
+
+/* The address that represents an edge-carrying group.
+ *
+ * NOT section_consensus(): that ranks confidence above position, so a
+ * high-confidence interior sample outranks a base and the group is represented
+ * by an address inside the region rather than the edge of it. Here only records
+ * stating an edge are eligible, and the strongest of those wins -- the same
+ * choice the readout's Evidence rows make, so two formats naming the same group
+ * name the same address.
+ *
+ * Returns 0 when the group states no edge at all; the caller then has an extent
+ * to report rather than a position. */
+int section_edge_addr(enum kasld_addr_type type, const char *section,
+                      enum kasld_region region_filter, unsigned long *out) {
+  const struct result *edge = NULL;
+  int best_w = -1;
+  for (int i = 0; i < num_results; i++) {
+    const struct result *r = &results[i];
+    if (r->type != type || strcmp(result_section(r), section) != 0)
+      continue;
+    if (region_filter != REGION_UNKNOWN && r->region != region_filter)
+      continue;
+    if (!in_bounds(r) || !(HAS_LO(r) || HAS_HI(r)))
+      continue;
+    if (conf_weight(r->conf) > best_w) {
+      best_w = conf_weight(r->conf);
+      edge = r;
+    }
+  }
+  if (!edge)
+    return 0;
+  *out = anchor_addr(edge);
+  return 1;
+}
+
+/* Count the distinct component origins contributing in-bounds records to a
+ * (type, section, optional region_filter). A record may credit several
+ * components (merged provenance); each distinct origin counts once. */
+int section_source_count(enum kasld_addr_type type, const char *section,
+                         enum kasld_region region_filter) {
+  struct origin_set seen;
+  memset(&seen, 0, sizeof(seen));
+  for (int i = 0; i < num_results; i++) {
+    const struct result *r = &results[i];
+    if (r->type != type || strcmp(result_section(r), section) != 0)
+      continue;
+    if (region_filter != REGION_UNKNOWN && r->region != region_filter)
+      continue;
+    if (!in_bounds(r))
+      continue;
+    /* Contributors are a set, so accumulating across records de-duplicates
+     * for free. */
+    origin_set_union(&seen, &r->origins);
+  }
+  return origin_set_count(&seen);
+}
+
+/* True when a (type, section, optional region_filter) carries no edge (lo/hi)
+ * record — every in-bounds record is a bare interior sample. Such a section
+ * has no single "base": the samples corroborate an extent, they do not compete
+ * for one address, so consensus/conflict counting does not apply to it. */
+int section_is_interior_only(enum kasld_addr_type type, const char *section,
+                             enum kasld_region region_filter) {
+  int found = 0;
+  for (int i = 0; i < num_results; i++) {
+    const struct result *r = &results[i];
+    if (r->type != type || strcmp(result_section(r), section) != 0)
+      continue;
+    if (region_filter != REGION_UNKNOWN && r->region != region_filter)
+      continue;
+    if (!in_bounds(r))
+      continue;
+    if (HAS_LO(r) || HAS_HI(r))
+      return 0; /* an edge claim exists → not interior-only */
+    found = 1;
+  }
+  return found;
+}
+
+/* Scan results[] for (type, section, optional region_filter) and report:
+ *   *best_method   — method of the consensus record
+ *   *n_sources     — for an edge section, records whose anchor equals the
+ *                    consensus anchor ("agreeing" sources); for an
+ * interior-only section, the distinct contributing components *n_conflicts   —
+ * records with a different anchor for an edge section; always 0 for an
+ * interior-only section (interior samples corroborate an extent, they never
+ * conflict) *interior_only — 1 when the section carries only interior samples
+ * (no edge), so callers can present a span instead of a single "base"
+ *
+ * The filter scope MUST match what the displayed records use, so the
+ * printed `==>` line is computed over the same set the user sees.
+ */
+void section_consensus_info(enum kasld_addr_type type, const char *section,
+                            enum kasld_region region_filter,
+                            const char **best_method, int *n_sources,
+                            int *n_conflicts, int *interior_only) {
+  const struct result *anchor =
+      section_consensus_pick(type, section, region_filter);
+  if (!anchor) {
+    *best_method = "unknown";
+    *n_sources = 0;
+    *n_conflicts = 0;
+    *interior_only = 0;
+    return;
+  }
+  *best_method = result_method(anchor);
+  /* Sources are the distinct contributing components — the intuitive "how many
+   * components found this region", not the records that happen to share the
+   * winning address (which undercounts when they corroborate at different
+   * points). */
+  *n_sources = section_source_count(type, section, region_filter);
+  *interior_only = section_is_interior_only(type, section, region_filter);
+
+  /* Conflicts count genuine disagreements about the region's base: distinct
+   * lo-edge (base) addresses beyond the first. Interior-only sections have no
+   * base to disagree on, and dram/mmio are multi-segment coverings (every
+   * segment carries its own base) rather than one contested base — both are 0.
+   * Interior samples and top edges are never base claims, so they corroborate
+   * the region rather than conflicting with it. */
+  if (*interior_only || strcmp(section, "dram") == 0 ||
+      strcmp(section, "mmio") == 0) {
+    *n_conflicts = 0;
+    return;
+  }
+  unsigned long bases[MAX_RESULTS];
+  int nb = 0;
+  for (int i = 0; i < num_results; i++) {
+    const struct result *r = &results[i];
+    if (r->type != type || strcmp(result_section(r), section) != 0)
+      continue;
+    if (region_filter != REGION_UNKNOWN && r->region != region_filter)
+      continue;
+    if (!in_bounds(r) || !HAS_LO(r))
+      continue;
+    int dup = 0;
+    for (int j = 0; j < nb; j++)
+      if (bases[j] == r->lo) {
+        dup = 1;
+        break;
+      }
+    if (!dup && nb < MAX_RESULTS)
+      bases[nb++] = r->lo;
+  }
+  *n_conflicts = nb > 1 ? nb - 1 : 0;
+}
+
+/* Anchor address for a (type, section, optional region_filter). See
+ * section_consensus_pick for the selection rule; returns 0 when no
+ * in-bounds record matches. */
+unsigned long section_consensus(enum kasld_addr_type type, const char *section,
+                                enum kasld_region region_filter) {
+  const struct result *anchor =
+      section_consensus_pick(type, section, region_filter);
+  return anchor ? anchor_addr(anchor) : 0;
+}

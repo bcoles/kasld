@@ -299,6 +299,8 @@ struct kasld_report_point {
   unsigned long entropy_top;
 };
 
+struct kasld_memmap;
+
 /* The report. Sections are added as the migration proceeds; quantities and
  * posture are the first, and the rest (target identity, evidence, map,
  * components, environment, notes) follow the same rule -- decided here, drawn
@@ -316,6 +318,10 @@ struct kasld_report {
   int replay;
   struct kasld_report_quantity quantities[Q__COUNT];
   int n_quantities;
+  /* The address-space model (memmap.h), or NULL where none was built. Held by
+   * reference: it is built from this report's resolved windows and from the
+   * collected results, which the quantity builder deliberately never sees. */
+  const struct kasld_memmap *map;
 };
 
 /* A read-only view of one resolution: the estimates, and the constraints the

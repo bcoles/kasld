@@ -36,9 +36,11 @@
  * its lattice — so this TU carries estimate.c + quantities.c even though
  * -DKASLD_TESTING excludes the rest of the engine. */
 #include "../src/estimate.c"
+#include "../src/memmap.c"
 #include "../src/quantities.c"
 #include "../src/region_info.c"
 #include "../src/report.c"
+#include "../src/section_query.c"
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "../src/render.c"
@@ -405,10 +407,13 @@ static int evidence_sources(const char *cap, const char *label,
  * property a test should rely on. Static storage makes the lifetime match the
  * one the renderer assumes. */
 static struct kasld_report wrap_render_rep;
+static struct kasld_memmap wrap_render_map;
 
 static void wrap_render_summary(void *arg) {
   memset(&wrap_render_rep, 0, sizeof(wrap_render_rep));
   test_build_report((const struct summary *)arg, &wrap_render_rep);
+  kasld_memmap_build(&wrap_render_rep, &wrap_render_map);
+  wrap_render_rep.map = &wrap_render_map;
   render_summary((const struct summary *)arg, &wrap_render_rep);
 }
 
@@ -2169,7 +2174,10 @@ static void test_render_map_directmap_base_from_engine(void) {
   memcpy(line, dmap, ln);
   line[ln] = '\0';
   TH_CHECK(strstr(line, "base proven") == NULL);
-  TH_CHECK(strstr(line, "lower bound") != NULL);
+  /* A band of its own words it as a bound; a row in a shared band says the base
+   * is unresolved. */
+  TH_CHECK(strstr(line, "lower bound") != NULL ||
+           strstr(line, "base unresolved") != NULL);
 }
 
 /* A band that the band above it OVERLAPS has no bookend to carry its top edge:
@@ -2235,7 +2243,7 @@ static void test_render_map_overlapped_band_states_its_ceiling(void) {
   size_t vlen = end ? (size_t)(end - map) : strlen(map);
 
   /* The overlapped band's ceiling is stated, and stated as what it is: an edge
-   * that lies inside the band drawn above it, not a bookend of its own. */
+   * that overlaps the band drawn above it, not a bookend of its own. */
   char abuf[32];
   snprintf(abuf, sizeof(abuf), "0x%lx", mod_end);
   const char *hit = NULL;
@@ -2248,7 +2256,7 @@ static void test_render_map_overlapped_band_states_its_ceiling(void) {
       len = sizeof(line) - 1;
     memcpy(line, p, len);
     line[len] = '\0';
-    if (strstr(line, abuf) && strstr(line, "inside the band above")) {
+    if (strstr(line, abuf) && strstr(line, "overlaps the band above")) {
       hit = p;
       break;
     }
@@ -2512,6 +2520,15 @@ static void test_render_map_bar_likely_is_a_span(void) {
     TH_CHECK(strstr(bar, kasld_glyph("\xe2\x94\x94", "[")) != NULL);
   }
 
+  /* Nothing marked and nothing carved: a full bar repeats the table, and is
+   * left out. */
+  stage_likely_reset();
+  capture_stdout(wrap_render_summary, &s);
+  {
+    const char *bar = strstr(render_cap, "Candidates within each resolved");
+    TH_CHECK(!bar || strstr(bar, "Virtual Image Base  ") == NULL);
+  }
+
   stage_likely_reset();
   map_mode = 0;
 }
@@ -2599,6 +2616,661 @@ static void test_render_map_unobserved_band_is_not_solid(void) {
   reset_results();
   map_mode = 0;
 }
+
+/* Copy the line holding `needle`, searching from `from`; 0 where absent. */
+static int map_line_with(const char *from, const char *needle, char *out,
+                         size_t sz) {
+  const char *hit = from ? strstr(from, needle) : NULL;
+  const char *nl;
+  size_t len;
+  if (!hit)
+    return 0;
+  while (hit > from && hit[-1] != '\n')
+    hit--;
+  nl = strchr(hit, '\n');
+  len = nl ? (size_t)(nl - hit) : strlen(hit);
+  if (len >= sz)
+    len = sz - 1;
+  memcpy(out, hit, len);
+  out[len] = '\0';
+  return 1;
+}
+
+static void map_test_begin(struct summary *s) {
+  reset_results();
+  reset_comp_logs();
+  stage_likely_reset();
+  num_scalar_facts = 0;
+  memset(s, 0, sizeof(*s));
+  memset(&t_stage, 0, sizeof(t_stage));
+  t_stage.vslots = 60;
+  verbose = 0;
+  map_mode = 1;
+  set_render_mode(OUT_TEXT);
+}
+
+static void map_test_push(enum kasld_region region, unsigned long addr) {
+  struct result *r = push_result();
+  r->type = KASLD_TYPE_VIRT;
+  r->region = region;
+  r->sample = addr;
+  r->set_mask = SAMPLE_SET;
+  r->pos = POS_INTERIOR;
+  r->conf = CONF_PARSED;
+  add_origin(r, "synthetic_test");
+  r->method_set = 1u << KM_PARSED;
+}
+
+/* The module band's floor follows the engine's proven floor on the region's
+ * base. No module lies below the region it is in, so the static band's floor
+ * says less than is known and overlaps whatever sits beneath it. An observed
+ * module still widens the band, whatever the floor claims. */
+static void test_render_map_module_floor_from_engine(void) {
+  struct summary s;
+  struct kasld_layout sv = layout;
+  char hex[32], key[64];
+  const char *map;
+  unsigned long base = layout.virt_kernel_vas_start, step = 0x100000ul;
+  unsigned long mods;
+
+  map_test_begin(&s);
+  layout.virt_page_offset = base;
+  layout.virt_page_offset_min = layout.virt_page_offset_max = base;
+  layout.virt_image_base_min = layout.virt_image_base_max = base + step * 2;
+  layout.modules_start = base + step * 5;
+  layout.modules_end = base + step * 9;
+  layout.virt_module_base_min = base + step * 7;
+  layout.virt_module_base_max = base + step * 8;
+
+  capture_stdout(wrap_render_summary, &s);
+  map = strstr(render_cap, "Virtual address space");
+  TH_CHECK(map != NULL);
+  snprintf(hex, sizeof(hex), "0x%lx %s", base + step * 7, RAIL_ARM);
+  TH_CHECK(strstr(map, hex) != NULL);
+  snprintf(hex, sizeof(hex), "0x%lx %s", base + step * 5, RAIL_ARM);
+  TH_CHECK(strstr(map, hex) == NULL);
+
+  /* JSON states the band the map draws. */
+  set_render_mode(OUT_JSON);
+  capture_stdout(wrap_render_summary, &s);
+  set_render_mode(OUT_TEXT);
+  snprintf(key, sizeof(key), "\"modules_start\": \"0x%016lx\"",
+           base + step * 7);
+  TH_CHECK(strstr(render_cap, key) != NULL);
+  snprintf(key, sizeof(key), "\"modules_end\": \"0x%016lx\"", base + step * 9);
+  TH_CHECK(strstr(render_cap, key) != NULL);
+
+  /* A floor above the band's own end would invert it, and is not adopted. */
+  layout.virt_module_base_min = base + step * 10;
+  capture_stdout(wrap_render_summary, &s);
+  map = strstr(render_cap, "Virtual address space");
+  TH_CHECK(map != NULL);
+  TH_CHECK(strstr(map, hex) != NULL);
+
+  /* An observed module below the proven floor lowers the band to itself. The
+   * address has to lie in the architecture's own module range to count. */
+  mods = (unsigned long)MODULES_START + step;
+  layout.modules_start = mods;
+  layout.modules_end = mods + step * 4;
+  layout.virt_module_base_min = mods + step * 2;
+  map_test_push(REGION_MODULE, mods + step);
+  capture_stdout(wrap_render_summary, &s);
+  map = strstr(render_cap, "Virtual address space");
+  TH_CHECK(map != NULL);
+  snprintf(hex, sizeof(hex), "0x%lx %s", mods + step, RAIL_ARM);
+  TH_CHECK(strstr(map, hex) != NULL);
+
+  reset_results();
+  map_mode = 0;
+  layout = sv;
+}
+
+/* Push one section of the image, as the range a memory map states for it. */
+static void push_image_section(enum kasld_addr_type type,
+                               enum kasld_region region, unsigned long lo,
+                               unsigned long hi) {
+  struct result *r = push_result();
+  r->type = type;
+  r->region = region;
+  r->lo = lo;
+  r->hi = hi;
+  r->set_mask = LO_SET | HI_SET;
+  r->pos = POS_BASE;
+  r->conf = CONF_PARSED;
+  add_origin(r, "synthetic_test");
+  r->method_set = 1u << KM_PARSED;
+}
+
+/* A report proving the physical image base to lie in [lo, hi]. */
+static void report_phys_base(struct kasld_report *rep, unsigned long lo,
+                             unsigned long hi) {
+  memset(rep, 0, sizeof(*rep));
+  rep->n_quantities = 1;
+  rep->quantities[0].q = Q_PHYS_IMAGE_BASE;
+  stage_window(&rep->quantities[0].guaranteed, lo, hi, lo == hi ? 1 : 16);
+}
+
+/* The model places data and bss from their physical addresses, and only where
+ * both bases are proven, the sources agree, and the distance fits an image. */
+static void test_memmap_places_image_sections(void) {
+  static struct kasld_memmap mm;
+  static struct kasld_report rep;
+  struct kasld_layout sv = layout;
+  unsigned long vb = layout.virt_image_base_min + 0x1000000ul;
+  unsigned long pb = 0x1000000ul;
+  const struct kasld_virt_map *vm = &mm.virt;
+
+  reset_results();
+  num_scalar_facts = 0;
+  layout.virt_image_base_min = layout.virt_image_base_max = vb;
+  report_phys_base(&rep, pb, pb);
+  push_image_section(KASLD_TYPE_PHYS, REGION_KERNEL_BSS, pb + 0x300000ul,
+                     pb + 0x3ffffful);
+  push_image_section(KASLD_TYPE_PHYS, REGION_KERNEL_DATA, pb + 0x200000ul,
+                     pb + 0x2ffffful);
+
+  kasld_memmap_build(&rep, &mm);
+  TH_CHECK(vm->n_parts == 3);
+  TH_CHECK(vm->parts[0].addr == vb && !vm->parts[0].derived);
+  TH_CHECK(vm->parts[1].region == REGION_KERNEL_DATA);
+  TH_CHECK(vm->parts[1].addr == vb + 0x200000ul && vm->parts[1].derived);
+  TH_CHECK(vm->parts[2].region == REGION_KERNEL_BSS);
+  TH_CHECK(vm->parts[2].offset == 0x300000ul);
+  TH_CHECK(vm->regions[1].id == VR_KERNEL_IMAGE);
+  TH_CHECK(vm->regions[1].end == vb + 0x3ffffful);
+  TH_CHECK(vm->regions[1].extent_derived && !vm->regions[1].pinned);
+
+  /* An unproven base on either side places nothing. */
+  report_phys_base(&rep, pb, pb + 0x1000000ul);
+  kasld_memmap_build(&rep, &mm);
+  TH_CHECK(vm->n_parts == 0);
+  report_phys_base(&rep, pb, pb);
+  layout.virt_image_base_max = vb + 0x1000000ul;
+  kasld_memmap_build(&rep, &mm);
+  TH_CHECK(vm->n_parts == 0);
+  layout.virt_image_base_max = vb;
+
+  /* Two sources disagreeing about data leave bss alone placed. */
+  push_image_section(KASLD_TYPE_PHYS, REGION_KERNEL_DATA, pb + 0x210000ul,
+                     pb + 0x2fffffful);
+  kasld_memmap_build(&rep, &mm);
+  TH_CHECK(vm->n_parts == 2 && vm->parts[1].region == REGION_KERNEL_BSS);
+
+  /* Further from the base than an image can reach: not one piece. */
+  reset_results();
+  push_image_section(KASLD_TYPE_PHYS, REGION_KERNEL_DATA,
+                     pb + KASLD_MAX_IMAGE_SIZE,
+                     pb + KASLD_MAX_IMAGE_SIZE + 0xffful);
+  kasld_memmap_build(&rep, &mm);
+  TH_CHECK(vm->n_parts == 0);
+
+  reset_results();
+  layout = sv;
+}
+
+/* A text record below the base's proven floor is wrong about where it is. It
+ * must not stretch the image band down over whatever lies beneath. */
+static void test_memmap_drops_text_below_the_base_floor(void) {
+  static struct kasld_memmap mm;
+  struct kasld_layout sv = layout;
+  unsigned long step = 0x100000ul;
+  unsigned long vb = layout.virt_image_base_min + step * 16;
+
+  reset_results();
+  num_scalar_facts = 0;
+  layout.virt_image_base_min = vb;
+  layout.virt_image_base_max = vb + step * 2;
+  map_test_push(REGION_KERNEL_IMAGE, vb - step * 8);
+  map_test_push(REGION_KERNEL_TEXT, vb + step * 3);
+  kasld_memmap_build(NULL, &mm);
+  TH_CHECK(mm.virt.regions[1].id == VR_KERNEL_IMAGE);
+  TH_CHECK(mm.virt.regions[1].start == vb);
+  TH_CHECK(mm.virt.regions[1].leak_lo == vb + step * 3);
+  TH_CHECK(mm.virt.regions[1].end == vb + step * 3);
+
+  /* A range that begins under the floor counts by its upper end alone. The
+   * floor itself is not an address any record states. */
+  reset_results();
+  map_test_push(REGION_KERNEL_TEXT, vb - step * 8);
+  results[0].hi = vb + step;
+  results[0].set_mask |= HI_SET;
+  kasld_memmap_build(NULL, &mm);
+  TH_CHECK(mm.virt.regions[1].leak_lo == vb + step);
+
+  /* With nothing else seen, the band states no leak at all. */
+  reset_results();
+  map_test_push(REGION_KERNEL_IMAGE, vb - step * 8);
+  kasld_memmap_build(NULL, &mm);
+  TH_CHECK(mm.virt.regions[1].leak_lo == 0 && !mm.virt.regions[1].occupied);
+
+  reset_results();
+  layout = sv;
+}
+
+/* A size takes the largest unit its printed figure fills, including where
+ * rounding is what fills it. */
+static void test_human_size_units(void) {
+  char b[32];
+  TH_CHECK(strcmp(human_size(0, b, sizeof(b)), "0 B") == 0);
+  TH_CHECK(strcmp(human_size(1023, b, sizeof(b)), "1023 B") == 0);
+  TH_CHECK(strcmp(human_size(KB, b, sizeof(b)), "1.0 KiB") == 0);
+  TH_CHECK(strcmp(human_size(KB * 3 / 2, b, sizeof(b)), "1.5 KiB") == 0);
+  TH_CHECK(strcmp(human_size(MB - 1, b, sizeof(b)), "1.0 MiB") == 0);
+  TH_CHECK(strcmp(human_size(GB - 1, b, sizeof(b)), "1.0 GiB") == 0);
+  TH_CHECK(strcmp(human_size(GB - MB, b, sizeof(b)), "1023.0 MiB") == 0);
+  TH_CHECK(strcmp(kasld_grain(GB - 1, b, sizeof(b)), "1 GiB") == 0);
+#if ULONG_MAX > 0xFFFFFFFFul
+  TH_CHECK(strcmp(human_size(PB, b, sizeof(b)), "1.0 PiB") == 0);
+  TH_CHECK(strcmp(human_size(PB * 6912, b, sizeof(b)), "6.8 EiB") == 0);
+  TH_CHECK(strcmp(human_size(ULONG_MAX, b, sizeof(b)), "16.0 EiB") == 0);
+#else
+  TH_CHECK(strcmp(human_size(ULONG_MAX, b, sizeof(b)), "4.0 GiB") == 0);
+#endif
+}
+
+static void wrap_virtual_layout(void *arg) { print_virtual_layout(arg); }
+
+/* Space above a band is a gap only where no lower band reaches into it. A
+ * window reaching through it is said to, and a window reaching part of the way
+ * leaves the rest a gap. */
+static void test_render_map_gap_names_what_reaches_into_it(void) {
+  static struct kasld_memmap mm;
+  struct kasld_virt_map *vm = &mm.virt;
+  unsigned long step = 0x100000ul;
+  int claims[KASLD_VREGIONS_MAX];
+  unsigned long reach;
+
+  memset(&mm, 0, sizeof(mm));
+  vm->regions[0] = (struct kasld_vregion){
+      .id = VR_MODULES, .parent = VR_NONE, .start = step * 2, .end = step * 16};
+  vm->regions[1] = (struct kasld_vregion){.id = VR_KERNEL_IMAGE,
+                                          .parent = VR_NONE,
+                                          .start = step * 4,
+                                          .end = step * 6};
+  vm->n_regions = vm->n_bands = 2;
+  vm->bands[0] = 0;
+  vm->bands[1] = 1;
+  vm->floor = step;
+  vm->top = step * 16;
+
+  TH_CHECK(kasld_virt_gap_claims(vm, 1, vm->top, claims, &reach) == 1);
+  TH_CHECK(claims[0] == 0 && reach == step * 16);
+  capture_stdout(wrap_virtual_layout, vm);
+  TH_CHECK(strstr(render_cap, "10 MiB, modules may lie here") != NULL);
+  TH_CHECK(strstr(render_cap, "10 MiB gap") == NULL);
+  /* Nothing reaches below the lowest band, which stays a gap. */
+  TH_CHECK(strstr(render_cap, "1 MiB gap") != NULL);
+
+  vm->regions[0].end = step * 10;
+  TH_CHECK(kasld_virt_gap_claims(vm, 1, vm->top, claims, &reach) == 1);
+  TH_CHECK(reach == step * 10);
+  capture_stdout(wrap_virtual_layout, vm);
+  TH_CHECK(strstr(render_cap, "6 MiB gap") != NULL);
+  TH_CHECK(strstr(render_cap, "4 MiB, modules may lie here") != NULL);
+
+  /* A band ending inside the one above it claims nothing beyond. */
+  vm->regions[0].end = step * 5;
+  TH_CHECK(kasld_virt_gap_claims(vm, 1, vm->top, claims, &reach) == 0);
+  TH_CHECK(reach == step * 6);
+}
+
+#ifdef VA_BITS_CANDIDATES
+/* The kernel's space shrinks with the proven paging level, and only then: from
+ * the bottom where it is the upper half, from the top where it starts at 0. */
+static unsigned long bound_of(const struct kasld_report *rep, int want_top) {
+  unsigned long lo, hi;
+  virt_bounds(rep, &lo, &hi);
+  return want_top ? hi : lo;
+}
+
+static void test_memmap_floor_follows_paging_level(void) {
+  static const unsigned long levels[] = VA_BITS_CANDIDATES;
+  int n = (int)(sizeof(levels) / sizeof(levels[0]));
+  static struct kasld_report rep;
+  struct kasld_report_window *w = &rep.quantities[0].guaranteed;
+  unsigned long widest = levels[n - 1], floor = layout.virt_kernel_vas_start;
+  unsigned long top = layout.virt_kernel_vas_end;
+
+  memset(&rep, 0, sizeof(rep));
+  rep.n_quantities = 1;
+  rep.quantities[0].q = Q_VA_BITS;
+  w->present = 1;
+  w->shape = RSHAPE_SET;
+  w->n_values = 1;
+  w->values[0] = widest;
+  TH_CHECK(bound_of(&rep, 0) == floor);
+  w->values[0] = levels[0];
+  if (floor) {
+    unsigned long half = 0ul - bound_of(&rep, 0);
+    TH_CHECK(bound_of(&rep, 0) > floor);
+    TH_CHECK((half & (half - 1)) == 0);
+    TH_CHECK((half << (widest - levels[0])) >= 0ul - floor);
+    TH_CHECK(bound_of(&rep, 1) == top);
+  } else {
+    TH_CHECK(bound_of(&rep, 0) == 0);
+    TH_CHECK(bound_of(&rep, 1) == 1ul << levels[0]);
+  }
+  w->n_values = 2;
+  TH_CHECK(bound_of(&rep, 0) == floor);
+  TH_CHECK(bound_of(&rep, 1) == top);
+#if defined(__x86_64__)
+  w->n_values = 1;
+  w->values[0] = 48;
+  TH_CHECK(bound_of(&rep, 0) == 0xffff800000000000ul);
+#endif
+}
+#endif
+
+/* A source that names a region after itself is not repeated beside it. */
+static void test_render_phys_point_names_a_region_once(void) {
+  struct kasld_phys_point p = {0};
+  char lb[64];
+  p.region = REGION_KERNEL_BSS;
+  p.name = "kernel_bss";
+  phys_point_label(&p, lb, sizeof(lb));
+  TH_CHECK(strcmp(lb, "  [bss] kernel_bss") == 0);
+  p.name = "cr3";
+  phys_point_label(&p, lb, sizeof(lb));
+  TH_CHECK(strcmp(lb, "  [bss] kernel_bss:cr3") == 0);
+}
+
+/* "(pinned)" is a claim about the base the engine resolved. A band whose edges
+ * coincide, staged here on the one module seen, does not make it. */
+static void test_render_map_single_module_is_not_pinned(void) {
+  struct summary s;
+  struct kasld_layout sv = layout;
+  char line[256], hex[64];
+  const char *map;
+  unsigned long addr = (unsigned long)MODULES_START + 0x100000ul;
+
+  map_test_begin(&s);
+  layout.modules_start = layout.modules_end = addr;
+  layout.virt_module_base_min = 0;
+  map_test_push(REGION_MODULE, addr);
+  s.kaslr.virt_module_min = addr - 0x100000ul;
+  s.kaslr.virt_module_max = addr;
+  s.kaslr.virt_module_slots = 257;
+  capture_stdout(wrap_render_summary, &s);
+  map = strstr(render_cap, "Virtual address space");
+  /* The address follows its label with no column padding. */
+  snprintf(hex, sizeof(hex), "modules (257 candidates) -- leak 0x%lx", addr);
+  TH_CHECK(map_line_with(map, hex, line, sizeof(line)));
+
+  s.kaslr.virt_module_min = s.kaslr.virt_module_max = addr;
+  s.kaslr.virt_module_slots = 1;
+  capture_stdout(wrap_render_summary, &s);
+  map = strstr(render_cap, "Virtual address space");
+  TH_CHECK(map_line_with(map, "modules (pinned)", line, sizeof(line)));
+
+  reset_results();
+  map_mode = 0;
+  layout = sv;
+}
+
+/* A direct map starting where the image window does is still drawn, with the
+ * addresses seen in it. */
+static void test_render_map_directmap_at_text_floor(void) {
+  struct summary s;
+  struct kasld_layout sv = layout;
+  char hex[32];
+  const char *map;
+  unsigned long base = (unsigned long)PAGE_OFFSET, step = 0x100000ul;
+
+  map_test_begin(&s);
+  layout.virt_page_offset = layout.virt_page_offset_min = base;
+  layout.virt_page_offset_max = base + step;
+  layout.virt_image_base_min = base;
+  layout.virt_image_base_max = base + step * 2;
+  map_test_push(REGION_DIRECTMAP, base + step * 4);
+  capture_stdout(wrap_render_summary, &s);
+  map = strstr(render_cap, "Virtual address space");
+  TH_CHECK(map != NULL && strstr(map, "direct map") != NULL);
+  snprintf(hex, sizeof(hex), "0x%lx", base + step * 4);
+  TH_CHECK(map != NULL && strstr(map, hex) != NULL);
+
+  reset_results();
+  map_mode = 0;
+  layout = sv;
+}
+
+/* A direct map whose floor is 0 is drawn, and bands starting at one address
+ * share its bookend. */
+static void test_render_map_zero_floor_directmap(void) {
+  struct summary s;
+  struct kasld_layout sv = layout;
+  const char *map, *hit;
+  unsigned long step = 0x1000000ul;
+  int n = 0;
+
+  map_test_begin(&s);
+  layout.virt_kernel_vas_start = 0;
+  layout.virt_page_offset = step;
+  layout.virt_page_offset_min = 0;
+  layout.virt_page_offset_max = step;
+  layout.virt_image_base_min = step * 2;
+  layout.virt_image_base_max = step * 3;
+  layout.modules_start = 0;
+  layout.modules_end = step;
+  layout.virt_module_base_min = 0;
+  layout.virt_module_base_max = step;
+
+  capture_stdout(wrap_render_summary, &s);
+  map = strstr(render_cap, "Virtual address space");
+  TH_CHECK(map != NULL && strstr(map, "direct map") != NULL);
+  for (hit = map; hit && (hit = strstr(hit, " 0x0 ")) != NULL; hit++)
+    if (hit < strstr(map, "Physical address space"))
+      n++;
+  TH_CHECK(n == 1);
+
+  map_mode = 0;
+  layout = sv;
+}
+
+#if RANDOMIZE_MEMORY_ALIGN == 0
+/* vmalloc, vmemmap and unattributed addresses are not direct-map evidence:
+ * the map draws each in a band of its own, and no format heads one as the
+ * direct map. */
+static void test_render_vmalloc_is_not_directmap(void) {
+  struct summary s;
+  struct kasld_layout sv = layout;
+  char line[256], hex[32];
+  const char *map;
+  unsigned long base = layout.virt_kernel_vas_start, step = 0x100000ul;
+  static const struct {
+    enum kasld_region region;
+    const char *band, *row, *heading, *display;
+  } cases[] = {
+      {REGION_VMALLOC, "vmalloc", "| vmalloc (virtual) |",
+       "vmalloc (virtual) / vmalloc", "\"display\": \"vmalloc (virtual)\""},
+      {REGION_VMEMMAP, "vmemmap", "| vmemmap (virtual) |",
+       "vmemmap (virtual) / vmemmap", "\"display\": \"vmemmap (virtual)\""},
+      {REGION_DIRECTMAP_BAND, "direct map, vmalloc or vmemmap",
+       "| Direct map region (virtual) |",
+       "Direct map region (virtual) / directmap_band",
+       "\"display\": \"Direct map region (virtual)\""},
+  };
+
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    map_test_begin(&s);
+    layout.virt_page_offset = base;
+    layout.virt_page_offset_min = base;
+    layout.virt_page_offset_max = base + step;
+    layout.virt_image_base_min = layout.virt_image_base_max = base + step * 2;
+    map_test_push(cases[i].region, base + step * 20);
+
+    capture_stdout(wrap_render_summary, &s);
+    map = strstr(render_cap, "Virtual address space");
+    snprintf(hex, sizeof(hex), "0x%lx", base + step * 20);
+    TH_CHECK(map_line_with(map, "-- leak", line, sizeof(line)));
+    /* One band carries the address, and the direct map is not a second. */
+    TH_CHECK(strstr(strstr(map, "-- leak") + 1, "-- leak") == NULL);
+    TH_CHECK(strstr(line, hex) != NULL);
+    TH_CHECK(strstr(line, cases[i].band) != NULL);
+    TH_CHECK(strstr(line, "pinned") == NULL);
+    TH_CHECK(strstr(line, RAIL_SOLID) != NULL);
+
+    map_mode = 0;
+    set_render_mode(OUT_MARKDOWN);
+    capture_stdout(wrap_render_summary, &s);
+    TH_CHECK(strstr(render_cap, cases[i].row) != NULL);
+    TH_CHECK(strstr(render_cap, "| Direct map (virtual) |") == NULL);
+
+    set_render_mode(OUT_JSON);
+    capture_stdout(wrap_render_summary, &s);
+    TH_CHECK(strstr(render_cap, cases[i].display) != NULL);
+    TH_CHECK(strstr(render_cap, "\"section\": \"directmap\"") != NULL);
+    TH_CHECK(strstr(render_cap, "Direct map (virtual)") == NULL);
+
+    set_render_mode(OUT_TEXT);
+    verbose = 1;
+    capture_stdout(wrap_render_summary, &s);
+    verbose = 0;
+    TH_CHECK(strstr(render_cap, cases[i].heading) != NULL);
+    TH_CHECK(strstr(render_cap, "Direct map (virtual)") == NULL);
+    set_render_mode(OUT_TEXT);
+  }
+
+  reset_results();
+  layout = sv;
+}
+#endif
+
+#if MODULES_ANCHOR == MOD_ANCHOR_BRACKETS_TEXT
+/* Where modules may sit on either side of the image, their band encloses it and
+ * kernel text is drawn inside, whether or not a module has been seen. */
+static void test_render_map_module_bracket_encloses_text(void) {
+  struct summary s;
+  struct kasld_layout sv = layout;
+  char line[256];
+  const char *map;
+  unsigned long base = layout.virt_image_base_min, step = 0x100000ul;
+
+  map_test_begin(&s);
+  layout.virt_page_offset_min = layout.virt_kernel_vas_start;
+  layout.virt_page_offset_max = layout.virt_kernel_vas_end;
+  layout.virt_module_base_min = 0;
+  layout.virt_image_base_min = base + step * 8;
+  layout.virt_image_base_max = base + step * 9;
+  TH_CHECK(layout.modules_start < layout.virt_image_base_min);
+
+  capture_stdout(wrap_render_summary, &s);
+  map = strstr(render_cap, "Virtual address space");
+  TH_CHECK(map_line_with(map, "kernel text", line, sizeof(line)));
+  TH_CHECK(strstr(line, "> kernel text") != NULL);
+  TH_CHECK(strstr(map, "modules") < strstr(map, "kernel text"));
+
+  map_test_push(REGION_MODULE, base + step);
+  capture_stdout(wrap_render_summary, &s);
+  map = strstr(render_cap, "Virtual address space");
+  TH_CHECK(map_line_with(map, "kernel text", line, sizeof(line)));
+  TH_CHECK(strstr(line, "> kernel text") != NULL);
+
+  reset_results();
+  map_mode = 0;
+  layout = sv;
+}
+#endif
+
+#if RANDOMIZE_MEMORY_ALIGN > 0
+/* The direct map, vmalloc and vmemmap are rows of one band, in the order the
+ * kernel lays them out. A leak belongs to the row whose region was named, and
+ * an address classified only by falling below the image belongs to none. */
+static void test_render_map_memory_regions_are_ordered(void) {
+  struct summary s;
+  struct kasld_layout sv = layout;
+  char line[256], hex[32];
+  const char *map, *vmm, *vm, *dm, *phys;
+  unsigned long floor = 0xffff888000000000ul;
+  unsigned long in_vmm = 0xffffea0000001000ul;
+  unsigned long in_band = 0xffffc90000001000ul;
+
+  map_test_begin(&s);
+  layout.virt_page_offset_min = floor;
+  layout.virt_page_offset_max = floor + (1ul << 40);
+  layout.virt_vmalloc_base_min = floor + (1ul << 40);
+  layout.virt_vmalloc_base_max = floor + (1ul << 45);
+  layout.virt_vmemmap_base_min = floor + (1ul << 41);
+  layout.virt_vmemmap_base_max = floor + (1ul << 46);
+
+  capture_stdout(wrap_render_summary, &s);
+  map = strstr(render_cap, "Virtual address space");
+  TH_CHECK(map != NULL);
+  phys = strstr(map, "Physical address space");
+  vmm = strstr(map, "> vmemmap");
+  vm = strstr(map, "> vmalloc");
+  dm = strstr(map, "> direct map");
+  TH_CHECK(vmm && vm && dm && phys);
+  TH_CHECK(vmm < vm && vm < dm && dm < phys);
+  /* The band starts at the direct map's floor. A sibling's window that admits
+   * less than the order does cannot lower it. */
+  layout.virt_vmalloc_base_min = 0;
+  capture_stdout(wrap_render_summary, &s);
+  map = strstr(render_cap, "Virtual address space");
+  snprintf(hex, sizeof(hex), "0x%lx %s", floor, RAIL_ARM);
+  TH_CHECK(strstr(map, hex) != NULL);
+  TH_CHECK(strstr(strstr(map, "> direct map"), hex) != NULL);
+  /* An unpinned floor is not stated as the base. */
+  TH_CHECK(map_line_with(map, "> direct map", line, sizeof(line)));
+  TH_CHECK(strstr(line, "base 0x") == NULL);
+  TH_CHECK(strstr(map, RAIL_SOLID) == NULL);
+
+  TH_CHECK(map_line_with(map, "memory regions", line, sizeof(line)));
+  TH_CHECK(strstr(line, "boundaries unknown") != NULL);
+
+  /* A pinned direct map states its base, and one known base is enough for the
+   * band not to call its boundaries unknown. */
+  layout.virt_page_offset_max = floor;
+  s.kaslr.virt_page_offset_min = s.kaslr.virt_page_offset_max = floor;
+  s.kaslr.virt_page_offset_slots = 1;
+  scalar_facts[0].fact = SF_PHYS_MAX_PFN;
+  scalar_facts[0].value = 0x100000ul;
+  scalar_facts[0].conf = CONF_PARSED;
+  num_scalar_facts = 1;
+  capture_stdout(wrap_render_summary, &s);
+  map = strstr(render_cap, "Virtual address space");
+  TH_CHECK(map_line_with(map, "memory regions", line, sizeof(line)));
+  TH_CHECK(strstr(line, "boundaries unknown") == NULL);
+  TH_CHECK(map_line_with(map, "> direct map", line, sizeof(line)));
+  snprintf(hex, sizeof(hex), "base 0x%lx", floor);
+  TH_CHECK(strstr(line, hex) != NULL);
+  TH_CHECK(strstr(line, RAIL_SOLID) != NULL);
+  snprintf(hex, sizeof(hex), "ends 0x%lx", floor + 0x100000000ul - 1);
+  TH_CHECK(strstr(map, hex) != NULL);
+  num_scalar_facts = 0;
+  layout.virt_page_offset_max = floor + (1ul << 40);
+  memset(&s, 0, sizeof(s));
+
+  /* A vmemmap address: its row alone turns solid, and carries it. */
+  map_test_push(REGION_VMEMMAP, in_vmm);
+  capture_stdout(wrap_render_summary, &s);
+  map = strstr(render_cap, "Virtual address space");
+  snprintf(hex, sizeof(hex), "0x%lx", in_vmm);
+  TH_CHECK(map_line_with(map, "> vmemmap", line, sizeof(line)));
+  TH_CHECK(strstr(line, RAIL_SOLID) != NULL);
+  TH_CHECK(map_line_with(map, "> direct map", line, sizeof(line)));
+  TH_CHECK(strstr(line, RAIL_SOLID) == NULL);
+  TH_CHECK(strstr(map, hex) > strstr(map, "> vmemmap"));
+  TH_CHECK(strstr(map, hex) < strstr(map, "> vmalloc"));
+
+  /* An address known only to lie below the image: evidence for the band, and
+   * for no row in it. */
+  reset_results();
+  map_test_push(REGION_DIRECTMAP_BAND, in_band);
+  capture_stdout(wrap_render_summary, &s);
+  map = strstr(render_cap, "Virtual address space");
+  snprintf(hex, sizeof(hex), "0x%lx", in_band);
+  TH_CHECK(strstr(map, hex) != NULL);
+  TH_CHECK(strstr(map, hex) < strstr(map, "> vmemmap"));
+  TH_CHECK(map_line_with(map, "memory regions", line, sizeof(line)));
+  TH_CHECK(strstr(line, RAIL_SOLID) != NULL);
+  TH_CHECK(map_line_with(map, "> direct map", line, sizeof(line)));
+  TH_CHECK(strstr(line, RAIL_SOLID) == NULL);
+
+  reset_results();
+  map_mode = 0;
+  layout = sv;
+}
+#endif
 
 static void test_render_map_flag(void) {
   struct summary s;
@@ -2891,8 +3563,8 @@ static void test_render_map_phys_buckets_partition(void) {
  *
  * Drive the coinciding case directly and assert the direct map is drawn with
  * kernel text nested inside its bookends. On decoupled arches the same input
- * means the two really are indistinguishable and suppression is right, so the
- * arms differ; both are asserted rather than skipped. */
+ * is two bands that share a start, so the arms differ; both are asserted rather
+ * than skipped. */
 static void test_render_map_directmap_contains_text(void) {
   struct summary s;
   reset_results();
@@ -2903,9 +3575,13 @@ static void test_render_map_directmap_contains_text(void) {
   memset(&t_stage, 0, sizeof(t_stage));
 
   unsigned long sv_po = layout.virt_page_offset;
+  unsigned long sv_pmin = layout.virt_page_offset_min;
+  unsigned long sv_pmax = layout.virt_page_offset_max;
   /* The coupled default: the direct map begins exactly where the kernel image
    * may begin. Derived from layout, so it is that arch's own address. */
   layout.virt_page_offset = layout.virt_image_base_min;
+  layout.virt_page_offset_min = layout.virt_page_offset;
+  layout.virt_page_offset_max = layout.virt_page_offset;
 
   t_stage.vslots = 60;
   verbose = 1;
@@ -2914,13 +3590,18 @@ static void test_render_map_directmap_contains_text(void) {
   verbose = 0;
   set_render_mode(OUT_TEXT);
   layout.virt_page_offset = sv_po;
+  layout.virt_page_offset_min = sv_pmin;
+  layout.virt_page_offset_max = sv_pmax;
 
   const char *map = strstr(render_cap, "Virtual address space");
   TH_CHECK(map != NULL);
   const char *dmap = strstr(map, "direct map");
 
 #if TEXT_TRACKS_DIRECTMAP
-  /* Present at all -- the whole defect was its absence. */
+  /* Present at all -- the whole defect was its absence. The band's own label
+   * carries a qualifier; a note that the region may reach into the space above
+   * another band names it without one. */
+  dmap = strstr(map, "direct map (");
   TH_CHECK(dmap != NULL);
   const char *text = strstr(dmap, "kernel text");
   TH_CHECK(text != NULL);
@@ -2937,9 +3618,13 @@ static void test_render_map_directmap_contains_text(void) {
     dmap_bol--;
   TH_CHECK((text - text_bol) > (dmap - dmap_bol));
 #else
-  /* Decoupled: a direct-map base equal to the text floor proves nothing the
-   * text band does not already say, and nothing is contained. */
-  TH_CHECK(dmap == NULL);
+  /* Decoupled: both are drawn, and neither contains the other. */
+  TH_CHECK(dmap != NULL);
+  TH_CHECK(strstr(map, "kernel text") != NULL);
+#if MODULES_ANCHOR != MOD_ANCHOR_BRACKETS_TEXT
+  /* Elsewhere the module window may be what text is drawn inside. */
+  TH_CHECK(strstr(map, "> kernel text") == NULL);
+#endif
 #endif
 }
 
@@ -2969,10 +3654,13 @@ static void test_render_map_draws_topmost_band_ceiling(void) {
   unsigned long sv_mstart = layout.modules_start;
   unsigned long sv_mend = layout.modules_end;
 
-  /* Eighths of the arch's own kernel VAS: derived, so nothing overflows a
-   * 32-bit word and the bands land inside the VAS on every layout. */
-  unsigned long vas_lo = layout.virt_kernel_vas_start;
-  unsigned long vas_hi = layout.virt_kernel_vas_end;
+  /* Eighths of the kernel VAS at the paging level the staged report proves:
+   * derived, so nothing overflows a 32-bit word and the bands land inside the
+   * VAS on every layout. */
+  unsigned long vas_lo, vas_hi;
+  memset(&wrap_render_rep, 0, sizeof(wrap_render_rep));
+  test_build_report(&s, &wrap_render_rep);
+  virt_bounds(&wrap_render_rep, &vas_lo, &vas_hi);
   unsigned long q = (vas_hi - vas_lo) / 8;
   layout.virt_page_offset = vas_lo + q;
   layout.virt_image_base_min = vas_lo + 3 * q;
@@ -3010,11 +3698,12 @@ static void test_render_map_draws_topmost_band_ceiling(void) {
         have_next = 1;
       }
     } else if (have_top) {
-      /* Only a gap separator or the open-extent marker may stand between the
-       * map's top edge and the topmost band's ceiling. A region label here
-       * means the ceiling was never drawn. Copy the line out first: strstr()
-       * over the raw cursor would happily match a gap separator further down
-       * the block and pass a test that should fail. */
+      /* Only a gap separator, a note of what reaches into that space, or the
+       * open-extent marker may stand between the map's top edge and the topmost
+       * band's ceiling. A region label here means the ceiling was never drawn.
+       * Copy the line out first: strstr() over the raw cursor would happily
+       * match a gap separator further down the block and pass a test that
+       * should fail. */
       char line[256];
       size_t len = nl ? (size_t)(nl - l) : strlen(l);
       if (len >= sizeof(line))
@@ -3022,6 +3711,7 @@ static void test_render_map_draws_topmost_band_ceiling(void) {
       memcpy(line, l, len);
       line[len] = '\0';
       TH_CHECK(line[0] == '\0' || strstr(line, " gap") != NULL ||
+               strstr(line, " may lie here") != NULL ||
                strstr(line, "^ extent unknown") != NULL);
     }
     l = nl ? nl + 1 : NULL;
@@ -7142,6 +7832,27 @@ int main(void) {
   RUN(test_render_map_bar_rounds_holes_inward);
   RUN(test_render_map_bar_likely_is_a_span);
   RUN(test_render_map_flag);
+  RUN(test_render_map_module_floor_from_engine);
+  RUN(test_memmap_places_image_sections);
+  RUN(test_memmap_drops_text_below_the_base_floor);
+  RUN(test_render_map_gap_names_what_reaches_into_it);
+  RUN(test_human_size_units);
+#ifdef VA_BITS_CANDIDATES
+  RUN(test_memmap_floor_follows_paging_level);
+#endif
+  RUN(test_render_phys_point_names_a_region_once);
+  RUN(test_render_map_single_module_is_not_pinned);
+  RUN(test_render_map_directmap_at_text_floor);
+  RUN(test_render_map_zero_floor_directmap);
+#if RANDOMIZE_MEMORY_ALIGN == 0
+  RUN(test_render_vmalloc_is_not_directmap);
+#endif
+#if MODULES_ANCHOR == MOD_ANCHOR_BRACKETS_TEXT
+  RUN(test_render_map_module_bracket_encloses_text);
+#endif
+#if RANDOMIZE_MEMORY_ALIGN > 0
+  RUN(test_render_map_memory_regions_are_ordered);
+#endif
   RUN(test_render_footer_hint_is_last);
   RUN(test_render_phys_map_descends_strictly);
   RUN(test_render_window_row_always_graded);

@@ -252,6 +252,33 @@ if [ "$docs" -eq 0 ]; then
 fi
 
 # ---------------------------------------------------------------------------
+# The version each document states
+# ---------------------------------------------------------------------------
+# A binary built before the version changed writes the old one. Its documents
+# say nothing about whether this tree's emitter and schema agree, so the
+# comparison stops here and names the versions and the builds.
+python3 - "$c_ver" "$TMP"/*.json <<'PYEOF' || { guard_fail "a kasld build is out of date"; exit 1; }
+import json, os, sys
+
+want, stale = sys.argv[1], {}
+for name in sys.argv[2:]:
+    try:
+        got = json.load(open(name)).get('schema_version')
+    except ValueError:
+        continue  # reported by the key-set comparison
+    if got != want:
+        arch = os.path.basename(name).split('--')[0]
+        stale.setdefault(got, set()).add(
+            'native' if arch.startswith('zz-') else arch)
+for got, arches in sorted(stale.items(), key=str):
+    print(f'  schema_version mismatch: the build writes {got}, the source '
+          f'says {want} ({" ".join(sorted(arches))})', file=sys.stderr)
+if stale:
+    print('  rebuild with make and make cross', file=sys.stderr)
+sys.exit(1 if stale else 0)
+PYEOF
+
+# ---------------------------------------------------------------------------
 # 1. Key-set drift, both directions (standard library only)
 # ---------------------------------------------------------------------------
 # Declared but not reachable from the corpus. Each line says what the corpus

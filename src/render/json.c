@@ -9,6 +9,7 @@
 // <bcoles@gmail.com>
 
 #include "include/kasld/internal.h"
+#include "include/kasld/memmap.h"
 #include "include/kasld/render_internal.h"
 #include "include/kasld/report.h"
 
@@ -97,11 +98,11 @@ struct json_group_key {
  * no question a consumer can ask. Every scan below is therefore filtered to
  * `gr`, matching the text renderer's per-region blocks.
  *
- * `display` names the section, so groups that share a section share a display
- * label; `region` is what distinguishes them. */
+ * `display` is a label for people: groups that share a section usually share
+ * it, and `region` is what distinguishes them. */
 static void render_json_group(enum kasld_addr_type gt, const char *gs,
                               enum kasld_region gr) {
-  const char *display = section_display_name(gt, gs);
+  const char *display = group_display_name(gt, gs, gr);
   if (!display)
     return;
 
@@ -606,8 +607,11 @@ void render_json(const struct summary *s) {
     printf("    \"phys_kaslr_align\": \"0x%lx\",\n", layout.phys_kaslr_align);
   else
     printf("    \"phys_kaslr_align\": null,\n");
-  printf("    \"modules_start\": \"0x%016lx\",\n", layout.modules_start);
-  printf("    \"modules_end\": \"0x%016lx\",\n", layout.modules_end);
+  /* The band covering every address a module may occupy, from the model the map
+   * draws, so the two state one band. */
+  const struct kasld_vregion *mods = &rep->map->virt.regions[VR_MODULES];
+  printf("    \"modules_start\": \"0x%016lx\",\n", mods->start);
+  printf("    \"modules_end\": \"0x%016lx\",\n", mods->end);
   printf("    \"text_tracks_directmap\": %s,\n",
          TEXT_TRACKS_DIRECTMAP ? "true" : "false");
   printf("    \"directmap_static\": %s\n", DIRECTMAP_STATIC ? "true" : "false");
@@ -805,7 +809,7 @@ void render_json(const struct summary *s) {
   }
 
   /* Module region base (Q_MODULE_BASE): where the region can START, which is
-   * NOT the `layout.modules_start` band below — that spans every address a
+   * NOT the `layout.modules_start` band above — that spans every address a
    * module may occupy, while this is bounded above by the lowest module seen.
    * A sibling of virtual/physical rather than a memory_kaslr member: the
    * module region exists on every architecture, whereas memory_kaslr is the
