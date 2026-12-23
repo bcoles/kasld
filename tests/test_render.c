@@ -5668,6 +5668,30 @@ static void test_hardening_names_apparmor_when_it_is_the_enforcer(void) {
   TH_CHECK(found);
 }
 
+/* What a vulnerability-tagged component's empty run says about the target. An
+ * exit 0 with nothing emitted and no disposition is the kernel answering: the
+ * technique ran and found nothing, so it counts as likely patched. An
+ * inconclusive disposition is the component answering about itself -- the run
+ * reached no verdict -- and counts as not applicable instead, since a component
+ * that recovered a value it could not attribute has shown the leak is open. */
+static void test_hardening_inconclusive_is_not_likely_patched(void) {
+  hr_reset_state();
+  struct component_log *undisposed = hr_seed_comp("c_quiet", OUTCOME_NO_RESULT);
+  hr_seed_meta(undisposed, "method", "parsed");
+  hr_seed_meta(undisposed, "patch", "v7.2");
+  struct component_log *dropped = hr_seed_comp("c_dropped", OUTCOME_NO_RESULT);
+  hr_seed_meta(dropped, "method", "parsed");
+  hr_seed_meta(dropped, "patch", "v7.2");
+  dropped->disposition.category = DISP_INCONCLUSIVE;
+
+  struct hardening_report rep;
+  build_hardening_report(&rep);
+  TH_CHECK(rep.vuln_total == 2);
+  TH_CHECK(rep.vuln_succeeded == 0);
+  TH_CHECK(rep.vuln_quiet == 1);
+  TH_CHECK(rep.vuln_na == 1);
+}
+
 static void test_build_hardening_report(void) {
   memset(&kasld_env.vantage, 0, sizeof kasld_env.vantage);
   kasld_env.vantage.selinux = SELINUX_PERMISSIVE;
@@ -7755,6 +7779,7 @@ int main(void) {
   RUN(test_hardening_no_seccomp_gate_without_a_filter);
   RUN(test_hardening_attributes_a_denial_to_selinux);
   RUN(test_hardening_names_apparmor_when_it_is_the_enforcer);
+  RUN(test_hardening_inconclusive_is_not_likely_patched);
   RUN(test_render_json_disposition);
   RUN(test_hardening_disclosure_is_observed);
   RUN(test_hardening_disclosure_declared_fallback);

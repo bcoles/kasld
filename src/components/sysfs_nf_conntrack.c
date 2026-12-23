@@ -140,9 +140,12 @@ int main(void) {
   if (region == REGION_KERNEL_TEXT)
     region = REGION_KERNEL_DATA;
   if (region == REGION_UNKNOWN || region == REGION_MODULE_BAND) {
+    /* A pointer came back, so the leak is open and only its region is
+     * undecided (see kasld_disp_inconclusive). */
     kasld_err("leaked pointer %lx is neither kernel image nor linear map",
               addr);
-    return 0;
+    return kasld_disp_inconclusive(
+        "a struct net pointer returned but no region admits it");
   }
   kasld_result_sample(KASLD_TYPE_VIRT, region, addr, "nf_conntrack",
                       CONF_PARSED);

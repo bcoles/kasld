@@ -1,6 +1,6 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Leak a kernel direct-map address from the BPF verifier log (unmasked
+// Leak a kernel heap address from the BPF verifier log (unmasked
 // BPF_PSEUDO_MAP_IDX ldimm64 immediate).
 //
 // The BPF verifier, when asked for an instruction-level log (log_level>=2),
@@ -12,16 +12,17 @@
 // BPF_PSEUDO_MAP_VALUE; BPF_PSEUDO_MAP_IDX, BPF_PSEUDO_MAP_IDX_VALUE and
 // BPF_PSEUDO_BTF_ID were left out, so the log printed the resolved kernel
 // pointer verbatim. This component takes the MAP_IDX case: the value is
-// `(unsigned long)map` — the address of the kmalloc'd `struct bpf_map`, i.e. a
-// kernel direct-map VA. The BTF_ID case leaks a kernel .text address instead
+// `(unsigned long)map` — the address of the `struct bpf_map`, a kernel heap
+// pointer. The BTF_ID case leaks a kernel .text address instead
 // and is exploited by the sibling component bpf_verifier_ksym.c — the two split
 // the same disasm.c mask hole between the direct-map and kernel-text
 // quantities. The verifier log is returned to the caller even when the program
 // is rejected.
 //
-//   Data leaked:      a kmalloc'd `struct bpf_map *` (direct-map VA)
+//   Data leaked:      a `struct bpf_map *` (a kernel heap VA, in the linear
+//                     map or in vmalloc)
 //   Kernel subsystem: kernel/bpf — verifier log (disasm.c print_bpf_insn)
-//   Address type:     virtual (direct map / linear region)
+//   Address type:     virtual (direct-map band)
 //   Method:           parsed (hex token in the returned verifier log)
 //   Patch:            print_bpf_insn masks MAP_IDX/MAP_IDX_VALUE/BTF_ID (v7.2,
 //                     commit 72a85e9464a5). Hole present since fd_idx (v5.14).
@@ -46,11 +47,13 @@
 // (`unprivileged_bpf_disabled` = 1 or 2 without CAP_BPF): BPF_PROG_LOAD returns
 // EPERM and the component reports access-denied.
 //
-// Engine fit: emitted as a VIRT REGION_DIRECTMAP interior sample — every
-// kmalloc'd object lives in the linear map, so the address bounds Q_PAGE_OFFSET
-// from above (directmap_page_offset_bounds). Useful on x86_64 where the direct
-// map is randomized (CONFIG_RANDOMIZE_MEMORY); a no-op where PAGE_OFFSET is
-// fixed.
+// Engine fit: a VIRT REGION_DIRECTMAP_BAND interior sample, which
+// directmap_page_offset_bounds reads as its own provenance class. The region is
+// not established: bpf_map_area_alloc() (kernel/bpf/syscall.c) asks for the
+// allocation with __GFP_NORETRY and falls back to vmalloc when that kmalloc
+// fails, so the map can be in either region, and on x86_64 both lie inside the
+// window kasld_addr_is_directmap() draws. Useful on x86_64 where the direct map
+// is randomized (CONFIG_RANDOMIZE_MEMORY); a no-op where PAGE_OFFSET is fixed.
 //
 // Mitigations:
 //   Patched by masking these pseudo types in the verifier log (v7.2). Otherwise
@@ -115,8 +118,9 @@ KASLD_EXPLAIN(
     "Loads a tiny socket-filter BPF program that references a map via an "
     "fd_array index (BPF_PSEUDO_MAP_IDX ldimm64) and requests a verifier log. "
     "Before commit 72a85e9464a5 the verifier's pointer-mask left MAP_IDX "
-    "unmasked, so the log printed the resolved kernel pointer - the kmalloc'd "
-    "struct bpf_map address, a direct-map VA that bounds the direct-map base. "
+    "unmasked, so the log printed the resolved kernel pointer - the struct "
+    "bpf_map address, a kernel heap VA that bounds the direct-map base in the "
+    "likely window. "
     "Reachable with CAP_BPF (without CAP_PERFMON), a BPF-token userns, or "
     "unprivileged_bpf_disabled=0. Emits only when a real kernel pointer "
     "returns, "
@@ -134,8 +138,7 @@ static long bpf_(int cmd, union bpf_attr *attr, unsigned int size) {
   return syscall(SYS_bpf, cmd, attr, size);
 }
 
-/* A tiny BPF_MAP_TYPE_ARRAY: the struct bpf_map is small, so it is kmalloc'd
- * into the direct map (not vmalloc). Returns the fd, or -1 with errno set. */
+/* A tiny BPF_MAP_TYPE_ARRAY. Returns the fd, or -1 with errno set. */
 static int make_array_map(void) {
   union bpf_attr attr;
   memset(&attr, 0, sizeof(attr));
@@ -229,8 +232,18 @@ int main(int argc, char **argv) {
     return 0;
   }
 
-  kasld_found("leaked direct-map map pointer via verifier log: 0x%lx", addr);
-  kasld_result_sample(KASLD_TYPE_VIRT, REGION_DIRECTMAP, addr, NULL,
+  /* A pointer came back, so the leak is open and only its region is undecided
+   * (see kasld_disp_inconclusive). */
+  if (kasld_addr_classify(addr) != REGION_DIRECTMAP_BAND) {
+    kasld_err("leaked pointer 0x%lx carries no direct-map attribution "
+              "(coupled arch, or another region admits it) - nothing to emit",
+              addr);
+    return kasld_disp_inconclusive(
+        "a map pointer returned but no region admits it");
+  }
+
+  kasld_found("leaked map pointer via verifier log: 0x%lx", addr);
+  kasld_result_sample(KASLD_TYPE_VIRT, REGION_DIRECTMAP_BAND, addr, NULL,
                       CONF_PARSED);
   return 0;
 }

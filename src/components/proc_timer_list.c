@@ -160,8 +160,11 @@ int main(void) {
    * asserting through it. */
   enum kasld_region region = kasld_addr_classify(base);
   if (region == REGION_UNKNOWN) {
+    /* A pointer came back, so the leak is open and only its region is
+     * undecided (see kasld_disp_inconclusive). */
     kasld_err("timer base 0x%016lx is not a kernel virtual address", base);
-    return 0;
+    return kasld_disp_inconclusive(
+        "a timer base returned but no region admits it");
   }
 
   kasld_info("timer base address: 0x%016lx (%s)", base,

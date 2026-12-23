@@ -2696,7 +2696,14 @@ static inline int kasld_exit_for_errno(void) {
  * present (kasld_disp_mitigation) or NOPERM when a control denied the source
  * (kasld_disp_mitigation_denied); an inconclusive run is always exit 0. Where
  * the exit code is decided elsewhere (a helper, a loop break), call the untyped
- * kasld_disposition() directly. */
+ * kasld_disposition() directly.
+ *
+ * An exit 0 that emits nothing and states no disposition is read as the target
+ * answering: the technique ran against this kernel and found nothing, which for
+ * a component tagged `patch:` or `cve:` is counted as likely patched. A
+ * component that DID recover a value and then could not use it has shown the
+ * opposite, so it states kasld_disp_inconclusive() rather than returning 0
+ * bare. */
 static inline int kasld_disp_mitigation(const char *gate, const char *msg) {
   kasld_disposition(DISP_MITIGATION, gate, msg);
   return KASLD_EXIT_UNAVAILABLE;

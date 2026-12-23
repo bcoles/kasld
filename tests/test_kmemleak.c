@@ -8,8 +8,9 @@
 // direct-map is emitted as an interior sample, and a vmalloc/percpu or
 // text-band object is skipped. An empty report declines. Synthetic addresses
 // are built from the arch's own direct-map window; where that window is empty
-// (coupled/inverted arches) the positive case is skipped, matching the
-// component, which finds no direct-map object there.
+// (coupled/inverted arches) the positive case names the architecture rather
+// than passing in silence, matching the component, which finds no direct-map
+// object there.
 // ---
 // <bcoles@gmail.com>
 #define _GNU_SOURCE
@@ -70,8 +71,11 @@ static void test_lowest_directmap_object(void) {
   unsigned long lo = (unsigned long)PAGE_OFFSET + 0x2000;
   unsigned long hi = (unsigned long)PAGE_OFFSET + 0x100000;
   unsigned long nondm = (unsigned long)VIRT_TEXT_PLAUSIBLE_MIN + 0x1000;
-  if (kasld_addr_classify(lo) != REGION_DIRECTMAP_BAND)
-    return; /* empty direct-map window on this arch */
+  if (kasld_addr_classify(lo) != REGION_DIRECTMAP_BAND) {
+    if (!th_quiet())
+      fprintf(stderr, "(no direct-map window on this arch) ");
+    return;
+  }
   char fx[512];
   snprintf(fx, sizeof(fx),
            "unreferenced object 0x%016lx (size 4096):\n"

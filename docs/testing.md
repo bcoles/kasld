@@ -525,13 +525,21 @@ debug log came back `kernel_text pos=interior conf=parsed` on ppc32, ppc64 and
 s390, and the same shape in `/proc/<pid>/syscall` put the true base outside the
 guaranteed window on 2 of 5 boots of a 5.9 ppc32 kernel.
 
+The linear-map half has the same shape and reaches the window through the
+allowlist rather than the classifier: an entry recording "the allocator places it
+in the linear map" is only as good as the allocator it names. `kvmalloc` falls
+back to `vmalloc`, and some callers allocate with `vmalloc` outright, so an
+object reached that way is no linear-map member — an ALSA sequencer event pool
+read as one put the direct-map base 16 TiB above the truth on the boot that
+exposed it, and the `max_pfn` span pinned it there.
+
 Scope is at-or-above the sound floor, since a sub-floor text claim cannot bound
 the guaranteed window whatever its region says. The allowlist records *what
 carries the proof* for each entry — a symbol resolved by name, an instruction
-address, an ELF program header — and is itself checked for staleness, because
-an entry naming a component that no longer claims text is how the next real
-offender gets waved through. It does not trace values: it forces the question
-to be asked and records the answer.
+address, an ELF program header, a slab cache — and is itself checked for
+staleness, because an entry naming a component that no longer claims text is
+how the next real offender gets waved through. It does not trace values: it
+forces the question to be asked and records the answer.
 
 **`check-env-docs`** — Every environment variable read outside
 `src/components/` has a `kasld(1)` ENVIRONMENT entry, and every entry is
@@ -952,11 +960,11 @@ elsewhere, such as a self-built qemu in a non-standard prefix.
 make test-cross        # or: tests/test-cross
 ```
 
-Compiles twelve suites — `test_engine`, `test_engine_integration`,
+Compiles thirteen suites — `test_engine`, `test_engine_integration`,
 `test_estimate`, `test_report`, `test_kasld`, `test_render`, `test_addr_parse`,
 `test_target_model`, `test_proc_kallsyms`, `test_arm64_no_seed`,
-`test_riscv64_no_seed` and `test_kcore` — with each cross toolchain and
-runs them under qemu-user, so arch-gated rule bodies
+`test_riscv64_no_seed`, `test_kcore` and `test_alsa_seq_ext_ptr` — with each
+cross toolchain and runs them under qemu-user, so arch-gated rule bodies
 (`#if defined(__aarch64__)` …) execute on their own architecture instead of
 compiling to no-ops on the host. The engine tests are pure, syscall-free C, so
 this is sound under emulation.

@@ -1064,6 +1064,15 @@ $(TEST_KMEMLEAK_BIN): $(TEST_DIR)/test_kmemleak.c $(SRC_DIR)/components/kmemleak
 	$(call ccv,CCLD,$@)
 	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_kmemleak.c -o $@
 
+# alsa_seq_ext_ptr publication gate: the component #included (main renamed) and
+# seq_addr_usable() exercised over addresses taken from the architecture's own
+# windows. Host-agnostic (no live /dev/snd/seq; the round trip cannot be
+# staged, so only the gate is covered).
+TEST_ALSA_SEQ_BIN := $(TEST_OBJ_DIR)/test_alsa_seq_ext_ptr
+$(TEST_ALSA_SEQ_BIN): $(TEST_DIR)/test_alsa_seq_ext_ptr.c $(SRC_DIR)/components/alsa_seq_ext_ptr.c $(HDRS) | $(TEST_OBJ_DIR)
+	$(call ccv,CCLD,$@)
+	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_alsa_seq_ext_ptr.c -o $@
+
 TEST_RV64NOSEED_BIN := $(TEST_OBJ_DIR)/test_riscv64_no_seed
 $(TEST_RV64NOSEED_BIN): $(TEST_DIR)/test_riscv64_no_seed.c $(SRC_DIR)/components/riscv64_no_seed.c $(HDRS) | $(TEST_OBJ_DIR)
 	$(call ccv,CCLD,$@)
@@ -1310,6 +1319,7 @@ TEST_ALL_BINS := $(TEST_BIN) \
   $(TEST_REPORT_BIN) \
   $(TEST_PTDUMP_BIN) \
   $(TEST_KMEMLEAK_BIN) \
+  $(TEST_ALSA_SEQ_BIN) \
   $(TEST_RV64NOSEED_BIN) \
   $(TEST_ARM64NOSEED_BIN) \
   $(TEST_IOMEM_BIN) \

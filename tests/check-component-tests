@@ -60,7 +60,6 @@ COMP=$ROOT/src/components
 # stopped keying on method:. They were always parsers; only the selector had
 # failed to notice, so they are pre-existing debt now stated rather than new.
 UNTESTED="
-alsa_seq_ext_ptr
 bootconfig_facts
 bpf_verifier_ksym
 bpf_verifier_log

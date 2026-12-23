@@ -23,13 +23,6 @@
 
 #if !TEXT_TRACKS_DIRECTMAP
 
-/* Neutralise the ELF-section macros so the component's KASLD_META does not emit
- * a colliding section array. */
-#undef KASLD_EXPLAIN
-#undef KASLD_META
-#define KASLD_EXPLAIN(t) extern char kasld_explain_unused[]
-#define KASLD_META(t) extern char kasld_meta_unused[]
-
 int kcore_test_main(int argc, char **argv);
 #define main kcore_test_main
 #include "../src/components/proc_kcore.c"
