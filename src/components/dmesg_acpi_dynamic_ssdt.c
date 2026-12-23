@@ -151,19 +151,19 @@ int main(void) {
   int ds = dmesg_search("ACPI: SSDT 0x", on_match, &s);
 
   if (!s.addr) {
-    kasld_err("no ACPI dynamic OEM table load with a direct-map virtual "
-              "address found in dmesg");
     if (ds < 0)
       return KASLD_EXIT_NOPERM;
+    kasld_err("no ACPI dynamic OEM table load with a direct-map virtual "
+              "address found in dmesg");
     return 0;
   }
 
   if (s.label[0])
-    kasld_info("ACPI dynamic SSDT direct-map virtual address: 0x%016lx (%s)",
-               s.addr, s.label);
+    kasld_found("ACPI dynamic SSDT direct-map virtual address: 0x%016lx (%s)",
+                s.addr, s.label);
   else
-    kasld_info("ACPI dynamic SSDT direct-map virtual address: 0x%016lx",
-               s.addr);
+    kasld_found("ACPI dynamic SSDT direct-map virtual address: 0x%016lx",
+                s.addr);
 
   /* Pass the OEM table id (e.g. "Cpu0Ist", "ApIst") as the specific
    * instance name so the table reads "acpi_table:Cpu0Ist". */

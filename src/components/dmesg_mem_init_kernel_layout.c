@@ -293,7 +293,7 @@ static void emit_base(int idx, unsigned long addr) {
 }
 
 static void emit_range(int idx, unsigned long lo, unsigned long hi) {
-  kasld_info("%s: 0x%lx - 0x%lx", entries[idx].display, lo, hi);
+  kasld_found("%s: 0x%lx - 0x%lx", entries[idx].display, lo, hi);
   kasld_result_range(entries[idx].type, entries[idx].region, lo, hi, NULL,
                      CONF_PARSED);
 }

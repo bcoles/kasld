@@ -100,6 +100,9 @@ static uint64_t read_be64(const unsigned char *p) {
 }
 
 int main(void) {
+  kasld_info("reading crash kernel addresses from the device tree chosen "
+             "node ...");
+
   const char *bases[] = {"/sys/firmware/devicetree/base/chosen",
                          "/proc/device-tree/chosen", NULL};
   const char *chosen = NULL;
@@ -148,8 +151,8 @@ int main(void) {
     uint64_t ehdr_addr = read_be64(buf);
     uint64_t ehdr_size = read_be64(buf + 8);
     if (ehdr_addr) {
-      kasld_info("linux,elfcorehdr address: 0x%016llx  size: 0x%llx",
-                 (unsigned long long)ehdr_addr, (unsigned long long)ehdr_size);
+      kasld_found("linux,elfcorehdr address: 0x%016llx  size: 0x%llx",
+                  (unsigned long long)ehdr_addr, (unsigned long long)ehdr_size);
       /* REGION_DRAM_CARVEOUT, not REGION_CRASHKERNEL. The address is a fixed
        * one the blob names, and its presence here does NOT prove the kernel
        * reserved it: fdt_reserve_elfcorehdr() checks
@@ -184,8 +187,8 @@ int main(void) {
       uint64_t size = read_be64(buf + i * 16 + 8);
       if (!base)
         continue;
-      kasld_info("linux,usable-memory-range[%d]: base=0x%016llx  size=0x%llx",
-                 i, (unsigned long long)base, (unsigned long long)size);
+      kasld_found("linux,usable-memory-range[%d]: base=0x%016llx  size=0x%llx",
+                  i, (unsigned long long)base, (unsigned long long)size);
       /* usable-memory-range is the DRAM the crash kernel is capped to
        * (memblock_cap_memory_range) — the RAM the running (crash) kernel image
        * itself OCCUPIES, so it is REGION_RAM, NOT a forbidden reservation. The

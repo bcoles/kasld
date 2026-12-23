@@ -192,9 +192,9 @@ int main(void) {
     return 0;
   }
 
-  kasld_info("crashkernel start: 0x%016lx", r.lo);
+  kasld_found("crashkernel start: 0x%016lx", r.lo);
   if (r.hi && r.hi != r.lo)
-    kasld_info("crashkernel end:   0x%016lx", r.hi);
+    kasld_found("crashkernel end:   0x%016lx", r.hi);
 
   /* Per-region forbidden bands are emitted in the parse callbacks. */
 

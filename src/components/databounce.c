@@ -179,23 +179,22 @@ int main(void) {
   debug_mode = kasld_env_enabled("KASLD_DATABOUNCE_DEBUG");
   kasld_info("trying the databounce store-to-load forwarding side-channel ...");
   if (!is_intel_cpu()) {
-    kasld_err("databounce: not an Intel CPU; attack not applicable");
+    kasld_err("not an Intel CPU; attack not applicable");
     return kasld_disp_absent("not an Intel CPU");
   }
 
   if (!has_rtm()) {
-    kasld_err("databounce: TSX/RTM not available; "
+    kasld_err("TSX/RTM not available; "
               "required for store-to-load forwarding");
     return kasld_disp_absent("TSX/RTM not available");
   }
 
-  kasld_info("databounce: using TSX abort mode");
+  kasld_info("using TSX abort mode");
 
   memset(probe, 1, sizeof(probe));
 
   cache_miss_threshold = detect_flush_reload_threshold();
-  kasld_info("databounce: cache miss threshold: %zu cycles",
-             cache_miss_threshold);
+  kasld_info("cache miss threshold: %zu cycles", cache_miss_threshold);
 
   /* Pin to a single core to reduce noise */
   pin_cpu_current();
@@ -239,7 +238,7 @@ int main(void) {
   }
 
   if (!addr || best_count < DATABOUNCE_SWEEPS / 4) {
-    kasld_err("databounce: no kernel mapping detected "
+    kasld_err("no kernel mapping detected "
               "(CPU may not be vulnerable)");
     return kasld_disp_inconclusive(
         "no kernel mapping (CPU may not be vulnerable)");
@@ -262,8 +261,7 @@ int main(void) {
     break;
   }
 
-  kasld_found("databounce: %s = 0x%016lx", symbol ? symbol : "kernel text",
-              addr);
+  kasld_found("%s = 0x%016lx", symbol ? symbol : "kernel text", addr);
   kasld_result_sample(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, addr, symbol,
                       CONF_TIMING);
 

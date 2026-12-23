@@ -246,8 +246,8 @@ int main(void) {
    * it as an interior sample; range_from_interior turns the raw sample into a
    * sound C_UPPER_BOUND on Q_VIRT_IMAGE_BASE. CONF_PARSED: the IP is a
    * parsed-certain kernel-text address. */
-  kasld_info("lowest leaked kernel-text address: %lx (upper bound on base)",
-             addr);
+  kasld_found("lowest leaked kernel-text address: %lx (upper bound on base)",
+              addr);
   kasld_result_sample(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, addr, NULL,
                       CONF_PARSED);
 

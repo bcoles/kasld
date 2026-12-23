@@ -124,7 +124,7 @@ int main(void) {
                addr);
     break;
   case KASLD_TS_NOT_FOUND:
-    kasld_err("Could not locate kernel virtual address space");
+    kasld_err("could not locate kernel virtual address space");
     kasld_disposition(DISP_INCONCLUSIVE, NULL,
                       "no user/kernel split found in the 32-bit sweep");
     return 0;
@@ -151,7 +151,7 @@ int main(void) {
                              "this architecture");
   }
 
-  kasld_info("kernel virtual address start: %lx", addr);
+  kasld_found("kernel virtual address start: %lx", addr);
 
   /* What the measurement PROVES about the linear-map base. Requires `exact`: a
    * hint-placed or gap-derived boundary might be wrong, and a bound that might

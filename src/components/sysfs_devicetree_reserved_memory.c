@@ -192,8 +192,8 @@ int main(void) {
 
       unsigned long res_hi = base_addr + size - 1;
 
-      kasld_info("reserved-memory %s: base=0x%016lx size=0x%lx", ent->d_name,
-                 base_addr, size);
+      kasld_found("reserved-memory %s: base=0x%016lx size=0x%lx", ent->d_name,
+                  base_addr, size);
 
       /* Emit the full [base, base+size-1] extent, not just the base point, so
        * the band bounds DRAM from both edges. The DT node name identifies the

@@ -47,6 +47,8 @@ KASLD_META("method:parsed\n"
            "config:CONFIG_OF\n");
 
 int main(void) {
+  kasld_info("reading linux,kernel-end from the device tree chosen node ...");
+
   const char *bases[] = {"/sys/firmware/devicetree/base/chosen",
                          "/proc/device-tree/chosen", NULL};
   char path[512];
@@ -56,7 +58,7 @@ int main(void) {
   for (int i = 0; bases[i]; i++) {
     snprintf(path, sizeof(path), "%s/linux,kernel-end", bases[i]);
     if (kasld_dt_read_be_auto(path, &kend)) {
-      kasld_info("%s = 0x%lx", path, kend);
+      kasld_found("%s = 0x%lx", path, kend);
       found = 1;
       break;
     }

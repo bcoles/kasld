@@ -31,6 +31,10 @@
 // ---
 // <bcoles@gmail.com>
 
+#if !(defined(__riscv) && __riscv_xlen == 64)
+#error "Architecture is not supported"
+#endif
+
 #define _GNU_SOURCE
 #include "include/kasld/api.h"
 #include "include/kasld/cli.h"
@@ -52,7 +56,6 @@ KASLD_META("method:inferred\n"
            "discloses:virtual\n"
            "source:live\n");
 
-#if defined(__riscv) && __riscv_xlen == 64
 /* PAGE_OFFSET values from arch/riscv/include/asm/page.h */
 #define RISCV_PAGE_OFFSET_SV57                                                 \
   0xff60000000000000ul                              /* SV57 (compile default)  \
@@ -103,20 +106,18 @@ static enum probe_r probe_boundary(void *want) {
     return PROBE_BEYOND;
   return PROBE_UNUSABLE;
 }
-#endif /* riscv64 */
 
 int main(void) {
   if (kasld_skip_live_probe("VA_BITS mmap"))
     return 0;
   /* Live mmap boundary probe of the running VA space. */
-#if defined(__riscv) && __riscv_xlen == 64
 
   /* --- probe 1: SV39 boundary (1<<38) --- */
   switch (probe_boundary(RISCV_TASK_SIZE_SV39)) {
   case PROBE_BEYOND:
     kasld_info("mmap(1<<38) rejected: SV39");
-    kasld_info("PAGE_OFFSET: [%#lx, %#lx]", RISCV_PAGE_OFFSET_SV39_LO,
-               RISCV_PAGE_OFFSET_SV39_HI);
+    kasld_found("PAGE_OFFSET: [%#lx, %#lx]", RISCV_PAGE_OFFSET_SV39_LO,
+                RISCV_PAGE_OFFSET_SV39_HI);
     kasld_result_range(KASLD_TYPE_VIRT, REGION_PAGE_OFFSET,
                        RISCV_PAGE_OFFSET_SV39_LO, RISCV_PAGE_OFFSET_SV39_HI,
                        NULL, CONF_INFERRED);
@@ -141,11 +142,8 @@ int main(void) {
   default:
     return 0;
   }
-  kasld_info("PAGE_OFFSET: %#lx", virt_page_offset);
+  kasld_found("PAGE_OFFSET: %#lx", virt_page_offset);
   kasld_result_base(KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, virt_page_offset, NULL,
                     CONF_INFERRED);
   return 0;
-#else
-  return kasld_disp_absent("PAGE_OFFSET mmap probe applies to riscv64 only");
-#endif
 }

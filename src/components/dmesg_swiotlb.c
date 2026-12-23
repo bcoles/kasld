@@ -154,7 +154,7 @@ int main(void) {
     return 0;
   }
 
-  kasld_info("SWIOTLB start: 0x%016lx", r.lo);
+  kasld_found("SWIOTLB start: 0x%016lx", r.lo);
 
   /* The SWIOTLB pool is a single contiguous reservation (the search stops at
    * the first match), so emit [start, end] as one bounded range: the engine
@@ -163,7 +163,7 @@ int main(void) {
    * reservation says nothing about the surrounding RAM, so range, not extent.
    */
   if (r.hi && r.hi > r.lo) {
-    kasld_info("SWIOTLB end:   0x%016lx", r.hi);
+    kasld_found("SWIOTLB end:   0x%016lx", r.hi);
     kasld_result_range(KASLD_TYPE_PHYS, REGION_SWIOTLB, r.lo, r.hi, NULL,
                        CONF_PARSED);
   } else {

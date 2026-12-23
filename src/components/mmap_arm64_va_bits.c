@@ -36,6 +36,10 @@
 // ---
 // <bcoles@gmail.com>
 
+#if !defined(__aarch64__)
+#error "Architecture is not supported"
+#endif
+
 #define _GNU_SOURCE
 #include "include/kasld/api.h"
 #include "include/kasld/cli.h"
@@ -67,7 +71,6 @@ int main(void) {
   if (kasld_skip_live_probe("VA_BITS mmap"))
     return 0;
   /* Live mmap boundary probe of the running VA space. */
-#if defined(__aarch64__)
   /* The architecture's own candidate set, walked LARGEST first: the widest
    * boundary that still maps is the active VA_BITS. Read from the header rather
    * than restated here: a second copy would be two lists obliged to agree, with
@@ -115,7 +118,4 @@ int main(void) {
              arm64_page_offset_for(va_bits));
   kasld_emit_scalar(SF_USER_VIRT_ADDR_BITS, va_bits, CONF_INFERRED);
   return 0;
-#else
-  return kasld_disp_absent("VA_BITS mmap probe applies to aarch64 only");
-#endif
 }

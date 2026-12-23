@@ -85,7 +85,7 @@ static FILE *open_proc_config(void) {
      * hardening, an absent one is how it was built. open() reports the same
      * EACCES/EPERM the exit classifier keys on. */
     proc_config_exit = kasld_exit_for_errno();
-    kasld_err("Could not read %s", PROC_CONFIG_GZ);
+    kasld_err("could not read %s", PROC_CONFIG_GZ);
     return NULL;
   }
 
@@ -188,7 +188,7 @@ static FILE *open_proc_config(void) {
     if (WIFEXITED(status) && WEXITSTATUS(status) == 127)
       kasld_err("zcat not found; cannot decompress %s", PROC_CONFIG_GZ);
     else
-      kasld_err("Failed to decompress %s", PROC_CONFIG_GZ);
+      kasld_err("failed to decompress %s", PROC_CONFIG_GZ);
     fclose(fp);
     return NULL;
   }
@@ -242,7 +242,7 @@ int main(void) {
    * page_offset_from_config.) */
   unsigned long virt_page_offset = get_kconfig_page_offset(fp);
   if (virt_page_offset) {
-    kasld_info("CONFIG_PAGE_OFFSET: %#lx", virt_page_offset);
+    kasld_found("CONFIG_PAGE_OFFSET: %#lx", virt_page_offset);
     kasld_result_base(KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, virt_page_offset,
                       NULL, CONF_PARSED);
   }

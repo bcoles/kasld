@@ -167,8 +167,8 @@ int main(void) {
         "a timer base returned but no region admits it");
   }
 
-  kasld_info("timer base address: 0x%016lx (%s)", base,
-             kasld_region_wire(region));
+  kasld_found("timer base address: 0x%016lx (%s)", base,
+              kasld_region_wire(region));
   kasld_result_sample(KASLD_TYPE_VIRT, region, base, NULL, CONF_PARSED);
 
   return 0;

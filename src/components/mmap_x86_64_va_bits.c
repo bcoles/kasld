@@ -25,6 +25,10 @@
 // ---
 // <bcoles@gmail.com>
 
+#if !defined(__x86_64__) && !defined(__amd64__)
+#error "Architecture is not supported"
+#endif
+
 #define _GNU_SOURCE
 #include "include/kasld/api.h"
 #include "include/kasld/cli.h"
@@ -51,7 +55,7 @@ KASLD_META("method:inferred\n"
 int main(void) {
   if (kasld_skip_live_probe("x86_64 paging-level mmap"))
     return 0;
-#if defined(__x86_64__) || defined(__amd64__)
+
   long pg = sysconf(_SC_PAGESIZE);
   unsigned long page = (pg > 0) ? (unsigned long)pg : 0x1000ul;
 
@@ -82,7 +86,4 @@ int main(void) {
              va_bits == 57 ? "5-level" : "4-level", va_bits);
   kasld_emit_scalar(SF_VIRT_ADDR_BITS, va_bits, CONF_INFERRED);
   return 0;
-#else
-  return kasld_disp_absent("paging-level mmap probe applies to x86_64 only");
-#endif
 }

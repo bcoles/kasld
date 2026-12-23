@@ -186,7 +186,7 @@ int main(void) {
   }
 
   if (m.opt_out) {
-    kasld_info("Kernel was booted with KASLR disabled");
+    kasld_info("kernel was booted with KASLR disabled");
     /* The dmesg "KASLR disabled" / "KASLR is disabled" lines fire from the
      * boot stub's nokaslr path (or equivalent), which disables both virtual
      * and physical randomization on every arch that emits them. */

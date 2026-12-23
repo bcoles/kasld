@@ -33,6 +33,8 @@ int main(void) {
    * defensively at a sane upper bound to avoid a runaway exclude. */
   if (size > 0x10000ul) /* 64 KiB — far above any real cmdline */
     return 0;
+  kasld_found("boot command line: phys 0x%016lx-0x%016lx (%lu bytes)", ptr,
+              ptr + size - 1, size);
   kasld_result_range(KASLD_TYPE_PHYS, REGION_CMDLINE, ptr, ptr + size - 1, NULL,
                      CONF_PARSED);
   return 0;

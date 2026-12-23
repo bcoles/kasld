@@ -420,7 +420,7 @@ int main(void) {
   }
 
   if (ctx.text) {
-    kasld_info("lowest leaked text address: %lx", ctx.text);
+    kasld_found("lowest leaked text address: %lx", ctx.text);
     kasld_info("possible kernel base: %lx", kasld_floor_text_base(ctx.text));
     /* Call-trace addresses point at specific kernel text symbols; the symbol
      * name is not resolved, so the result is unnamed. */

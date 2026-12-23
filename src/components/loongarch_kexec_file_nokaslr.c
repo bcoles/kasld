@@ -53,11 +53,11 @@ KASLD_META("method:detection\n"
 int main(void) {
   if (!cmdline_has_word("kexec_file")) {
     kasld_err("no 'kexec_file' token on /proc/cmdline");
-    return 1;
+    return 0;
   }
 
   kasld_info("LoongArch 'kexec_file' cmdline token present - KASLR disabled "
-             "by kaslr_disabled().");
+             "by kaslr_disabled()");
   /* LoongArch kexec_file disables both axes via arch/loongarch's
    * relocate.c kaslr_disabled() short-circuit; the kernel lands at
    * VMLINUX_LOAD_ADDRESS (the compile-time virt + phys default). Both

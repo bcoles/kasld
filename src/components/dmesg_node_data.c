@@ -101,14 +101,14 @@ int main(void) {
   int ds = dmesg_search("NODE_DATA(", on_match, &r);
 
   if (!r.hi) {
-    kasld_err("no NODE_DATA allocation info found in dmesg");
     if (ds < 0)
       return KASLD_EXIT_NOPERM;
+    kasld_err("no NODE_DATA allocation info found in dmesg");
     return 0;
   }
 
   kasld_info("lowest NODE_DATA physical address:  0x%016lx", r.lo);
-  kasld_info("highest NODE_DATA physical address: 0x%016lx", r.hi);
+  kasld_found("highest NODE_DATA physical address: 0x%016lx", r.hi);
 
   kasld_result_sample(KASLD_TYPE_PHYS, REGION_NUMA_NODE, r.hi, NULL,
                       CONF_PARSED);

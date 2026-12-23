@@ -32,8 +32,11 @@ int main(void) {
    * gap-carving rules turn into unsound exclusions, so emit nothing. */
   if (n < 0)
     return 0;
-  for (int i = 0; i < n; i++)
+  for (int i = 0; i < n; i++) {
+    kasld_found("firmware RAM extent: phys 0x%016lx-0x%016lx", ext[i].lo,
+                ext[i].hi);
     kasld_result_extent(KASLD_TYPE_PHYS, REGION_RAM, ext[i].lo, ext[i].hi, NULL,
                         CONF_PARSED);
+  }
   return 0;
 }

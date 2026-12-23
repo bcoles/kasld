@@ -263,7 +263,7 @@ static unsigned long get_kernel_addr_entrybleed(int *tabulated) {
   int cpu = detect_cpu_vendor();
 
   if (cpu == CPU_VENDOR_UNKNOWN) {
-    kasld_err("Unknown CPU vendor");
+    kasld_err("unknown CPU vendor");
     exit(kasld_disp_absent("unknown CPU vendor"));
   }
 
@@ -394,7 +394,7 @@ int main(void) {
   }
 
   if (tabulated) {
-    kasld_info("possible kernel base: %lx", addr);
+    kasld_found("possible kernel base: %lx", addr);
     /* addr is the image base (_text): the row carries the entry stub's distance
      * from it, so subtracting it pins entry_SYSCALL_64 exactly. Emit an
      * image-base pin at REGION_KERNEL_IMAGE (not KERNEL_TEXT, which is read as
@@ -409,7 +409,7 @@ int main(void) {
    * block and therefore inside .text, at an unknown distance above the image
    * base. That is an interior sample and never a base -- the engine turns it
    * into a sound upper bound, which is the whole of what this run proves. */
-  kasld_info("leaked entry-text address: %lx (upper bound on base)", addr);
+  kasld_found("leaked entry-text address: %lx (upper bound on base)", addr);
   kasld_result_sample(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, addr, NULL,
                       CONF_TIMING);
 
@@ -421,8 +421,8 @@ int main(void) {
   if (kasld_entry_text_era() == ENTRY_TEXT_ERA_FRONT) {
     unsigned long base = kasld_floor_text_base(addr);
     if (kasld_addr_is_kernel_text(base)) {
-      kasld_info("recovered image base: %lx (entry text at the front of .text)",
-                 base);
+      kasld_found(
+          "recovered image base: %lx (entry text at the front of .text)", base);
       kasld_result_base(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, base, "_text",
                         CONF_TIMING);
     }

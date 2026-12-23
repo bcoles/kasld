@@ -23,9 +23,9 @@
 // memmap_too_large = true and KASLR bails — all are still emitted (the rule
 // treats each as an exclusion regardless).
 //
-// /proc/cmdline is world-readable (0444). x86 only; the component returns 0
-// elsewhere (memmap= on other arches is parsed later and does not constrain
-// the KASLR placer).
+// /proc/cmdline is world-readable (0444). x86 only: on other architectures
+// memmap= is parsed later and constrains no layout the KASLR placer chooses,
+// so the component is not built for them.
 //
 // References:
 // https://elixir.bootlin.com/linux/v6.12/source/arch/x86/boot/compressed/kaslr.c#L118
@@ -33,6 +33,10 @@
 // https://www.kernel.org/doc/html/v6.12/admin-guide/kernel-parameters.html
 // ---
 // <bcoles@gmail.com>
+
+#if !defined(__i386__) && !defined(__x86_64__) && !defined(__amd64__)
+#error "Architecture is not supported"
+#endif
 
 #include "include/cmdline.h"
 #include "include/kasld/api.h"
@@ -52,7 +56,6 @@ KASLD_META("method:detection\n"
            "discloses:physical\n"
            "source:files\n");
 
-#if defined(__x86_64__) || defined(__i386__)
 /* Parse one memmap=<size><sep><start> token starting at p. On success,
  * stores the (lo, hi) interval, the separator character, and `is_avoid` =
  * 1 iff the token contributes a forbidden interval (`$`, `!`, `#`); 0 for
@@ -79,10 +82,10 @@ static int parse_one_memmap(const char *p, unsigned long *lo, unsigned long *hi,
   *is_avoid = (sep != '@');
   return 1;
 }
-#endif
 
 int main(void) {
-#if defined(__x86_64__) || defined(__i386__)
+  kasld_info("reading /proc/cmdline for `memmap=` reservations ...");
+
   FILE *f = kasld_fopen("/proc/cmdline", "r");
   if (!f) {
     kasld_err("/proc/cmdline unavailable");
@@ -92,7 +95,8 @@ int main(void) {
   char buf[2048];
   if (!fgets(buf, sizeof(buf), f)) {
     fclose(f);
-    return 1;
+    kasld_err("/proc/cmdline is empty");
+    return KASLD_EXIT_UNAVAILABLE;
   }
   fclose(f);
 
@@ -112,7 +116,7 @@ int main(void) {
         if (is_avoid) {
           char name[16];
           snprintf(name, sizeof(name), "memmap%c", sep);
-          kasld_info("cmdline %s -> [%#lx, %#lx]", name, lo, hi);
+          kasld_found("cmdline %s -> [%#lx, %#lx]", name, lo, hi);
           kasld_result_range(KASLD_TYPE_PHYS, REGION_CMDLINE_MEMMAP, lo, hi,
                              name, CONF_PARSED);
           emitted_avoid++;
@@ -129,7 +133,5 @@ int main(void) {
     kasld_emit_scalar(SF_CMDLINE_MEMMAP_COUNT, with_offset, CONF_PARSED);
   if (emitted_avoid == 0 && with_offset == 0)
     kasld_err("no avoidance `memmap=` reservations on cmdline");
-#endif
-  /* Other arches: emit nothing. */
   return 0;
 }

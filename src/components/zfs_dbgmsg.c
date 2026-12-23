@@ -108,8 +108,8 @@ static int emit_addr(unsigned long addr) {
   if (region == REGION_UNKNOWN)
     return 0; /* not a kernel virtual address — drop */
 
-  kasld_info("dbgmsg leaked kernel pointer: 0x%lx (%s)", addr,
-             kasld_region_wire(region));
+  kasld_found("dbgmsg leaked kernel pointer: 0x%lx (%s)", addr,
+              kasld_region_wire(region));
   kasld_result_sample(KASLD_TYPE_VIRT, region, addr, NULL, CONF_PARSED);
   return 1;
 }

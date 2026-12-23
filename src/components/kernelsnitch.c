@@ -327,8 +327,8 @@ static int create_pileup(void) {
       (volatile char *)mmap(NULL, FUTEX_REGION_SZ, PROT_READ | PROT_WRITE,
                             MAP_ANONYMOUS | MAP_PRIVATE | MAP_NORESERVE, -1, 0);
   if (futex_region == MAP_FAILED) {
-    kasld_err("kernelsnitch: mmap %lu GiB failed: %s",
-              (unsigned long)(FUTEX_REGION_SZ / GB), strerror(errno));
+    kasld_err("mmap %lu GiB failed: %s", (unsigned long)(FUTEX_REGION_SZ / GB),
+              strerror(errno));
     return -1;
   }
 
@@ -350,7 +350,7 @@ static int create_pileup(void) {
   pthread_attr_destroy(&attr);
 
   if (num_sleepers_created < 256) {
-    kasld_err("kernelsnitch: only %d sleeper threads created "
+    kasld_err("only %d sleeper threads created "
               "(need >= 256)",
               num_sleepers_created);
     return -1;
@@ -436,7 +436,7 @@ static int find_collisions(unsigned long *collisions, int *num_collisions,
   uint64_t baseline = measure_wake(baseline_addr);
 
   if (baseline == 0) {
-    kasld_err("kernelsnitch: baseline timing is zero");
+    kasld_err("baseline timing is zero");
     return -1;
   }
 
@@ -828,7 +828,7 @@ int main(int argc, char **argv) {
      * refused -- e.g. a future capability gate on it -- and the mitigation
      * genuinely holds. */
     if (pinned < 0 && errno != EBUSY) {
-      kasld_err("kernelsnitch: CONFIG_FUTEX_PRIVATE_HASH enabled and "
+      kasld_err("CONFIG_FUTEX_PRIVATE_HASH enabled and "
                 "the global-hash opt-out was refused; attack not "
                 "possible");
       return kasld_disp_mitigation(
@@ -871,7 +871,7 @@ int main(int argc, char **argv) {
   unsigned long collisions[MAX_COLLISIONS];
   int num_collisions = 0;
   if (find_collisions(collisions, &num_collisions, hashsize) < 0) {
-    kasld_err("kernelsnitch: insufficient collisions; "
+    kasld_err("insufficient collisions; "
               "timing signal too noisy?");
     kasld_disposition(DISP_INCONCLUSIVE, NULL,
                       "insufficient collisions (timing too noisy)");
@@ -928,7 +928,7 @@ int main(int argc, char **argv) {
   cleanup_pileup();
 
   if (!result) {
-    kasld_err("kernelsnitch: brute-force failed to find "
+    kasld_err("brute-force failed to find "
               "mm_struct address");
     return kasld_disp_inconclusive(
         "brute-force did not find the mm_struct address");

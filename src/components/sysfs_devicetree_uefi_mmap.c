@@ -137,8 +137,8 @@ int main(void) {
   if (n == 4)
     mmap_size = kasld_dt_be32(buf);
 
-  kasld_info("EFI memmap physical address: 0x%016llx",
-             (unsigned long long)mmap_phys);
+  kasld_found("EFI memmap physical address: 0x%016llx",
+              (unsigned long long)mmap_phys);
   if (mmap_size)
     kasld_info("EFI memmap size: %u bytes", mmap_size);
 

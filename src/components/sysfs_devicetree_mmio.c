@@ -132,7 +132,7 @@ static void emit_node_reg(const char *node, const char *name, int addr_cells,
      * skip it so it cannot be taken for an MMIO floor below the kernel. */
     if (g_dram_hi > g_dram_lo && addr >= g_dram_lo && addr <= g_dram_hi)
       continue;
-    kasld_info("device tree MMIO %s: 0x%lx-0x%lx", name, addr, hi);
+    kasld_found("device tree MMIO %s: 0x%lx-0x%lx", name, addr, hi);
     kasld_result_range(KASLD_TYPE_PHYS, REGION_MMIO, addr, hi, name,
                        CONF_PARSED);
     g_count++;

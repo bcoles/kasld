@@ -97,7 +97,7 @@ int main(void) {
    * page_offset_from_config.) */
   unsigned long virt_page_offset = get_kconfig_page_offset(fp);
   if (virt_page_offset) {
-    kasld_info("CONFIG_PAGE_OFFSET: %#lx", virt_page_offset);
+    kasld_found("CONFIG_PAGE_OFFSET: %#lx", virt_page_offset);
     kasld_result_base(KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, virt_page_offset,
                       NULL, cfg_conf);
   }

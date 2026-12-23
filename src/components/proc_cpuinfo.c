@@ -95,7 +95,7 @@ static int detect_riscv_mmu(void) {
   char *mmu = cpuinfo_get("mmu", buf, sizeof(buf));
 
   if (!mmu) {
-    kasld_err("Could not read mmu field from %s", CPUINFO_PATH);
+    kasld_err("could not read mmu field from %s", CPUINFO_PATH);
     return 0;
   }
 
@@ -115,7 +115,7 @@ static int detect_riscv_mmu(void) {
     va_bits = 57;
     po_lo = po_hi = 0xff60000000000000ul;
   } else {
-    kasld_err("Unknown MMU mode: %s", mmu);
+    kasld_err("unknown MMU mode: %s", mmu);
     return 0;
   }
 
@@ -131,15 +131,17 @@ static int detect_riscv_mmu(void) {
    * for a sound architectural *bound* rather than an assumed point (e.g. the
    * x86_64 canonical floor below, emitted as a lower bound). */
   if (po_lo == po_hi) {
-    kasld_info("PAGE_OFFSET for %s: 0x%016lx", mmu, po_lo);
     if (po_lo == PAGE_OFFSET) {
-      kasld_info("Matches compile-time default; no adjustment needed.");
+      kasld_info("PAGE_OFFSET for %s: 0x%016lx matches the compile-time "
+                 "default; not emitted",
+                 mmu, po_lo);
       return 1;
     }
+    kasld_found("PAGE_OFFSET for %s: 0x%016lx", mmu, po_lo);
     kasld_result_base(KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, po_lo, NULL,
                       CONF_INFERRED);
   } else {
-    kasld_info("PAGE_OFFSET for %s: [0x%016lx, 0x%016lx]", mmu, po_lo, po_hi);
+    kasld_found("PAGE_OFFSET for %s: [0x%016lx, 0x%016lx]", mmu, po_lo, po_hi);
     kasld_result_range(KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, po_lo, po_hi, NULL,
                        CONF_INFERRED);
   }
@@ -225,14 +227,14 @@ static int detect_loongarch_address_sizes(void) {
   char *val = cpuinfo_get("Address Sizes", buf, sizeof(buf));
 
   if (!val) {
-    kasld_err("Could not read Address Sizes from %s", CPUINFO_PATH);
+    kasld_err("could not read Address Sizes from %s", CPUINFO_PATH);
     return 0;
   }
 
   unsigned int phys_bits = 0, virt_bits = 0;
   if (sscanf(val, "%u bits physical, %u bits virtual", &phys_bits,
              &virt_bits) != 2) {
-    kasld_err("Could not parse Address Sizes: %s", val);
+    kasld_err("could not parse Address Sizes: %s", val);
     return 0;
   }
 
@@ -271,14 +273,14 @@ static int detect_x86_address_sizes(void) {
   char *val = cpuinfo_get("address sizes", buf, sizeof(buf));
 
   if (!val) {
-    kasld_err("Could not read address sizes from %s", CPUINFO_PATH);
+    kasld_err("could not read address sizes from %s", CPUINFO_PATH);
     return 0;
   }
 
   unsigned int phys_bits = 0, virt_bits = 0;
   if (sscanf(val, "%u bits physical, %u bits virtual", &phys_bits,
              &virt_bits) != 2) {
-    kasld_err("Could not parse address sizes: %s", val);
+    kasld_err("could not parse address sizes: %s", val);
     return 0;
   }
 
@@ -302,11 +304,6 @@ static int detect_x86_address_sizes(void) {
     virt_page_offset = PAGE_OFFSET_BASE_MIN_L5;
   else {
     kasld_err("Unexpected virtual address width: %u", virt_bits);
-    return 0;
-  }
-
-  if (virt_page_offset == PAGE_OFFSET) {
-    kasld_info("Matches compile-time default; no adjustment needed.");
     return 0;
   }
 
@@ -348,7 +345,7 @@ int main(void) {
 #endif
 
   if (!found) {
-    kasld_err("No actionable cpuinfo data found for this architecture.");
+    kasld_err("no actionable cpuinfo data found for this architecture");
     return 0;
   }
 

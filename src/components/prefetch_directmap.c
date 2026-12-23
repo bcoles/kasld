@@ -227,7 +227,7 @@ int main(int argc, char *argv[]) {
   if (!base) /* get_directmap_base_prefetch already reported the reason */
     return 0;
 
-  kasld_info("possible direct-map base (page_offset_base): %lx", base);
+  kasld_found("possible direct-map base (page_offset_base): %lx", base);
   /* The left edge of the mapped direct map IS page_offset_base — the lowest
    * mapped linear-map address. Report it as a base claim; the engine
    * (directmap_page_offset_bounds) bounds Q_PAGE_OFFSET from it, pinning it

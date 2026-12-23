@@ -258,7 +258,8 @@ int main(int argc, char **argv) {
    * point bounds the text base from above, the high point from below (with the
    * image size). Both are interior samples (pos=interior). */
   if (have_text) {
-    kasld_info("kernel text function addresses: 0x%lx-0x%lx", text_lo, text_hi);
+    kasld_found("kernel text function addresses: 0x%lx-0x%lx", text_lo,
+                text_hi);
     kasld_result_sample(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, text_lo,
                         "ftrace_avail", CONF_PARSED);
     if (text_hi != text_lo)
@@ -275,7 +276,7 @@ int main(int argc, char **argv) {
     }
   }
   if (have_mod) {
-    kasld_info("module function addresses: 0x%lx-0x%lx", mod_lo, mod_hi);
+    kasld_found("module function addresses: 0x%lx-0x%lx", mod_lo, mod_hi);
     kasld_result_sample(KASLD_TYPE_VIRT, REGION_MODULE_BAND, mod_lo,
                         "ftrace_avail", CONF_PARSED);
     if (mod_hi != mod_lo)

@@ -152,11 +152,11 @@ int main(void) {
    * floor pin. Authoritative floors come from sysfs_devicetree_memory and
    * peer components that read the full memory map. r.hi IS sound as a TOP
    * bound (the highest published zone end ≤ true top of RAM). */
-  kasld_info("lowest physical address:  0x%016lx", r.lo);
+  kasld_found("lowest physical address:  0x%016lx", r.lo);
   kasld_result_sample(KASLD_TYPE_PHYS, REGION_RAM, r.lo, NULL, CONF_PARSED);
 
   if (r.hi && r.hi != r.lo && !r.incomplete) {
-    kasld_info("highest physical address: 0x%016lx", r.hi);
+    kasld_found("highest physical address: 0x%016lx", r.hi);
     kasld_result_top(KASLD_TYPE_PHYS, REGION_RAM, r.hi, NULL, CONF_PARSED);
   } else if (r.incomplete) {
     kasld_err("a zone range is wider than this build's word; "

@@ -249,9 +249,9 @@ int main(void) {
 
   kasld_info("device tree: %d memory region(s)", count);
 
-  kasld_info("lowest DRAM start:  0x%016lx", lo);
+  kasld_found("lowest DRAM start:  0x%016lx", lo);
   if (hi && hi != lo) {
-    kasld_info("highest DRAM end:   0x%016lx", hi);
+    kasld_found("highest DRAM end:   0x%016lx", hi);
     /* Both edges known: one bounded range (validated lo <= hi at the source).
      */
     kasld_result_range(KASLD_TYPE_PHYS, REGION_RAM, lo, hi, NULL, CONF_PARSED);

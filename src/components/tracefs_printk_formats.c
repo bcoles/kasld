@@ -134,8 +134,8 @@ int main(int argc, char **argv) {
    * text base from above tightly, the high point bounds it from below (with the
    * image size). Both are interior samples (pos=interior via _sample). */
   if (have_text) {
-    kasld_info("kernel text/rodata format addresses: 0x%lx-0x%lx", text_lo,
-               text_hi);
+    kasld_found("kernel text/rodata format addresses: 0x%lx-0x%lx", text_lo,
+                text_hi);
     kasld_result_sample(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, text_lo,
                         "printk_fmt", CONF_PARSED);
     if (text_hi != text_lo)
@@ -143,7 +143,7 @@ int main(int argc, char **argv) {
                           "printk_fmt", CONF_PARSED);
   }
   if (have_mod) {
-    kasld_info("module format addresses: 0x%lx-0x%lx", mod_lo, mod_hi);
+    kasld_found("module format addresses: 0x%lx-0x%lx", mod_lo, mod_hi);
     kasld_result_sample(KASLD_TYPE_VIRT, REGION_MODULE_BAND, mod_lo,
                         "printk_fmt", CONF_PARSED);
     if (mod_hi != mod_lo)

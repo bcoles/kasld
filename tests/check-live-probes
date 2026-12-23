@@ -6,7 +6,10 @@
 # `hybrid` one carries the self-guard that keeps it from running offline
 # against the analysis host. `status:experimental` — it pairs with
 # `kasld_skip_experimental()`, in both directions, so a component the
-# orchestrator holds back cannot run freely when invoked directly
+# orchestrator holds back cannot run freely when invoked directly.
+# `discloses:` — a component that emits an address result states it with
+# `kasld_found()`, and a `facts` component never does, so the `[+]` marker
+# means the same thing in every component that prints it
 #
 # -- end of published summary (docs/testing.md) --
 #
@@ -51,6 +54,26 @@
 # primitive SIG does not know. The declaration being MANDATORY is what bounds
 # that: every component states a value, so the case is a wrong answer to a
 # question that was asked, not a question nobody was made to answer.
+#
+# discloses: (KASLD_META, required by check-component-meta) names WHAT the
+# technique leaks, and the logger's `[+]` level means "a leak was produced".
+# Nothing related the two, and the marker drifted to a coin flip: half the
+# address-disclosing components stated their result with kasld_found() and half
+# reported it as routine progress, so a reader scanning for `[+]` found DRAM
+# edges and a struct size while a recovered image base scrolled past as `[.]`.
+# Two contradictions close it:
+#
+#   - emits an address result (a kasld_result_* call), yet never calls
+#     kasld_found(): the component states its successes only in wire syntax,
+#     leaving the human channel complete for its intent and its failures but
+#     not for what it actually found.
+#   - declares discloses:facts, yet calls kasld_found(): a scalar system fact
+#     is a configuration reading, not a leak, and marking it dilutes the one
+#     signal a reader scans for. No facts component emits an address result,
+#     so the declaration separates the two populations exactly.
+#
+# Both halves read source only, and the metadata and the call sit in the same
+# file, so neither needs a call graph or an exemption list.
 #
 # status:experimental is the second, and simpler: it is opt-in, so a component
 # declaring it must call kasld_skip_experimental() and a component calling that
@@ -149,6 +172,7 @@ n=0
 nlive=0
 nhybrid=0
 nexp=0
+nmark=0
 for f in "$COMP"/*.c; do
   b=$(basename "$f" .c)
   n=$((n + 1))
@@ -173,6 +197,22 @@ for f in "$COMP"/*.c; do
   grep -q '"status:experimental' "$f" && exp_declared=1
   exp_guarded=0
   grep -q 'kasld_skip_experimental(' "$f" && exp_guarded=1
+  disc=$(grep -ho '"discloses:[a-z]*' "$f" | head -1 | sed 's/"discloses://')
+  emits_addr=0
+  grep -qE 'kasld_result_(base|top|range|sample|sized|extent)[[:space:]]*\(' \
+    "$f" && emits_addr=1
+  marks=0
+  grep -q 'kasld_found(' "$f" && marks=1
+
+  if [ "$emits_addr" = 1 ] && [ "$marks" = 0 ]; then
+    emit_fail 'emits an address result, but never states one with kasld_found():'
+    printf '  %s\n' "$b" >&2
+  fi
+  if [ "$disc" = facts ] && [ "$marks" = 1 ]; then
+    emit_fail 'declares discloses:facts, but states a result with kasld_found():'
+    printf '  %s\n' "$b" >&2
+  fi
+  [ "$marks" = 1 ] && nmark=$((nmark + 1))
 
   if [ "$exp_declared" = 1 ] && [ "$exp_guarded" = 0 ]; then
     emit_fail 'declares status:experimental, but has no kasld_skip_experimental():'
@@ -228,10 +268,16 @@ if [ "$fail" = 1 ]; then
   printf 'source:hybrid and brackets the live step with kasld_fact_source().\n' >&2
   printf 'A SIG hit that is genuinely not a live primitive goes in SIG_EXEMPT,\n' >&2
   printf 'in tests/check-live-probes, after review.\n' >&2
+  printf '\n' >&2
+  printf 'discloses: names what the technique leaks. A component that emits an\n' >&2
+  printf 'address states it with kasld_found(), so the found marker means a\n' >&2
+  printf 'disclosed address everywhere; a discloses:facts component reports its\n' >&2
+  printf 'scalar with kasld_info(), since a configuration reading is not a leak.\n' >&2
   exit 1
 fi
 
 guard_scope "check-live-probes" "$n" 80
 
-printf '%scheck-live-probes: OK%s (%d components: %d live, %d hybrid, %d files, %d experimental; every declaration agrees with its code)\n' \
-  "$GREEN" "$RESET" "$n" "$nlive" "$nhybrid" "$((n - nlive - nhybrid))" "$nexp"
+printf '%scheck-live-probes: OK%s (%d components: %d live, %d hybrid, %d files, %d experimental, %d state a disclosed address; every declaration agrees with its code)\n' \
+  "$GREEN" "$RESET" "$n" "$nlive" "$nhybrid" "$((n - nlive - nhybrid))" "$nexp" \
+  "$nmark"

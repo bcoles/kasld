@@ -181,7 +181,7 @@ int main(int argc, char *argv[]) {
 
   /* Live uninitialised-memory info leak: reads a stale kernel pointer from the
    * running kernel's mincore() output vector. */
-  kasld_info("trying mincore info leak...");
+  kasld_info("trying mincore info leak ...");
 
   unsigned long addr = get_kernel_addr_mincore(budget_ms);
   if (!addr)

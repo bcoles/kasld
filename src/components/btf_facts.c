@@ -183,7 +183,7 @@ int main(int argc, char **argv) {
     kasld_err("struct page not found in BTF");
     return 0;
   }
-  kasld_found("sizeof(struct page) = %lu bytes", sz);
+  kasld_info("sizeof(struct page) = %lu bytes", sz);
   kasld_emit_scalar(SF_STRUCT_PAGE_BYTES, sz, CONF_PARSED);
   return 0;
 }

@@ -197,14 +197,14 @@ int main(void) {
    * currently aggregates across zones rather than reporting per-zone
    * DMA_TOP / DMA32_TOP — finer-grained reporting is a future
    * enhancement. */
-  kasld_info("lowest zone start PFN:  %lu (phys 0x%016lx)", lo_pfn, lo);
+  kasld_found("lowest zone start PFN:  %lu (phys 0x%016lx)", lo_pfn, lo);
   kasld_result_sample(KASLD_TYPE_PHYS, REGION_RAM, lo, NULL, CONF_PARSED);
 
   if (hi_use != lo_pfn) {
     if (hi_end_pfn > hi_pfn)
-      kasld_info("highest zone end PFN:   %lu (phys 0x%016lx)", hi_use, hi);
+      kasld_found("highest zone end PFN:   %lu (phys 0x%016lx)", hi_use, hi);
     else
-      kasld_info("highest zone start PFN: %lu (phys 0x%016lx)", hi_use, hi);
+      kasld_found("highest zone start PFN: %lu (phys 0x%016lx)", hi_use, hi);
     kasld_result_top(KASLD_TYPE_PHYS, REGION_RAM, hi, NULL, CONF_PARSED);
   }
 

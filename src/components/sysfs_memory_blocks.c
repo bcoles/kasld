@@ -167,11 +167,11 @@ int main(void) {
    * come from sysfs_devicetree_memory, sysfs_firmware_memmap,
    * boot_params_e820 and peers that read the full memory map. The
    * highest block end IS sound as a TOP bound. */
-  kasld_info("lowest memory block start:  0x%016lx", lo);
+  kasld_found("lowest memory block start:  0x%016lx", lo);
   kasld_result_sample(KASLD_TYPE_PHYS, REGION_RAM, lo, NULL, CONF_PARSED);
 
   if (hi) {
-    kasld_info("highest memory block end:   0x%016lx", hi);
+    kasld_found("highest memory block end:   0x%016lx", hi);
     kasld_result_top(KASLD_TYPE_PHYS, REGION_RAM, hi, NULL, CONF_PARSED);
   }
 

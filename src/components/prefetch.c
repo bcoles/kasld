@@ -251,7 +251,7 @@ int main(int argc, char *argv[]) {
   if (!addr) /* get_kernel_addr_prefetch already reported the specific reason */
     return 0;
 
-  kasld_info("possible kernel base: %lx", addr);
+  kasld_found("possible kernel base: %lx", addr);
   /* The prefetch latency scan locates the kernel image BASE (the lowest mapped
    * kernel page, _text), so it reports a base claim (POS_BASE) and leaves
    * reconciliation to the engine. Region KERNEL_IMAGE, not KERNEL_TEXT: the

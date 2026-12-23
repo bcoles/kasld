@@ -206,8 +206,8 @@ static int emit_addr(unsigned long addr, int count) {
   enum kasld_region region = kasld_addr_classify(addr);
   if (region == REGION_UNKNOWN)
     return 0;
-  kasld_info("mali timeline leaked kernel pointer: 0x%lx (%s, seen x%d)", addr,
-             kasld_region_wire(region), count);
+  kasld_found("mali timeline leaked kernel pointer: 0x%lx (%s, seen x%d)", addr,
+              kasld_region_wire(region), count);
   kasld_result_sample(KASLD_TYPE_VIRT, region, addr, NULL, CONF_PARSED);
   return 1;
 }

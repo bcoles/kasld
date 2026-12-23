@@ -93,6 +93,8 @@ static int region_from_label(const char *label, enum kasld_region *r,
 }
 
 int main(void) {
+  kasld_info("reading /proc/iomem for Kernel code/data/bss entries ...");
+
   FILE *f = kasld_fopen("/proc/iomem", "r");
   if (!f) {
     kasld_err("/proc/iomem unavailable");
@@ -151,7 +153,7 @@ int main(void) {
     const char *name_wire;
     if (!region_from_label(label, &region, &name_wire))
       continue;
-    kasld_info("iomem %s -> phys [%#lx, %#lx]", label, lo, hi);
+    kasld_found("iomem %s -> phys [%#lx, %#lx]", label, lo, hi);
     kasld_result_range(KASLD_TYPE_PHYS, region, lo, hi, name_wire, CONF_PARSED);
     emitted++;
   }

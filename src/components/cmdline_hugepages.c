@@ -11,14 +11,18 @@
 //   REGION_CMDLINE_MEMMAP observation count to detect the seed-zero
 //   condition. Value-only carrier — emitted with value=1 on presence.
 //
-// /proc/cmdline is world-readable (0444). Scope: x86 (the trigger only
-// applies on the x86 EFI stub); the component returns 0 elsewhere so it
-// does not pollute non-x86 evidence with a fact that has no consumer.
+// /proc/cmdline is world-readable (0444). x86 only: the trigger applies on
+// the x86 EFI stub alone, and a fact with no consumer elsewhere would only
+// pollute non-x86 evidence, so the component is not built for them.
 //
 // References:
 // https://elixir.bootlin.com/linux/v6.12/source/drivers/firmware/efi/libstub/x86-stub.c#L815
 // ---
 // <bcoles@gmail.com>
+
+#if !defined(__i386__) && !defined(__x86_64__) && !defined(__amd64__)
+#error "Architecture is not supported"
+#endif
 
 #include "include/cmdline.h"
 #include "include/kasld/api.h"
@@ -38,13 +42,11 @@ KASLD_META("method:detection\n"
            "source:files\n");
 
 int main(void) {
-#if defined(__x86_64__) || defined(__i386__)
   if (!cmdline_has_prefix("hugepages=")) {
     kasld_err("no `hugepages=` on /proc/cmdline");
-    return 1;
+    return 0;
   }
   kasld_info("cmdline carries `hugepages=` (EFI stub will zero phys seed)");
   kasld_emit_scalar(SF_CMDLINE_HUGEPAGES, 1, CONF_PARSED);
-#endif
   return 0;
 }

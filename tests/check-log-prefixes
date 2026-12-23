@@ -1,9 +1,10 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-log-prefixes — no diagnostic message begins with a `[.]`/`[-]`/`[+]`
-# marker (the `kasld_info`/`kasld_err`/`kasld_found` helper already prepends
-# one — an embedded marker doubles it)
+# check-log-prefixes — no diagnostic message begins with what the line already
+# carries: a `[.]`/`[-]`/`[+]` marker (the `kasld_info` family already prepends
+# one — an embedded marker doubles it), or the component's own name (the run
+# prints a header naming it)
 #
 # -- end of published summary (docs/testing.md) --
 #
@@ -51,6 +52,30 @@ if [ -n "$offenders" ]; then
   exit 1
 fi
 
+# A message opening with the component's own name repeats the per-component
+# header a run already prints above it ("── databounce · method: timing"), so
+# the name is stated twice on consecutive lines. A mention inside the sentence
+# reads as English and is left alone; this is the "<name>: " prefix only.
+selfnamed=
+for f in "$ROOT"/src/components/*.c; do
+  [ -f "$f" ] || continue
+  b=$(basename "$f" .c)
+  if grep -qE "kasld_(info|err|found|debug)[[:space:]]*\([[:space:]]*\"$b: " \
+    "$f"; then
+    selfnamed="$selfnamed $b"
+  fi
+done
+
+if [ -n "$selfnamed" ]; then
+  printf '%scheck-log-prefixes: FAIL%s — diagnostic message begins with the\n' \
+    "$RED" "$RESET" >&2
+  echo "  component's own name, which the run's per-component header already" >&2
+  echo "  states on the line above:" >&2
+  for f in $selfnamed; do echo "    $f" >&2; done
+  echo "Drop the \"<name>: \" prefix; keep any mention inside the sentence." >&2
+  exit 1
+fi
+
 set -- "$ROOT"/src/components/*.c
 # The scope this guard actually examined. Counted here rather than in the
 # loop: an unmatched glob leaves the literal pattern, which a loop-side
@@ -61,6 +86,6 @@ for _f in "$ROOT"/src/components/*.c; do
 done
 guard_scope "check-log-prefixes" "$_scanned" 80
 
-printf '%scheck-log-prefixes: OK%s (%s components, no doubled status markers)\n' \
+printf '%scheck-log-prefixes: OK%s (%s components, no doubled status markers, no self-named messages)\n' \
   "$GREEN" "$RESET" "$#"
 exit 0

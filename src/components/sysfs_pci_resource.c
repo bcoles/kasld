@@ -167,9 +167,9 @@ int main(void) {
   kasld_info("PCI devices: %d, memory BARs: %d", device_count, bar_count);
 
   /* Per-BAR forbidden bands are emitted in the scan loop above. */
-  kasld_info("lowest PCI MMIO start:  0x%016lx", lo_mmio);
+  kasld_found("lowest PCI MMIO start:  0x%016lx", lo_mmio);
   if (hi_mmio && hi_mmio != lo_mmio)
-    kasld_info("highest PCI MMIO end:   0x%016lx", hi_mmio);
+    kasld_found("highest PCI MMIO end:   0x%016lx", hi_mmio);
 
   return 0;
 }

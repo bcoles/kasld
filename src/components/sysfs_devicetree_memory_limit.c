@@ -49,7 +49,7 @@ int main(void) {
   for (int i = 0; bases[i]; i++) {
     snprintf(path, sizeof(path), "%s/linux,memory-limit", bases[i]);
     if (kasld_dt_read_be_auto(path, &limit)) {
-      kasld_info("%s = 0x%lx", path, limit);
+      kasld_found("%s = 0x%lx", path, limit);
       found = 1;
       break;
     }

@@ -123,8 +123,8 @@ int main(void) {
     return 0;
   }
 
-  kasld_info("lowest leaked address: %lx (%s)", lo.addr,
-             kasld_region_wire(lo.region));
+  kasld_found("lowest leaked address: %lx (%s)", lo.addr,
+              kasld_region_wire(lo.region));
   kasld_info("possible kernel base: %lx", kasld_floor_text_base(lo.addr));
   /* The leaked address is a struct component_ops function pointer (driver
    * bind/unbind); the specific symbol varies by driver, and on the arches whose

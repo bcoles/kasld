@@ -16,6 +16,9 @@
 //               is present, CONFIG_HIBERNATION=y, and neither
 //               nohibernate nor noresume cancels it.
 //
+// LoongArch only: every other architecture either never skipped KASLR on
+// resume or was fixed, so the component is not built for them.
+//
 // Detection (no privileges required):
 //   /proc/cmdline — check for "resume=", absence of "nohibernate" and
 //                   "noresume" (world-readable, 0444).
@@ -31,6 +34,10 @@
 
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#endif
+
+#if !defined(__loongarch__)
+#error "Architecture is not supported"
 #endif
 
 #include "include/cmdline.h"
@@ -69,27 +76,17 @@ static int config_has_hibernation(FILE *fp) {
 int main(void) {
   kasld_info("checking for hibernation-disabled KASLR ...");
 
-  /* Only LoongArch still disables KASLR during hibernation resume (v6.17).
-   * On x86/x86_64 this was fixed in kernel v4.8 (commit 65fe935dd238).
-   * All other architectures are unaffected. The Makefile compiles every
-   * component for every target, so this guard prevents false positives on
-   * non-LoongArch builds. */
-#if !defined(__loongarch__)
-  kasld_err("hibernation does not disable KASLR on this architecture");
-  return KASLD_EXIT_UNAVAILABLE;
-#endif
-
   /* "resume=" must be present — this is the hibernation resume path. */
   if (!cmdline_has_prefix("resume=")) {
-    kasld_err("resume= not found on cmdline.");
-    return 1;
+    kasld_err("resume= not found on cmdline");
+    return 0;
   }
 
   /* "nohibernate" or "noresume" on the cmdline cancels hibernation,
    * restoring normal KASLR. */
   if (cmdline_has_word("nohibernate") || cmdline_has_word("noresume")) {
-    kasld_err("nohibernate/noresume present; hibernation cancelled.");
-    return 1;
+    kasld_err("nohibernate/noresume present; hibernation cancelled");
+    return 0;
   }
 
   /* CONFIG_HIBERNATION=y must be compiled in for the kernel to act on
@@ -100,10 +97,10 @@ int main(void) {
   FILE *fp = kasld_open_boot_config(&is_unkeyed);
   if (!fp) {
     if (kasld_boot_config_denied) {
-      kasld_err("boot config present but not readable.");
+      kasld_err("boot config present but not readable");
       return KASLD_EXIT_NOPERM;
     }
-    kasld_err("could not open boot config.");
+    kasld_err("could not open boot config");
     return KASLD_EXIT_UNAVAILABLE;
   }
 
@@ -112,8 +109,8 @@ int main(void) {
   fclose(fp);
 
   if (!has_hib) {
-    kasld_err("CONFIG_HIBERNATION=y not set; resume= has no effect on KASLR.");
-    return 1;
+    kasld_err("CONFIG_HIBERNATION=y not set; resume= has no effect on KASLR");
+    return 0;
   }
 
   /* All conditions met: KASLR was disabled at boot for the hibernation
@@ -126,7 +123,7 @@ int main(void) {
    * pin-to-default C_EQUALS; a release-keyed config stays authoritative. */
   enum kasld_confidence conf = is_unkeyed ? CONF_HEURISTIC : CONF_PARSED;
   kasld_info("hibernation resume detected with CONFIG_HIBERNATION=y; KASLR "
-             "disabled.");
+             "disabled");
 
   kasld_emit_scalar(SF_VIRT_KASLR_DISABLED, 1, conf);
   kasld_emit_scalar(SF_PHYS_KASLR_DISABLED, 1, conf);

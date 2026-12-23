@@ -149,7 +149,7 @@ static int on_reserved_pool(const char *line, void *ctx) {
   const char *s = strstr(p, ", size ");
   unsigned long bytes = s ? parse_mib_bytes(s + 7) : 0;
 
-  kasld_info("Reserved memory pool at 0x%016lx", addr);
+  kasld_found("reserved memory pool at 0x%016lx", addr);
   emit_pool(r, REGION_DRAM_CARVEOUT, addr, bytes);
   return 1; /* continue — may be multiple pools */
 }
@@ -171,7 +171,7 @@ static int on_cma_reserved(const char *line, void *ctx) {
   const char *sz = strstr(line, "Reserved ");
   unsigned long bytes = sz ? parse_mib_bytes(sz + 9) : 0;
 
-  kasld_info("CMA reservation at 0x%016lx", addr);
+  kasld_found("CMA reservation at 0x%016lx", addr);
   emit_pool(r, REGION_RESERVED_MEM, addr, bytes);
   return 1; /* continue — may be multiple reservations */
 }
@@ -188,7 +188,7 @@ int main(void) {
   dmesg_search("cma: Reserved", on_cma_reserved, &r);
 
   if (!r.lo) {
-    kasld_err("No CMA/DMA reserved memory pools found in dmesg");
+    kasld_err("no CMA/DMA reserved memory pools found in dmesg");
     return 0;
   }
 

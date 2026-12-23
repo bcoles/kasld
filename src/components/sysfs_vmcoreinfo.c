@@ -101,7 +101,7 @@ int main(void) {
   if (!addr)
     return 0;
 
-  kasld_info("vmcoreinfo_note physical address: 0x%016lx", addr);
+  kasld_found("vmcoreinfo_note physical address: 0x%016lx", addr);
   kasld_result_sample(KASLD_TYPE_PHYS, REGION_VMCOREINFO, addr, NULL,
                       CONF_PARSED);
 

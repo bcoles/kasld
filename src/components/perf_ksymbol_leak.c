@@ -241,6 +241,8 @@ int main(int argc, char *argv[]) {
   if (poll_ms > 600000)
     poll_ms = 600000;
 
+  kasld_info("subscribing to perf PERF_RECORD_KSYMBOL side-band events ...");
+
   long page_size = sysconf(_SC_PAGESIZE);
   if (page_size <= 0)
     return KASLD_EXIT_UNAVAILABLE;

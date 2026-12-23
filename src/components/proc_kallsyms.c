@@ -148,13 +148,12 @@ int main(void) {
    * compile-time head gap. _stext is also reported (KERNEL_TEXT) for provenance
    * and as the source for arches/sources that only expose _stext. */
   if (text) {
-    kasld_info("kernel image base (_text): 0x%lx", text);
+    kasld_found("kernel image base (_text): 0x%lx", text);
     kasld_result_base(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, text, "_text",
                       CONF_PARSED);
   }
 
   if (stext) {
-    kasld_info("kernel text start (_stext): 0x%lx", stext);
     if (text && stext < text) {
       /* _stext below _text is not the start of .text. The head gap is unsigned
        * (_stext = _text + STEXT_OFFSET), so this value cannot be bridged to the
@@ -163,9 +162,10 @@ int main(void) {
        * image's load address, with the init sections between it and _text. The
        * address is still reported; the base claim is not made, _text being in
        * hand and naming the quantity directly. */
+      kasld_info("kernel text start (_stext): 0x%lx", stext);
       kasld_info("_stext is below _text: not reported as a text base");
     } else {
-      kasld_info("possible kernel base: 0x%lx", kasld_floor_text_base(stext));
+      kasld_found("kernel text start (_stext): 0x%lx", stext);
       kasld_result_base(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, stext, "_stext",
                         CONF_PARSED);
     }

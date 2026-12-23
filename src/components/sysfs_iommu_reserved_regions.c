@@ -192,8 +192,8 @@ int main(void) {
         continue;
 
       found++;
-      kasld_info("iommu_group %s: %s 0x%016llx - 0x%016llx", ent->d_name, type,
-                 start, end_addr);
+      kasld_found("iommu_group %s: %s 0x%016llx - 0x%016llx", ent->d_name, type,
+                  start, end_addr);
 
       /* Each reserved_regions line is one contiguous reserved range fully
        * spanning [start, end_addr], so emit it as a bounded range: the engine

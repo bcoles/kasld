@@ -116,14 +116,14 @@ int main(void) {
   int ds = dmesg_search("OF: reserved mem:", on_match, &r);
 
   if (!r.lo) {
-    kasld_err("no device tree reserved memory regions found in dmesg");
     if (ds < 0)
       return KASLD_EXIT_NOPERM;
+    kasld_err("no device tree reserved memory regions found in dmesg");
     return 0;
   }
 
-  kasld_info("lowest reserved mem physical address:  0x%016lx", r.lo);
-  kasld_info("highest reserved mem physical address: 0x%016lx", r.hi);
+  kasld_found("lowest reserved mem physical address:  0x%016lx", r.lo);
+  kasld_found("highest reserved mem physical address: 0x%016lx", r.hi);
 
   /* Per-region forbidden bands are emitted in on_match(). */
 

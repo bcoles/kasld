@@ -78,9 +78,11 @@ allow_file() {
   # On every 32-bit arch the window [PAGE_OFFSET, VIRT_TEXT_PLAUSIBLE_MIN) is empty,
   # so the comparison cannot decide anything and no VMSPLIT can move it.
   dmesg_backtrace.c) return 0 ;;
-  # Two `== PAGE_OFFSET` tests, both of which SKIP an emission when the parsed
-  # value matches this build's default. Suppressing a redundant observation is
-  # sound whatever the target's split is; neither floors nor bounds anything.
+  # One `== PAGE_OFFSET` test, which SKIPS an emission when the parsed value
+  # matches this build's default — the riscv64 default IS the sv57 linear-map
+  # base, so a kernel in that mode yields the value already in hand.
+  # Suppressing a redundant observation is sound whatever the target's split
+  # is; it neither floors nor bounds anything.
   proc_cpuinfo.c) return 0 ;;
   *) return 1 ;;
   esac

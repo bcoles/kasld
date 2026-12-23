@@ -31,11 +31,11 @@ int main(void) {
   kasld_info("trying /proc/cmdline ...");
 
   if (!cmdline_has_word("nokaslr")) {
-    kasld_err("Kernel was not booted with nokaslr flag.");
-    return 1;
+    kasld_err("kernel was not booted with nokaslr flag");
+    return 0;
   }
 
-  kasld_info("Kernel booted with nokaslr flag.");
+  kasld_info("kernel booted with nokaslr flag");
 
   /* `nokaslr` disables both virtual and physical KASLR axes on every arch
    * that honours it (the kernel's boot stub treats the cmdline flag before

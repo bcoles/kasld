@@ -258,8 +258,8 @@ int main(void) {
   if (region == REGION_UNKNOWN)
     return 0;
 
-  kasld_info("lowest leaked address: %lx (%s)", addr,
-             kasld_region_wire(region));
+  kasld_found("lowest leaked address: %lx (%s)", addr,
+              kasld_region_wire(region));
   kasld_info("possible kernel base: %lx", kasld_floor_text_base(addr));
   kasld_result_sample(KASLD_TYPE_VIRT, region, addr, NULL, CONF_PARSED);
 

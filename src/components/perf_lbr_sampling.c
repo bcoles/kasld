@@ -88,11 +88,11 @@ int main(int argc, char *argv[]) {
     return 0;
   int verbose = kasld_is_verbose();
 
+  kasld_info("trying perf LBR sampling on a busy-syscall child ...");
+
   long page_size = sysconf(_SC_PAGESIZE);
   if (page_size <= 0)
     return KASLD_EXIT_UNAVAILABLE;
-
-  kasld_info("trying perf LBR sampling on a busy-syscall child ...");
 
   pid_t child = fork();
   if (child == -1) {
@@ -146,13 +146,16 @@ int main(int argc, char *argv[]) {
       .min_addr = ~0UL, .n = 0, .from_only = 0, .verbose = verbose};
   int n_samples = kasld_perf_branch_collect(
       (int)fd, page_size, KASLD_PERF_TARGET_SAMPLES, kasld_perf_min_cb, &acc);
+  /* Held across the teardown below, which sets errno of its own. */
+  int collect_errno = errno;
 
   close((int)fd);
   kill(child, SIGKILL);
   waitpid(child, NULL, 0);
 
   if (n_samples < 0) {
-    kasld_err("perf ring mmap/enable failed");
+    errno = collect_errno;
+    kasld_errno("perf ring mmap/enable failed");
     return KASLD_EXIT_UNAVAILABLE;
   }
   if (acc.n == 0) {
@@ -168,11 +171,10 @@ int main(int argc, char *argv[]) {
    * sub-offset arches, and any sound alignment tightening belongs on the
    * aligned image base in the engine, not on a text-region witness (see
    * rules/range_from_interior.c). */
-  kasld_found("%lu kernel address(es) considered across %d sample(s)", acc.n,
-              n_samples);
-  kasld_info(
-      "    lowest leaked kernel-text address: 0x%lx (upper bound on base)",
-      acc.min_addr);
+  kasld_info("%lu kernel address(es) considered across %d sample(s)", acc.n,
+             n_samples);
+  kasld_found("lowest leaked kernel-text address: 0x%lx (upper bound on base)",
+              acc.min_addr);
   kasld_result_sample(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, acc.min_addr, NULL,
                       CONF_PARSED);
 

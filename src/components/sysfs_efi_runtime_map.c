@@ -170,7 +170,7 @@ int main(void) {
      * component disclose MORE when it understood LESS -- an unreadable
      * phys_addr yielded a sample, while a readable one whose offsets disagreed
      * yielded nothing at all. */
-    kasld_info("EFI runtime entry %s: virt=0x%016lx", ent->d_name, virt);
+    kasld_found("EFI runtime entry %s: virt=0x%016lx", ent->d_name, virt);
     kasld_result_sample(KASLD_TYPE_VIRT, vregion, virt, NULL, CONF_PARSED);
     count++;
 

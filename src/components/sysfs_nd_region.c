@@ -181,11 +181,12 @@ int main(void) {
     }
 
     if (size) {
-      kasld_info("%s resource: 0x%016lx size: %lu", ent->d_name, addr, size);
+      kasld_found("%s resource: 0x%016lx size: %lu", ent->d_name, addr, size);
       kasld_result_sized(KASLD_TYPE_PHYS, REGION_PMEM, addr, size, ent->d_name,
                          CONF_PARSED);
     } else {
-      kasld_info("%s resource: 0x%016lx (size unavailable)", ent->d_name, addr);
+      kasld_found("%s resource: 0x%016lx (size unavailable)", ent->d_name,
+                  addr);
       kasld_result_sample(KASLD_TYPE_PHYS, REGION_PMEM, addr, ent->d_name,
                           CONF_PARSED);
     }

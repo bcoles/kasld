@@ -223,8 +223,8 @@ int main(void) {
   }
 
   if (e.dram.lo) {
-    kasld_info("lowest EFI RAM address:  0x%016lx", e.dram.lo);
-    kasld_info("highest EFI RAM address: 0x%016lx", e.dram.hi);
+    kasld_found("lowest EFI RAM address:  0x%016lx", e.dram.lo);
+    kasld_found("highest EFI RAM address: 0x%016lx", e.dram.hi);
 
     /* Soundness: EFI memmap entries are typed — Conventional Memory
      * (user-allocatable RAM), Loader Code (the running kernel image),
@@ -255,8 +255,8 @@ int main(void) {
   }
 
   if (e.mmio.lo) {
-    kasld_info("lowest EFI MMIO address:  0x%016lx", e.mmio.lo);
-    kasld_info("highest EFI MMIO address: 0x%016lx", e.mmio.hi);
+    kasld_found("lowest EFI MMIO address:  0x%016lx", e.mmio.lo);
+    kasld_found("highest EFI MMIO address: 0x%016lx", e.mmio.hi);
 
     kasld_result_sample(KASLD_TYPE_PHYS, REGION_MMIO, e.mmio.lo, NULL,
                         CONF_PARSED);
@@ -288,7 +288,7 @@ int main(void) {
     for (int i = 0; i < emit_n; i++) {
       unsigned long lo = e.loader[i].lo;
       unsigned long hi = e.loader[i].hi;
-      kasld_info("EFI Loader Code image #%d: 0x%016lx-0x%016lx", i, lo, hi);
+      kasld_found("EFI Loader Code image #%d: 0x%016lx-0x%016lx", i, lo, hi);
       /* The EFI memmap end is an inclusive last-byte address (matches
        * dmesg's `[lo-hi]` rendering), so size = hi - lo + 1. */
       if (hi >= lo)

@@ -139,7 +139,7 @@ int main(void) {
 
   kasld_info("firmware memmap: %d System RAM entries", count);
 
-  kasld_info("lowest System RAM start:  0x%016lx", lo);
+  kasld_found("lowest System RAM start:  0x%016lx", lo);
   /* An entry this build cannot represent lies above every entry it can, so hi
    * would understate the top of RAM — and the range's top is consumed as an
    * upper bound. Fall back to the base alone, which a dropped high entry
@@ -148,7 +148,7 @@ int main(void) {
     kasld_err("a System RAM entry is wider than this build's word; "
               "publishing the base only");
   if (hi && hi != lo && !incomplete) {
-    kasld_info("highest System RAM end:   0x%016lx", hi);
+    kasld_found("highest System RAM end:   0x%016lx", hi);
     /* Both edges known: one bounded range (validated lo <= hi at the source).
      */
     kasld_result_range(KASLD_TYPE_PHYS, REGION_RAM, lo, hi, NULL, CONF_PARSED);

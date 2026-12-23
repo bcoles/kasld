@@ -17,13 +17,17 @@
 //
 // Scope: x86_32 + x86_64. On other arches `mem=` is parsed only after early
 // boot and does not affect KASLR placement, so emitting the scalar would be
-// misleading; the component returns 0 elsewhere.
+// misleading; the component is not built for them.
 //
 // References:
 // https://elixir.bootlin.com/linux/v6.12/source/arch/x86/boot/compressed/kaslr.c#L260
 // https://elixir.bootlin.com/linux/v6.12/source/lib/cmdline.c
 // ---
 // <bcoles@gmail.com>
+
+#if !defined(__i386__) && !defined(__x86_64__) && !defined(__amd64__)
+#error "Architecture is not supported"
+#endif
 
 #include "include/cmdline.h"
 #include "include/kasld/api.h"
@@ -45,15 +49,12 @@ KASLD_META("method:detection\n"
            "source:files\n");
 
 int main(void) {
-#if defined(__x86_64__) || defined(__i386__)
   unsigned long mem = 0;
   if (!cmdline_get_memparse("mem=", &mem) || mem == 0) {
     kasld_err("no `mem=` token on /proc/cmdline");
-    return 1;
+    return 0;
   }
   kasld_info("cmdline mem= cap: %#lx (%lu bytes)", mem, mem);
   kasld_emit_scalar(SF_PHYS_CMDLINE_MEM, mem, CONF_PARSED);
-#endif
-  /* Other arches: emit nothing (mem= does not constrain KASLR placement). */
   return 0;
 }
