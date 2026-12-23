@@ -1,0 +1,253 @@
+#!/bin/sh
+# This file is part of KASLD - https://github.com/bcoles/kasld
+#
+# check-layers — every source file `kasld` is built from belongs to one layer,
+# and calls or reads another file's symbols only where its layer may use that
+# one's: the engine and the model never reach into orchestration, and a renderer
+# draws from the model alone. Read from the compiled objects, so a reference
+# made through a macro or an inline function counts as the reference it is. The
+# references that still cross a layer are listed by name; a new one fails, and
+# so does a listed one that is gone
+#
+# -- end of published summary (docs/testing.md) --
+#
+# The layers, and what each may use besides itself:
+#
+#   vocabulary     the names and tables every other layer speaks in: nothing
+#   acquisition    what components said and what the host is: vocabulary
+#   engine         what the evidence implies: vocabulary
+#   model          one description of the run: vocabulary, acquisition, engine
+#   render         how that description looks: vocabulary, model
+#   orchestration  runs components and drives the rest: every layer
+#
+# A shared global is what this is for. A renderer that reads one is coupled to
+# whoever writes it, at whatever moment it was last written, and nothing at the
+# read site shows it: no include changes, no call appears, and the output is
+# right until the write moves. The symbol table shows it whatever the source
+# looks like.
+#
+# WHAT THIS CANNOT SEE. A struct handed across a boundary is one reference
+# however many fields are read out of it, so coupling through a shared struct is
+# not measured here. Nor is a decision made twice in two files, which references
+# nothing. A static inline function that a header puts in every file belongs to
+# the file it was compiled into.
+#
+# The objects read are the ones the last build left, under the directory $(CC)
+# names; `make test` builds before it lints. An argument names another object
+# directory, which may be a cross build's: which references exist can depend on
+# the architecture, and nm reads a foreign object as readily as a native one.
+#
+# Usage: tests/check-layers [objdir]   (also run by `make lint` / `make test`)
+# Env:   CC (names the build directory), NM (default: nm)
+# ---
+# <bcoles@gmail.com>
+
+set -u
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+# shellcheck source=tests/lib/guard-output.sh
+. "$ROOT/tests/lib/guard-output.sh"
+# shellcheck source=tests/lib/host-build.sh
+. "$ROOT/tests/lib/host-build.sh"
+
+# "<layer> <file>...", a file being its path under src/ without the suffix.
+# rules/* is one entry: every rule is the same kind of thing.
+LAYERS='
+vocabulary quantities region_info
+acquisition capture discard meta environment
+engine evidence estimate engine engine_rules rules/*
+model report memmap section_query
+render render render/base render/hardening render/json render/map
+render render/markdown render/oneline render/text
+orchestration orchestrator self_exec
+'
+
+# "<layer> <layer it may use>...". A layer always uses itself.
+MAY_USE='
+vocabulary
+acquisition vocabulary
+engine vocabulary
+model vocabulary acquisition engine
+render vocabulary model
+orchestration vocabulary acquisition engine model render
+'
+
+# References that cross a layer, as "<from> <to> <symbol>...". Each is one still
+# to be moved, not one that was reviewed and accepted: if a crossing turns out
+# to be right, the layer rule above is what is wrong. A pair may span lines.
+ALLOW='
+capture orchestrator kasld_origin_name kasld_result_lock kasld_result_unlock
+capture orchestrator progress_note quiet verbose
+environment orchestrator kasld_env
+memmap orchestrator layout
+section_query orchestrator layout result_in_bounds
+render capture num_results num_scalar_facts results scalar_facts
+render orchestrator layout out_format
+render/hardening capture num_scalar_facts scalar_facts
+render/hardening environment kasld_group_name kasld_oracles
+render/hardening environment kasld_vantage_mac_enforcing
+render/hardening meta meta_get meta_get_all
+render/hardening orchestrator color_output comp_logs kasld_env
+render/hardening orchestrator kasld_origin_name kasld_project_posture
+render/hardening orchestrator num_components unicode_output
+render/json capture num_results num_scalar_facts results scalar_facts
+render/json discard kasld_discard_at kasld_discard_count
+render/json discard kasld_discard_reason_name kasld_discard_total
+render/json discard kasld_discard_truncated
+render/json environment kasld_cap_leaks kasld_group_gates kasld_group_name
+render/json environment kasld_vantage_caps kasld_vantage_mac_enforcing
+render/json environment kasld_vantage_seccomp_str
+render/json meta meta_get_all
+render/json orchestrator comp_logs kasld_env kasld_origin_name layout
+render/json orchestrator num_components verbose
+render/map orchestrator color_output unicode_output
+render/markdown capture num_results num_scalar_facts results scalar_facts
+render/markdown environment kasld_cap_leaks kasld_group_name
+render/markdown environment kasld_vantage_caps kasld_vantage_confined
+render/markdown environment kasld_vantage_lsm_str kasld_vantage_seccomp_str
+render/markdown orchestrator color_output comp_logs hardening_mode kasld_env
+render/markdown orchestrator kasld_origin_name layout map_mode num_components
+render/markdown orchestrator unicode_output verbose
+render/oneline capture num_results num_scalar_facts scalar_facts
+render/oneline orchestrator kasld_env
+render/text capture conf_weight num_results num_scalar_facts results
+render/text capture scalar_facts
+render/text environment kasld_cap_leaks kasld_group_name kasld_oracles
+render/text environment kasld_vantage_caps kasld_vantage_confined
+render/text environment kasld_vantage_lsm_str kasld_vantage_seccomp_str
+render/text orchestrator color_output comp_logs hardening_mode kasld_env
+render/text orchestrator kasld_origin_name layout map_mode num_components quiet
+render/text orchestrator unicode_output verbose
+'
+
+NM=${NM:-nm}
+command -v "$NM" >/dev/null 2>&1 || {
+  guard_skip "no $NM"
+  exit 0
+}
+
+if [ "$#" -gt 0 ]; then
+  OBJ=$1
+else
+  triple=$(build_triple) || triple=
+  [ -n "$triple" ] || triple=$(host_triple) || triple=
+  OBJ=$ROOT/build/$triple/obj
+fi
+[ -f "$OBJ/orchestrator.o" ] || {
+  guard_skip "no build under ${OBJ#"$ROOT"/} — run make first"
+  exit 0
+}
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/kasld-layers.XXXXXX") || exit 2
+trap 'rm -rf "$tmp"' EXIT
+
+# The object each source compiles to, spelled as the Makefile spells it. Walking
+# the sources rather than the objects keeps an object whose source is gone out of
+# the answer, and puts a new source in it before anything is said about its layer.
+fail=0
+for f in "$ROOT"/src/*.c "$ROOT"/src/*/*.c; do
+  rel=${f#"$ROOT"/src/}
+  rel=${rel%.c}
+  case $rel in
+  components/*) continue ;;
+  rules/*) printf 'rule_%s.o rules/*\n' "${rel#rules/}" ;;
+  render/*) printf 'render_%s.o %s\n' "${rel#render/}" "$rel" ;;
+  */*) printf '%s.o %s\n' "$(printf '%s' "$rel" | tr / _)" "$rel" ;;
+  *) printf '%s.o %s\n' "$rel" "$rel" ;;
+  esac
+done >"$tmp/objects"
+
+set --
+while read -r o _; do
+  if [ -f "$OBJ/$o" ]; then
+    set -- "$@" "$o"
+  else
+    printf '  %s is missing from %s\n' "$o" "${OBJ#"$ROOT"/}" >&2
+    fail=1
+  fi
+done <"$tmp/objects"
+if [ "$fail" -ne 0 ]; then
+  guard_fail "a source has no object: the build is incomplete, or this guard no longer spells object names as the Makefile does"
+  exit 1
+fi
+
+# -P is the POSIX output format, the same from every nm: "file: name type ...".
+(cd "$OBJ" && "$NM" -A -P -g "$@") >"$tmp/syms" 2>"$tmp/err"
+if [ ! -s "$tmp/syms" ]; then
+  # A build whose objects hold no machine code — link-time optimisation without
+  # the matching nm plugin — has no symbols to read.
+  guard_skip "$NM reads no symbols from these objects"
+  exit 0
+fi
+
+printf '%s\n' "$LAYERS" >"$tmp/layers"
+printf '%s\n' "$MAY_USE" >"$tmp/may"
+printf '%s\n' "$ALLOW" >"$tmp/allow"
+
+awk '
+  FILENAME ~ /\/layers$/ {
+    for (i = 2; i <= NF; i++) {
+      if ($i in layer) bad("listed twice: " $i, "give it one layer")
+      layer[$i] = $1
+    }
+    next
+  }
+  FILENAME ~ /\/may$/   { for (i = 2; i <= NF; i++) may[$1, $i] = 1
+                          uses[$1] = $0; sub(/^[^ ]* */, "", uses[$1]); next }
+  FILENAME ~ /\/allow$/ { for (i = 3; i <= NF; i++) allow[$1 " " $2 " " $i] = 1
+                          next }
+  FILENAME ~ /\/objects$/ {
+    unit[$1] = $2
+    if (!($2 in present)) nunits++
+    present[$2] = 1
+    next
+  }
+  {
+    o = $1; sub(/:$/, "", o); u = unit[o]
+    if ($3 ~ /^[Uvw]$/) wants[u " " $2] = 1
+    else { owner[$2] = u; defines[u] = 1 }
+  }
+  function bad(what, how) { printf "  %s\n      %s\n", what, how; nbad++ }
+  END {
+    for (u in present) {
+      if (!(u in layer))
+        bad("src/" u ".c is in no layer", "add it to LAYERS in this script")
+      else if (!(u in defines))
+        bad("no symbols were read from src/" u ".c",
+            "its references cannot be checked")
+    }
+    for (u in layer)
+      if (!(u in present))
+        bad("LAYERS names " u ", which is not in src/", "remove it")
+
+    for (w in wants) {
+      split(w, a, " "); from = a[1]; sym = a[2]
+      if (!(sym in owner) || owner[sym] == from) continue
+      to = owner[sym]; nref++
+      lf = layer[from]; lt = layer[to]
+      if (lf == "" || lt == "" || lf == lt || (lf, lt) in may) continue
+      k = from " " to " " sym
+      if (k in allow) { used[k] = 1; nleft++; continue }
+      bad("src/" from ".c (" lf ") uses " sym " from src/" to ".c (" lt ")",
+          lf " may use: " (uses[lf] == "" ? "nothing" : uses[lf]))
+    }
+    for (k in allow)
+      if (!(k in used)) {
+        split(k, a, " ")
+        bad("ALLOW lists " a[3] " from " a[2] " in " a[1] \
+              ", which does not cross a layer",
+            "remove it, so the list names exactly what is left")
+      }
+    printf "%d %d %d\n", nunits, nref, nleft > counts
+    exit (nbad > 0)
+  }
+' counts="$tmp/counts" "$tmp/layers" "$tmp/may" "$tmp/allow" "$tmp/objects" \
+  "$tmp/syms" >"$tmp/out"
+rc=$?
+
+if [ "$rc" -ne 0 ]; then
+  cat "$tmp/out" >&2
+  guard_fail "a file reaches a layer it may not use, or the lists here are out of step"
+  exit 1
+fi
+read -r nunits nref nleft <"$tmp/counts"
+guard_ok "$nunits units, every rule counted as one; $nref references between them, $nleft left to move"

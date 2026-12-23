@@ -1465,6 +1465,7 @@ lint :
 	    $(TEST_DIR)/check-component-prune \
 	    $(TEST_DIR)/check-builtin-components \
 	    $(TEST_DIR)/check-suite-registry \
+	    $(TEST_DIR)/check-layers \
 	    $(TEST_DIR)/check-render-model-only \
 	    $(TEST_DIR)/check-render-no-acquire \
 	    $(TEST_DIR)/check-property-arches \
