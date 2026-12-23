@@ -942,6 +942,15 @@ $(TEST_ETE_BIN): $(TEST_DIR)/test_entry_text_era.c $(HDRS) | $(TEST_OBJ_DIR)
 	$(call ccv,CCLD,$@)
 	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_entry_text_era.c -o $@
 
+# EntryBleed slot-profile decision: exercises mapped_slot_count() against the
+# profile shapes a KPTI-on Intel part produces. x86_64-only component, so the
+# suite is inert on other hosts.
+TEST_EB_BIN := $(TEST_OBJ_DIR)/test_entrybleed
+
+$(TEST_EB_BIN): $(TEST_DIR)/test_entrybleed.c $(SRC_DIR)/components/entrybleed.c $(HDRS) | $(TEST_OBJ_DIR)
+	$(call ccv,CCLD,$@)
+	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_entrybleed.c -o $@
+
 # Kernel image-size readers test (header-only): exercises the Image header / ELF
 # / System.map / gzip-ISIZE parsers in kasld/kernel_image.h against crafted
 # fixtures under a temporary KASLD_SYSROOT. No .c sources to link.
@@ -1295,6 +1304,7 @@ TEST_ALL_BINS := $(TEST_BIN) \
   $(TEST_OUTCOME_BIN) \
   $(TEST_TEXT_ORDER_BIN) \
   $(TEST_ETE_BIN) \
+  $(TEST_EB_BIN) \
   $(TEST_KIMG_BIN) \
   $(TEST_ENG_BIN) \
   $(TEST_INT_BIN) \
