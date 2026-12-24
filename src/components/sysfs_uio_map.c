@@ -4,13 +4,24 @@
 // The UIO subsystem exposes world-readable memory map attributes for
 // every registered UIO device:
 //
-//   /sys/class/uio/uioN/maps/mapN/addr  (physical address, %pa format)
+//   /sys/class/uio/uioN/maps/mapN/addr  (map address, %pa format)
 //   /sys/class/uio/uioN/maps/mapN/size  (region size)
 //   /sys/class/uio/uioN/maps/mapN/name  (optional region name)
 //
 // The %pa format specifier is NOT gated by kptr_restrict: it prints
 // phys_addr_t values unconditionally. All map attributes are created
 // with S_IRUGO (0444, world-readable) via __ATTR().
+//
+// The attribute does not always hold a physical address. uio_mem.addr is
+// documented as carrying a logical, virtual or physical value according to
+// the map's memtype (UIO_MEM_PHYS, UIO_MEM_LOGICAL, UIO_MEM_VIRTUAL,
+// UIO_MEM_IOVA, UIO_MEM_DMA_COHERENT), and the sysfs map attribute set is
+// name, addr, size and offset only: the memtype is not exposed, so the kind
+// cannot be read from the interface. A driver that registers memory obtained
+// from __get_free_page() or vzalloc() puts a direct-map or vmalloc kernel
+// virtual address in the same file a device-MMIO map fills with a physical
+// one. The portio attribute set does expose porttype; the memory maps never
+// gained the equivalent.
 //
 // UIO maps of type UIO_MEM_PHYS contain physical addresses of device
 // memory (MMIO regions or DMA buffers). On architectures where the
@@ -33,7 +44,7 @@
 //   Data leaked:      UIO device physical map addresses
 //   Kernel subsystem: drivers/uio — /sys/class/uio/*/maps/*/addr
 //   Data structure:   struct uio_mem → addr (phys_addr_t)
-//   Address type:     physical (device MMIO or DMA)
+//   Address type:     physical or kernel virtual, decided from the value
 //   Method:           parsed (sysfs text attribute)
 //   Status:           unfixed (information exposure by design)
 //   Access check:     none (world-readable via S_IRUGO / __ATTR)
@@ -59,6 +70,7 @@
 #include "include/kasld/api.h"
 #include "include/kasld/cli.h"
 #include "include/kasld/iomem.h"
+#include "include/kasld/kernel_floor.h"
 #include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
@@ -101,10 +113,86 @@ KASLD_META("method:parsed\n"
  * the renderer's text-window filter, while misclassifying true MMIO as DRAM
  * (which is_phys_dram_region() accepts) would pollute dram_bound /
  * dram_ceiling inference. */
-static enum kasld_region classify_uio_addr(unsigned long addr) {
-  return kasld_iomem_classify(addr) == KASLD_IOMEM_SYSTEM_RAM
-             ? REGION_DRAM_CARVEOUT
-             : REGION_MMIO;
+/* Can a physical address reach the kernel's virtual address space on this
+ * target? Where the arch header states the widest physical address any
+ * configuration can produce, the comparison decides it; where it does not, the
+ * answer is taken as no. Declaring PHYS_ADDR_TOP on an arch that lacks it is
+ * what would turn an undecidable value there into a classified one. */
+#if defined(PHYS_ADDR_TOP)
+#define UIO_VAS_EXCLUDES_PHYS                                                  \
+  ((unsigned long long)KERNEL_VIRT_VAS_START >                                 \
+   (unsigned long long)PHYS_ADDR_TOP)
+#else
+#define UIO_VAS_EXCLUDES_PHYS 0
+#endif
+
+struct uio_addr_kind {
+  enum kasld_addr_type type;
+  enum kasld_region region;
+};
+
+/* Decide what kind of address a map attribute holds from the value, since the
+ * interface does not say.
+ *
+ * Where a physical address cannot reach the kernel virtual address space, a
+ * value inside it is a kernel virtual address and a value below it is
+ * physical, and both are classified. Where the two share a numeric range --
+ * every 32-bit target, and s390 whose linear map starts at zero -- only one
+ * direction still proves anything: below the measured user/kernel boundary no
+ * kernel pointer exists, so the value is physical, while at or above it a
+ * device's own physical address and a linear-map or vmalloc pointer are
+ * indistinguishable.
+ * Such a value is declined. Emitting it as physical is what would bound a
+ * physical quantity with an address that may not be one, and emitting it as
+ * virtual would do the same to the linear map. */
+/* The decision itself, with the target's facts passed in rather than read, so
+ * both regimes are exercisable wherever the tests run and not only on a build
+ * whose own architecture happens to select one.
+ *
+ * `may_be_virt` is whether the value could be a kernel pointer at all;
+ * `decidable` is whether being so proves it, which holds only where a physical
+ * address cannot reach the kernel's virtual address space. A value that may be
+ * virtual on a target that cannot prove it is declined: KASLD_TYPE_UNKNOWN,
+ * which main() does not emit.
+ *
+ * The virtual case names DIRECTMAP_BAND, never DIRECTMAP. The window
+ * kasld_addr_is_directmap() draws is "below the text window", which also spans
+ * vmalloc and vmemmap, and a map whose memtype is not exposed cannot be known
+ * to hold a linear-map object: UIO_MEM_LOGICAL does and UIO_MEM_VIRTUAL does
+ * not, and both land in the same window. */
+static struct uio_addr_kind uio_kind_decide(int may_be_virt, int decidable,
+                                            int in_directmap_window) {
+  struct uio_addr_kind kind;
+
+  if (!may_be_virt) {
+    kind.type = KASLD_TYPE_PHYS;
+    kind.region = REGION_UNKNOWN;
+    return kind;
+  }
+  if (!decidable) {
+    kind.type = KASLD_TYPE_UNKNOWN;
+    kind.region = REGION_UNKNOWN;
+    return kind;
+  }
+  kind.type = KASLD_TYPE_VIRT;
+  kind.region = in_directmap_window ? REGION_DIRECTMAP_BAND : REGION_UNKNOWN;
+  return kind;
+}
+
+static struct uio_addr_kind classify_uio_addr(unsigned long addr) {
+  int may_be_virt = UIO_VAS_EXCLUDES_PHYS
+                        ? kasld_addr_is_kernel_vas(addr)
+                        : addr >= kasld_kernel_pointer_floor();
+  struct uio_addr_kind kind = uio_kind_decide(
+      may_be_virt, UIO_VAS_EXCLUDES_PHYS, kasld_addr_is_directmap(addr));
+
+  /* Only the physical case needs the iomem map, and only for its region: a
+   * map the kernel places inside System RAM is DRAM the driver exposed. */
+  if (kind.type == KASLD_TYPE_PHYS)
+    kind.region = kasld_iomem_classify(addr) == KASLD_IOMEM_SYSTEM_RAM
+                      ? REGION_DRAM_CARVEOUT
+                      : REGION_MMIO;
+  return kind;
 }
 
 int main(void) {
@@ -117,6 +205,7 @@ int main(void) {
   char label[512];
   int device_count = 0;
   int map_count = 0;
+  int undecided_count = 0;
 
   kasld_info("searching %s for UIO device map addresses ...", base);
 
@@ -176,10 +265,22 @@ int main(void) {
       snprintf(label, sizeof(label), "%.32s/%.32s", ent_uio->d_name,
                ent_map->d_name);
 
-      enum kasld_region region = classify_uio_addr((unsigned long)addr);
-      kasld_found("sysfs_uio_map %s [%.64s]: phys = 0x%016llx (region=%s)",
-                  label, name, addr, kasld_region_wire(region));
-      kasld_result_sample(KASLD_TYPE_PHYS, region, (unsigned long)addr, label,
+      struct uio_addr_kind kind = classify_uio_addr((unsigned long)addr);
+
+      if (kind.type == KASLD_TYPE_UNKNOWN) {
+        kasld_err("sysfs_uio_map %s [%.64s]: 0x%016llx is at or above the "
+                  "kernel-pointer floor, where a device's physical address "
+                  "and a kernel pointer are indistinguishable on this "
+                  "target; not emitted",
+                  label, name, addr);
+        undecided_count++;
+        continue;
+      }
+
+      kasld_found("sysfs_uio_map %s [%.64s]: %s = 0x%016llx (region=%s)", label,
+                  name, kind.type == KASLD_TYPE_VIRT ? "virt" : "phys", addr,
+                  kasld_region_wire(kind.region));
+      kasld_result_sample(kind.type, kind.region, (unsigned long)addr, label,
                           CONF_PARSED);
 
       map_count++;
@@ -191,6 +292,10 @@ int main(void) {
   if (!map_count) {
     if (!device_count)
       kasld_err("no UIO devices found in %s", base);
+    else if (undecided_count)
+      kasld_err("%d UIO device(s) found; %d map address(es) read, none of a "
+                "kind this target can decide from the value",
+                device_count, undecided_count);
     else
       kasld_err("%d UIO device(s) found but no non-zero map addresses",
                 device_count);

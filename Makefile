@@ -1260,6 +1260,16 @@ $(TEST_KEYRING_IDX_BIN): $(TEST_DIR)/test_keyring_index_order.c $(SRC_DIR)/compo
 	$(call ccv,CCLD,$@)
 	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_keyring_index_order.c -o $@
 
+# sysfs_uio_map address-kind decision: /sys/class/uio/*/maps/*/addr holds a
+# logical, virtual or physical value and sysfs exposes no memtype, so the kind
+# is decided from the value. Covers both regimes via the extracted decision,
+# and the wire path over a staged sysroot. Host-agnostic (no live UIO device;
+# probes are placed relative to the compiled regime's own threshold).
+TEST_UIO_MAP_BIN := $(TEST_OBJ_DIR)/test_sysfs_uio_map
+$(TEST_UIO_MAP_BIN): $(TEST_DIR)/test_sysfs_uio_map.c $(SRC_DIR)/components/sysfs_uio_map.c $(HDRS) | $(TEST_OBJ_DIR)
+	$(call ccv,CCLD,$@)
+	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_sysfs_uio_map.c -o $@
+
 # sysfs / ACPI / DT leak-parser tests: each component #included (main renamed)
 # and driven over a staged KASLD_SYSROOT fixture tree reproducing the kernel ABI.
 TEST_PARSERS_SRCS := $(SRC_DIR)/components/sysfs_efi_runtime_map.c \
@@ -1333,6 +1343,7 @@ TEST_ALL_BINS := $(TEST_BIN) \
   $(TEST_RV64NOSEED_BIN) \
   $(TEST_ARM64NOSEED_BIN) \
   $(TEST_IOMEM_BIN) \
+  $(TEST_UIO_MAP_BIN) \
   $(TEST_ZFSDBG_BIN) \
   $(TEST_FWMEMMAP_BIN) \
   $(TEST_ZONEINFO_BIN) \
