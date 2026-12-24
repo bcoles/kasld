@@ -1488,6 +1488,17 @@ static inline int kasld_addr_refused_wide(const char *s, const char *end) {
   return end != NULL && end != s;
 }
 
+/* Does a 64-bit address value fit this build's address word? An address the
+ * analysing word cannot hold is refused rather than narrowed, for the reason
+ * above: the low half of a wider pointer is itself a plausible address, and it
+ * would enter the evidence set at the confidence of a correct one. A value
+ * reconstructed from binary fields rather than parsed from text needs this
+ * check before the narrowing cast; a text field gets it from
+ * kasld_addr_parse. */
+static inline int kasld_addr_fits(unsigned long long v) {
+  return v <= (unsigned long long)(kasld_addr_t)-1;
+}
+
 static inline int kasld_addr_parse(const char *s, int base, kasld_addr_t *out,
                                    const char **end) {
   const char *p = s;
@@ -1521,7 +1532,7 @@ static inline int kasld_addr_parse(const char *s, int base, kasld_addr_t *out,
     *end = e;
   if (errno == ERANGE)
     return 0;
-  if (v > (unsigned long long)(kasld_addr_t)-1)
+  if (!kasld_addr_fits(v))
     return 0; /* wider than this build's address type */
   *out = (kasld_addr_t)v;
   return 1;
