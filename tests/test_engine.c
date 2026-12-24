@@ -5249,6 +5249,52 @@ static void test_riscv64_po_from_vmalloc_vmemmap_no_obs(void) {
 }
 #endif /* __SIZEOF_LONG__ >= 8 (x86_64 vmalloc/vmemmap) */
 
+/* arm32_text_residue: an image base leaked on either side pins the other side's
+ * stride class to its residue mod 2 MiB. The figures are a stock Debian
+ * guest's, whose text offset is 0x208000. */
+static void test_arm32_text_residue_image_base(void) {
+  const unsigned long phys = 0x40208000ul, virt = 0xc0208000ul;
+  const rule_fn rules[] = {rule_arm32_text_residue};
+  for (int leak_virt = 0; leak_virt < 2; leak_virt++) {
+    struct engine e;
+    engine_init(&e);
+    struct observation o = mk_obs(leak_virt ? KASLD_TYPE_VIRT : KASLD_TYPE_PHYS,
+                                  REGION_KERNEL_IMAGE, leak_virt ? virt : phys,
+                                  LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
+    evidence_add(&e.ev, &o);
+    engine_run(&e, rules, 1);
+    int target = leak_virt ? Q_PHYS_IMAGE_BASE : Q_VIRT_IMAGE_BASE;
+    int source = leak_virt ? Q_VIRT_IMAGE_BASE : Q_PHYS_IMAGE_BASE;
+#if defined(__arm__) && !defined(__aarch64__)
+    TH_CHECK(e.est[target].stride == 0x200000ul);
+    TH_CHECK(e.est[target].stride_offset == 0x8000ul);
+    TH_CHECK(!estimate_is_bottom(&e.est[target], &quantities[target]));
+#else
+    TH_CHECK(e.est[target].stride == 0); /* inert off arm32 */
+#endif
+    TH_CHECK(e.est[source].stride == 0);
+  }
+}
+
+/* An _stext witness has no exact distance to the image base on arm32, so it
+ * yields no residue in either direction. */
+static void test_arm32_text_residue_stext_declined(void) {
+  struct engine e;
+  engine_init(&e);
+  struct observation v =
+      mk_obs(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, 0xc0300000ul,
+             LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
+  struct observation p =
+      mk_obs(KASLD_TYPE_PHYS, REGION_KERNEL_TEXT, 0x40300000ul,
+             LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
+  evidence_add(&e.ev, &v);
+  evidence_add(&e.ev, &p);
+  const rule_fn rules[] = {rule_arm32_text_residue};
+  engine_run(&e, rules, 1);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].stride == 0);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].stride == 0);
+}
+
 /* VA_BITS / paging-mode discrimination from DIRECTMAP leak ranges. Each rule
  * pins Q_VA_BITS (C_EQUALS) and tightens the Q_PAGE_OFFSET window to match
  * legacy. x86_64 (L4/L5) is active on the host; arm64 (VA48/VA52) is inert
@@ -10976,6 +11022,10 @@ int main(void) {
   RUN(test_s390_va_bits_from_config_no_kasan_fact_inert);
   RUN(test_s390_va_bits_from_config_kaslr_off_proves_3level);
 #endif
+
+  BEGIN_CATEGORY("arm32-specific rules");
+  RUN(test_arm32_text_residue_image_base);
+  RUN(test_arm32_text_residue_stext_declined);
 
   BEGIN_CATEGORY("ppc-specific rules");
   RUN(test_ppc32_phys_ceiling);

@@ -120,6 +120,9 @@ static const rule_fn k_rules[] = {
     rule_arm64_text_phys_residue,
     rule_arm64_phys_text_residue,
 
+    /* arm32-specific */
+    rule_arm32_text_residue,
+
     /* riscv64-specific */
     rule_riscv64_text_base,
     rule_riscv64_text_floor_from_va_bits,

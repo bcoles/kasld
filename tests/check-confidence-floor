@@ -57,6 +57,10 @@ RULES=$ROOT/src/rules
 # Reviewed constraints. Each line records what the review established: what the
 # value rests on, and -- where the rule computes rather than reads it -- why the
 # computation holds across the configurations the arch admits. Keep alphabetical.
+#   arm32_text_residue            computed: the image base's residue mod 2 MiB, the
+#                                 alignment the kernel requires of PHYS_OFFSET and
+#                                 every VMSPLIT PAGE_OFFSET has. An _stext witness
+#                                 is skipped, since the head gap is a range
 #   arm64_efi_kimg_align          computed: EFI_KIMG_ALIGN from the observed page
 #                                 size. max(SEGMENT_ALIGN, THREAD_ALIGN) with
 #                                 THREAD_ALIGN 32/32/128 KiB for 4/16/64 KiB pages
@@ -284,7 +288,8 @@ RULES=$ROOT/src/rules
 #                                 keeps every L5 directmap address below the L4
 #                                 floor, and L4 randomization only moves the base
 #                                 up, so the two ranges cannot meet
-ALLOW="arm64_efi_kimg_align
+ALLOW="arm32_text_residue
+arm64_efi_kimg_align
 arm64_va_bits_from_user_width
 arm64_va_bits_from_vmalloc
 riscv64_va_bits_from_vmalloc

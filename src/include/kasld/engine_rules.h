@@ -302,14 +302,14 @@ static inline int kasld_emit_kaslr_disabled_pin(
 }
 
 /* Shared skeleton for the per-arch virt↔phys text-residue coupling rules
- * (arm64 and s390, each direction). On an arch where the kernel-image
+ * (arm32, arm64 and s390, each direction). On an arch where the kernel-image
  * virt→phys offset is `modulus`-aligned, virt_text and phys_text share their
  * low log2(modulus) bits, so a kernel-image *base* observation of one side
  * pins the other side's residue class mod `modulus`. `want_type` selects which
  * address-type's base to read (the source); `q` is the coupled quantity being
  * pinned (the target).
  *
- * Soundness (the reason all four rules share one body rather than repeat it):
+ * Soundness (the reason the rules share one body rather than repeat it):
  *   * Only a POS_BASE kernel-image / kernel-text observation is used — a
  *     residue is well defined only for the image base; an interior sample sits
  *     at an unknown offset from _text, so its residue would be wrong.
@@ -490,6 +490,9 @@ R(x86_64_va_bits_from_vmalloc);
 R(arm64_page_offset_from_va_bits);
 R(arm64_text_phys_residue);
 R(arm64_phys_text_residue);
+
+/* arm32-specific rules */
+R(arm32_text_residue);
 
 /* riscv64-specific rules */
 R(riscv64_text_base);

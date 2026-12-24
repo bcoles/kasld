@@ -2859,6 +2859,33 @@ static void test_full_engine_arm32_load_addr_anchor_sound(void) {
 #endif
 }
 
+/* A stock arm32 kernel publishes _stext and no _text, which leaves the virtual
+ * base a 2 MiB window. The physical base from /proc/iomem carries the text
+ * offset, and one address in that window has its residue.
+ *
+ * The figures are a captured Debian guest's. */
+static void test_full_engine_arm32_iomem_selects_text_offset(void) {
+#if defined(__arm__) && !defined(__aarch64__)
+  const unsigned long virt = 0xc0208000ul, phys = 0x40208000ul;
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+  struct engine e;
+  engine_init(&e);
+  add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, 0xc0300000ul, 0, "_stext");
+  add_addr(&e, KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, phys, 0, "_text");
+  engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
+
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == phys);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == phys);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo <= virt);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi >= virt);
+  TH_CHECK(quantity_slots(Q_VIRT_IMAGE_BASE, &e.est[Q_VIRT_IMAGE_BASE],
+                          CONF_INFERRED, e.constraints, e.n_constraints,
+                          (unsigned long)KASLR_VIRT_ALIGN) == 1);
+#endif
+}
+
 /* Property test: arm32 whole-engine containment — a drawn split over a runtime
  * load address, with a head gap that only bounds.
  *
@@ -2906,12 +2933,15 @@ static void test_full_engine_property_arm32(void) {
     unsigned long gap = (1ul + prop_rand(&r) % 8ul) * 0x100000ul;
     unsigned long image = gap + (prop_rand(&r) % 8ul) * 0x100000ul;
 
-    /* The board's DRAM base, and the 128 MiB block at or above it that the
-     * image was loaded in. The linear map puts the block at the split, and the
-     * image sits one text offset above both. */
+    /* The board's DRAM base, and the block at or above it that the image was
+     * loaded in: a 128 MiB one from the decompressor, or any 2 MiB one from the
+     * EFI stub. The linear map puts the block at the split, and the image sits
+     * one text offset above both. */
     unsigned long dram = (unsigned long)(prop_rand(&r) % 8ull) * 0x10000000ul;
     unsigned long block =
-        dram + (unsigned long)(prop_rand(&r) % 4ull) * 0x08000000ul;
+        dram + (prop_coin(&r)
+                    ? (unsigned long)(prop_rand(&r) % 4ull) * 0x08000000ul
+                    : (unsigned long)(prop_rand(&r) % 200ull) * 0x200000ul);
     unsigned long virt = po + text_off;
     unsigned long phys = block + text_off;
     /* Where RAM is seen to begin: as the device tree gives it, or as the kernel
@@ -3858,6 +3888,7 @@ int main(void) {
   RUN(test_full_engine_property_mips32);
   RUN(test_full_engine_property_ppc32);
   RUN(test_full_engine_arm32_load_addr_anchor_sound);
+  RUN(test_full_engine_arm32_iomem_selects_text_offset);
   RUN(test_full_engine_property_arm32);
   RUN(test_full_engine_riscv32_load_addr_anchor_sound);
   RUN(test_full_engine_property_riscv32);
