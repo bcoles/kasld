@@ -889,8 +889,15 @@ int main(int argc, char **argv) {
    *
    * Flat scan over [POB_MIN, POB_MAX + phys_mem) in steps of mm_struct
    * size. ~54 billion iterations per size for objsize=1280. */
-  unsigned long phys_mem = (unsigned long)sysconf(_SC_PHYS_PAGES) *
-                           (unsigned long)sysconf(_SC_PAGESIZE);
+  /* Each sysconf() is tested as the signed value it returns: -1 cast to
+   * unsigned long makes the product wrap past the zero fallback below, and
+   * POB_MAX + phys_mem then wraps in brute_force_mm(). */
+  long phys_pages = sysconf(_SC_PHYS_PAGES);
+  long phys_page_size = sysconf(_SC_PAGESIZE);
+  unsigned long phys_mem =
+      (phys_pages > 0 && phys_page_size > 0)
+          ? (unsigned long)phys_pages * (unsigned long)phys_page_size
+          : 0;
   if (phys_mem == 0)
     phys_mem = 16UL * GB;
   kasld_info("physical memory: %lu MiB", phys_mem / MB);
