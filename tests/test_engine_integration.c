@@ -1832,6 +1832,54 @@ static void test_full_engine_arm64_kcore_text_witness_sound(void) {
 #endif
 }
 
+/* The "Kernel code" line of /proc/iomem as proc_iomem_kernel publishes it on
+ * arm64: a point in the image, and a base no more than 64 KiB below it. */
+#if defined(__aarch64__)
+static void add_arm64_iomem_code(struct engine *e, unsigned long start) {
+  add_interior(e, KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, start);
+  add_constraint(e, Q_PHYS_IMAGE_BASE, C_LOWER_BOUND, start - 0x10000ul,
+                 CONF_PARSED);
+}
+#endif
+
+/* An arm64 "Kernel code" line starts at _text on some kernels and at _stext on
+ * others. Neither case may put the physical base outside the guaranteed window,
+ * and the line leaves two candidates. A virtual _text separates them, since the
+ * two bases agree mod 2 MiB, and it stays pinned itself.
+ *
+ * The figures are a captured 5.15 guest's, whose line starts at _stext. */
+static void test_full_engine_arm64_iomem_code_start_sound(void) {
+#if defined(__aarch64__)
+  const unsigned long phys = 0x95400000ul, virt = 0xffff800008000000ul;
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+  for (int names_stext = 0; names_stext < 2; names_stext++) {
+    for (int leak_virt = 0; leak_virt < 2; leak_virt++) {
+      struct engine e;
+      engine_init(&e);
+      add_arm64_iomem_code(&e, phys + (names_stext ? 0x10000ul : 0));
+      if (leak_virt)
+        add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, virt, 0, "_text");
+      engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
+
+      const struct estimate *p = &e.est[Q_PHYS_IMAGE_BASE];
+      const struct estimate *v = &e.est[Q_VIRT_IMAGE_BASE];
+      TH_CHECK(!estimate_is_bottom(p, &quantities[Q_PHYS_IMAGE_BASE]));
+      TH_CHECK(contains(p, phys));
+      TH_CHECK(quantity_slots(Q_PHYS_IMAGE_BASE, p, CONF_INFERRED,
+                              e.constraints, e.n_constraints,
+                              (unsigned long)KASLR_PHYS_ALIGN) ==
+               (leak_virt ? 1ul : 2ul));
+      if (leak_virt) {
+        TH_CHECK(p->stride && phys % p->stride == p->stride_offset);
+        TH_CHECK(v->lo == virt && v->hi == virt);
+      }
+    }
+  }
+#endif
+}
+
 /* Pre-v6.8 s390 runs identity-mapped: kernel text near address 0 (image base at
  * the bottom of RAM, _stext at IMAGE_BASE_OFFSET = 0x100000). With no text /
  * module leak (the hardened file-only floor) Q_VIRT_IMAGE_BASE and
@@ -2185,19 +2233,24 @@ static void test_full_engine_property_arm64(void) {
      * gap would be evidence contradicting itself. */
     if (image < head + 0x100000ul)
       image = head + 0x100000ul;
-    /* arm64 couples the virt/phys text residues mod MIN_KIMG_ALIGN (2 MiB) —
-     * the granule the kernel image is mapped with; arm64_text_phys_residue pins
-     * virt's residue to phys's. Generate both 2 MiB-aligned (residue 0): a
-     * faithful placement (real arm64 bases are MIN_KIMG_ALIGN-aligned) that
-     * satisfies the coupling. A finer-aligned truth violates that C_STRIDE —
-     * invisible to the interval containment check, caught by Phase 3. (phys
+    /* arm64 couples the virt/phys text residues mod MIN_KIMG_ALIGN (2 MiB), the
+     * granule the kernel image is mapped with: the kernel copies the low bits
+     * of its load address into the virtual base. The EFI stub loads the image
+     * at any 64 KiB step, so one residue is drawn and shared by both. (phys
      * floor at 2 MiB rather than 0: a phys base of 0 is not realistic.) */
     const unsigned long kimg = 0x200000ul; /* MIN_KIMG_ALIGN */
+    const unsigned long residue =
+        prop_coin(&r) ? 0ul
+                      : (unsigned long)(prop_rand(&r) % 32ull) * 0x10000ul;
     unsigned long virt =
         prop_aligned(&r, (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
-                     (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image, kimg);
+                     (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image - kimg,
+                     kimg) +
+        residue;
     unsigned long phys =
-        prop_aligned(&r, kimg, (unsigned long)PHYS_PLAUSIBLE_MAX - image, kimg);
+        prop_aligned(&r, kimg, (unsigned long)PHYS_PLAUSIBLE_MAX - image - kimg,
+                     kimg) +
+        residue;
     unsigned long memtotal = phys + image +
                              (unsigned long)(prop_rand(&r) % 0x40000000ull) +
                              0x10000000ul;
@@ -2224,6 +2277,11 @@ static void test_full_engine_property_arm64(void) {
       add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, virt, 0, "_text");
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, phys, 0, "_text");
+    /* The iomem line, which starts at _stext only on kernels whose head is 64
+     * KiB: the commit that moved it there fixed that size as well. */
+    if (prop_coin(&r))
+      add_arm64_iomem_code(
+          &e, phys + (head == 0x10000ul && prop_coin(&r) ? head : 0ul));
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, 0, memtotal - 1, NULL);
     if (prop_coin(&r))
@@ -3915,6 +3973,7 @@ int main(void) {
   RUN(test_full_engine_arm64_va39_kaslr_window);
   RUN(test_full_engine_arm64_old_layout_sound);
   RUN(test_full_engine_arm64_kcore_text_witness_sound);
+  RUN(test_full_engine_arm64_iomem_code_start_sound);
   RUN(test_full_engine_s390_old_identity_map_sound);
   RUN(test_full_engine_s390_top_slot_base_sound);
   RUN(test_full_engine_x86_32_low_ram_base_sound);

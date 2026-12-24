@@ -37,16 +37,30 @@ static const char *const IOMEM_REAL = "00000000-00000fff : Reserved\n"
                                       "  1f047000-1f5fffff : Kernel bss\n"
                                       "c0000000-c0003fff : PCI Bus 0000:00\n";
 
+/* How the start of "Kernel code" reaches the wire. It is the image base except
+ * on arm64, where it is a point in the image that may be _text or _stext. */
+#if defined(__aarch64__)
+#define CODE_START(addr) "pos=interior conf=parsed sample=" addr
+#else
+#define CODE_START(addr) "pos=base conf=parsed lo=" addr
+#endif
+
 static void test_emits_each_kernel_extent(void) {
   th_sysroot_write("/proc/iomem", IOMEM_REAL);
   int rc;
   TH_RUN_COMPONENT(rc, proc_iomem_kernel_main());
   TH_CHECK(rc == 0);
-  /* Both edges on the wire, as a range, at parsed confidence. The image base
-   * is the one the engine pins Q_PHYS_IMAGE_BASE from, so its low edge is the
-   * value that matters. */
-  TH_CHECK(strstr(th_cap, "lo=0x1bc00000") != NULL);
+  /* At parsed confidence. The image base is the one the engine pins
+   * Q_PHYS_IMAGE_BASE from, so its low edge is the value that matters. */
+  TH_CHECK(strstr(th_cap, CODE_START("0x1bc00000")) != NULL);
+  /* The other two are ranges, both edges on the wire. */
+  TH_CHECK(strstr(th_cap, "lo=0x1e600000 hi=0x1ead557f") != NULL);
+  TH_CHECK(strstr(th_cap, "lo=0x1f047000 hi=0x1f5fffff") != NULL);
+#if !defined(__aarch64__)
   TH_CHECK(strstr(th_cap, "hi=0x1d336cef") != NULL);
+  /* A base is named outright, so nothing is said about it indirectly. */
+  TH_CHECK(strstr(th_cap, "phys_image_base") == NULL);
+#endif
   /* Region AND name, as one token. Each line carries both, and they read alike
    * here, so matching the name alone would still pass with every label mapped
    * to the wrong region. */
@@ -56,6 +70,23 @@ static void test_emits_each_kernel_extent(void) {
   TH_CHECK(strstr(th_cap, "conf=parsed") != NULL);
   /* Physical, never virtual: these are __pa_symbol() values. */
   TH_CHECK(strstr(th_cap, "V ") == NULL);
+}
+
+/* arm64 only. A captured 5.15 guest: the line starts at _stext and _text is at
+ * 0x95400000. Both addresses the line admits must stay open, so the start is
+ * never published as a base, and the lower bound is the lower of the two. */
+static void test_arm64_code_start_may_be_stext(void) {
+#if defined(__aarch64__)
+  th_sysroot_write("/proc/iomem", "40000000-bfffffff : System RAM\n"
+                                  "  95410000-95fbffff : Kernel code\n");
+  int rc;
+  TH_RUN_COMPONENT(rc, proc_iomem_kernel_main());
+  TH_CHECK(rc == 0);
+  TH_CHECK(strstr(th_cap, CODE_START("0x95410000")) != NULL);
+  TH_CHECK(strstr(th_cap, "pos=base") == NULL);
+  TH_CHECK(strstr(th_cap,
+                  "C phys_image_base >= conf=parsed value=0x95400000") != NULL);
+#endif
 }
 
 /* Masked by the absence of CAP_SYS_ADMIN: every address reads as zero. The
@@ -82,7 +113,7 @@ static void test_partial_zeros_are_not_masking(void) {
   int rc;
   TH_RUN_COMPONENT(rc, proc_iomem_kernel_main());
   TH_CHECK(rc == 0);
-  TH_CHECK(strstr(th_cap, "lo=0x1bc00000") != NULL);
+  TH_CHECK(strstr(th_cap, CODE_START("0x1bc00000")) != NULL);
 }
 
 /* An arch that publishes no kernel extents: the labels never match, so the
@@ -150,6 +181,7 @@ int main(void) {
 
   BEGIN_CATEGORY("Kernel extents");
   RUN(test_emits_each_kernel_extent);
+  RUN(test_arm64_code_start_may_be_stext);
   RUN(test_no_kernel_labels_emits_nothing);
   RUN(test_label_match_is_exact);
   RUN(test_malformed_lines_are_skipped);

@@ -1237,9 +1237,9 @@ static inline unsigned long kasld_page_offset_if_known(void) {
  * observable (proc_kallsyms emits it as a KERNEL_IMAGE base), the engine
  * anchors the image base on that symbol at runtime and STEXT_OFFSET is never
  * consulted — version-proof. The constant only bridges the gap for _stext-only
- * sources (e.g. /proc/iomem "Kernel code") and the _stext display projection
- * when no _text leak exists. Used at two edges: kasld_image_base_from() (IN),
- * _stext display (OUT).
+ * sources (e.g. a /proc/kallsyms with no _text) and the _stext display
+ * projection when no _text leak exists. Used at two edges:
+ * kasld_image_base_from() (IN), _stext display (OUT).
  *
  * It is an ESTIMATE, not a bound: the gap this build most likely has, which is
  * what the two edges above want, since both feed the LIKELY answer. It must
@@ -1725,9 +1725,9 @@ static inline unsigned long kasld_floor_virt_text_bound(unsigned long v,
 
 /* Normalise an observed kernel-base address to the IMAGE BASE (_text), the
  * engine's one virtual/physical text quantity. A KERNEL_TEXT base witness is
- * _stext (e.g. /proc/kallsyms _stext, /proc/iomem "Kernel code"), so subtract
- * the head gap; a KERNEL_IMAGE base witness already is the image base. The
- * single IN edge for STEXT_OFFSET (a no-op where the gap is 0). */
+ * _stext (e.g. /proc/kallsyms _stext), so subtract the head gap; a KERNEL_IMAGE
+ * base witness already is the image base. The single IN edge for STEXT_OFFSET
+ * (a no-op where the gap is 0). */
 static inline unsigned long kasld_image_base_from(unsigned long base,
                                                   int base_is_stext) {
   if (!base_is_stext)

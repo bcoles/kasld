@@ -1638,10 +1638,10 @@ static unsigned long anchor_image_base(enum kasld_addr_type type) {
 }
 
 /* _stext for display: prefer the real observed KERNEL_TEXT base witness
- * (/proc/kallsyms _stext, /proc/iomem "Kernel code"); else project from the
- * image base with the compile-time head gap. select_anchor() is unusable here —
- * it prefers unnamed results, so an unnamed interior kernel_text sample would
- * shadow the _stext base; scan for the base witness directly.
+ * (/proc/kallsyms _stext); else project from the image base with the
+ * compile-time head gap. select_anchor() is unusable here — it prefers unnamed
+ * results, so an unnamed interior kernel_text sample would shadow the _stext
+ * base; scan for the base witness directly.
  *
  * STEXT_OFFSET is the likely gap, which is what this wants: the projection
  * feeds a display field that tracks the likely base, not the guaranteed

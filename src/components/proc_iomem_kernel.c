@@ -6,13 +6,18 @@
 //   Purpose: x86 /proc/iomem nests three top-level "System RAM" sub-entries
 //   labeled "Kernel code", "Kernel data", and "Kernel bss". Each is the
 //   exact physical range the corresponding ELF section was loaded at.
-//   "Kernel code" starts at __pa_symbol(_text) (the image base), so it is
-//   emitted as PHYS REGION_KERNEL_IMAGE; "Kernel data"/"Kernel bss" as
-//   KERNEL_DATA / KERNEL_BSS. This gives the engine the tightest possible
-//   bound on Q_PHYS_IMAGE_BASE (pinned exactly by text_pin_from_observation
-//   when the KERNEL_IMAGE range arrives as a POS_BASE record; the upper edge
-//   of the image is absorbed by kernel_image_phys_bound's image-size
-//   constraints) — much tighter than the wide arch ceiling.
+//   "Kernel code" starts at __pa_symbol(_text) (the image base) except on
+//   arm64, so it is emitted as PHYS REGION_KERNEL_IMAGE; "Kernel data"/"Kernel
+//   bss" as KERNEL_DATA / KERNEL_BSS. This gives the engine the tightest
+//   possible bound on Q_PHYS_IMAGE_BASE (pinned exactly by
+//   text_pin_from_observation when the KERNEL_IMAGE range arrives as a POS_BASE
+//   record; the upper edge of the image is absorbed by
+//   kernel_image_phys_bound's image-size constraints) — much tighter than the
+//   wide arch ceiling.
+//
+//   On arm64 the line starts at _text on some kernels and at _stext, 64 KiB
+//   above it, on others. It bounds the base to those two addresses there (see
+//   emit_kernel_code).
 //
 // Access: /proc/iomem is world-readable but the physical addresses are masked
 //   to 0 unless the caller has CAP_SYS_ADMIN (file_ns_capable(CAP_SYS_ADMIN) in
@@ -29,10 +34,10 @@
 //     1f047000-1f5fffff : Kernel bss
 //
 // Scope: arches that publish kernel-image extents via the generic
-// iomem_resource path (x86 setup.c, s390 setup.c — confirmed). The
-// detection is label-driven (`Kernel code` etc.), so the component is
-// harmless on arches that don't emit these labels: the parser finds no
-// matching line and emits nothing.
+// iomem_resource path (setup.c of x86, s390, arm, arm64, riscv, mips and
+// loongarch). The detection is label-driven (`Kernel code` etc.), so the
+// component is harmless on arches that don't emit these labels: the parser
+// finds no matching line and emits nothing.
 //
 // References:
 // arch/x86/kernel/setup.c reserve_real_mode() +
@@ -42,6 +47,7 @@
 
 #include "include/kasld/api.h"
 #include "include/kasld/cli.h"
+#include "include/kasld/constraint.h"
 #include "include/kasld/sysroot.h"
 #include <errno.h>
 #include <stdio.h>
@@ -51,10 +57,12 @@ KASLD_EXPLAIN(
     "Parses /proc/iomem for the kernel-image sub-entries (\"Kernel code\", "
     "\"Kernel data\", \"Kernel bss\") and emits each as a PHYS extent on "
     "REGION_KERNEL_IMAGE / KERNEL_DATA / KERNEL_BSS. These are the "
-    "authoritative physical placement of the running kernel image. x86 and "
-    "s390 emit these labels in their setup code; harmless on arches that "
-    "don't (no matching line -> no emission). /proc/iomem requires "
-    "CAP_SYS_ADMIN for unmasked addresses; emits nothing under masking.");
+    "authoritative physical placement of the running kernel image. On arm64 "
+    "the code line starts at either _text or _stext, so it bounds the image "
+    "base to two addresses instead of naming it. x86 and s390 emit these "
+    "labels in their setup code; harmless on arches that don't (no matching "
+    "line -> no emission). /proc/iomem requires CAP_SYS_ADMIN for unmasked "
+    "addresses; emits nothing under masking.");
 
 KASLD_META("method:parsed\n"
            "phase:inference\n"
@@ -64,14 +72,10 @@ KASLD_META("method:parsed\n"
 
 /* Map one of the kernel-image iomem labels to its KASLD region.
  *
- * "Kernel code" starts at __pa_symbol(_text) — the IMAGE BASE (_text), not
- * _stext (x86 setup.c, s390 setup.c, arm64 setup.c all set
- * code_resource.start = __pa_symbol(_text)). So it must be REGION_KERNEL_IMAGE,
- * which text_pin_from_observation pins as _text directly — NOT
- * REGION_KERNEL_TEXT, which it treats as _stext and normalizes down by
- * STEXT_OFFSET. On x86/s390 STEXT_OFFSET is 0 so the two are equivalent, but on
- * arm64 it is 0x10000, and a KERNEL_TEXT tag would pin the phys base 64 KiB
- * below the truth. */
+ * "Kernel code" is REGION_KERNEL_IMAGE and not REGION_KERNEL_TEXT: a
+ * KERNEL_TEXT base is read as _stext, and the line starts at _text on every
+ * arch but arm64. There it is one of the two, and emit_kernel_code claims
+ * neither. */
 static int region_from_label(const char *label, enum kasld_region *r,
                              const char **wire) {
   if (strcmp(label, "Kernel code") == 0) {
@@ -90,6 +94,38 @@ static int region_from_label(const char *label, enum kasld_region *r,
     return 1;
   }
   return 0;
+}
+
+#if defined(__aarch64__)
+/* The distance from _text to _stext on the arm64 kernels whose "Kernel code"
+ * starts at _stext. e2a073dde921 made that change and, in the same commit,
+ * aligned .text to SEGMENT_ALIGN (64 KiB); the head section below it holds only
+ * the boot and EFI headers, which fit in that size. This is not
+ * STEXT_OFFSET_MAX, which also covers kernels whose line starts at _text. */
+#define ARM64_CODE_HEAD_GAP 0x10000ul
+#endif
+
+/* Emit the "Kernel code" extent.
+ *
+ * Its start is the image base, __pa_symbol(_text), on every arch but arm64.
+ * There setup.c used _text, then _stext from e2a073dde921 (v5.11), then _text
+ * again from 5973a62efa34 (v6.18, and stable kernels that carry it). Nothing in
+ * the file says which, so the base is either the start or 64 KiB below it. The
+ * start is emitted as a point inside the image, which bounds the base from
+ * above, with the lower of the two as a direct lower bound. */
+static void emit_kernel_code(unsigned long lo, unsigned long hi,
+                             const char *name) {
+#if defined(__aarch64__)
+  (void)hi;
+  kasld_result_sample(KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, lo, name,
+                      CONF_PARSED);
+  if (lo > ARM64_CODE_HEAD_GAP)
+    kasld_emit_constraint(Q_PHYS_IMAGE_BASE, C_LOWER_BOUND,
+                          lo - ARM64_CODE_HEAD_GAP, CONF_PARSED);
+#else
+  kasld_result_range(KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, lo, hi, name,
+                     CONF_PARSED);
+#endif
 }
 
 int main(void) {
@@ -154,7 +190,11 @@ int main(void) {
     if (!region_from_label(label, &region, &name_wire))
       continue;
     kasld_found("iomem %s -> phys [%#lx, %#lx]", label, lo, hi);
-    kasld_result_range(KASLD_TYPE_PHYS, region, lo, hi, name_wire, CONF_PARSED);
+    if (region == REGION_KERNEL_IMAGE)
+      emit_kernel_code(lo, hi, name_wire);
+    else
+      kasld_result_range(KASLD_TYPE_PHYS, region, lo, hi, name_wire,
+                         CONF_PARSED);
     emitted++;
   }
   fclose(f);
