@@ -623,11 +623,13 @@ yields the constant only where a single base is admissible. No exceptions — a
 new one means that accessor needs extending.
 
 **`check-dram-base`** — Where physical RAM begins is read only through
-`evidence_lowest_dram_base()`, never re-scanned in a rule. Four rules need it,
-and on the architectures whose kernel sets its physical offset from the base of
-DRAM that value *is* the address mapped at `PAGE_OFFSET` — so two rules
-disagreeing about it anchor the linear map differently and shift a guaranteed
-window rather than widening one.
+`evidence_lowest_dram_base()`, never re-scanned in a rule. On the architectures
+whose kernel sets its physical offset from the base of DRAM that value *is* the
+address mapped at `PAGE_OFFSET`, and `evidence_linear_map_anchor()` returns it
+there — so two readers disagreeing about it anchor the linear map differently
+and shift a guaranteed window rather than widening one. On the others the anchor
+is a constant, and a rule converting between physical and virtual asks for the
+anchor rather than for where RAM begins.
 
 The filter is the substance: `REGION_RAM` with `POS_BASE` and nothing else,
 which is the kernel's account of its own memory rather than firmware's account

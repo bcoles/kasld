@@ -10191,11 +10191,9 @@ static void test_text_base_coupling_synth_virt_to_phys(void) {
   struct observation v = mk_obs(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, vtext,
                                 LO_SET, POS_BASE, CONF_PARSED);
   evidence_add(&e.ev, &v);
-  /* text_base_coupling_synth anchors the phys<->virt map at the observed DRAM
-   * base, not the compile-time PHYS_OFFSET, so give it one — at PHYS_OFFSET,
-   * where the invariant test arches (mips, ppc64, loongarch64) actually place
-   * DRAM, so the projection is unchanged from PHYS_OFFSET and the assertions
-   * below still hold. */
+  /* The architectures whose linear map is anchored on the base of DRAM need one
+   * observed. It is at PHYS_OFFSET so the assertions below hold on both kinds
+   * of anchor. */
   struct observation dram =
       mk_obs(KASLD_TYPE_PHYS, REGION_RAM, (unsigned long)PHYS_OFFSET,
              LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
@@ -10269,9 +10267,10 @@ static void test_text_base_coupling_synth_no_page_offset_pin_inert(void) {
 }
 
 static void test_text_base_coupling_synth_no_obs_soundness(void) {
-  /* With no observations the rule declines (it now anchors on an observed DRAM
-   * base, absent here), so it must leave both quantities at their honest tops
-   * and never resolve one to bottom. */
+  /* With no observations the rule either declines, where the linear map's
+   * anchor is an observed DRAM base, or projects one honest top onto the other,
+   * where the anchor is a constant. Neither may resolve a quantity to bottom.
+   */
   struct engine e;
   engine_init(&e);
   struct estimate vtop, ptop;

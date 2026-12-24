@@ -7,12 +7,14 @@
 # -- end of published summary (docs/testing.md) --
 #
 # Where physical RAM begins is read ONLY through evidence_lowest_dram_base() in
-# kasld/evidence.h. Three rules need it and each is entitled to assume the other
-# two got the same answer:
+# kasld/evidence.h. Its readers are each entitled to assume the others got the
+# same answer:
 #
-#   dram_floor_bound          trusts it as a floor on the physical base
-#   phys_virt_synth           anchors the LINEAR MAP on it (LM_ANCHOR_DRAM_BASE)
-#   text_base_coupling_synth  projects phys<->virt through it
+#   dram_floor_bound              trusts it as a floor on the physical base
+#   evidence_linear_map_anchor()  returns it as the LINEAR MAP's anchor where the
+#                                 architecture says so (LM_ANCHOR_DRAM_BASE);
+#                                 phys_virt_synth and text_base_coupling_synth
+#                                 convert between phys and virt through that
 #
 # On the architectures whose kernel sets its physical offset from the base of
 # DRAM, that value IS the address mapped at PAGE_OFFSET, so two rules disagreeing
@@ -68,10 +70,11 @@ if [ -n "$bad" ]; then
   echo >&2
   echo "Where DRAM begins is read via evidence_lowest_dram_base(ev, &base," >&2
   echo "&conf, &src), which returns 0 when nothing was observed — found-ness is" >&2
-  echo "the RETURN value, because 0 is an ordinary DRAM base on mips, ppc and" >&2
-  echo "x86_32. Rolling the scan by hand lets two rules anchor the linear map" >&2
-  echo "at different addresses, which shifts a guaranteed window rather than" >&2
-  echo "widening it." >&2
+  echo "the RETURN value, because 0 is an ordinary DRAM base on mips and ppc." >&2
+  echo "Rolling the scan by hand lets two rules anchor the linear map at" >&2
+  echo "different addresses, which shifts a guaranteed window rather than" >&2
+  echo "widening it. A rule that wants the anchor itself reads it via" >&2
+  echo "evidence_linear_map_anchor(ev, &anchor)." >&2
   exit 1
 fi
 

@@ -3,9 +3,12 @@
 // Rule: symmetric phys↔virt text-base coupling synthesizer.
 //
 // On TEXT_TRACKS_DIRECTMAP arches the kernel image is mapped at a fixed
-// offset (PAGE_OFFSET) above its physical load, so:
+// offset above its physical load, so:
 //
-//   virt_image_base ≈ virt_page_offset + (phys_image_base - PHYS_OFFSET)
+//   virt_image_base ≈ virt_page_offset + (phys_image_base - anchor)
+//
+// where the anchor is the physical address the linear map sends to
+// virt_page_offset (LINEAR_MAP_ANCHOR in api.h).
 //
 // Reads the post-narrowing estimates and propagates each side's interval
 // onto the other:
@@ -80,35 +83,19 @@ int rule_text_base_coupling_synth(const struct evidence_set *ev,
     return 0; /* virt_page_offset must be pinned for the projection to be sound
                */
 
-  /* The linear map anchors virt_page_offset to the true DRAM base, NOT the
-   * compile-time PHYS_OFFSET -- which every coupled arch models as 0. The two
-   * coincide only where DRAM starts at phys 0 (mips, ppc64, loongarch64,
-   * x86_32, ppc32 e500); on arm32 the board places DRAM at 0x40000000, and a
-   * projection through PHYS_OFFSET=0 shifts the image by virt_page_offset
-   * instead of (virt_page_offset - 0x40000000), landing the whole window ABOVE
-   * the true base. Read the corroborated base from evidence -- the lowest phys
-   * REGION_RAM POS_BASE, the same floor dram_floor_bound trusts -- and decline
-   * if it is absent: the phys<->virt delta is then unknowable and any
-   * projection would be a guess.
+  /* The delta between the two address spaces is virt_page_offset less the
+   * linear map's anchor. An anchor off by any amount shifts all four bounds
+   * below by that amount, and either sign carves out the truth: too low drops
+   * the virt->phys ceiling and raises the phys->virt floor, too high does the
+   * reverse to the other two.
    *
-   * The lowest observed RAM base IS the address the linear map anchors at on
-   * every architecture this rule is gated to: TEXT_TRACKS_DIRECTMAP implies
-   * LINEAR_MAP_ANCHOR is LM_ANCHOR_DRAM_BASE or LM_ANCHOR_PHYS_OFFSET, and on
-   * the latter the constant is 0 and DRAM starts there, so the two agree. That
-   * is a property of the headers rather than an assumption of this rule -- see
-   * LINEAR_MAP_ANCHOR in api.h, and phys_virt_synth, which reads the axis
-   * directly because it is not gated on coupling and so meets arm64, whose
-   * anchor is recoverable from nothing.
-   *
-   * The exposure is an emitter reporting a bank the kernel did not take, which
-   * would put the anchor LOW. Two of the four bounds below are unsound in that
-   * direction -- a low anchor inflates v_minus_p, dropping the virt->phys
-   * ceiling and raising the phys->virt floor, either able to carve out the
-   * truth. Only REGION_RAM POS_BASE counts, which is the kernel's own account
-   * of its memory rather than firmware's account of the board. */
-  unsigned long dram_base = 0;
-  if (!evidence_lowest_dram_base(ev, &dram_base, NULL, NULL) ||
-      dram_base > virt_page_offset)
+   * Where the anchor is a constant the projection needs no memory evidence.
+   * Where the kernel took it from the base of DRAM (arm32 boards place that at
+   * 0x40000000 and elsewhere) it is read from evidence, and the rule declines
+   * when none was observed. The remaining exposure is there: an emitter
+   * reporting a bank the kernel did not take would put the anchor low. */
+  unsigned long anchor = 0;
+  if (!evidence_linear_map_anchor(ev, &anchor) || anchor > virt_page_offset)
     return 0;
 
   const struct estimate *vt = &est[Q_VIRT_IMAGE_BASE];
@@ -120,11 +107,10 @@ int rule_text_base_coupling_synth(const struct evidence_set *ev,
    * cased. */
 #define COUPLING_CONF(edge_conf)                                               \
   ((edge_conf) < CONF_DERIVED ? (edge_conf) : CONF_DERIVED)
-  const unsigned long phys_off = dram_base;
   const unsigned long text_off = (unsigned long)IMAGE_BASE_OFFSET;
-  /* virt_to_phys delta: PAGE_OFFSET - PHYS_OFFSET. Positive on every
-   * TEXT_TRACKS_DIRECTMAP arch (kernel virt > kernel phys). */
-  const unsigned long v_minus_p = virt_page_offset - phys_off;
+  /* virt_to_phys delta. Positive on every TEXT_TRACKS_DIRECTMAP arch (kernel
+   * virt > kernel phys). */
+  const unsigned long v_minus_p = virt_page_offset - anchor;
 
   int n = 0;
 

@@ -192,6 +192,20 @@ static unsigned long prop_aligned(struct prop_rng *r, unsigned long lo,
 }
 static int prop_coin(struct prop_rng *r) { return (int)(prop_rand(r) & 1u); }
 
+/* Where RAM begins on a machine whose linear map is anchored at physical 0: at
+ * the anchor, or above it with the hole left unmapped. The two are different
+ * addresses, so a rule converting between physical and virtual through the RAM
+ * base is off by the hole. The first three holes are ones a captured x86_32
+ * firmware map reports; the last is wider than any of them. Never above the
+ * image, which sits in RAM. */
+__attribute__((unused)) static unsigned long prop_ram_base(struct prop_rng *r,
+                                                           unsigned long phys) {
+  static const unsigned long bases[] = {0ul, 0x1000ul, 0x9fc00ul, 0x100000ul,
+                                        0x200000ul};
+  unsigned long b = bases[prop_rand(r) % (sizeof(bases) / sizeof(bases[0]))];
+  return b <= phys ? b : 0ul;
+}
+
 /* Draw a module-region base in [lo, hi] and offer the engine the two witnesses
  * a real kernel gives for it. The window is the caller's to compute, because
  * how the allocator is confined is the arch's own fact — a bounding box around
@@ -2424,6 +2438,45 @@ static unsigned long fixture_coupled_virt(unsigned long phys) {
 }
 #endif
 
+/* x86_32 maps physical 0 at PAGE_OFFSET, and its usable RAM starts above that.
+ *
+ * The figures are a captured guest's: a 3G/1G split, an image at 0x18000000 and
+ * a firmware map whose lowest reported RAM base is 0x9fc00. With one text base
+ * leaked and the other not, the missing one is the leaked one moved by
+ * PAGE_OFFSET. Converting through the RAM base instead pins it 0x9fc00 away, in
+ * the guaranteed window. No RAM observation is needed for the conversion. */
+static void test_full_engine_x86_32_low_ram_base_sound(void) {
+#if defined(__i386__)
+  const unsigned long po = 0xc0000000ul, phys = 0x18000000ul;
+  const unsigned long virt = 0xd8000000ul;
+  static const unsigned long ram[] = {0x9fc00ul, 0x100000ul, 0ul};
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+
+  for (int leak_virt = 0; leak_virt < 2; leak_virt++) {
+    /* The last pass observes no RAM at all. */
+    for (int i = 0; i < 4; i++) {
+      struct engine e;
+      engine_init(&e);
+      add_addr(&e, KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, po, 0, "page_offset");
+      if (i < 3)
+        add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, ram[i], 0x3ffdfffful, NULL);
+      if (leak_virt)
+        add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, virt, 0, "_text");
+      else
+        add_addr(&e, KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, phys, 0, "_text");
+      engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
+
+      TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo == virt);
+      TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == virt);
+      TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == phys);
+      TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == phys);
+    }
+  }
+#endif
+}
+
 /* Property test: x86_32 whole-engine containment — a COUPLED arch. Kernel text
  * sits in the linear map, so virt and phys text bases share one KASLR slide:
  * virt = fixture_coupled_virt(phys). The generator draws phys and derives
@@ -2478,7 +2531,8 @@ static void test_full_engine_property_x86_32(void) {
       add_addr(&e, KASLD_TYPE_PHYS, REGION_KERNEL_TEXT,
                phys + (unsigned long)STEXT_OFFSET, 0, "_stext");
     if (prop_coin(&r))
-      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, 0, memtotal - 1, NULL);
+      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, prop_ram_base(&r, phys),
+               memtotal - 1, NULL);
     if (prop_coin(&r))
       add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
     if (prop_coin(&r))
@@ -2606,7 +2660,8 @@ static void test_full_engine_property_ppc64(void) {
       add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_DATA, virt + gap, 0,
                "_edata");
     if (prop_coin(&r))
-      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, 0, memtotal - 1, NULL);
+      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, prop_ram_base(&r, phys),
+               memtotal - 1, NULL);
     if (prop_coin(&r))
       add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
     if (prop_coin(&r))
@@ -2876,7 +2931,8 @@ static void test_full_engine_property_mips32(void) {
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, phys, 0, "_text");
     if (prop_coin(&r))
-      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, 0, memtotal - 1, NULL);
+      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, prop_ram_base(&r, phys),
+               memtotal - 1, NULL);
     if (prop_coin(&r))
       add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
     if (prop_coin(&r))
@@ -2968,7 +3024,8 @@ static void test_full_engine_property_loongarch64(void) {
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, phys, 0, "_text");
     if (prop_coin(&r))
-      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, 0, memtotal - 1, NULL);
+      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, prop_ram_base(&r, phys),
+               memtotal - 1, NULL);
     if (prop_coin(&r))
       add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
     if (prop_coin(&r))
@@ -3239,7 +3296,8 @@ static void test_full_engine_property_mips64(void) {
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, phys, 0, "_text");
     if (prop_coin(&r))
-      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, 0, memtotal - 1, NULL);
+      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, prop_ram_base(&r, phys),
+               memtotal - 1, NULL);
     if (prop_coin(&r))
       add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
     if (prop_coin(&r))
@@ -3728,6 +3786,7 @@ int main(void) {
   RUN(test_full_engine_arm64_kcore_text_witness_sound);
   RUN(test_full_engine_s390_old_identity_map_sound);
   RUN(test_full_engine_s390_top_slot_base_sound);
+  RUN(test_full_engine_x86_32_low_ram_base_sound);
   RUN(test_full_engine_s390_vas_top_module_band_sound);
   RUN(test_full_engine_s390_vas_top_module_band_no_leak_sound);
   RUN(test_full_engine_s390_image_relative_band_still_derives);

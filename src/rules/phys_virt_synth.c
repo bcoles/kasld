@@ -127,26 +127,16 @@ int rule_phys_virt_synth(const struct evidence_set *ev,
       og[j].pmin = a;
   }
 
-  /* The anchor, from wherever this architecture keeps it (LINEAR_MAP_ANCHOR).
-   */
-#if LINEAR_MAP_ANCHOR == LM_ANCHOR_PHYS_OFFSET
-  const unsigned long lm_base = (unsigned long)PHYS_OFFSET;
-#else /* LM_ANCHOR_DRAM_BASE */
-  /* The kernel set the anchor from the base of DRAM, so the lowest observed RAM
-   * base names it — and the rule declines when none was observed rather than
-   * guessing, since the pairing delta is then unknowable.
+  /* The anchor, from wherever this architecture keeps it. The rule declines
+   * when it is not available rather than guessing, since the pairing delta is
+   * then unknowable.
    *
-   * Residual exposure, worth stating because it is the only one left: an
-   * emitter reporting a bank the KERNEL did not take would put the anchor below
-   * the real one, and low is the dangerous direction, since the pin below is
-   * C_EQUALS. evidence_lowest_dram_base() reads REGION_RAM POS_BASE only —
-   * the kernel's own account of its memory, not firmware's account of the
-   * board — and is the same accessor dram_floor_bound trusts as a floor, so no
-   * two rules can disagree about where DRAM starts. */
+   * Residual exposure where the anchor is the observed RAM base: an emitter
+   * reporting a bank the KERNEL did not take would put it below the real one,
+   * and low is the dangerous direction, since the pin below is C_EQUALS. */
   unsigned long lm_base = 0;
-  if (!evidence_lowest_dram_base(ev, &lm_base, NULL, NULL))
+  if (!evidence_linear_map_anchor(ev, &lm_base))
     return 0;
-#endif
 
   const struct estimate *po = &est[Q_PAGE_OFFSET];
   unsigned long cand_lo = ULONG_MAX, cand_hi = 0;

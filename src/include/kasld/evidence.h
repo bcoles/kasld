@@ -227,19 +227,15 @@ evidence_image_size_max(const struct evidence_set *ev,
  * otherwise.
  *
  * Found-ness is the RETURN value, not a sentinel in *out, because 0 is a
- * perfectly ordinary DRAM base — mips, ppc and x86_32 all start RAM there. An
- * accessor returning 0 for "none" would read as "absent" on exactly the coupled
- * architectures whose linear map this anchors.
+ * perfectly ordinary DRAM base — mips and ppc start RAM there. An accessor
+ * returning 0 for "none" would read as "absent" on a machine that has one.
  *
- * The one sanctioned way for a rule to ask where DRAM starts. Three rules need
- * it and each is entitled to assume the other two got the same answer:
- * dram_floor_bound trusts it as a physical floor, while phys_virt_synth and
- * text_base_coupling_synth anchor the LINEAR MAP on it — on the coupled arches
- * the kernel sets its physical offset from the base of DRAM, so this value is
- * the address that maps to PAGE_OFFSET. Two rules disagreeing about it would
- * anchor the linear map differently and shift a guaranteed window, so the
- * agreement their comments claim is made structural here rather than left to
- * three copies of one loop staying in step.
+ * The one sanctioned way for a rule to ask where DRAM starts. dram_floor_bound
+ * trusts it as a physical floor and evidence_linear_map_anchor() reads it where
+ * the kernel anchors the linear map on it. Two readers disagreeing about it
+ * would shift a guaranteed window, so there is one scan rather than several
+ * staying in step. A rule that wants the linear map's anchor asks for that
+ * instead: on several architectures it is not where RAM begins.
  *
  * POS_BASE on REGION_RAM only: that is the kernel's own account of its memory
  * (/proc/iomem "System RAM"), not firmware's account of the board, which may
@@ -278,6 +274,30 @@ static inline int evidence_lowest_dram_base(const struct evidence_set *ev,
   if (src)
     *src = s;
   return 1;
+}
+
+/* evidence_linear_map_anchor — the physical address the linear map sends to
+ * PAGE_OFFSET, from wherever this architecture keeps it (LINEAR_MAP_ANCHOR in
+ * api.h). Returns 1 and sets *out when it is available, 0 when the caller must
+ * decline.
+ *
+ * The one sanctioned way for a rule to convert between a direct-map virtual
+ * address and a physical one. Where RAM begins is not a substitute. x86_32 maps
+ * physical 0 at PAGE_OFFSET, and its lowest usable RAM starts above that, so
+ * anchoring on observed RAM shifts every projection by the difference. */
+static inline int evidence_linear_map_anchor(const struct evidence_set *ev,
+                                             unsigned long *out) {
+#if LINEAR_MAP_ANCHOR == LM_ANCHOR_PHYS_OFFSET
+  (void)ev;
+  *out = (unsigned long)PHYS_OFFSET;
+  return 1;
+#elif LINEAR_MAP_ANCHOR == LM_ANCHOR_DRAM_BASE
+  return evidence_lowest_dram_base(ev, out, NULL, NULL);
+#else
+  (void)ev;
+  (void)out;
+  return 0;
+#endif
 }
 
 /* Minimum plausible kernel image size in bytes: the conservative floor the
