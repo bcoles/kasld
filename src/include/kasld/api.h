@@ -210,9 +210,10 @@ static inline int kasld_mul_ovf(unsigned long a, unsigned long b,
  *     while booting, so the lowest observed physical RAM base names it. The
  *     value is a runtime discovery; only evidence supplies it.
  *   LM_ANCHOR_LOAD_ADDR — the kernel maps the address its own image was loaded
- *     at. The image then has one virtual address wherever it was loaded, so its
- *     physical base cannot be derived from its virtual one, nor the reverse. A
- *     rule must DECLINE: the anchor is the quantity it would be solving for.
+ *     at, less a fixed head offset. The image then has one virtual address
+ *     wherever it was loaded, so its physical base cannot be derived from its
+ *     virtual one, nor the reverse. A rule must DECLINE: the anchor is the
+ *     quantity it would be solving for.
  *   LM_ANCHOR_UNKNOWABLE — the kernel places the anchor at none of these,
  *     displaced by an amount no unprivileged observation recovers. A rule must
  *     DECLINE; there is no sound one-sided bound to fall back on either,

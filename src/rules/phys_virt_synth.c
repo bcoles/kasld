@@ -24,11 +24,11 @@
 // LM_ANCHOR_DRAM_BASE arches the kernel sets it from the base of DRAM at boot,
 // so it is read from evidence as the lowest phys RAM POS_BASE and the rule
 // declines when none was observed. The other two answers get no derivation at
-// all. On LM_ANCHOR_LOAD_ADDR arches (riscv32) the anchor is the image's own
-// physical load address, which RAM does not name. On LM_ANCHOR_UNKNOWABLE
-// arches (arm64) it is displaced from DRAM by an amount nothing unprivileged
-// recovers, so a candidate built from the DRAM base is not merely imprecise but
-// wrong by up to gigabytes, in either direction.
+// all. On LM_ANCHOR_LOAD_ADDR arches (arm32, riscv32) the anchor follows the
+// image's own physical load address, which RAM does not name. On
+// LM_ANCHOR_UNKNOWABLE arches (arm64) it is displaced from DRAM by an amount
+// nothing unprivileged recovers, so a candidate built from the DRAM base is not
+// merely imprecise but wrong by up to gigabytes, in either direction.
 //
 // This is the mechanism that reconstructs the EXACT randomized virt_page_offset
 // on a live x86_64 (RANDOMIZE_MEMORY) host from a directmap leak — far tighter

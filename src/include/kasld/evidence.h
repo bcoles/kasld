@@ -237,11 +237,13 @@ evidence_image_size_max(const struct evidence_set *ev,
  * staying in step. A rule that wants the linear map's anchor asks for that
  * instead: on several architectures it is not where RAM begins.
  *
- * POS_BASE on REGION_RAM only: that is the kernel's own account of its memory
- * (/proc/iomem "System RAM"), not firmware's account of the board, which may
- * describe banks the kernel never took. *conf / *src (each may be NULL) receive
- * the winning observation's confidence and id, so a caller can attribute a
- * constraint to the witness that established the base. */
+ * POS_BASE on REGION_RAM only: a source stating where RAM begins. The kernel's
+ * account (/proc/iomem "System RAM") and the firmware's (the device tree) both
+ * arrive that way, and the firmware's can start lower, at memory the kernel
+ * never took. The lowest of them is still a floor on the image. *conf / *src
+ * (each may be NULL) receive the winning observation's confidence and id, so a
+ * caller can attribute a constraint to the witness that established the base.
+ */
 static inline int evidence_lowest_dram_base(const struct evidence_set *ev,
                                             unsigned long *out,
                                             enum kasld_confidence *conf,
@@ -284,8 +286,9 @@ static inline int evidence_lowest_dram_base(const struct evidence_set *ev,
  * The one sanctioned way for a rule to convert between a direct-map virtual
  * address and a physical one. Where RAM begins is not a substitute. x86_32 maps
  * physical 0 at PAGE_OFFSET, and its lowest usable RAM starts above that, so
- * anchoring on observed RAM shifts every projection by the difference. riscv32
- * maps its own load address, which RAM can start below. */
+ * anchoring on observed RAM shifts every projection by the difference. arm32
+ * and riscv32 map the address the image was loaded at, which RAM can start
+ * below. */
 static inline int evidence_linear_map_anchor(const struct evidence_set *ev,
                                              unsigned long *out) {
 #if LINEAR_MAP_ANCHOR == LM_ANCHOR_PHYS_OFFSET

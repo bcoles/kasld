@@ -23,12 +23,13 @@
 # copied into all three, and the comments promised an agreement nothing enforced.
 #
 # The filter is the substance, not the boilerplate: REGION_RAM with POS_BASE and
-# nothing else. That is the KERNEL's account of its own memory (/proc/iomem
-# "System RAM"), rather than firmware's account of the board, which may describe
-# banks the kernel never took — and a bank the kernel rejected would put the
-# anchor BELOW the real one, which is the dangerous direction, since one of the
-# consumers emits C_EQUALS. A rule rolling its own scan is free to widen that
-# filter to any dram-section region and would reintroduce the hazard silently.
+# nothing else, which is a source stating where RAM begins. A bank the kernel
+# never took would put the anchor BELOW the real one, which is the dangerous
+# direction, since one of the consumers emits C_EQUALS. The device tree reports
+# such banks, so an architecture whose kernel drops memory below its anchor must
+# not declare LM_ANCHOR_DRAM_BASE. A rule rolling its own scan is free to widen
+# the filter to any dram-section region and would reintroduce the hazard
+# silently.
 #
 # Fail if a rule pairs REGION_RAM with POS_BASE itself. Emitters (src/components)
 # name regions legitimately and are out of scope; so is the accessor.

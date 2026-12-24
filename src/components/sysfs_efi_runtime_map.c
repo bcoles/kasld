@@ -92,11 +92,10 @@ KASLD_META("method:parsed\n"
 /* (virt - phys) is the linear-map base only where the linear map anchors at
  * physical zero. Elsewhere the difference is PAGE_OFFSET - PHYS_OFFSET
  * (riscv64, PHYS_OFFSET 0x80000000), or it anchors on a base known only at
- * runtime — LM_ANCHOR_DRAM_BASE on arm32/ppc32, LM_ANCHOR_LOAD_ADDR on riscv32,
+ * runtime — LM_ANCHOR_DRAM_BASE on ppc32, LM_ANCHOR_LOAD_ADDR on arm32/riscv32,
  * LM_ANCHOR_UNKNOWABLE on arm64 — and the subtraction then yields a number that
  * is not the base and must not be published as one. Checking PHYS_OFFSET alone
- * would not do: arm32 declares PHYS_OFFSET 0 and still anchors on the DRAM
- * base.
+ * would not do: arm32 declares PHYS_OFFSET 0 and still anchors elsewhere.
  *
  * The precondition is carried here rather than inferred from the sysfs
  * interface being x86-only. Nothing gates the read, so the guarantee would

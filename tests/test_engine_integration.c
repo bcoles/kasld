@@ -2815,14 +2815,59 @@ static void test_full_engine_property_ppc32(void) {
 #endif
 }
 
+/* arm32 maps the start of the block the image was loaded in at PAGE_OFFSET, and
+ * where RAM is seen to begin can miss that in both directions.
+ *
+ * With the image loaded 128 MiB into RAM, the device tree still reports the
+ * memory below it. With the block's first 2 MiB reserved, the kernel's own list
+ * starts above it. Converting a leaked text base through either puts the
+ * missing one off by the difference, in the guaranteed window. */
+static void test_full_engine_arm32_load_addr_anchor_sound(void) {
+#if defined(__arm__) && !defined(__aarch64__)
+  static const struct {
+    unsigned long ram_lo, block, text_off;
+  } boards[] = {
+      {0x40000000ul, 0x48000000ul, 0x8000ul},
+      {0x80200000ul, 0x80000000ul, 0x208000ul},
+  };
+  const unsigned long po = 0xc0000000ul;
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+
+  for (size_t b = 0; b < sizeof(boards) / sizeof(boards[0]); b++) {
+    const unsigned long virt = po + boards[b].text_off;
+    const unsigned long phys = boards[b].block + boards[b].text_off;
+    for (int leak_virt = 0; leak_virt < 2; leak_virt++) {
+      struct engine e;
+      engine_init(&e);
+      add_addr(&e, KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, po, 0, "page_offset");
+      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, boards[b].ram_lo,
+               boards[b].block + 0x1ffffffful, NULL);
+      if (leak_virt)
+        add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, virt, 0, "_text");
+      else
+        add_addr(&e, KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, phys, 0, "_text");
+      engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
+
+      TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo <= virt);
+      TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi >= virt);
+      TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo <= phys);
+      TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi >= phys);
+    }
+  }
+#endif
+}
+
 /* Property test: arm32 whole-engine containment — a drawn split over a runtime
- * DRAM base, with a head gap that only bounds.
+ * load address, with a head gap that only bounds.
  *
  * arm32 randomizes nothing: the image base is the compile-time default. What
  * varies instead is the machine. The split is a Kconfig choice this side cannot
- * read, the physical base of DRAM is a board fact discovered at boot, and the
- * gap from _text to _stext is an ALIGN over a section boundary rather than a
- * constant. So three quantities move per iteration and none of them is KASLR.
+ * read, the physical base of DRAM and the block the image was loaded in are
+ * board facts discovered at boot, and the gap from _text to _stext is an ALIGN
+ * over a section boundary rather than a constant. None of what moves per
+ * iteration is KASLR.
  *
  * That combination is what makes this arch worth a property despite the static
  * window: it is the only one where the guaranteed window was observed to
@@ -2832,17 +2877,19 @@ static void test_full_engine_property_ppc32(void) {
  *
  * The gaps are drawn from the two section sizes the arch builds with — 1 MiB
  * with 2-level paging, 2 MiB under LPAE — minus the head, which is where
- * _stext lands once ALIGN has rounded past it. They are written out rather than
- * read from STEXT_OFFSET_MAX, since a generator drawing from the constant under
- * test cannot contradict it. */
+ * _stext lands once ALIGN has rounded past it. They and the text offsets are
+ * written out rather than read from STEXT_OFFSET_MAX and IMAGE_BASE_OFFSET,
+ * since a generator drawing from the constant under test cannot contradict it.
+ */
 static void test_full_engine_property_arm32(void) {
 #if defined(__arm__) && !defined(__aarch64__)
   int nr = 0, nv = 0;
   const rule_fn *rules = engine_rules(&nr);
   const verdict_fn *vrules = engine_verdict_rules(&nv);
   const unsigned long splits[] = PAGE_OFFSET_CANDIDATES;
-  /* ALIGN(_text + head, SECTION_SIZE) - _text, for the two section sizes. */
-  const unsigned long heads[] = {0x100000ul - 0x8000ul, 0x200000ul - 0x8000ul};
+  /* The offsets arch/arm/Makefile builds with, and the two section sizes. */
+  const unsigned long offs[] = {0x8000ul, 0x108000ul, 0x208000ul, 0x308000ul};
+  const unsigned long sections[] = {0x100000ul, 0x200000ul};
   const unsigned long ITERS = 2000;
 
   for (unsigned long seed = 0; seed < ITERS; seed++) {
@@ -2850,19 +2897,32 @@ static void test_full_engine_property_arm32(void) {
 
     unsigned long po =
         splits[prop_rand(&r) % (sizeof(splits) / sizeof(splits[0]))];
-    unsigned long head =
-        heads[prop_rand(&r) % (sizeof(heads) / sizeof(heads[0]))];
+    unsigned long text_off =
+        offs[prop_rand(&r) % (sizeof(offs) / sizeof(offs[0]))];
+    /* ALIGN(_text + head, SECTION_SIZE) - _text. */
+    unsigned long section =
+        sections[prop_rand(&r) % (sizeof(sections) / sizeof(sections[0]))];
+    unsigned long head = section - text_off % section;
     unsigned long gap = (1ul + prop_rand(&r) % 8ul) * 0x100000ul;
     unsigned long image = gap + (prop_rand(&r) % 8ul) * 0x100000ul;
 
-    /* The board's DRAM base: a runtime fact on this arch, not a constant. The
-     * linear map puts it at the split, and the image sits IMAGE_BASE_OFFSET
-     * above both. */
+    /* The board's DRAM base, and the 128 MiB block at or above it that the
+     * image was loaded in. The linear map puts the block at the split, and the
+     * image sits one text offset above both. */
     unsigned long dram = (unsigned long)(prop_rand(&r) % 8ull) * 0x10000000ul;
-    unsigned long virt = po + (unsigned long)IMAGE_BASE_OFFSET;
-    unsigned long phys = dram + (unsigned long)IMAGE_BASE_OFFSET;
-    unsigned long memtotal =
-        image + 0x04000000ul + (unsigned long)(prop_rand(&r) % 0x10000000ull);
+    unsigned long block =
+        dram + (unsigned long)(prop_rand(&r) % 4ull) * 0x08000000ul;
+    unsigned long virt = po + text_off;
+    unsigned long phys = block + text_off;
+    /* Where RAM is seen to begin: as the device tree gives it, or as the kernel
+     * does once it has dropped what lies below the block. Where the block's
+     * first 2 MiB are reserved the kernel's list starts after them, which only
+     * an image above them allows. */
+    unsigned long ram_lo = prop_coin(&r) ? dram : block;
+    if (text_off > 0x200000ul && prop_coin(&r))
+      ram_lo = block + 0x200000ul;
+    unsigned long ram_hi = phys + image + 0x04000000ul - 1 +
+                           (unsigned long)(prop_rand(&r) % 0x10000000ull);
 
     struct engine e;
     engine_init(&e);
@@ -2887,12 +2947,11 @@ static void test_full_engine_property_arm32(void) {
       add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_DATA, virt + head + gap, 0,
                "_edata");
     if (prop_coin(&r))
-      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, dram, dram + memtotal - 1,
-               NULL);
+      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, ram_lo, ram_hi, NULL);
     if (prop_coin(&r))
       add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
     if (prop_coin(&r))
-      add_scalar(&e, SF_PHYS_MEMTOTAL, memtotal);
+      add_scalar(&e, SF_PHYS_MEMTOTAL, ram_hi - block + 1);
 
     struct prop_check chk[] = {
         {Q_VIRT_IMAGE_BASE, virt},
@@ -3798,6 +3857,7 @@ int main(void) {
   RUN(test_full_engine_property_loongarch64);
   RUN(test_full_engine_property_mips32);
   RUN(test_full_engine_property_ppc32);
+  RUN(test_full_engine_arm32_load_addr_anchor_sound);
   RUN(test_full_engine_property_arm32);
   RUN(test_full_engine_riscv32_load_addr_anchor_sound);
   RUN(test_full_engine_property_riscv32);

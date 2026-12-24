@@ -8840,10 +8840,10 @@ test_randomize_memory_page_offset_path2(void) {
 /* The decline is the soundness property where the lowest observed RAM base is
  * NOT the linear map's anchor. On arm64 (LM_ANCHOR_UNKNOWABLE) the kernel
  * displaces memstart_addr from it by up to gigabytes, in either direction; on
- * riscv32 (LM_ANCHOR_LOAD_ADDR) the anchor is wherever the image was loaded. A
- * candidate built from the DRAM base would put the window past the truth rather
- * than merely make it wide. Feed the rule the exact evidence shape that fires
- * elsewhere and assert nothing comes back. */
+ * arm32 and riscv32 (LM_ANCHOR_LOAD_ADDR) it follows where the image was
+ * loaded. A candidate built from the DRAM base would put the window past the
+ * truth rather than merely make it wide. Feed the rule the exact evidence shape
+ * that fires elsewhere and assert nothing comes back. */
 static void test_phys_virt_synth_declines_without_anchor(void) {
 #if !PVS_HAS_ANCHOR
   struct engine e;
@@ -8902,7 +8902,7 @@ static void test_phys_virt_synth(void) {
   /* Reconstruct virt_page_offset from a same-origin (directmap VA, phys) pair.
    * The linear map anchors at the DRAM base: __va(p) = po + (p - base). The
    * rule reads that base from the lowest phys RAM POS_BASE where the
-   * compile-time PHYS_OFFSET is a runtime-patched placeholder (arm32),
+   * compile-time PHYS_OFFSET is a runtime-patched placeholder (ppc32),
    * or from PHYS_OFFSET itself where that is exact (x86_64). Anchor the
    * evidence on `base` so a build that reads the wrong anchor lands the
    * candidate off `po` and the pin fails. */
@@ -10213,7 +10213,8 @@ static void test_text_base_coupling_synth_virt_to_phys(void) {
   TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo > ptop.lo ||
            e.est[Q_PHYS_IMAGE_BASE].hi < ptop.hi);
 #else
-  /* Inert on decoupled or non-invariant-PAGE_OFFSET arches, and on riscv32.
+  /* Inert on decoupled or non-invariant-PAGE_OFFSET arches, and where the
+   * linear map is anchored at the image's own load address.
    * The host build is x86_64 (decoupled), so this is the actively-tested
    * branch. */
   TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == ptop.lo);

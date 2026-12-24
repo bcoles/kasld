@@ -64,9 +64,9 @@
 //
 // Inert on decoupled arches (TEXT_TRACKS_DIRECTMAP=0): arm64, riscv64,
 // s390, x86_64 carry independent phys/virt KASLR slides; the coupling
-// here would be unsound for them. Inert on riscv32 as well: its linear map
-// starts at the image's own load address, so the virtual base is the same for
-// every physical one.
+// here would be unsound for them. Inert on arm32 and riscv32 as well: their
+// linear map starts where the image was loaded, so the virtual base is the same
+// for every physical one.
 // ---
 // <bcoles@gmail.com>
 
@@ -92,11 +92,11 @@ int rule_text_base_coupling_synth(const struct evidence_set *ev,
    * reverse to the other two.
    *
    * Where the anchor is a constant the projection needs no memory evidence.
-   * Where the kernel took it from the base of DRAM (arm32 boards place that at
-   * 0x40000000 and elsewhere) it is read from evidence, and the rule declines
-   * when none was observed. The remaining exposure is there: an emitter
-   * reporting a bank the kernel did not take would put the anchor low. Where
-   * the anchor is the load address the rule always declines. */
+   * Where the kernel took it from the base of DRAM (ppc32) it is read from
+   * evidence, and the rule declines when none was observed. The remaining
+   * exposure is there: an emitter reporting a bank the kernel did not take
+   * would put the anchor low. Where the anchor is the load address the rule
+   * always declines. */
   unsigned long anchor = 0;
   if (!evidence_linear_map_anchor(ev, &anchor) || anchor > virt_page_offset)
     return 0;

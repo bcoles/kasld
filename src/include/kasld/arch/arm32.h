@@ -55,19 +55,19 @@
 // https://elixir.bootlin.com/linux/v6.1.1/source/arch/arm/Kconfig#L276
 #define PHYS_OFFSET 0ul
 
-// PAGE_OFFSET is compile-time (VMSPLIT Kconfig). PHYS_OFFSET is patched at
-// boot under CONFIG_ARM_PATCH_PHYS_VIRT, but the patching reflects the
-// kernel's load address rather than KASLR randomization; treat as static
-// for projection purposes (matches the behaviour of every other coupled arch
-// in scope). Mainline ARM has no KASLR — text sits at a fixed offset within
-// the linear map.
+// PAGE_OFFSET is compile-time (VMSPLIT Kconfig) and does not move at runtime.
+// Mainline ARM has no KASLR — text sits at a fixed offset within the linear
+// map.
 // https://elixir.bootlin.com/linux/v6.1.1/source/arch/arm/include/asm/memory.h#L286
-// LINEAR_MAP_ANCHOR: PHYS_OFFSET is __pv_phys_pfn_offset << PAGE_SHIFT,
-// patched at boot, and the kernel DISCARDS any bank below it (setup.c
-// "Ignoring memory below PHYS_OFFSET"), so its own account of RAM starts
-// exactly at the anchor. The lowest observed physical RAM base names it.
-// arch/arm/include/asm/memory.h PHYS_OFFSET; arch/arm/kernel/setup.c
-#define LINEAR_MAP_ANCHOR LM_ANCHOR_DRAM_BASE
+// LINEAR_MAP_ANCHOR: the kernel computes PHYS_OFFSET at boot as __pa(_text) -
+// TEXT_OFFSET, so the anchor follows the address the image was loaded at. The
+// zImage decompressor puts it in whichever 128 MiB block that was started in.
+// RAM does not name the anchor, and misses it in both directions. The device
+// tree reports memory below it, which the kernel ignores ("Ignoring memory
+// below PHYS_OFFSET"). /proc/iomem can leave out memory above it: Qualcomm
+// boards reserve the first 2 MiB and load the image after that.
+// arch/arm/kernel/head.S; arch/arm/kernel/setup.c arm_add_memory()
+#define LINEAR_MAP_ANCHOR LM_ANCHOR_LOAD_ADDR
 #define DIRECTMAP_STATIC 1
 #define TEXT_TRACKS_DIRECTMAP 1
 
