@@ -138,6 +138,7 @@ static unsigned long get_kernel_addr_perf(int *exit_hint) {
     close(fd);
     kill(child, SIGKILL);
     waitpid(child, NULL, 0);
+    *exit_hint = KASLD_EXIT_UNAVAILABLE;
     return 0;
   }
   size_t ring_size = (size_t)page_size * DATA_PAGES;

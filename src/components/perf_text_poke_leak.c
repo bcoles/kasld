@@ -295,7 +295,7 @@ int main(int argc, char *argv[]) {
     free(fds);
     free(maps);
     free(pfds);
-    return KASLD_EXIT_UNAVAILABLE;
+    return kasld_disp_inconclusive("could not allocate per-cpu event state");
   }
   for (int i = 0; i < ncpus; i++)
     fds[i] = -1;
