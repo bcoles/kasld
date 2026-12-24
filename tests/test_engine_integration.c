@@ -2566,14 +2566,47 @@ static void test_full_engine_property_x86_32(void) {
 #endif
 }
 
+/* riscv32 maps the image's load address at PAGE_OFFSET, and RAM starts below it
+ * by however much the firmware kept.
+ *
+ * The figures are a captured guest's: the device tree puts RAM at 0x80000000
+ * and the image was loaded 4 MiB above that. With one text base leaked and the
+ * other not, the leaked one says nothing about the other. Converting through
+ * the RAM base instead puts the missing one 4 MiB away, in the guaranteed
+ * window. */
+static void test_full_engine_riscv32_load_addr_anchor_sound(void) {
+#if (defined(__riscv) || defined(__riscv__)) && __riscv_xlen == 32
+  const unsigned long virt = 0xc0002000ul, phys = 0x80402000ul;
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+
+  for (int leak_virt = 0; leak_virt < 2; leak_virt++) {
+    struct engine e;
+    engine_init(&e);
+    add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, 0x80000000ul, 0xbffffffful, NULL);
+    if (leak_virt)
+      add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, virt, 0, "_text");
+    else
+      add_addr(&e, KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, phys, 0, "_text");
+    engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
+
+    TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo <= virt);
+    TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi >= virt);
+    TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo <= phys);
+    TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi >= phys);
+  }
+#endif
+}
+
 /* Property test: riscv32 whole-engine containment. KASLR is off and the split
- * is fixed by the build, so the image base does not move; what moves is the
- * board. The linear map is anchored to the base of DRAM, a runtime discovery,
- * so the same image sits at a different PHYSICAL address on every machine while
- * its virtual address stays put. The property is that a physical witness from
- * one board never narrows the virtual base off the one place it can be, and
- * that the physical base resolved from a DRAM extent tracks the board rather
- * than the analysing build. */
+ * is fixed by the build, so the virtual base does not move; what moves is the
+ * board. The linear map is anchored at the address the image was loaded at, so
+ * the same image sits at a different PHYSICAL address on every machine while
+ * its virtual address stays put. RAM starts at or below the load address, and
+ * is observed either as the firmware describes it or as the kernel, which
+ * ignores what lies below the image, reports it. The property is that a witness
+ * on one axis never narrows the other off the one place it can be. */
 static void test_full_engine_property_riscv32(void) {
 #if (defined(__riscv) || defined(__riscv__)) && __riscv_xlen == 32
   int nr = 0, nv = 0;
@@ -2586,13 +2619,18 @@ static void test_full_engine_property_riscv32(void) {
 
     unsigned long gap = (1ul + prop_rand(&r) % 8ul) * 0x100000ul;
     unsigned long image = gap + (prop_rand(&r) % 8ul) * 0x100000ul;
-    /* The board's DRAM base, on the arch's own alignment grid. */
-    unsigned long dram = (unsigned long)(prop_rand(&r) % 32ull) *
-                         (unsigned long)KASLR_VIRT_ALIGN;
-    unsigned long virt = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
-    unsigned long phys = dram + (unsigned long)IMAGE_BASE_OFFSET;
-    unsigned long memtotal =
-        image + 0x04000000ul + (unsigned long)(prop_rand(&r) % 0x10000000ull);
+    /* The boot protocol's placement, with literal sizes: a load address on a
+     * 4 MiB boundary, at or above the board's DRAM base, and _text 8 KiB into
+     * the image. */
+    unsigned long dram = (prop_coin(&r) ? 0x80000000ul : 0ul) +
+                         (unsigned long)(prop_rand(&r) % 32ull) * 0x400000ul;
+    unsigned long load =
+        dram + (unsigned long)(prop_rand(&r) % 16ull) * 0x400000ul;
+    unsigned long virt = 0xc0002000ul;
+    unsigned long phys = load + 0x2000ul;
+    unsigned long ram_lo = prop_coin(&r) ? dram : load;
+    unsigned long ram_hi = load + image + 0x04000000ul - 1 +
+                           (unsigned long)(prop_rand(&r) % 0x10000000ull);
 
     struct engine e;
     engine_init(&e);
@@ -2604,12 +2642,13 @@ static void test_full_engine_property_riscv32(void) {
       add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_DATA, virt + gap, 0,
                "_edata");
     if (prop_coin(&r))
-      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, dram, dram + memtotal - 1,
-               NULL);
+      add_addr(&e, KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, phys, 0, "_text");
+    if (prop_coin(&r))
+      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, ram_lo, ram_hi, NULL);
     if (prop_coin(&r))
       add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
     if (prop_coin(&r))
-      add_scalar(&e, SF_PHYS_MEMTOTAL, memtotal);
+      add_scalar(&e, SF_PHYS_MEMTOTAL, ram_hi - load + 1);
 
     struct prop_check chk[] = {
         {Q_VIRT_IMAGE_BASE, virt},
@@ -3760,6 +3799,7 @@ int main(void) {
   RUN(test_full_engine_property_mips32);
   RUN(test_full_engine_property_ppc32);
   RUN(test_full_engine_property_arm32);
+  RUN(test_full_engine_riscv32_load_addr_anchor_sound);
   RUN(test_full_engine_property_riscv32);
   RUN(test_full_engine_property_ppc64);
   RUN(test_full_engine_property_mips64_floor);

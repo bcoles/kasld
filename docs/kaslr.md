@@ -432,7 +432,9 @@ a physical address reveals the virtual text base via
 `phys_to_directmap_virt()`, the direct map is at a known offset
 (`TEXT_OFFSET`) from the text base, and
 modules are either at a fixed address or a constant offset from `PAGE_OFFSET`.
-A single leak from any section is sufficient to derive the others. On
+A single leak from any section is sufficient to derive the others. RISC-V32 is
+the exception: its direct map starts at the address the image was loaded at, so
+the virtual text base is the same for every physical one. On
 decoupled architectures like x86_64, each section is randomized independently
 — a physical address reveals nothing about the virtual text base, and the
 direct map base (`virt_page_offset`) is randomized separately.

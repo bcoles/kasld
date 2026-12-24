@@ -16,15 +16,14 @@
 // On RISC-V, the kernel is conventionally loaded at DRAM_BASE + 2MB
 // (after the OpenSBI firmware reservation).
 //
-// On systems with a known phys->virt offset mapping (i.e. without KASLR or
-// pre-v6.6 kernels), this may be used to identify the kernel virtual address.
+// The kernel virtual address does not follow from it: neither riscv32 nor
+// riscv64 decides where to map the image from where it was loaded.
 //
 // Leak primitive:
 //   Data leaked:      physical DRAM base address (OpenSBI M-mode reservation)
 //   Kernel subsystem: drivers/of/of_reserved_mem — mmode_resv0 DT node
 //   Data structure:   reserved memory node (physical address of DRAM base)
-//   Address type:     physical (DRAM); on linear-map-coupled RISC-V also a
-//                     derived virtual kernel-image landmark
+//   Address type:     physical (DRAM)
 //   Method:           parsed (dmesg string)
 //   Status:           unfixed (printed unconditionally on RISC-V with OpenSBI)
 //   Access check:     do_syslog() → check_syslog_permissions(); gated by
@@ -34,8 +33,7 @@
 //
 // Mitigations:
 //   Access gated by dmesg_restrict (see dmesg.h for shared access gate
-//   details). RISC-V only. On RISC-V 64 with KASLR (v6.6+, decoupled),
-//   physical addresses cannot derive the virtual text base.
+//   details). RISC-V only.
 //
 // Requires:
 // - kernel.dmesg_restrict = 0; or CAP_SYSLOG capabilities; or
@@ -69,7 +67,7 @@ KASLD_EXPLAIN(
 
 KASLD_META("method:parsed\n"
            "phase:inference\n"
-           "discloses:both\n"
+           "discloses:physical\n"
            "source:files\n"
            "sysctl:dmesg_restrict>=1\n"
            "bypass:CAP_SYSLOG\n"
@@ -139,23 +137,8 @@ int main(void) {
   kasld_result_sample(KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, kernel_phys, NULL,
                       CONF_HEURISTIC);
 
-#if defined(phys_to_directmap_virt) && TEXT_TRACKS_DIRECTMAP
-  /* The directmap projection only yields the kernel-image virt when text
-   * sits at the linear-map offset; the second gate makes that precondition
-   * explicit so a future (DIRECTMAP_STATIC=1, TEXT_TRACKS_DIRECTMAP=0) arch
-   * fails to emit rather than silently misclassifying a directmap alias as
-   * a kernel-image virt. */
-  unsigned long virt = phys_to_directmap_virt(kernel_phys);
-  kasld_info("possible kernel virtual address: 0x%016lx", virt);
-  /* Derived from the same convention-based kernel_phys (see above), so it
-   * carries the same confidence — likely window only, never a guaranteed
-   * bound. */
-  kasld_result_sample(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, virt, NULL,
-                      CONF_HEURISTIC);
-#else
-  kasld_info("note: kernel text virtual address cannot be derived from phys on "
-             "this arch (text does not track the linear map)");
-#endif
+  kasld_info("note: the kernel virtual address cannot be derived from a "
+             "physical one on RISC-V");
 
   return 0;
 }

@@ -35,9 +35,9 @@
   <text x="200" y="210" class="arch">ppc32  ppc64  riscv32  loongarch64</text>
   <text x="200" y="238" class="imp">Compile-time (phys - PHYS_OFFSET + PAGE_OFFSET) is</text>
   <text x="200" y="254" class="imp">the runtime linear map. A physical leak yields the</text>
-  <text x="200" y="270" class="imp">virtual text base directly.</text>
+  <text x="200" y="270" class="imp">virtual text base directly, except on riscv32.</text>
   <text x="200" y="292" class="imp" fill="#2e7d32">phys_to_directmap_virt / directmap_virt_to_phys</text>
-  <text x="200" y="308" class="imp" fill="#2e7d32">macros are defined.</text>
+  <text x="200" y="308" class="imp" fill="#2e7d32">macros are defined where both constants are exact.</text>
 
   <!-- TR: DS=1, TT=0  (empty) -->
   <rect x="540" y="140" width="360" height="210" rx="8" fill="#f5f5f5" stroke="#bdbdbd" stroke-width="1.5" stroke-dasharray="6 4"/>

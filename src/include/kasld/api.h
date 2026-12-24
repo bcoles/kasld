@@ -209,10 +209,14 @@ static inline int kasld_mul_ovf(unsigned long a, unsigned long b,
  *   LM_ANCHOR_DRAM_BASE — the kernel sets the anchor FROM the base of DRAM
  *     while booting, so the lowest observed physical RAM base names it. The
  *     value is a runtime discovery; only evidence supplies it.
- *   LM_ANCHOR_UNKNOWABLE — the kernel places the anchor at neither, displaced
- *     by an amount no unprivileged observation recovers. A rule must DECLINE;
- *     there is no sound one-sided bound to fall back on either, because the
- *     displacement has no fixed direction.
+ *   LM_ANCHOR_LOAD_ADDR — the kernel maps the address its own image was loaded
+ *     at. The image then has one virtual address wherever it was loaded, so its
+ *     physical base cannot be derived from its virtual one, nor the reverse. A
+ *     rule must DECLINE: the anchor is the quantity it would be solving for.
+ *   LM_ANCHOR_UNKNOWABLE — the kernel places the anchor at none of these,
+ *     displaced by an amount no unprivileged observation recovers. A rule must
+ *     DECLINE; there is no sound one-sided bound to fall back on either,
+ *     because the displacement has no fixed direction.
  *
  * Declared by every arch header, because there is no defensible default: a
  * missing answer would silently become "PHYS_OFFSET" and reintroduce exactly
@@ -316,6 +320,7 @@ static inline int kasld_mul_ovf(unsigned long a, unsigned long b,
 #define LM_ANCHOR_PHYS_OFFSET 1
 #define LM_ANCHOR_DRAM_BASE 2
 #define LM_ANCHOR_UNKNOWABLE 3
+#define LM_ANCHOR_LOAD_ADDR 4
 
 /* KASLD_ARCH_NAME — single source of truth for what this build calls the
  * architecture it models. One identifier per architecture KASLD supports,
@@ -541,7 +546,7 @@ __extension__ _Static_assert(
 #endif
 #ifndef LINEAR_MAP_ANCHOR
 #error                                                                         \
-    "arch header must define LINEAR_MAP_ANCHOR (LM_ANCHOR_PHYS_OFFSET / _DRAM_BASE / _UNKNOWABLE)"
+    "arch header must define LINEAR_MAP_ANCHOR (LM_ANCHOR_PHYS_OFFSET / _DRAM_BASE / _LOAD_ADDR / _UNKNOWABLE)"
 #endif
 #ifndef IMAGE_BASE_RESIDUE_FIXED
 #error                                                                         \
@@ -657,21 +662,19 @@ __extension__ _Static_assert(MODULES_ANCHOR == MOD_ANCHOR_FIXED ||
     "an arch whose module band may track the kernel image must define MODULES_BELOW_TEXT_START (1 = band anchored to the image START, 0 = to the image END)"
 #endif
 /* A typo'd or stale value would expand to 0 in an #if and silently match
- * nothing, so every consumer would fall to its else branch. Pin it to the three
+ * nothing, so every consumer would fall to its else branch. Pin it to the four
  * declared answers. */
 __extension__ _Static_assert(LINEAR_MAP_ANCHOR == LM_ANCHOR_PHYS_OFFSET ||
                                  LINEAR_MAP_ANCHOR == LM_ANCHOR_DRAM_BASE ||
+                                 LINEAR_MAP_ANCHOR == LM_ANCHOR_LOAD_ADDR ||
                                  LINEAR_MAP_ANCHOR == LM_ANCHOR_UNKNOWABLE,
-                             "LINEAR_MAP_ANCHOR must be one of the three "
+                             "LINEAR_MAP_ANCHOR must be one of the four "
                              "LM_ANCHOR_* answers");
-/* A coupled arch cannot have an unknowable anchor. Text riding at a fixed
- * offset inside the linear map is what makes a physical bound projectable onto
- * the virtual text base, and that projection needs the anchor — so an arch
- * claiming the first while denying the second would put
- * text_base_coupling_synth in the position of projecting through a number it
- * cannot obtain. It holds on all twelve supported arches today; asserted
- * because that rule reads the coupling flag and takes a usable anchor for
- * granted rather than re-checking. */
+/* A coupled arch cannot have an unknowable anchor. Text rides at a fixed offset
+ * inside the linear map there, so the anchor is always the image's physical
+ * base less a fixed amount, and an arch where nothing else names it answers
+ * LM_ANCHOR_LOAD_ADDR. UNKNOWABLE beside the coupling flag means one of the two
+ * is wrong. */
 __extension__ _Static_assert(!TEXT_TRACKS_DIRECTMAP ||
                                  LINEAR_MAP_ANCHOR != LM_ANCHOR_UNKNOWABLE,
                              "TEXT_TRACKS_DIRECTMAP arch must have a knowable "
@@ -906,7 +909,8 @@ __extension__ _Static_assert(
 
 /* PHYS_OFFSET_EXACT is the STRICTLY STRONGER claim, and the two are easy to
  * mistake for one question. LINEAR_MAP_ANCHOR says WHICH QUANTITY the anchor is
- * — the PHYS_OFFSET symbol, the DRAM base, or nothing reachable.
+ * — the PHYS_OFFSET symbol, the DRAM base, the image's own load address, or
+ * nothing reachable.
  * PHYS_OFFSET_EXACT says that the VALUE THIS BINARY COMPILED IN for that symbol
  * is also the target's. The first can hold while the second fails, whenever the
  * symbol is a per-platform constant: MIPS anchors the linear map at PHYS_OFFSET
@@ -933,8 +937,13 @@ __extension__ _Static_assert(!PHYS_OFFSET_EXACT ||
  * silently emitting a wrong observation. Both macros are bijective on a
  * static linear map and share the same gate.
  *
- * The gate is PAGE_OFFSET_KNOWN_AT_BUILD, not DIRECTMAP_STATIC. Substituting
- * the compile-time PAGE_OFFSET is sound only where this binary knows the
+ * The gate asks for both constants. PHYS_OFFSET has to be the linear map's
+ * anchor (LINEAR_MAP_ANCHOR): riscv32 fixes PAGE_OFFSET and maps the image's
+ * load address there, which no constant names. PAGE_OFFSET has to be the
+ * target's.
+ *
+ * For PAGE_OFFSET that is PAGE_OFFSET_KNOWN_AT_BUILD, not DIRECTMAP_STATIC.
+ * Substituting the compile-time value is sound only where this binary knows the
  * target's base; that the target keeps it still is necessary but not
  * sufficient. On the VMSPLIT arches the two diverge, and projecting there
  * manufactures a direct-map address that is off by the difference between the
@@ -943,7 +952,7 @@ __extension__ _Static_assert(!PHYS_OFFSET_EXACT ||
  * back as the base it was built from. Those arches get no macro, so every
  * caller falls to its existing decoupled branch and the linear map is
  * reconstructed from real leaks or not at all. */
-#if PAGE_OFFSET_KNOWN_AT_BUILD
+#if PAGE_OFFSET_KNOWN_AT_BUILD && LINEAR_MAP_ANCHOR == LM_ANCHOR_PHYS_OFFSET
 /* A directmap virtual address is by construction >= PAGE_OFFSET. A projection
  * where (p - PHYS_OFFSET) underflows or (+ PAGE_OFFSET) wraps the word -- a
  * high physical reserved region on a 32-bit arch -- is therefore not a
@@ -972,14 +981,16 @@ static inline unsigned long kasld__directmap_virt_to_phys(unsigned long v) {
 
 /* Self-enforcing restatement of the gate above. Trivially satisfied as written,
  * and that is the point: widening the condition to any predicate that does not
- * imply PAGE_OFFSET_KNOWN_AT_BUILD breaks the build on the arches where the
- * substitution would be a guess, instead of quietly producing direct-map
- * addresses computed from the wrong base. Every caller is #ifdef-guarded WITH a
- * fallback, so removing the macro fails nothing at compile time — this is the
- * only compile-time backstop the projection has. */
-#if defined(phys_to_directmap_virt) && !PAGE_OFFSET_KNOWN_AT_BUILD
+ * imply both halves breaks the build on the arches where the substitution would
+ * be a guess, instead of quietly producing direct-map addresses computed from
+ * the wrong base. Every caller is #ifdef-guarded WITH a fallback, so removing
+ * the macro fails nothing at compile time — this is the only compile-time
+ * backstop the projection has. */
+#if defined(phys_to_directmap_virt) &&                                         \
+    !(PAGE_OFFSET_KNOWN_AT_BUILD &&                                            \
+      LINEAR_MAP_ANCHOR == LM_ANCHOR_PHYS_OFFSET)
 #error                                                                         \
-    "the compile-time directmap projection requires PAGE_OFFSET_KNOWN_AT_BUILD"
+    "the compile-time directmap projection requires PAGE_OFFSET_KNOWN_AT_BUILD and LM_ANCHOR_PHYS_OFFSET"
 #endif
 
 /* =========================================================================

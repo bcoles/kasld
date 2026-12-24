@@ -90,9 +90,7 @@ fi
 # Claims that are deliberately not about the file's own architecture. An entry
 # is "<path>:<MACRO>" and needs a reason; it is not a place to park a wrong
 # comment.
-ALLOW="
-components/dmesg_reserved_mem_opensbi.c:DIRECTMAP_STATIC
-"
+ALLOW=""
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/kasld-macroclaims.XXXXXX") || exit 1
 trap 'rm -rf "$TMP"' EXIT INT TERM

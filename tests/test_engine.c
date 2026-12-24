@@ -8829,19 +8829,21 @@ test_randomize_memory_page_offset_path2(void) {
  * virt_page_offset = virt - phys + PHYS_OFFSET, pinned when origins agree. */
 
 /* The rule needs the physical address the linear map anchors at; the
- * architecture's LINEAR_MAP_ANCHOR says where that comes from, and one of the
- * three answers is "nowhere an unprivileged process can look". Gate on the axis
- * rather than on an arch list, so a header changing its answer moves the tests
- * with it. The declining arches are covered by
- * test_phys_virt_synth_declines_without_anchor below. */
-#define PVS_HAS_ANCHOR (LINEAR_MAP_ANCHOR != LM_ANCHOR_UNKNOWABLE)
+ * architecture's LINEAR_MAP_ANCHOR says where that comes from, and two of the
+ * four answers leave nothing to read. Gate on the axis rather than on an arch
+ * list, so a header changing its answer moves the tests with it. The declining
+ * arches are covered by test_phys_virt_synth_declines_without_anchor below. */
+#define PVS_HAS_ANCHOR                                                         \
+  (LINEAR_MAP_ANCHOR == LM_ANCHOR_PHYS_OFFSET ||                               \
+   LINEAR_MAP_ANCHOR == LM_ANCHOR_DRAM_BASE)
 
-/* The decline is the soundness property on an LM_ANCHOR_UNKNOWABLE arch
- * (arm64): the lowest observed RAM base is NOT the linear map's anchor there —
- * the kernel displaces memstart_addr from it by up to gigabytes, in either
- * direction — so a candidate built from the DRAM base would put the window past
- * the truth rather than merely make it wide. Feed the rule the exact evidence
- * shape that fires elsewhere and assert nothing comes back. */
+/* The decline is the soundness property where the lowest observed RAM base is
+ * NOT the linear map's anchor. On arm64 (LM_ANCHOR_UNKNOWABLE) the kernel
+ * displaces memstart_addr from it by up to gigabytes, in either direction; on
+ * riscv32 (LM_ANCHOR_LOAD_ADDR) the anchor is wherever the image was loaded. A
+ * candidate built from the DRAM base would put the window past the truth rather
+ * than merely make it wide. Feed the rule the exact evidence shape that fires
+ * elsewhere and assert nothing comes back. */
 static void test_phys_virt_synth_declines_without_anchor(void) {
 #if !PVS_HAS_ANCHOR
   struct engine e;
@@ -8900,7 +8902,7 @@ static void test_phys_virt_synth(void) {
   /* Reconstruct virt_page_offset from a same-origin (directmap VA, phys) pair.
    * The linear map anchors at the DRAM base: __va(p) = po + (p - base). The
    * rule reads that base from the lowest phys RAM POS_BASE where the
-   * compile-time PHYS_OFFSET is a runtime-patched placeholder (arm32/riscv32),
+   * compile-time PHYS_OFFSET is a runtime-patched placeholder (arm32),
    * or from PHYS_OFFSET itself where that is exact (x86_64). Anchor the
    * evidence on `base` so a build that reads the wrong anchor lands the
    * candidate off `po` and the pin fails. */
@@ -10174,7 +10176,11 @@ static void test_text_pin_from_observation_no_obs_inert(void) {
 
 /* text_base_coupling_synth: on TEXT_TRACKS_DIRECTMAP arches with
  * Q_PAGE_OFFSET pinned, propagates each text-base side onto the other.
- * Inert on decoupled arches (asserts a no-op on the host build path). */
+ * Inert on decoupled arches (asserts a no-op on the host build path), and on a
+ * coupled one whose linear map is anchored at the image's own load address. */
+#define COUPLING_PROJECTS                                                      \
+  (TEXT_TRACKS_DIRECTMAP && PAGE_OFFSET_INVARIANT && PVS_HAS_ANCHOR)
+
 /* rule_page_offset_invariant_pin prototype already declared above. */
 
 static void test_text_base_coupling_synth_virt_to_phys(void) {
@@ -10202,13 +10208,14 @@ static void test_text_base_coupling_synth_virt_to_phys(void) {
                            rule_text_pin_from_observation,
                            rule_text_base_coupling_synth};
   engine_run(&e, rules, 3);
-#if TEXT_TRACKS_DIRECTMAP && PAGE_OFFSET_INVARIANT
+#if COUPLING_PROJECTS
   /* Coupling fires. The phys estimate must have narrowed from its top. */
   TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo > ptop.lo ||
            e.est[Q_PHYS_IMAGE_BASE].hi < ptop.hi);
 #else
-  /* Inert on decoupled or non-invariant-PAGE_OFFSET arches. The host
-   * build is x86_64 (decoupled), so this is the actively-tested branch. */
+  /* Inert on decoupled or non-invariant-PAGE_OFFSET arches, and on riscv32.
+   * The host build is x86_64 (decoupled), so this is the actively-tested
+   * branch. */
   TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == ptop.lo);
   TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == ptop.hi);
 #endif
@@ -10233,7 +10240,7 @@ static void test_text_base_coupling_synth_phys_to_virt(void) {
                            rule_text_pin_from_observation,
                            rule_text_base_coupling_synth};
   engine_run(&e, rules, 3);
-#if TEXT_TRACKS_DIRECTMAP && PAGE_OFFSET_INVARIANT
+#if COUPLING_PROJECTS
   TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo > vtop.lo ||
            e.est[Q_VIRT_IMAGE_BASE].hi < vtop.hi);
 #else
@@ -10283,9 +10290,8 @@ static void test_text_base_coupling_synth_no_obs_soundness(void) {
    * bottom and the resulting range must remain valid (lo <= hi). */
   TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo <= e.est[Q_VIRT_IMAGE_BASE].hi);
   TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo <= e.est[Q_PHYS_IMAGE_BASE].hi);
-#if !(TEXT_TRACKS_DIRECTMAP && PAGE_OFFSET_INVARIANT)
-  /* On decoupled or non-invariant-PAGE_OFFSET host build, no projection
-   * occurs; estimates stay at their honest tops. */
+#if !COUPLING_PROJECTS
+  /* Where the rule does not project, estimates stay at their honest tops. */
   TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo == vtop.lo);
   TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == vtop.hi);
   TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == ptop.lo);

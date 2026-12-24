@@ -532,7 +532,8 @@ derived records during the fixpoint loop after collecting all leaked results.
 
 Components that leak a physical address can convert it to a direct-map virtual
 address using `phys_to_directmap_virt(p)`, guarded by
-`#ifdef phys_to_directmap_virt` so the derivation is compiled out wherever
+`#ifdef phys_to_directmap_virt` so the derivation is compiled out on riscv32,
+whose linear map starts at the image's own load address, and wherever
 `PAGE_OFFSET` is not fixed at build (`PAGE_OFFSET_KNOWN_AT_BUILD`): the 64-bit
 arches that randomize or independently offset the direct-map base (x86_64 under
 `CONFIG_RANDOMIZE_MEMORY`, arm64, riscv64, s390), and the 32-bit arches whose
@@ -634,7 +635,9 @@ On **coupled** architectures (x86_32, arm32, MIPS, PowerPC, LoongArch, riscv32),
 a single leak from any region can produce the KASLR slide via arithmetic on the
 compile-time `PAGE_OFFSET`, `PHYS_OFFSET`, and `TEXT_OFFSET` constants (with
 `PAGE_OFFSET` itself runtime-detected when vmsplit differs from the compile-time
-default).
+default). riscv32 is the exception: its linear map starts at the image's own load
+address, so the image has the same virtual base wherever it was loaded and a
+physical leak says nothing about it.
 
 On **decoupled** architectures (x86_64, arm64, riscv64, s390), physical and
 virtual KASLR are randomized independently, so physical results cannot derive

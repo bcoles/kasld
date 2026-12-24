@@ -20,20 +20,18 @@
 // https://elixir.bootlin.com/linux/v6.1.1/source/arch/riscv/mm/init.c#L984
 // https://elixir.bootlin.com/linux/v6.1.1/source/arch/riscv/mm/init.c#L976
 #define PHYS_OFFSET 0ul
-// PAGE_OFFSET and PHYS_OFFSET are compile-time on riscv32; the directmap
-// projection is sound. No mainline KASLR — text sits at a fixed offset
-// within the linear map. The compile-time constant is the architectural
-// guaranteed runtime value (no VMSPLIT/SATP/paging-mode dependency on
-// riscv32), so Q_PAGE_OFFSET is pinnable without evidence — same shape
-// as mips32/64 and ppc32/64. Unlocks text_base_coupling_synth.
-// LINEAR_MAP_ANCHOR: kernel_map.va_pa_offset = PAGE_OFFSET - phys_ram_base
-// with phys_ram_base = memblock_start_of_DRAM() & PMD_MASK, so the anchor
-// IS the base of DRAM (rounded down to a 2 MiB boundary — equal on every
-// platform, whose DRAM base is PMD-aligned; where it is not, the candidate
-// lands off a large-page boundary and the consumer's alignment check drops
-// it rather than trusting it).
-// arch/riscv/mm/init.c setup_bootmem()
-#define LINEAR_MAP_ANCHOR LM_ANCHOR_DRAM_BASE
+// PAGE_OFFSET is compile-time on riscv32 and nothing varies it (no
+// VMSPLIT/SATP/paging-mode dependency), so Q_PAGE_OFFSET is pinnable without
+// evidence — same shape as mips32/64 and ppc64. No mainline KASLR — text sits
+// at a fixed offset within the linear map.
+// LINEAR_MAP_ANCHOR: on 32-bit, kernel_map.va_pa_offset = PAGE_OFFSET -
+// kernel_map.phys_addr, and phys_addr is the address _start was loaded at. The
+// image therefore has one virtual address wherever it was loaded, and neither
+// base says anything about the other. RAM does not name the anchor: it can
+// start below the image, and the device tree reports that memory although the
+// kernel ignores it. The 64-bit kernel anchors on phys_ram_base instead.
+// arch/riscv/mm/init.c setup_vm()
+#define LINEAR_MAP_ANCHOR LM_ANCHOR_LOAD_ADDR
 #define DIRECTMAP_STATIC 1
 #define TEXT_TRACKS_DIRECTMAP 1
 #define PAGE_OFFSET_INVARIANT 1

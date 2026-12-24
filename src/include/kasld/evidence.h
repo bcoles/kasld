@@ -284,7 +284,8 @@ static inline int evidence_lowest_dram_base(const struct evidence_set *ev,
  * The one sanctioned way for a rule to convert between a direct-map virtual
  * address and a physical one. Where RAM begins is not a substitute. x86_32 maps
  * physical 0 at PAGE_OFFSET, and its lowest usable RAM starts above that, so
- * anchoring on observed RAM shifts every projection by the difference. */
+ * anchoring on observed RAM shifts every projection by the difference. riscv32
+ * maps its own load address, which RAM can start below. */
 static inline int evidence_linear_map_anchor(const struct evidence_set *ev,
                                              unsigned long *out) {
 #if LINEAR_MAP_ANCHOR == LM_ANCHOR_PHYS_OFFSET

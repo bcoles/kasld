@@ -23,10 +23,12 @@
 // LM_ANCHOR_PHYS_OFFSET arches supply it as the compile-time constant; on
 // LM_ANCHOR_DRAM_BASE arches the kernel sets it from the base of DRAM at boot,
 // so it is read from evidence as the lowest phys RAM POS_BASE and the rule
-// declines when none was observed. LM_ANCHOR_UNKNOWABLE arches (arm64) get no
-// derivation at all — the anchor is displaced from DRAM by an amount nothing
-// unprivileged recovers, so a candidate built from the DRAM base is not merely
-// imprecise but wrong by up to gigabytes, in either direction.
+// declines when none was observed. The other two answers get no derivation at
+// all. On LM_ANCHOR_LOAD_ADDR arches (riscv32) the anchor is the image's own
+// physical load address, which RAM does not name. On LM_ANCHOR_UNKNOWABLE
+// arches (arm64) it is displaced from DRAM by an amount nothing unprivileged
+// recovers, so a candidate built from the DRAM base is not merely imprecise but
+// wrong by up to gigabytes, in either direction.
 //
 // This is the mechanism that reconstructs the EXACT randomized virt_page_offset
 // on a live x86_64 (RANDOMIZE_MEMORY) host from a directmap leak — far tighter
@@ -57,9 +59,6 @@
  * the cleanest (most large-page-aligned) candidate is the true direct-map base,
  * since a mispaired (v,p) only clears the 2 MiB PMD minimum, never the arch's
  * full PAGE_OFFSET alignment. */
-/* Only the live branch uses this; on an UNKNOWABLE-anchor arch the rule
- * declines before any of it runs, and an unused static would warn. */
-#if LINEAR_MAP_ANCHOR != LM_ANCHOR_UNKNOWABLE
 static int trailing_zeros_ul(unsigned long v) {
   int n = 0;
   if (v == 0)
@@ -70,7 +69,6 @@ static int trailing_zeros_ul(unsigned long v) {
   }
   return n;
 }
-#endif
 
 int rule_phys_virt_synth(const struct evidence_set *ev,
                          const struct estimate *est, struct constraint *out,
@@ -78,18 +76,16 @@ int rule_phys_virt_synth(const struct evidence_set *ev,
   if (out_max < 1)
     return 0;
 
-#if LINEAR_MAP_ANCHOR == LM_ANCHOR_UNKNOWABLE
-  /* The architecture places the linear map's physical anchor where no
-   * unprivileged observation can find it, so the whole derivation is
-   * unavailable and the rule declines. See LINEAR_MAP_ANCHOR in api.h for what
-   * the anchor is and why arm64's cannot be recovered; there is no sound
-   * one-sided bound to fall back on, because its displacement has no fixed
-   * direction. */
-  (void)ev;
-  (void)est;
-  (void)out;
-  return 0;
-#else
+  /* The anchor, from wherever this architecture keeps it. The rule declines
+   * when it is not available rather than guessing, since the pairing delta is
+   * then unknowable. There is no sound one-sided bound to fall back on.
+   *
+   * Residual exposure where the anchor is the observed RAM base: an emitter
+   * reporting a bank the KERNEL did not take would put it below the real one,
+   * and low is the dangerous direction, since the pin below is C_EQUALS. */
+  unsigned long lm_base = 0;
+  if (!evidence_linear_map_anchor(ev, &lm_base))
+    return 0;
 
   struct {
     char origin[ORIGIN_LEN];
@@ -126,17 +122,6 @@ int rule_phys_virt_synth(const struct evidence_set *ev,
     if (is_pdram && a < og[j].pmin)
       og[j].pmin = a;
   }
-
-  /* The anchor, from wherever this architecture keeps it. The rule declines
-   * when it is not available rather than guessing, since the pairing delta is
-   * then unknowable.
-   *
-   * Residual exposure where the anchor is the observed RAM base: an emitter
-   * reporting a bank the KERNEL did not take would put it below the real one,
-   * and low is the dangerous direction, since the pin below is C_EQUALS. */
-  unsigned long lm_base = 0;
-  if (!evidence_linear_map_anchor(ev, &lm_base))
-    return 0;
 
   const struct estimate *po = &est[Q_PAGE_OFFSET];
   unsigned long cand_lo = ULONG_MAX, cand_hi = 0;
@@ -234,5 +219,4 @@ int rule_phys_virt_synth(const struct evidence_set *ev,
   }
 #endif
   return n;
-#endif /* anchor available */
 }
