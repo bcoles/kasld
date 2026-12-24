@@ -4,11 +4,14 @@
 //
 // The s390 boot code places the kernel with round_down(..., THREAD_SIZE) and
 // says so of the result: "__kaslr_offset, which is THREAD_SIZE aligned"
-// (arch/s390/boot/startup.c). THREAD_SIZE is PAGE_SIZE << THREAD_SIZE_ORDER,
-// and s390 fixes PAGE_SIZE at 4 KiB -- arch/s390/Kconfig selects
-// HAVE_PAGE_SIZE_4KB and offers no other size -- so the granularity is decided
-// entirely by that order: 2 ordinarily, 4 under CONFIG_KASAN or CONFIG_KMSAN
-// (arch/s390/include/asm/thread_info.h). 16 KiB or 64 KiB, nothing else.
+// (arch/s390/boot/startup.c). The physical base takes its low 20 bits from that
+// offset, so it lies on the same grid.
+//
+// THREAD_SIZE is PAGE_SIZE << THREAD_SIZE_ORDER, and s390 fixes PAGE_SIZE at
+// 4 KiB -- arch/s390/Kconfig selects HAVE_PAGE_SIZE_4KB and offers no other
+// size -- so the granularity is decided entirely by that order: 2 ordinarily, 4
+// under CONFIG_KASAN or CONFIG_KMSAN (arch/s390/include/asm/thread_info.h).
+// 16 KiB or 64 KiB, nothing else.
 //
 // Which of the two is therefore a question a readable kernel config answers
 // outright, and answers for both axes. The arch baseline claims the smaller as

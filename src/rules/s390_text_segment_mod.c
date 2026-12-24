@@ -2,10 +2,10 @@
 //
 // Rule: s390 virt-phys segment-mod coupling.
 //
-// On s390 the kernel image is loaded at an absolute physical address aligned
-// to _SEGMENT_SIZE (1 MiB) and mapped into the virtual address space at
-// __kaslr_offset, which is also _SEGMENT_SIZE-aligned. Consequently the
-// low 20 bits of (text_virt - PHYSICAL_START) are zero, which means
+// On s390 the kernel image is loaded into a _SEGMENT_SIZE (1 MiB) slot at the
+// low 20 bits of __kaslr_offset, the address it is mapped at, so that it can be
+// mapped with large pages (arch/s390/boot/startup.c). Neither base need be
+// 1 MiB aligned, but the two agree in those bits, which means
 //
 //     text_virt ≡ phys_anchor    (mod _SEGMENT_SIZE = 1 MiB)
 //

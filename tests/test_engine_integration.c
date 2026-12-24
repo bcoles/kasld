@@ -1856,6 +1856,40 @@ static void test_full_engine_s390_old_identity_map_sound(void) {
 #endif
 }
 
+/* A base in the last partial MiB of RAM stays in the guaranteed window.
+ *
+ * The image size and low bits come from a 1 GiB QEMU guest: 0x198c000 bytes,
+ * with a virtual base ending in 0x74000. The boot code picks a 1 MiB slot with
+ * room for both and carries those low bits into the physical base, so the
+ * topmost slot would put that image at 0x3e674000, ending exactly at the top of
+ * RAM. Rounding the ceiling to the 1 MiB slot instead of the 16 KiB grid
+ * excludes that base. */
+static void test_full_engine_s390_top_slot_base_sound(void) {
+#if defined(__s390x__)
+  const unsigned long ram_top = 0x40000000ul, image = 0x198c000ul;
+  const unsigned long phys = 0x3e674000ul;
+  TH_CHECK(phys + image == ram_top);
+
+  struct engine e;
+  engine_init(&e);
+  add_addr_top(&e, KASLD_TYPE_PHYS, REGION_RAM, ram_top - 1);
+  add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
+
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+  engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
+
+  const struct estimate *pt = &e.est[Q_PHYS_IMAGE_BASE];
+  TH_CHECK(!estimate_is_bottom(pt, &quantities[Q_PHYS_IMAGE_BASE]));
+  TH_CHECK(pt->lo <= phys && phys <= pt->hi);
+  /* The ceiling still binds: one grid step further would run past RAM. */
+  TH_CHECK(pt->hi < phys + 0x4000ul);
+  /* The grain the candidates are counted on is the grid, not the slot. */
+  TH_CHECK(e.est[Q_PHYS_KASLR_ALIGN].lo <= 0x4000ul);
+#endif
+}
+
 /* The s390 module band sits at the top of the address space on every kernel
  * before the physical and virtual address spaces were uncoupled, and just below
  * the image after it. Deriving one arrangement's band on the other arrangement
@@ -2290,8 +2324,33 @@ static void test_full_engine_property_riscv64(void) {
 #endif
 }
 
-/* Property test: s390 whole-engine containment. Decoupled KASLR, 16 KiB virt /
- * 1 MiB phys granule, STEXT_OFFSET 0. Same faithful-leak set. */
+/* Draw one s390 placement the way arch/s390/boot/startup.c makes it. The
+ * virtual base is rounded to THREAD_SIZE. The physical base is a _SEGMENT_SIZE
+ * slot that takes the low 20 bits of the virtual one, so that the image can be
+ * mapped with large pages. The two bases are therefore congruent modulo 1 MiB
+ * and both sit on the 16 KiB grid.
+ *
+ * The literals are deliberate: reading the arch's own constants here would make
+ * the generator agree with whatever those constants say rather than test them.
+ */
+#if defined(__s390x__)
+static void prop_s390_bases(struct prop_rng *r, unsigned long image,
+                            unsigned long *virt, unsigned long *phys) {
+  const unsigned long seg = 0x100000ul;  /* _SEGMENT_SIZE */
+  const unsigned long thread = 0x4000ul; /* THREAD_SIZE */
+  *virt =
+      prop_aligned(r, (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
+                   (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image, thread);
+  *phys = prop_aligned(r, (unsigned long)KERNEL_PHYS_DEFAULT,
+                       (unsigned long)PHYS_PLAUSIBLE_MAX - image - seg, seg) |
+          (*virt & (seg - 1));
+}
+#endif
+
+/* Property test: s390 whole-engine containment. Decoupled KASLR, STEXT_OFFSET
+ * 0. Same faithful-leak set, with two additions: the image is a whole number of
+ * pages rather than of MiB, and half the runs place it against the top of RAM,
+ * where a ceiling rounded too coarsely would exclude it. */
 static void test_full_engine_property_s390(void) {
 #if defined(__s390x__)
   int nr = 0, nv = 0;
@@ -2303,21 +2362,13 @@ static void test_full_engine_property_s390(void) {
     struct prop_rng r = {seed * 0x100000001B3ull + 0x53390ull};
 
     unsigned long gap = (1ul + prop_rand(&r) % 16ul) * 0x100000ul;
-    unsigned long image = gap + (prop_rand(&r) % 16ul) * 0x100000ul;
-    /* s390 couples text_virt ≡ phys_anchor mod _SEGMENT_SIZE (1 MiB). phys is
-     * already 1 MiB-aligned (KASLR_PHYS_ALIGN), so generate virt 1 MiB-aligned
-     * too (residue 0) to satisfy s390_text_segment_mod's C_STRIDE — which the
-     * interval containment check can't see, but Phase 3 does. */
-    const unsigned long seg = 0x100000ul; /* _SEGMENT_SIZE */
-    unsigned long virt =
-        prop_aligned(&r, (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
-                     (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image, seg);
-    unsigned long phys = prop_aligned(&r, (unsigned long)KERNEL_PHYS_DEFAULT,
-                                      (unsigned long)PHYS_PLAUSIBLE_MAX - image,
-                                      (unsigned long)KASLR_PHYS_ALIGN);
-    unsigned long memtotal = phys + image +
-                             (unsigned long)(prop_rand(&r) % 0x40000000ull) +
-                             0x10000000ul;
+    unsigned long image =
+        gap + (unsigned long)(prop_rand(&r) % 4096ul) * 0x1000ul;
+    unsigned long virt, phys;
+    prop_s390_bases(&r, image, &virt, &phys);
+    unsigned long memtotal = phys + image;
+    if (prop_coin(&r))
+      memtotal += (unsigned long)(prop_rand(&r) % 0x40000000ull) + 0x10000000ul;
 
     struct engine e;
     engine_init(&e);
@@ -3287,13 +3338,8 @@ static void test_full_engine_property_s390_floor(void) {
     struct prop_rng r = {seed * 0x100000001B3ull + 0xF10539ull};
     unsigned long gap = (1ul + prop_rand(&r) % 16ul) * 0x100000ul;
     unsigned long image = gap + (prop_rand(&r) % 16ul) * 0x100000ul;
-    unsigned long virt =
-        prop_aligned(&r, (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
-                     (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image,
-                     (unsigned long)KASLR_VIRT_ALIGN);
-    unsigned long phys = prop_aligned(&r, (unsigned long)KERNEL_PHYS_DEFAULT,
-                                      (unsigned long)PHYS_PLAUSIBLE_MAX - image,
-                                      (unsigned long)KASLR_PHYS_ALIGN);
+    unsigned long virt, phys;
+    prop_s390_bases(&r, image, &virt, &phys);
     unsigned long memtotal = phys + image +
                              (unsigned long)(prop_rand(&r) % 0x40000000ull) +
                              0x10000000ul;
@@ -3681,6 +3727,7 @@ int main(void) {
   RUN(test_full_engine_arm64_old_layout_sound);
   RUN(test_full_engine_arm64_kcore_text_witness_sound);
   RUN(test_full_engine_s390_old_identity_map_sound);
+  RUN(test_full_engine_s390_top_slot_base_sound);
   RUN(test_full_engine_s390_vas_top_module_band_sound);
   RUN(test_full_engine_s390_vas_top_module_band_no_leak_sound);
   RUN(test_full_engine_s390_image_relative_band_still_derives);

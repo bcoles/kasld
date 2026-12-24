@@ -2,9 +2,9 @@
 //
 // Rule: s390 phys-virt segment-mod coupling (reverse of s390_text_segment_mod).
 //
-// On s390 the kernel image is loaded at a physical address and mapped into the
-// virtual address space at __kaslr_offset, which is _SEGMENT_SIZE (1 MiB)-
-// aligned, so
+// On s390 the physical base takes the low 20 bits of the virtual one, which
+// lets the image be mapped with _SEGMENT_SIZE (1 MiB) pages
+// (arch/s390/boot/startup.c), so
 //
 //     phys_text ≡ virt_text    (mod _SEGMENT_SIZE = 1 MiB)
 //
@@ -32,8 +32,7 @@
 //   residue
 //     not on the IMAGE_ALIGN grid signals a bad anchor and is skipped (an
 //     unaligned residue would leave no IMAGE_ALIGN-aligned base in the class
-//     and force bottom). The guaranteed physical window is IMAGE_ALIGN-granular
-//     (the 1 MiB Q_PHYS_KASLR_ALIGN bound is CONF_HEURISTIC / likely-only), so
+//     and force bottom). The physical window is IMAGE_ALIGN-granular too, so
 //     the residue class composes without contradicting it.
 //   * Confidence inherits the observation's (single source).
 //

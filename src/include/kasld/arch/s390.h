@@ -18,8 +18,9 @@
 //   - Modules: 2 GiB region (MODULES_LEN) placed just below kernel text.
 //   - ASCE limit: 4 TiB (3-level) or 8 PiB (4-level).
 //   - IMAGE_BASE_OFFSET = 0x100000 (1 MiB): .text starts 1 MiB into image.
-//   - Physical alignment: _SEGMENT_SIZE (1 MiB).
 //   - Virtual alignment: THREAD_SIZE (typically 16 KiB).
+//   - Physical alignment: THREAD_SIZE as well. The slot is chosen in steps of
+//     _SEGMENT_SIZE (1 MiB) and then takes the low 20 bits of the virtual base.
 //
 // Note: The above layout describes v6.10+ kernels with CONFIG_KERNEL_IMAGE_BASE
 // (introduced ~v6.10). Pre-v6.10 kernels ran identity-mapped: virtual =
@@ -352,15 +353,22 @@ s390_layout_proven(enum s390_layout_generation a,
   return a == b ? a : S390_LAYOUT_UNPROVEN;
 }
 
-// Virtual KASLR granularity: THREAD_SIZE (16 KiB on s390, PAGE_SIZE << 2).
-// Physical placement uses _SEGMENT_SIZE (1 MiB), but virtual text addresses
-// are only THREAD_SIZE-aligned. Confirmed on real hardware: _stext on a
-// v6.18 system was 0x4000-aligned but not 1 MiB aligned.
+// KASLR granularity, virtual and physical: THREAD_SIZE (16 KiB on s390,
+// PAGE_SIZE << 2). Neither base need be 1 MiB aligned. arch/s390/boot/startup.c
+// rounds __kaslr_offset, the virtual base, to THREAD_SIZE. For the physical one
+// it chooses a _SEGMENT_SIZE (1 MiB) slot and then ORs in the low 20 bits of
+// __kaslr_offset, so that the image can be mapped with large pages:
+//
+//     text_lma = randomize_within_range(size, _SEGMENT_SIZE, ...);
+//     text_lma |= __kaslr_offset & ~_SEGMENT_MASK;
+//
+// Pre-v6.10 kernels step the physical base by THREAD_SIZE directly.
+//
+// KASLR_PHYS_ALIGN is left to its default, IMAGE_ALIGN. A physical ceiling is
+// rounded down to it, so stating the 1 MiB slot there would exclude every base
+// in the last partial MiB of RAM. The relation between the two bases is stated
+// by s390_text_segment_mod and s390_phys_segment_mod instead.
 #define IMAGE_ALIGN 0x4000ul
-
-// Physical KASLR uses _SEGMENT_SIZE (1 MiB) alignment (v6.10+).
-// Pre-v6.10 physical KASLR used THREAD_SIZE alignment.
-#define KASLR_PHYS_ALIGN 0x100000ul
 
 // IMAGE_BASE_OFFSET: .text begins 1 MiB (0x100000) into the kernel image.
 // Value is the kernel's TEXT_OFFSET (arch/s390/include/asm/page.h:
