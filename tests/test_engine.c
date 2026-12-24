@@ -495,6 +495,7 @@ static void test_arm64_text_base_modern_floor_when_unambiguous(void) {
  * base. Grid points carry KERNEL_VIRT_TEXT_DEFAULT's residue, so this exercises
  * the sub-offset arches under `make test-cross`. */
 static void test_resolved_grid_align_sound(void) {
+#if IMAGE_BASE_RESIDUE_FIXED
   unsigned long align = (unsigned long)KASLR_VIRT_ALIGN * RESOLVED_ALIGN_MULT;
   unsigned long def = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
 
@@ -542,6 +543,31 @@ static void test_resolved_grid_align_sound(void) {
       saw_hi = 1;
   }
   TH_CHECK(saw_lo && saw_hi);
+#endif
+}
+
+/* Where _text's offset within a slot is not fixed, no address in the window can
+ * be ruled out by the grid: the rule emits nothing on either axis, however
+ * coarse the resolved granule. */
+static void test_resolved_grid_align_inert_without_residue(void) {
+#if !IMAGE_BASE_RESIDUE_FIXED
+  struct estimate est[Q__COUNT];
+  struct constraint out[4];
+  struct estimate top;
+  quantities[Q_VIRT_IMAGE_BASE].init_top(&top);
+
+  mk_est_virt_base(est, top.lo + 7ul, top.lo + 0x3000007ul, CONF_INFERRED);
+  est[Q_VIRT_KASLR_ALIGN].lo =
+      (unsigned long)KASLR_VIRT_ALIGN * RESOLVED_ALIGN_MULT;
+  est[Q_PHYS_IMAGE_BASE].kind = LK_INTERVAL;
+  est[Q_PHYS_IMAGE_BASE].lo += 7ul;
+  est[Q_PHYS_IMAGE_BASE].hi -= 7ul;
+  est[Q_PHYS_IMAGE_BASE].lo_binding = 1;
+  est[Q_PHYS_IMAGE_BASE].hi_binding = 1;
+  est[Q_PHYS_KASLR_ALIGN].lo =
+      (unsigned long)KASLR_PHYS_ALIGN * RESOLVED_ALIGN_MULT;
+  TH_CHECK(rule_image_base_resolved_grid_align(NULL, est, out, 4) == 0);
+#endif
 }
 
 /* NO-OP guards: compile-time granule (nothing coarser to snap), a
@@ -576,7 +602,7 @@ static void test_resolved_grid_align_noop(void) {
   TH_CHECK(rule_image_base_resolved_grid_align(NULL, est, out, 4) == 0);
 }
 
-#if !TEXT_TRACKS_DIRECTMAP
+#if !TEXT_TRACKS_DIRECTMAP && IMAGE_BASE_RESIDUE_FIXED
 /* PHYSICAL axis (decoupled arches): residue 0, no sub-offset. A phys interior
  * leak plus a phys floor, with a coarse resolved phys align, collapses to a pin
  * the same way the virtual axis does — the symmetric completion of the virt
@@ -1238,8 +1264,8 @@ static void test_phys_ceiling_from_memtotal(void) {
 
   struct estimate top;
   quantities[Q_PHYS_IMAGE_BASE].init_top(&top);
-  unsigned long ceiling =
-      (floor + mem - KASLD_MIN_IMAGE_SIZE) & ~(KASLR_PHYS_ALIGN - 1);
+  unsigned long ceiling = kasld_floor_phys_text_bound(
+      floor + mem - KASLD_MIN_IMAGE_SIZE, (unsigned long)KASLR_PHYS_ALIGN);
   if (ceiling > (unsigned long)KERNEL_PHYS_DEFAULT)
     TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi ==
              min_ul(ceiling, top.hi)); /* fired */
@@ -1322,8 +1348,8 @@ static void test_phys_ceiling_memtotal_fallback_likely_only(void) {
 
   struct estimate top;
   quantities[Q_PHYS_IMAGE_BASE].init_top(&top);
-  unsigned long ceiling =
-      (floor + mem - KASLD_MIN_IMAGE_SIZE) & ~(KASLR_PHYS_ALIGN - 1);
+  unsigned long ceiling = kasld_floor_phys_text_bound(
+      floor + mem - KASLD_MIN_IMAGE_SIZE, (unsigned long)KASLR_PHYS_ALIGN);
   if (ceiling > (unsigned long)KERNEL_PHYS_DEFAULT && ceiling < top.hi) {
     /* LIKELY: the convention fallback caps the ceiling. */
     engine_run(&e, rules, 1);
@@ -1361,8 +1387,8 @@ static void test_phys_ceiling_dram_top_stays_guaranteed(void) {
 
   struct estimate top;
   quantities[Q_PHYS_IMAGE_BASE].init_top(&top);
-  unsigned long ceiling =
-      (top_dram - KASLD_MIN_IMAGE_SIZE + 1ul) & ~(KASLR_PHYS_ALIGN - 1);
+  unsigned long ceiling = kasld_floor_phys_text_bound(
+      top_dram - KASLD_MIN_IMAGE_SIZE + 1ul, (unsigned long)KASLR_PHYS_ALIGN);
   engine_run_full_floored(&e, CONF_INFERRED, rules, 1, NULL, 0);
   if (ceiling > (unsigned long)KERNEL_PHYS_DEFAULT && ceiling < top.hi)
     TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi ==
@@ -1384,7 +1410,8 @@ static void test_phys_ceiling_no_dram_floor(void) {
   engine_run(&e, rules, 1);
 
   unsigned long expect =
-      (PHYS_OFFSET + mem - KASLD_MIN_IMAGE_SIZE) & ~(KASLR_PHYS_ALIGN - 1);
+      kasld_floor_phys_text_bound(PHYS_OFFSET + mem - KASLD_MIN_IMAGE_SIZE,
+                                  (unsigned long)KASLR_PHYS_ALIGN);
   if (expect > KERNEL_PHYS_DEFAULT)
     TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == expect);
 #endif
@@ -1426,7 +1453,9 @@ static void test_ceiling_from_image_size(void) {
   struct estimate ptop;
   quantities[Q_PHYS_IMAGE_BASE].init_top(&ptop);
   unsigned long pexpect =
-      min_ul((PHYS_ADDR_TOP - ksize) & ~(KASLR_PHYS_ALIGN - 1), ptop.hi);
+      min_ul(kasld_floor_phys_text_bound(PHYS_ADDR_TOP - ksize,
+                                         (unsigned long)KASLR_PHYS_ALIGN),
+             ptop.hi);
   TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == pexpect);
   TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi < ptop.hi); /* the rule actually fired */
 #endif
@@ -1754,8 +1783,8 @@ static void test_phys_bits_ceiling(void) {
   engine_run(&e, rules, 1);
 
 #if !TEXT_TRACKS_DIRECTMAP
-  unsigned long expect =
-      ((1UL << bits) - KASLD_MIN_IMAGE_SIZE) & ~(KASLR_PHYS_ALIGN - 1);
+  unsigned long expect = kasld_floor_phys_text_bound(
+      (1UL << bits) - KASLD_MIN_IMAGE_SIZE, (unsigned long)KASLR_PHYS_ALIGN);
   struct estimate top;
   quantities[Q_PHYS_IMAGE_BASE].init_top(&top);
   if (expect > KERNEL_PHYS_DEFAULT && expect < top.hi)
@@ -2423,7 +2452,8 @@ static void test_cmdline_mem_phys_ceiling(void) {
   const rule_fn rules[] = {rule_cmdline_mem_phys_ceiling};
   engine_run(&e, rules, 1);
 
-  unsigned long expect = (mem - ksize) & ~(KASLR_PHYS_ALIGN - 1);
+  unsigned long expect =
+      kasld_floor_phys_text_bound(mem - ksize, (unsigned long)KASLR_PHYS_ALIGN);
   struct estimate top;
   quantities[Q_PHYS_IMAGE_BASE].init_top(&top);
   if (expect > (unsigned long)KERNEL_PHYS_DEFAULT)
@@ -10684,8 +10714,9 @@ int main(void) {
   RUN(test_arm64_text_base_admits_old_layout);
   RUN(test_arm64_text_base_modern_floor_when_unambiguous);
   RUN(test_resolved_grid_align_sound);
+  RUN(test_resolved_grid_align_inert_without_residue);
   RUN(test_resolved_grid_align_noop);
-#if !TEXT_TRACKS_DIRECTMAP
+#if !TEXT_TRACKS_DIRECTMAP && IMAGE_BASE_RESIDUE_FIXED
   RUN(test_resolved_grid_align_phys);
 #endif
 #if __SIZEOF_LONG__ >= 8

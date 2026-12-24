@@ -2315,6 +2315,42 @@ static void test_full_engine_property_arm64(void) {
 #endif
 }
 
+/* riscv64 loads the image on a 2 MiB boundary and places _text a head section
+ * above it, so the topmost slot of RAM holds a base above the slot's start.
+ *
+ * RAM ends at 0xc0000000 and the image, 0x29fe000 bytes from _text to its end,
+ * fills the last slots below it: loaded at 0xbd600000, with _text at
+ * 0xbd602000. A ceiling rounded down to the slot stops 8 KiB short of it, in
+ * the guaranteed window. The virtual ceilings round the same way, to the head
+ * size most kernels have, so there the case is an older kernel's 0x29000 at the
+ * top of the text window. */
+static void test_full_engine_riscv64_top_slot_sound(void) {
+#if (defined(__riscv) || defined(__riscv__)) && __riscv_xlen == 64
+  const unsigned long ram_end = 0xc0000000ul;
+  static const unsigned long heads[] = {0x2000ul, 0x29000ul};
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+
+  for (int i = 0; i < 2; i++) {
+    const unsigned long phys = 0xbd600000ul + heads[i];
+    const unsigned long image = ram_end - phys;
+    const unsigned long virt = (unsigned long)VIRT_TEXT_MAX_ANY_CONFIG - image;
+    struct engine e;
+    engine_init(&e);
+    add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, 0x80000000ul, ram_end - 1, NULL);
+    add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
+    engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
+
+    TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo <= phys);
+    TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi >= phys);
+    TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi >= virt);
+    /* Leaving the ceiling unrounded gives up less than a slot. */
+    TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi < phys + 0x200000ul);
+  }
+#endif
+}
+
 /* Property test: riscv64 whole-engine containment. Decoupled KASLR, 2 MiB
  * granule, STEXT_OFFSET 0 (the KASLD image base is the _stext value here). Same
  * faithful-leak set as the other decoupled arches. */
@@ -2334,24 +2370,36 @@ static void test_full_engine_property_riscv64(void) {
      * head section rounded up to a page, and only then _text (vmlinux.lds.S:
      * `_start = .; HEAD_TEXT_SECTION; . = ALIGN(PAGE_SIZE); ... _text = .;`).
      * That head carries the EFI PE/COFF header, the SBI entry stub and the
-     * paging-mode handoff, and measures 0x2000 on every riscv64 kernel booted.
-     * A _text sitting exactly on the KASLR grid would mean a zero-length head,
-     * which is not an image this arch can produce, so the truth is drawn as
-     * grid + head. The literal is deliberate: reading the arch's own constant
-     * here would make the generator agree with whatever that constant says
-     * rather than test it. */
-    const unsigned long head = 0x2000ul;
+     * paging-mode handoff, and measures 0x2000 on most captured kernels. Older
+     * ones put their init text there too, and one of those has it at 0x29000.
+     * So the truth is drawn as grid + head, on both axes, with half the runs at
+     * the usual size and half at any number of pages up to 1 MiB. The literals
+     * are deliberate: reading the arch's own constant here would make the
+     * generator agree with whatever that constant says rather than test it. */
+    const unsigned long head =
+        prop_coin(&r)
+            ? 0x2000ul
+            : 0x2000ul + (unsigned long)(prop_rand(&r) % 255ull) * 0x1000ul;
     unsigned long start =
         prop_aligned(&r, (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
                      (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image - head,
                      (unsigned long)KASLR_VIRT_ALIGN);
+    /* A uniform draw almost never lands in the last slot the image fits in,
+     * which is the one a ceiling rounded too low excludes. */
+    if (prop_rand(&r) % 4ull == 0)
+      start = ((unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image - head) &
+              ~0x1ffffful;
     unsigned long virt = start + head;
-    unsigned long phys = prop_aligned(&r, (unsigned long)KERNEL_PHYS_DEFAULT,
-                                      (unsigned long)PHYS_PLAUSIBLE_MAX - image,
-                                      (unsigned long)KASLR_PHYS_ALIGN);
-    unsigned long memtotal = phys + image +
-                             (unsigned long)(prop_rand(&r) % 0x40000000ull) +
-                             0x10000000ul;
+    unsigned long phys =
+        prop_aligned(&r, (unsigned long)KERNEL_PHYS_DEFAULT,
+                     (unsigned long)PHYS_PLAUSIBLE_MAX - image - head,
+                     0x200000ul) +
+        head;
+    /* Half the runs end RAM where the image ends, so that a ceiling rounded to
+     * a whole slot has the topmost one to lose. */
+    unsigned long memtotal = phys + image;
+    if (prop_coin(&r))
+      memtotal += (unsigned long)(prop_rand(&r) % 0x40000000ull) + 0x10000000ul;
 
     struct engine e;
     engine_init(&e);
@@ -3933,6 +3981,7 @@ int main(void) {
   RUN(test_full_engine_property_s390_floor);
   RUN(test_full_engine_property_x86_32_floor);
   RUN(test_full_engine_property_arm64);
+  RUN(test_full_engine_riscv64_top_slot_sound);
   RUN(test_full_engine_property_riscv64);
   RUN(test_full_engine_property_s390);
   RUN(test_full_engine_property_x86_32);

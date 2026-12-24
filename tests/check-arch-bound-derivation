@@ -80,9 +80,16 @@
 # scope:
 #
 #   phase  -- the constant reaches only `default_base & (align - 1)`, the low
-#             bits of the image-base grid. Those come from the linker's
-#             IMAGE_BASE_OFFSET rather than from a Kconfig, so they hold for
-#             every build and a caller learns nothing config-dependent.
+#             bits of the image-base grid. A slide is a whole multiple of the
+#             granule, so the true base carries them whatever the build chose,
+#             and they come from the linker's IMAGE_BASE_OFFSET rather than from
+#             a Kconfig: a caller learns nothing config-dependent. On x86_64,
+#             where the window base IS config-dependent, the kernel links at
+#             ALIGN(CONFIG_PHYSICAL_START, CONFIG_PHYSICAL_ALIGN) and the Kconfig
+#             caps that alignment at the 16 MiB the default already sits on, so
+#             the phase is zero for every build. Where the linker does not fix
+#             them either, IMAGE_BASE_RESIDUE_FIXED is 0 and the rule-side
+#             helpers do not apply them.
 #   filter -- the constant is a comparison bound only, rejecting absurd
 #             addresses. A wrong value drops evidence; it cannot place a bound.
 #   value  -- the constant is RETURNED. A caller may put it anywhere, so every
@@ -118,19 +125,6 @@ RULES=$ROOT/src/rules
 #                              floor) and never for the emitted value. A wrong
 #                              value there suppresses the constraint
 #   coupling_validate          filter, as arm64_coupling_validate
-#   image_base_resolved_grid_align  reads the grid PHASE, not the base:
-#                              KERNEL_VIRT_TEXT_DEFAULT reaches
-#                              kasld_floor_aligned_suboffset, whose first act is
-#                              `default_base & (align - 1)`. A slide is a whole
-#                              multiple of the granule, so the true base carries
-#                              those low bits whatever the build chose, and they
-#                              come from the linker (IMAGE_BASE_OFFSET) rather
-#                              than from a Kconfig. On x86_64, where the window
-#                              base IS config-dependent, the kernel links at
-#                              ALIGN(CONFIG_PHYSICAL_START, CONFIG_PHYSICAL_ALIGN)
-#                              and the Kconfig caps that alignment at the 16 MiB
-#                              the default already sits on, so the phase is zero
-#                              for every build
 #   loongarch64_coupling_validate  filter, as arm64_coupling_validate
 #   min_offset_from_image_size floor derived from VIRT_TEXT_MIN_DEFAULT_CONFIG,
 #                              emitted at CONF_HEURISTIC. Below the sound floor,
@@ -146,7 +140,6 @@ RULES=$ROOT/src/rules
 #                              even then the emission follows that fact's own
 #                              confidence down. The guaranteed answer never
 #                              rests on the landmark
-#   module_text_bracket        the grid phase, as image_base_resolved_grid_align
 #   physical_start_lower_bound the same floor (and KERNEL_PHYS_DEFAULT on the
 #                              physical axis), at the same confidence, and the
 #                              rule exists precisely to restore the tight edge
@@ -183,11 +176,9 @@ RULES=$ROOT/src/rules
 ALLOW="arm64_coupling_validate
 ceiling_from_image_size
 coupling_validate
-image_base_resolved_grid_align
 loongarch64_coupling_validate
 min_offset_from_image_size
 module_base_execmem_window
-module_text_bracket
 physical_start_lower_bound
 ppc64_firmware_ceiling
 riscv64_coupling_validate
@@ -203,8 +194,8 @@ fi
 
 # Shared inline helpers that hold one of these constants, by what they do with
 # it (see the header). Every discovered helper must appear in exactly one list.
-HELPER_PHASE="kasld_floor_virt_text_bound kasld_floor_text_base
-kasld_ceil_text_base"
+HELPER_PHASE="kasld_floor_virt_text_bound kasld_ceil_virt_text_bound
+kasld_floor_text_base kasld_ceil_text_base"
 HELPER_FILTER="kasld_addr_is_kernel_text kasld_addr_is_directmap
 kasld_perf_min_cb"
 #   arch_default_text_base  returns the architecture's compile-time text base.

@@ -133,15 +133,14 @@ int rule_kernel_image_phys_bound(const struct evidence_set *ev,
    * Sound ONLY when image_base is palign-aligned. The arch's KASLR_PHYS_ALIGN
    * is a default assumption, not a hard invariant: a kernel built without
    * KASLR (or with a smaller-granularity loader) places text at finer
-   * alignment than the constant suggests (e.g. riscv64 with text at a
-   * 4 KiB-aligned, non-PMD-aligned phys address). When the assumption
-   * fails, this tighter bound is below the real text base, so emit it at
+   * alignment than the constant suggests. When the assumption fails, this
+   * tighter bound is below the real text base, so emit it at
    * CONF_HEURISTIC — any higher-confidence text-pin observation (e.g.
    * proc-iomem Kernel code, kallsyms-derived) overrides it cleanly, and
    * the sound CONF_INFERRED bound above still holds. Only emit when it
    * actually tightens (lo_tight isn't already palign-aligned). */
-  if (palign > 0 && (lo_tight & (palign - 1)) != 0 && n < out_max) {
-    unsigned long pmax = lo_tight & ~(palign - 1);
+  unsigned long pmax = kasld_floor_phys_text_bound(lo_tight, palign);
+  if (pmax != lo_tight && n < out_max) {
     if (pmax > (unsigned long)KERNEL_PHYS_DEFAULT) {
       struct constraint *c = &out[n++];
       memset(c, 0, sizeof(*c));
@@ -180,8 +179,8 @@ int rule_kernel_image_phys_bound(const struct evidence_set *ev,
      * (mirroring the upper bound), not CONF_INFERRED: a higher-confidence
      * text-pin overrides it cleanly and the sound raw bound above still holds.
      * Only when it actually tightens (pmin isn't already palign-aligned). */
-    if (palign > 0 && (pmin & (palign - 1)) != 0 && n < out_max) {
-      unsigned long pmin_a = (pmin + palign - 1) & ~(palign - 1);
+    unsigned long pmin_a = kasld_ceil_phys_text_bound(pmin, palign);
+    if (pmin_a != pmin && n < out_max) {
       if (pmin_a > (unsigned long)KERNEL_PHYS_DEFAULT) {
         struct constraint *c = &out[n++];
         memset(c, 0, sizeof(*c));

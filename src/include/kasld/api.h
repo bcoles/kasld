@@ -1121,10 +1121,11 @@ static inline unsigned long kasld_page_offset_if_known(void) {
     "VIRT_TEXT_PLAUSIBLE_MAX is below the honest-top ceiling VIRT_TEXT_MAX_ANY_CONFIG"
 #endif
 
-/* image_base_grid_align soundness gate. The rule snaps a resolved virtual
- * image-base bound to the KASLR grid, which is sound only if _text's residue
- * modulo KASLR_VIRT_ALIGN is an architectural constant (=
- * KERNEL_VIRT_TEXT_DEFAULT mod KASLR_VIRT_ALIGN) across every in-scope kernel:
+/* Soundness gate for rounding an image-base bound to the KASLR grid, as
+ * image_base_grid_align and the kasld_{floor,ceil}_{virt,phys}_text_bound()
+ * helpers do. That is sound only if _text's residue modulo the grid is an
+ * architectural constant (= KERNEL_VIRT_TEXT_DEFAULT mod KASLR_VIRT_ALIGN, and
+ * 0 modulo KASLR_PHYS_ALIGN) across every in-scope kernel:
  * true where KASLR places the base on the grid, or a fixed linker offset
  * guarantees it. 0 where the offset is config-dependent (arm32: TEXT_OFFSET
  * varies by config and _stext is padded to the section boundary), so snapping
@@ -1706,21 +1707,48 @@ static inline unsigned long kasld_ceil_text_base(unsigned long addr) {
                                       (unsigned long)KERNEL_VIRT_TEXT_DEFAULT);
 }
 
-/* Engine-rule variant: floor a bound on the VIRTUAL kernel image base (_text)
- * to the RESOLVED alignment `align` (Q_VIRT_KASLR_ALIGN, which boot_params can
- * raise), preserving _text's alignment residue -- KERNEL_VIRT_TEXT_DEFAULT mod
- * align, NOT IMAGE_BASE_OFFSET, which is a different quantity on s390 and
- * loongarch64 -- so the result never drops below _text on arches where _text
- * isn't granule-aligned (riscv64 +0x2000, arm32 +0x8000, ...). This is the
- * single sanctioned way for a rule to floor a virt text-base bound; a bare `&
- * ~(align - 1)` is unsound there. A no-op floor where the residue is 0. The
- * phys axis needs no equivalent: the phys base carries no usable residue. */
+/* Engine-rule variants: move a bound on the image base (_text) onto the grid of
+ * the RESOLVED alignment `align` (Q_VIRT_KASLR_ALIGN / Q_PHYS_KASLR_ALIGN,
+ * which boot_params can raise). A ceiling goes down to the last position the
+ * base can hold, a floor goes up to the first one. These are the only
+ * sanctioned way for a rule to do either; a bare `& ~(align - 1)` is unsound.
+ *
+ * Which positions those are depends on where _text sits inside a slot. Where
+ * IMAGE_BASE_RESIDUE_FIXED is 1 that is known: KERNEL_VIRT_TEXT_DEFAULT mod
+ * align on the virtual axis (NOT IMAGE_BASE_OFFSET, a different quantity on
+ * s390 and loongarch64), and 0 on the physical one. Where it is 0, the slot is
+ * known and the offset into it is not: riscv places _start on the slot and
+ * _text a head section above, whose size varies by build. Any address in the
+ * window may then be the base, so the bound is returned as it was given. That
+ * costs less than one slot. */
 static inline unsigned long kasld_floor_virt_text_bound(unsigned long v,
                                                         unsigned long align) {
-  if (align == 0)
+  if (!IMAGE_BASE_RESIDUE_FIXED || align == 0)
     return v;
   return kasld_floor_aligned_suboffset(v, align,
                                        (unsigned long)KERNEL_VIRT_TEXT_DEFAULT);
+}
+
+static inline unsigned long kasld_ceil_virt_text_bound(unsigned long v,
+                                                       unsigned long align) {
+  if (!IMAGE_BASE_RESIDUE_FIXED || align == 0)
+    return v;
+  return kasld_ceil_aligned_suboffset(v, align,
+                                      (unsigned long)KERNEL_VIRT_TEXT_DEFAULT);
+}
+
+static inline unsigned long kasld_floor_phys_text_bound(unsigned long v,
+                                                        unsigned long align) {
+  if (!IMAGE_BASE_RESIDUE_FIXED || align == 0)
+    return v;
+  return kasld_floor_aligned_suboffset(v, align, 0ul);
+}
+
+static inline unsigned long kasld_ceil_phys_text_bound(unsigned long v,
+                                                       unsigned long align) {
+  if (!IMAGE_BASE_RESIDUE_FIXED || align == 0)
+    return v;
+  return kasld_ceil_aligned_suboffset(v, align, 0ul);
 }
 
 /* Normalise an observed kernel-base address to the IMAGE BASE (_text), the

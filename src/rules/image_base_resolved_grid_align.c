@@ -28,8 +28,9 @@
 // quantities.
 //
 // Both axes: the virtual base carries KERNEL_VIRT_TEXT_DEFAULT's sub-offset
-// residue (0 on x86_64/arm64, nonzero on riscv64/arm32/s390/mips); the physical
-// base carries no sub-offset (residue 0). The phys axis is decoupled-only
+// residue and the physical base carries none. Where IMAGE_BASE_RESIDUE_FIXED is
+// 0 that sub-offset is not known, the rounding helpers return each bound as
+// given, and the rule emits nothing. The phys axis is decoupled-only
 // (#if !TEXT_TRACKS_DIRECTMAP), matching ceiling_from_image_size — on coupled
 // arches phys and virt slide together and the virt snap covers both.
 //
@@ -75,17 +76,16 @@ int rule_image_base_resolved_grid_align(const struct evidence_set *ev,
   {
     const struct estimate *e = &est[Q_VIRT_IMAGE_BASE];
     unsigned long align = est[Q_VIRT_KASLR_ALIGN].lo;
-    unsigned long def = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
     if (e->kind == LK_INTERVAL && align > (unsigned long)KASLR_VIRT_ALIGN) {
       if (e->hi_binding != 0 && n < out_max) {
-        unsigned long f = kasld_floor_aligned_suboffset(e->hi, align, def);
+        unsigned long f = kasld_floor_virt_text_bound(e->hi, align);
         if (f < e->hi && f >= e->lo) {
           set_bound(&out[n], C_UPPER_BOUND, f, e->hi_conf, e->hi_binding);
           out[n++].q = Q_VIRT_IMAGE_BASE;
         }
       }
       if (e->lo_binding != 0 && n < out_max) {
-        unsigned long c = kasld_ceil_aligned_suboffset(e->lo, align, def);
+        unsigned long c = kasld_ceil_virt_text_bound(e->lo, align);
         if (c > e->lo && c <= e->hi) {
           set_bound(&out[n], C_LOWER_BOUND, c, e->lo_conf, e->lo_binding);
           out[n++].q = Q_VIRT_IMAGE_BASE;
@@ -95,21 +95,21 @@ int rule_image_base_resolved_grid_align(const struct evidence_set *ev,
   }
 
 #if !TEXT_TRACKS_DIRECTMAP
-  /* Physical axis (decoupled arches): residue 0, no sub-offset. On coupled
-   * arches the virt snap already covers the locked phys base. */
+  /* Physical axis (decoupled arches). On coupled arches the virt snap already
+   * covers the locked phys base. */
   {
     const struct estimate *e = &est[Q_PHYS_IMAGE_BASE];
     unsigned long align = est[Q_PHYS_KASLR_ALIGN].lo;
     if (e->kind == LK_INTERVAL && align > (unsigned long)KASLR_PHYS_ALIGN) {
       if (e->hi_binding != 0 && n < out_max) {
-        unsigned long f = kasld_floor_aligned_suboffset(e->hi, align, 0ul);
+        unsigned long f = kasld_floor_phys_text_bound(e->hi, align);
         if (f < e->hi && f >= e->lo) {
           set_bound(&out[n], C_UPPER_BOUND, f, e->hi_conf, e->hi_binding);
           out[n++].q = Q_PHYS_IMAGE_BASE;
         }
       }
       if (e->lo_binding != 0 && n < out_max) {
-        unsigned long c = kasld_ceil_aligned_suboffset(e->lo, align, 0ul);
+        unsigned long c = kasld_ceil_phys_text_bound(e->lo, align);
         if (c > e->lo && c <= e->hi) {
           set_bound(&out[n], C_LOWER_BOUND, c, e->lo_conf, e->lo_binding);
           out[n++].q = Q_PHYS_IMAGE_BASE;

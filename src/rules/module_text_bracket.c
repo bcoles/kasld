@@ -147,8 +147,7 @@ int rule_module_text_bracket(const struct evidence_set *ev,
   /* Lower bound: image_base >= vmod_hi - W + 1, raised onto the image-base
    * grid. Skip on underflow (module below W from 0 cannot bound from below). */
   if (vmod_hi >= w) {
-    unsigned long new_min = kasld_ceil_aligned_suboffset(
-        vmod_hi - w + 1, valign, (unsigned long)KERNEL_VIRT_TEXT_DEFAULT);
+    unsigned long new_min = kasld_ceil_virt_text_bound(vmod_hi - w + 1, valign);
     if (new_min <= (unsigned long)VIRT_TEXT_MAX_ANY_CONFIG && n < out_max) {
       struct constraint *c = &out[n++];
       memset(c, 0, sizeof(*c));

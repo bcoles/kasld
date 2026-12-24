@@ -126,8 +126,7 @@ int rule_phys_ceiling_from_memtotal(const struct evidence_set *ev,
   unsigned long palign = est[Q_PHYS_KASLR_ALIGN].lo;
   if (palign < (unsigned long)KASLR_PHYS_ALIGN)
     palign = (unsigned long)KASLR_PHYS_ALIGN;
-  if (palign > 0)
-    ceiling &= ~(palign - 1);
+  ceiling = kasld_floor_phys_text_bound(ceiling, palign);
   if (ceiling <= KERNEL_PHYS_DEFAULT || out_max < 1)
     return 0;
 

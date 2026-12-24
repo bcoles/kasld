@@ -9,8 +9,9 @@
 //
 //   base <= (WINDOW_MAX - kernel_size) rounded down to a slot boundary
 //
-// Aligning the ceiling down is sound because the base is itself slot-aligned;
-// it is folded into the C_UPPER_BOUND value rather than tracked as a separate
+// Aligning the ceiling down is sound where the base's offset within a slot is
+// fixed; elsewhere (IMAGE_BASE_RESIDUE_FIXED 0) the ceiling is left unrounded.
+// It is folded into the C_UPPER_BOUND value rather than tracked as a separate
 // alignment quantity.
 //
 // Reads the image-size lower bound via evidence_image_size_min() plus the
@@ -40,10 +41,9 @@ static int emit_ceiling(enum kasld_quantity q, unsigned long window_max,
     return 0;
   unsigned long ceiling = window_max - kernel_size;
   if (q == Q_VIRT_IMAGE_BASE)
-    ceiling = kasld_floor_virt_text_bound(
-        ceiling, align); /* sound on sub-offset arches */
-  else if (align > 0)
-    ceiling &= ~(align - 1); /* phys base carries no usable sub-offset */
+    ceiling = kasld_floor_virt_text_bound(ceiling, align);
+  else
+    ceiling = kasld_floor_phys_text_bound(ceiling, align);
   if (ceiling <= window_min || slot >= out_max)
     return 0;
 

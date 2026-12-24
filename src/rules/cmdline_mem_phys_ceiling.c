@@ -9,9 +9,9 @@
 //   phys_base + image_size <= cmdline_mem
 //
 // → C_UPPER_BOUND on Q_PHYS_IMAGE_BASE at `cmdline_mem - image_size`, aligned
-// down to the resolved physical KASLR granularity. Decoupled arches only
-// (Q_PHYS_IMAGE_BASE exists); the coupled-arch counterpart is
-// cmdline_mem_virt_ceiling.
+// down to the resolved physical KASLR granularity where _text's offset within
+// a slot is fixed. Decoupled arches only (Q_PHYS_IMAGE_BASE exists); the
+// coupled-arch counterpart is cmdline_mem_virt_ceiling.
 //
 // Reads SF_PHYS_CMDLINE_MEM (emitted by cmdline_mem.c) + SF_IMAGE_SIZE_MIN;
 // emits nothing when either is absent — sound.
@@ -61,8 +61,7 @@ int rule_cmdline_mem_phys_ceiling(const struct evidence_set *ev,
   unsigned long palign = est[Q_PHYS_KASLR_ALIGN].lo;
   if (palign < (unsigned long)KASLR_PHYS_ALIGN)
     palign = (unsigned long)KASLR_PHYS_ALIGN;
-  if (palign > 0)
-    ceiling &= ~(palign - 1);
+  ceiling = kasld_floor_phys_text_bound(ceiling, palign);
   if (ceiling <= KERNEL_PHYS_DEFAULT)
     return 0;
 

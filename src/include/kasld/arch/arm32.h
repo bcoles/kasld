@@ -199,9 +199,10 @@
 // constant against a coarser one: a multi_v7 build links _stext at PAGE_OFFSET
 // + 0x300000, which is 0x100000 into a 2 MiB granule.
 //
-// Held at 0 even so. The axis licenses image_base_grid_align's grid-snap, whose
-// worth is recovering a randomized base onto the grid it was drawn from, and
-// this architecture randomizes none.
+// Held at 0 even so. The axis licenses rounding an image-base bound onto the
+// grid, whose worth is recovering a randomized base onto the grid it was drawn
+// from, and this architecture randomizes none. The edges it leaves unrounded
+// are at most 32 KiB wide of the last position.
 #define IMAGE_BASE_RESIDUE_FIXED 0
 
 // The /boot artefact is a boot blob, not an ELF, so its on-disk size never

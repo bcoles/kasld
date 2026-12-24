@@ -66,9 +66,8 @@ int rule_phys_bits_ceiling(const struct evidence_set *ev,
   snprintf(c->origin, ORIGIN_LEN, "phys_bits_ceiling");
 
 #if !TEXT_TRACKS_DIRECTMAP
-  unsigned long ceiling = phys_ceiling - min_image;
-  if (KASLR_PHYS_ALIGN > 0)
-    ceiling &= ~(KASLR_PHYS_ALIGN - 1);
+  unsigned long ceiling = kasld_floor_phys_text_bound(
+      phys_ceiling - min_image, (unsigned long)KASLR_PHYS_ALIGN);
   if (ceiling <= KERNEL_PHYS_DEFAULT)
     return 0;
   c->q = Q_PHYS_IMAGE_BASE;

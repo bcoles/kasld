@@ -17,8 +17,9 @@
 #
 # This check fails if any component aligns a text pointer to KASLR_VIRT_ALIGN by
 # hand instead of using the helper. Explanatory comments that name the banned
-# idiom are ignored (only code is scanned). It does not check the physical axis
-# (KASLR_PHYS_ALIGN), whose default does not carry a usable sub-offset.
+# idiom are ignored (only code is scanned). Rules are held to the same on both
+# axes: the physical base carries the same unknown head on riscv64, where a hand
+# floor excludes an image in the topmost slot.
 #
 # Usage: tests/check-text-floor   (also run by `make test`)
 # ---
@@ -56,8 +57,7 @@ fi
 # virt text-base UPPER bound drops below _stext on sub-offset arches (this
 # caused the riscv64 unsoundness). Lines that floor a C_LOWER_BOUND or a
 # non-text quantity carry a `virt-floor-ok` marker and are exempt, as are
-# comment lines. (The phys axis is sound — its base carries no usable
-# sub-offset — so palign / KASLR_PHYS_ALIGN floors are not checked.)
+# comment lines.
 rhits=$(grep -rnE '&=?[[:space:]]*~\([^)]*(valign|KASLR_VIRT_ALIGN)[^)]*-[[:space:]]*1\)|&=?[[:space:]]*-[[:space:]]*KASLR_VIRT_ALIGN' "$RULES" 2>/dev/null \
         | grep -vE ':[0-9]+:[[:space:]]*(//|\*)' \
         | grep -v 'virt-floor-ok')
@@ -69,6 +69,22 @@ if [ -n "$rhits" ]; then
   echo "sound (a C_LOWER_BOUND, or a non-text quantity), append a /* virt-floor-ok */" >&2
   echo "marker explaining why:" >&2
   echo "$rhits" >&2
+  exit 1
+fi
+
+# The physical axis, on the resolved `palign` or the macro. A test of whether an
+# address is aligned (`x & (palign - 1)`) rounds nothing and does not match.
+# A floor of something other than an image-base ceiling carries `phys-floor-ok`.
+ahits=$(grep -rnE '&=?[[:space:]]*~\([^)]*(palign|KASLR_PHYS_ALIGN)[^)]*-[[:space:]]*1\)|&=?[[:space:]]*-[[:space:]]*KASLR_PHYS_ALIGN' "$RULES" 2>/dev/null \
+        | grep -vE ':[0-9]+:[[:space:]]*(//|\*)' \
+        | grep -v 'phys-floor-ok')
+
+if [ -n "$ahits" ]; then
+  printf '%scheck-text-floor: FAIL%s — rule(s) round a phys image-base bound to\n' "$RED" "$RESET" >&2
+  echo "alignment by hand. Use kasld_floor_phys_text_bound() or" >&2
+  echo "kasld_ceil_phys_text_bound() (api.h). If the rounding is genuinely sound," >&2
+  echo "append a /* phys-floor-ok */ marker explaining why:" >&2
+  echo "$ahits" >&2
   exit 1
 fi
 

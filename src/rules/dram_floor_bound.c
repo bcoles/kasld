@@ -58,11 +58,13 @@ int rule_dram_floor_bound(const struct evidence_set *ev,
     return 0;
 
 #if !TEXT_TRACKS_DIRECTMAP
-  /* Floor on the physical base: round UP to a slot (base must be slot-aligned
-   * and >= pdram_lo). */
+  /* Floor on the physical base: round UP to a slot. The image is loaded on a
+   * slot at or above pdram_lo and _text is never below the load address, so
+   * this holds whatever _text's offset within the slot is. */
   unsigned long floor = pdram_lo;
   if (KASLR_PHYS_ALIGN > 0)
-    floor = (floor + KASLR_PHYS_ALIGN - 1) & ~(KASLR_PHYS_ALIGN - 1);
+    floor = (floor + KASLR_PHYS_ALIGN - 1) &
+            ~(KASLR_PHYS_ALIGN - 1); /* phys-floor-ok */
   if (floor <= KERNEL_PHYS_DEFAULT)
     return 0;
   struct constraint *c = &out[0];

@@ -8,8 +8,11 @@
 // base + gap overflows the KASLR window:
 //
 //   virt_image_base <= align_down(VIRT_TEXT_MAX_ANY_CONFIG - gap,
-//   virt_kaslr_align) phys_image_base <= align_down(PHYS_ADDR_TOP - gap,
-//   phys_align) (decoupled)
+//                                 virt_kaslr_align)
+//   phys_image_base <= align_down(PHYS_ADDR_TOP - gap, phys_align) (decoupled)
+//
+// The align_down applies where _text's offset within a slot is fixed; see
+// kasld_floor_virt_text_bound().
 //
 // Both edges are the widest the architecture admits, never a default build's or
 // a plausibility heuristic's: these bounds reach the guaranteed answer, so an
@@ -96,8 +99,7 @@ int rule_image_size_text_data_gap(const struct evidence_set *ev,
   if (gap < (unsigned long)PHYS_ADDR_TOP - (unsigned long)KERNEL_PHYS_DEFAULT &&
       n < out_max) {
     unsigned long pmax = (unsigned long)PHYS_ADDR_TOP - gap;
-    if (palign > 0)
-      pmax &= ~(palign - 1);
+    pmax = kasld_floor_phys_text_bound(pmax, palign);
     if (pmax > (unsigned long)KERNEL_PHYS_DEFAULT) {
       struct constraint *c = &out[n++];
       memset(c, 0, sizeof(*c));

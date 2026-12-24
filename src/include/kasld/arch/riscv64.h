@@ -323,9 +323,12 @@ static inline unsigned long arch_default_text_base(void) {
 // free to change. Three captures agree at 0x2000 (alpine 6.18, debian 6.12,
 // riscv32 mainline 6.15), which is evidence and not a guarantee.
 //
-// Snapping on a residue that is one page out raises a floor past the true
-// base, dropping the truth from the GUARANTEED window. Measured cost of
-// declining: nil -- image_base_grid_align emits no constraint on any fixture.
+// The section order is free to change too: kernels that place their init text
+// ahead of _text have it at 0x29000 and beyond.
+//
+// Rounding on a residue that is one page out moves a bound past the true base,
+// dropping the truth from the GUARANTEED window. Declining costs less than one
+// slot on each edge.
 // arch/riscv/kernel/vmlinux.lds.S, arch/riscv/kernel/head.S
 #define IMAGE_BASE_RESIDUE_FIXED 0
 
