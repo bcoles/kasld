@@ -33,6 +33,7 @@ inferring, to exploiting a bug:
 
 - [Filesystem leaks](#filesystem-leaks)
   - [System logs](#system-logs)
+  - [Unresolved symbol names](#unresolved-symbol-names)
   - [debugfs](#debugfs)
   - [Procfs and sysfs](#procfs-and-sysfs)
   - [Boot configuration](#boot-configuration)
@@ -163,6 +164,63 @@ outside the ring buffer.
 KASLD reports both journal trees among its readable-source rows but does not
 read them: the journal is a binary format whose records may be individually
 compressed, and it retains prior boots, each with its own KASLR offset.
+
+### Unresolved symbol names
+
+The `%ps`, `%pS` and `%pB` format specifiers print a symbol name for a kernel
+pointer, which is why an address formatted that way is normally harmless. The
+fallback when no name can be found is a raw address.
+
+Two configurations produce it. With `CONFIG_KALLSYMS` unset there is no symbol
+table to consult, so `symbol_string()` in `lib/vsprintf.c` prints the pointer
+as hex unconditionally and every `%ps` in the kernel becomes an address. With
+`CONFIG_KALLSYMS` set but `CONFIG_KALLSYMS_ALL` unset the table holds text
+symbols only — `is_ksym_addr()` admits `is_kernel_text()` and
+`is_kernel_inittext()` rather than `is_kernel()` — so a pointer into
+`.rodata`, `.data` or `.bss` does not resolve, and `__sprint_symbol()` returns
+`sprintf(buffer, "0x%lx", address)`. A stripped module's symbols fail the same
+way.
+
+`CONFIG_KALLSYMS_ALL` has no Kconfig default and depends on `DEBUG_KERNEL`, so
+it is unset unless a configuration turns it on. The in-tree `defconfig` files
+for x86_64, i386, arm64 and ppc64 set it; those for riscv and s390 do not.
+`CONFIG_MODULES=n` also matters indirectly: a tristate subsystem must then be
+built in rather than left as a module, which places its data symbols in the
+kernel image instead of a module allocation, and a configuration that drops
+module support to reduce size tends to drop symbol data for the same reason.
+
+`kernel.kptr_restrict` does not apply. It governs `%pK`, and these specifiers
+take a different path: an interface that formats a pointer with `%ps`
+discloses the address at any `kptr_restrict` setting once the lookup fails.
+
+What the value is worth depends on the object behind it. The fallback prints
+the address of whatever the call site formatted, so a consumer that knows
+which object a given call site names can subtract that symbol's offset and
+recover the image base exactly. Where the formatted pointer varies between
+boots or between devices, the same value is only a `.text` or `.rodata`
+interior sample.
+
+Detecting the fallback is the test the kernel itself uses. `net/can/proc.c`
+guards its own `%ps` output by formatting into a buffer first and checking for
+the `0x` prefix:
+
+```
+snprintf(symcheck, sizeof(symcheck), "%ps", r->func);
+if (strncmp(symcheck, "0x", 2))
+```
+
+A consumer applies the inverse: a value beginning `0x` is an address, and
+anything else is a name.
+
+The following KASLD components read an unresolved `%ps` address:
+
+* [dmesg_backtrace.c](../src/components/dmesg_backtrace.c)
+* [dmesg_driver_component_ops.c](../src/components/dmesg_driver_component_ops.c)
+* [dmesg_ex_handler_msr.c](../src/components/dmesg_ex_handler_msr.c)
+
+The idiom is not confined to the kernel log. Any interface that formats a
+kernel pointer with `%ps` and hands the result to userspace carries the same
+fallback.
 
 ### debugfs
 
