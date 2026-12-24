@@ -26,7 +26,9 @@
 
 /* One resolved quantity value. Representation per lattice:
  *  - LK_INTERVAL: [lo, hi]; lo_binding/hi_binding name the edge-setting
- *    constraints (0 = the top / no constraint bound this edge).
+ *    constraints (0 = the top / no constraint bound this edge). Where a residue
+ *    is known, a resolved estimate's edges are themselves candidates, and an
+ *    edge moved to reach one names the least trusted constraint it rests on.
  *  - LK_MAXALIGN: lo holds the alignment proven from below and hi, when
  *    non-zero, the alignment proven from above -- so lo == hi is a granularity
  *    known exactly and hi == 0 is the ordinary "at least lo". Each binding
@@ -59,6 +61,12 @@ struct estimate {
    * directly, leaving no annotation to carry afterwards. */
   unsigned long stride;
   unsigned long stride_offset;
+  /* The least trusted C_STRIDE folded into the pair above, and its confidence.
+   * An edge moved onto the residue class rests on the congruence as well as on
+   * the bound, so it can be trusted no further than either. Meaningful only
+   * while stride != 0. */
+  uint32_t stride_binding;
+  enum kasld_confidence stride_conf;
 };
 
 /* Result of resolving one quantity: the estimate plus the ids of constraints
@@ -153,7 +161,13 @@ int quantity_narrowed(enum kasld_quantity q, const struct estimate *e);
  * DESC, id ASC); a constraint that would force bottom is skipped and
  * recorded in out->conflicts. The result is always non-bottom and
  * deterministic. floor == CONF_BRUTE yields the headline (all real
- * constraints); a higher floor yields the trust-stratified bound. */
+ * constraints); a higher floor yields the trust-stratified bound.
+ *
+ * An interval holding a residue has its edges moved inward to the first and
+ * last members of the class that no exclusion removes, so a window with one
+ * candidate left resolves to a pin rather than to a range around it. Where the
+ * exclusions remove every member, the edges stay where the constraints put
+ * them. */
 void estimate_resolve(enum kasld_quantity q, enum kasld_confidence floor,
                       const struct constraint *cs, int n_cs,
                       struct resolve_result *out);

@@ -1076,6 +1076,218 @@ static void test_quantity_slots_stride_member_at_zero(void) {
            1000);
 }
 
+/* A range ending at the last address of the word, below which the next member
+ * would wrap. It holds the member at its top or none, never one past it. */
+static void test_quantity_slots_stride_at_top_of_word(void) {
+  struct estimate e;
+  quantities[Q_VIRT_IMAGE_BASE].init_top(&e);
+  e.stride = 0x100000ul;
+  e.lo = ~0ul - 0xffful;
+  e.hi = ~0ul;
+  e.stride_offset = 0x0ul;
+  TH_CHECK(quantity_slots(Q_VIRT_IMAGE_BASE, &e, CONF_BRUTE, NULL, 0,
+                          0x1000ul) == 0);
+  e.stride_offset = 0xffffful;
+  TH_CHECK(quantity_slots(Q_VIRT_IMAGE_BASE, &e, CONF_BRUTE, NULL, 0,
+                          0x1000ul) == 1);
+}
+
+/* ========================================================================
+ * Resolving an interval that holds a residue: its edges are candidates.
+ * ======================================================================== */
+
+/* A 1 MiB-aligned address well inside the virtual image base's honest top, so
+ * that small offsets from it are admissible on every architecture. */
+static unsigned long residue_test_base(void) {
+  struct estimate top;
+  quantities[Q_VIRT_IMAGE_BASE].init_top(&top);
+  return (top.lo + (top.hi - top.lo) / 2) & ~0xffffful;
+}
+
+static struct constraint mk_exclude(unsigned long lo, unsigned long hi,
+                                    enum kasld_confidence conf, uint32_t id) {
+  struct constraint c = mk(Q_VIRT_IMAGE_BASE, C_EXCLUDE, lo, conf, id);
+  c.value2 = hi;
+  return c;
+}
+
+static struct resolve_result resolve_virt(const struct constraint *cs, int n) {
+  struct resolve_result r;
+  estimate_resolve(Q_VIRT_IMAGE_BASE, CONF_BRUTE, cs, n, &r);
+  return r;
+}
+
+/* Both edges move to the nearest member inside them, and the count, which never
+ * depended on where in the gap an edge fell, does not change. */
+static void test_resolve_residue_moves_edges_to_members(void) {
+  const unsigned long b = residue_test_base();
+  struct constraint cs[] = {
+      mk(Q_VIRT_IMAGE_BASE, C_LOWER_BOUND, b + 0x1000ul, CONF_PARSED, 1),
+      mk(Q_VIRT_IMAGE_BASE, C_UPPER_BOUND, b + 0x45000ul, CONF_PARSED, 2),
+      mk_stride(Q_VIRT_IMAGE_BASE, b + 0x3000ul, 0x10000ul, 3),
+  };
+  struct resolve_result r = resolve_virt(cs, 3);
+  TH_CHECK(r.n_conflicts == 0);
+  TH_CHECK(r.est.lo == b + 0x3000ul);
+  TH_CHECK(r.est.hi == b + 0x43000ul);
+  TH_CHECK(quantity_slots(Q_VIRT_IMAGE_BASE, &r.est, CONF_BRUTE, cs, 3,
+                          0x1000ul) == 5);
+
+  /* Edges already on a member stay, and keep the constraint that set them. */
+  cs[0].value = b + 0x3000ul;
+  cs[1].value = b + 0x43000ul;
+  r = resolve_virt(cs, 3);
+  TH_CHECK(r.est.lo == b + 0x3000ul && r.est.lo_binding == 1);
+  TH_CHECK(r.est.hi == b + 0x43000ul && r.est.hi_binding == 2);
+}
+
+/* One member in the window is the answer, not a range around it. */
+static void test_resolve_residue_one_candidate_is_a_pin(void) {
+  const unsigned long b = residue_test_base();
+  const struct constraint cs[] = {
+      mk(Q_VIRT_IMAGE_BASE, C_LOWER_BOUND, b, CONF_PARSED, 1),
+      mk(Q_VIRT_IMAGE_BASE, C_UPPER_BOUND, b + 0xfffful, CONF_PARSED, 2),
+      mk_stride(Q_VIRT_IMAGE_BASE, b + 0x8000ul, 0x10000ul, 3),
+  };
+  unsigned long v = 0;
+  struct resolve_result r = resolve_virt(cs, 3);
+  TH_CHECK(quantity_pinned(Q_VIRT_IMAGE_BASE, &r.est, &v));
+  TH_CHECK(v == b + 0x8000ul);
+
+  /* Without the residue there is nothing to move the edges to. */
+  r = resolve_virt(cs, 2);
+  TH_CHECK(r.est.lo == b && r.est.hi == b + 0xfffful);
+  TH_CHECK(!quantity_pinned(Q_VIRT_IMAGE_BASE, &r.est, NULL));
+}
+
+/* An exclusion can remove a member while leaving its neighbours, which the
+ * interval cannot represent. An edge steps past such a member to the next one,
+ * and where no member is left the window is not turned into a pin on an address
+ * the evidence rules out. */
+static void test_resolve_residue_never_names_an_excluded_member(void) {
+  const unsigned long b = residue_test_base();
+  struct constraint cs[] = {
+      mk(Q_VIRT_IMAGE_BASE, C_LOWER_BOUND, b, CONF_PARSED, 1),
+      mk(Q_VIRT_IMAGE_BASE, C_UPPER_BOUND, b + 0x1fffful, CONF_PARSED, 2),
+      mk_stride(Q_VIRT_IMAGE_BASE, b + 0x8000ul, 0x10000ul, 3),
+      mk_exclude(b + 0x7000ul, b + 0x9ffful, CONF_INFERRED, 4),
+      mk_exclude(b + 0x17000ul, b + 0x19ffful, CONF_INFERRED, 5),
+  };
+  unsigned long v = 0;
+
+  /* The lower of two members is excluded: the upper one is the answer. */
+  struct resolve_result r = resolve_virt(cs, 4);
+  TH_CHECK(quantity_pinned(Q_VIRT_IMAGE_BASE, &r.est, &v));
+  TH_CHECK(v == b + 0x18000ul);
+  /* The floor crossed the excluded member and rests on its exclusion; the
+   * ceiling did not and does not. */
+  TH_CHECK(r.est.lo_conf == CONF_INFERRED && r.est.lo_binding == 4);
+  TH_CHECK(r.est.hi_conf == CONF_PARSED && r.est.hi_binding == 2);
+
+  /* Both are excluded: no candidate, and no address named. */
+  r = resolve_virt(cs, 5);
+  TH_CHECK(!estimate_is_bottom(&r.est, &quantities[Q_VIRT_IMAGE_BASE]));
+  TH_CHECK(!quantity_pinned(Q_VIRT_IMAGE_BASE, &r.est, NULL));
+  TH_CHECK(r.est.lo == b && r.est.hi == b + 0x1fffful);
+  TH_CHECK(quantity_slots(Q_VIRT_IMAGE_BASE, &r.est, CONF_BRUTE, cs, 5,
+                          0x1000ul) == 0);
+
+  /* An exclusion below the floor of the run does not move anything. */
+  estimate_resolve(Q_VIRT_IMAGE_BASE, CONF_PARSED, cs, 5, &r);
+  TH_CHECK(r.est.lo == b + 0x8000ul && r.est.hi == b + 0x18000ul);
+}
+
+/* A moved edge is trusted no further than the weaker of the bound it started
+ * from and the residue that moved it, and names that one. */
+static void test_resolve_residue_moved_edge_trust(void) {
+  const unsigned long b = residue_test_base();
+  struct constraint cs[] = {
+      mk(Q_VIRT_IMAGE_BASE, C_LOWER_BOUND, b, CONF_PARSED, 1),
+      mk(Q_VIRT_IMAGE_BASE, C_UPPER_BOUND, b + 0x2fffful, CONF_BRUTE, 2),
+      mk_stride(Q_VIRT_IMAGE_BASE, b + 0x8000ul, 0x10000ul, 3),
+  };
+  cs[2].conf = CONF_INFERRED;
+  struct resolve_result r = resolve_virt(cs, 3);
+  TH_CHECK(r.est.lo == b + 0x8000ul && r.est.hi == b + 0x28000ul);
+  TH_CHECK(r.est.lo_conf == CONF_INFERRED && r.est.lo_binding == 3);
+  TH_CHECK(r.est.hi_conf == CONF_BRUTE && r.est.hi_binding == 2);
+
+  /* An edge still at the architecture's own limit has no constraint to name
+   * until the residue moves it. */
+  struct estimate top;
+  quantities[Q_VIRT_IMAGE_BASE].init_top(&top);
+  cs[2].value = top.lo + 0x1000ul;
+  r = resolve_virt(&cs[2], 1);
+  TH_CHECK(r.est.lo == top.lo + 0x1000ul);
+  TH_CHECK(r.est.lo_conf == CONF_INFERRED && r.est.lo_binding == 3);
+
+  /* Two congruences folded into a finer class: the weaker one counts. */
+  struct constraint two[] = {
+      cs[0],
+      mk(Q_VIRT_IMAGE_BASE, C_UPPER_BOUND, b + 0x2fffful, CONF_PARSED, 2),
+      mk_stride(Q_VIRT_IMAGE_BASE, b + 0x8000ul, 0x10000ul, 3),
+      mk_stride(Q_VIRT_IMAGE_BASE, b + 0x18000ul, 0x20000ul, 4),
+  };
+  two[3].conf = CONF_INFERRED;
+  unsigned long v = 0;
+  r = resolve_virt(two, 4);
+  TH_CHECK(quantity_pinned(Q_VIRT_IMAGE_BASE, &r.est, &v));
+  TH_CHECK(v == b + 0x18000ul);
+  TH_CHECK(r.est.lo_conf == CONF_INFERRED && r.est.lo_binding == 4);
+  TH_CHECK(r.est.hi_conf == CONF_INFERRED && r.est.hi_binding == 4);
+}
+
+/* Over drawn windows, residues and exclusions: the resolved edges are the
+ * lowest and highest candidate found by trying every address, and the count is
+ * how many there were. */
+static void test_resolve_residue_matches_enumeration(void) {
+  const unsigned long b = residue_test_base();
+  unsigned long long x = 0x9E3779B97F4A7C15ull;
+  int checked = 0, pinned = 0;
+#define DRAW(n)                                                                \
+  (x = x * 6364136223846793005ull + 1442695040888963407ull,                    \
+   (unsigned long)((x >> 33) % (n)))
+  for (int iter = 0; iter < 20000; iter++) {
+    const unsigned long lo = b + DRAW(64), hi = lo + DRAW(200);
+    const unsigned long stride = 2 + DRAW(60), residue = DRAW(stride);
+    struct constraint cs[7];
+    int n = 0;
+    cs[n++] = mk(Q_VIRT_IMAGE_BASE, C_LOWER_BOUND, lo, CONF_PARSED, 1);
+    cs[n++] = mk(Q_VIRT_IMAGE_BASE, C_UPPER_BOUND, hi, CONF_PARSED, 2);
+    cs[n++] = mk_stride(Q_VIRT_IMAGE_BASE, residue, stride, 3);
+    for (int k = (int)DRAW(5); k > 0; k--) {
+      const unsigned long a = b + DRAW(264);
+      cs[n] = mk_exclude(a, a + DRAW(40), CONF_INFERRED, (uint32_t)n + 1);
+      n++;
+    }
+
+    unsigned long first = 0, last = 0, count = 0;
+    for (unsigned long v = lo; v <= hi; v++) {
+      int live = v % stride == residue;
+      for (int i = 3; live && i < n; i++)
+        live = v < cs[i].value || v > cs[i].value2;
+      if (!live)
+        continue;
+      if (count++ == 0)
+        first = v;
+      last = v;
+    }
+
+    struct resolve_result r = resolve_virt(cs, n);
+    TH_CHECK(!estimate_is_bottom(&r.est, &quantities[Q_VIRT_IMAGE_BASE]));
+    if (count == 0)
+      continue; /* contradictory evidence: no candidate to name */
+    checked++;
+    pinned += count == 1;
+    TH_CHECK(r.est.lo == first && r.est.hi == last);
+    TH_CHECK(quantity_slots(Q_VIRT_IMAGE_BASE, &r.est, CONF_BRUTE, cs, n, 1) ==
+             count);
+  }
+#undef DRAW
+  /* The draw reaches both shapes often enough to mean something. */
+  TH_CHECK(checked > 10000 && pinned > 1000);
+}
+
 int main(void) {
   TEST_SUITE("test_estimate");
 
@@ -1109,6 +1321,14 @@ int main(void) {
   RUN(test_stride_no_intersection_with_interval_bottom);
   RUN(test_quantity_slots_with_stride);
   RUN(test_quantity_slots_stride_member_at_zero);
+  RUN(test_quantity_slots_stride_at_top_of_word);
+
+  BEGIN_CATEGORY("Resolved edges on a residue");
+  RUN(test_resolve_residue_moves_edges_to_members);
+  RUN(test_resolve_residue_one_candidate_is_a_pin);
+  RUN(test_resolve_residue_never_names_an_excluded_member);
+  RUN(test_resolve_residue_moved_edge_trust);
+  RUN(test_resolve_residue_matches_enumeration);
 
   BEGIN_CATEGORY("Greedy resolver");
   RUN(test_resolve_stronger_wins);

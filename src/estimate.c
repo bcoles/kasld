@@ -110,13 +110,11 @@ static int stride_crt(unsigned long r1, unsigned long m1, unsigned long r2,
 /* The first stride-class element ≥ floor; or 0 if it would overflow.
  *
  * Sentinel-vs-value overlap: 0 is both the overflow sentinel AND a legitimate
- * return when floor=0 and offset≡0 (mod stride). Callers must disambiguate
- * before treating "0 means no element exists". Two callers exist:
- * stride_intersects_interval re-checks the residue against the floor modulo;
- * quantity_slots instead relies on the `first == 0 || first > hi` guard, which
- * discards the sentinel-0 case along with any element past the range top and so
- * needs no separate residue re-check. A further caller must do one or the
- * other, or refactor to a `bool overflowed` out-parameter. */
+ * return when floor=0 and offset≡0 (mod stride). A caller must disambiguate
+ * before treating "0 means no element exists". stride_intersects_interval does,
+ * by re-checking the residue at the floor; stride_members calls it first, so
+ * the return it goes on to use is always a member. Everything else asks one of
+ * those two. */
 static unsigned long stride_first_at_or_above(unsigned long floor,
                                               unsigned long stride,
                                               unsigned long offset) {
@@ -146,6 +144,18 @@ static int stride_intersects_interval(unsigned long lo, unsigned long hi,
   if (first == 0 && (lo % stride) != (offset % stride))
     return 0;
   return first <= hi;
+}
+
+/* The lowest and highest members of the residue class in [lo, hi]. Returns 0,
+ * writing nothing, when it has none there. `stride` must be non-zero. */
+static int stride_members(unsigned long lo, unsigned long hi,
+                          unsigned long stride, unsigned long offset,
+                          unsigned long *first, unsigned long *last) {
+  if (!stride_intersects_interval(lo, hi, stride, offset))
+    return 0;
+  *first = stride_first_at_or_above(lo, stride, offset);
+  *last = *first + (hi - *first) / stride * stride;
+  return 1;
 }
 
 /* Does one concrete value satisfy this constraint?
@@ -252,6 +262,8 @@ void estimate_meet(struct estimate *e, const struct quantity_def *qd,
       if (e->stride == 0) {
         e->stride = m;
         e->stride_offset = r % m;
+        e->stride_binding = c->id;
+        e->stride_conf = c->conf;
       } else {
         unsigned long combined_r, combined_m;
         int folded = stride_crt(e->stride_offset, e->stride, r % m, m,
@@ -271,6 +283,12 @@ void estimate_meet(struct estimate *e, const struct quantity_def *qd,
            * while bottoming here would drop every value including the true
            * one. */
           break;
+        }
+        /* The combined class rests on both congruences. One that added nothing
+         * to the class already held leaves its trust alone. */
+        if (combined_m != e->stride && (int)c->conf < (int)e->stride_conf) {
+          e->stride_binding = c->id;
+          e->stride_conf = c->conf;
         }
         e->stride = combined_m;
         e->stride_offset = combined_r;
@@ -437,6 +455,99 @@ static int prio_before(const struct constraint *a, const struct constraint *b) {
   return 0;
 }
 
+/* A constraint an edge rests on, by id, and how far it is trusted. */
+struct support {
+  uint32_t id;
+  enum kasld_confidence conf;
+};
+
+/* What justifies moving an edge across [lo, hi]: the congruence, which rules
+ * out every address there but the class members, and each exclusion that
+ * removed one of those. Returns the least trusted. */
+static struct support span_support(enum kasld_quantity q,
+                                   enum kasld_confidence floor,
+                                   const struct constraint *cs, int n_cs,
+                                   const struct estimate *e, unsigned long lo,
+                                   unsigned long hi) {
+  struct support s = {e->stride_binding, e->stride_conf};
+  for (int i = 0; i < n_cs; i++) {
+    unsigned long first, last;
+    if (cs[i].q != q || cs[i].op != C_EXCLUDE || (int)cs[i].conf < (int)floor)
+      continue;
+    const unsigned long a = cs[i].value > lo ? cs[i].value : lo;
+    const unsigned long b = cs[i].value2 < hi ? cs[i].value2 : hi;
+    if (a <= b && (int)cs[i].conf < (int)s.conf &&
+        stride_members(a, b, e->stride, e->stride_offset, &first, &last)) {
+      s.id = cs[i].id;
+      s.conf = cs[i].conf;
+    }
+  }
+  return s;
+}
+
+/* A moved edge rests on the bound it started from and on what justified the
+ * move, so it carries the name and confidence of whichever is trusted less. An
+ * edge still at the honest top has no name to keep and takes the new one. */
+static void edge_rests_on(uint32_t *binding, enum kasld_confidence *conf,
+                          struct support s) {
+  if (*binding == 0 || (int)s.conf < (int)*conf) {
+    *binding = s.id;
+    *conf = s.conf;
+  }
+}
+
+/* Move the edges of an interval holding a residue inward to its lowest and
+ * highest candidates.
+ *
+ * A bound says nothing about the class, so an edge normally falls between two
+ * members, and the span beyond the last one holds no candidate. Left there, a
+ * window with a single member reads as a range: the count says one while
+ * lo != hi, and quantity_pinned() withholds the address the evidence has
+ * already settled on.
+ *
+ * The members are looked for in the carved ranges rather than in [lo, hi],
+ * because a member inside an exclusion is not a candidate and must never be
+ * named as the base. Where every member is carved away the evidence contradicts
+ * itself; the edges stay as they were and the count reports none.
+ *
+ * No candidate is dropped, so this cannot cost the true value. */
+static void move_edges_to_candidates(enum kasld_quantity q,
+                                     enum kasld_confidence floor,
+                                     const struct constraint *cs, int n_cs,
+                                     struct estimate *e) {
+  /* n holes leave at most n + 1 ranges. A short buffer would lose the highest
+   * one, and the ceiling with it. */
+  struct range rs[ESTIMATE_MAX_WORK + 1];
+  const int n =
+      quantity_ranges(q, e, floor, cs, n_cs, rs, ESTIMATE_MAX_WORK + 1);
+  unsigned long lo = 0, hi = 0;
+  int found = 0;
+
+  for (int i = 0; i < n; i++) {
+    unsigned long first, last;
+    if (!stride_members(rs[i].lo, rs[i].hi, e->stride, e->stride_offset, &first,
+                        &last))
+      continue;
+    if (!found)
+      lo = first;
+    hi = last;
+    found = 1;
+  }
+  if (!found)
+    return;
+
+  if (lo > e->lo) {
+    edge_rests_on(&e->lo_binding, &e->lo_conf,
+                  span_support(q, floor, cs, n_cs, e, e->lo, lo - 1));
+    e->lo = lo;
+  }
+  if (hi < e->hi) {
+    edge_rests_on(&e->hi_binding, &e->hi_conf,
+                  span_support(q, floor, cs, n_cs, e, hi + 1, e->hi));
+    e->hi = hi;
+  }
+}
+
 void estimate_resolve(enum kasld_quantity q, enum kasld_confidence floor,
                       const struct constraint *cs, int n_cs,
                       struct resolve_result *out) {
@@ -489,6 +600,9 @@ void estimate_resolve(enum kasld_quantity q, enum kasld_confidence floor,
       out->est = trial;
     }
   }
+
+  if (qd->lattice == LK_INTERVAL && out->est.stride != 0)
+    move_edges_to_candidates(q, floor, cs, n_cs, &out->est);
 }
 
 /* ------------------------------------------------------------------------
@@ -705,19 +819,10 @@ unsigned long quantity_slots(enum kasld_quantity q, const struct estimate *e,
   for (int i = 0; i < n; i++) {
     if (step == e->stride) {
       /* Stride-pitched: count residue-class members in [lo, hi]. */
-      unsigned long first =
-          stride_first_at_or_above(rs[i].lo, e->stride, e->stride_offset);
-      /* Disambiguate the sentinel from a legitimate member at address 0,
-       * exactly as stride_intersects_interval does: a 0 return means "no
-       * member" only where the floor's residue differs from the class, which
-       * is the one case the helper overflowed in. Reading every 0 as the
-       * sentinel dropped the whole range, so a window floored at 0 whose class
-       * contains 0 counted no candidates at all. */
-      if ((first == 0 &&
-           (rs[i].lo % e->stride) != (e->stride_offset % e->stride)) ||
-          first > rs[i].hi)
-        continue;
-      slots += (rs[i].hi - first) / e->stride + 1;
+      unsigned long first, last;
+      if (stride_members(rs[i].lo, rs[i].hi, e->stride, e->stride_offset,
+                         &first, &last))
+        slots += (last - first) / e->stride + 1;
     } else {
       /* Whole-slot pitch over the closed range [lo, hi]: the `+ 1` counts the
        * floor itself, so a pin (lo == hi) is one candidate and a range

@@ -229,17 +229,19 @@ validate_inferred() {
   # A one-sided window renders a single edge: an upper bound ("<= X", the phys
   # image base on arches where only the ceiling is resolved) or a lower bound
   # (">= X"). Validate that single edge rather than reading it as unparsable.
+  # The sign counts only in front of the address: every row ends in the grain it
+  # was counted on, which is itself written ">= 32 KiB".
   if [ -n "$_rlo" ] && [ -z "$_rhi" ]; then
     _b=$(hex16 "$_rlo")
     case "$_line" in
-      *'<='*)
+      *'<= 0x'*)
         if hex_le "$_truth" "$_b"; then
           pass "$_label — real base 0x$_truth <= inferred ceiling 0x$_b"
         else
           fail "$_label — real base 0x$_truth ABOVE inferred ceiling 0x$_b"
         fi
         return ;;
-      *'>='*)
+      *'>= 0x'*)
         if hex_ge "$_truth" "$_b"; then
           pass "$_label — real base 0x$_truth >= inferred floor 0x$_b"
         else
@@ -248,22 +250,25 @@ validate_inferred() {
         return ;;
     esac
   fi
-  # A RESOLVED base renders as `<addr> slide +<offset>`, not as two edges. The
-  # second hex token is then the slide, and reading it as the window's top both
-  # false-fails a correct pin (observed on arm64, where the slide is numerically
-  # below the base) and passes one unchecked wherever base and slide happen to
-  # be equal (observed on the same host's physical row, both 0x200000). A pin is
-  # the strongest result the engine can give, so it is held to equality.
-  case "$_line" in
-  *' slide +'*)
+  # A RESOLVED base renders as one address, and as `<addr> slide <+/-offset>`
+  # where the architecture has a slide to state. The second hex token is then
+  # the slide, and reading it as the window's top both false-fails a correct pin
+  # (observed on arm64, where the slide is numerically below the base) and
+  # passes one unchecked wherever base and slide happen to be equal (observed on
+  # the same host's physical row, both 0x200000). A pin is the strongest result
+  # the engine can give, so it is held to equality.
+  _pinned=0
+  case "$_line" in *' slide '*) _pinned=1 ;; esac
+  if [ -n "$_rlo" ] && [ -z "$_rhi" ]; then _pinned=1; fi
+  if [ "$_pinned" = 1 ]; then
     _b=$(hex16 "$_rlo")
     if [ "$_truth" = "$_b" ]; then
       pass "$_label — real base 0x$_truth pinned exactly"
     else
       fail "$_label — pinned 0x$_b but real base is 0x$_truth"
     fi
-    return ;;
-  esac
+    return
+  fi
   if [ -z "$_rlo" ] || [ -z "$_rhi" ]; then
     skip "$_label — unparsable range"
     return
@@ -435,6 +440,42 @@ extract_iomem_range() {
 extract_iomem_range 'Kernel code'
 truth_ptext_lo="$_range_lo"
 truth_ptext_hi="$_range_hi"
+
+# phys_image_truth CODE_START TEXT STEXT MACHINE → echoes the physical image
+# base behind a "Kernel code" line, or nothing where the line cannot be read as
+# one. Addresses are hex16() output, empty where unknown.
+#
+# The line's start is not always the base: some arm64 kernels name _stext there,
+# 64 KiB above _text. The two image bases share their low 20 bits on every
+# supported architecture, so the line's own low bits say which symbol it starts
+# at. Without a _text to compare, an arm64 line could be either, and every other
+# line is the base.
+#
+# tests/lib/image-truth.sh holds the same function for the checks that run from
+# the source tree. A correction to one belongs in both.
+phys_image_truth() {
+  if [ -z "$2" ]; then
+    case ${4:-} in aarch64 | arm64) return 0 ;; esac
+    printf '%s\n' "$1"
+    return 0
+  fi
+  # The last five of sixteen digits: the low 20 bits.
+  _pit_code=${1#???????????}
+  _pit_text=${2#???????????}
+  _pit_stext=${3#???????????}
+  if [ "$_pit_code" = "$_pit_text" ] || [ "$_pit_code" != "$_pit_stext" ]; then
+    printf '%s\n' "$1"
+    return 0
+  fi
+  printf '%016x\n' \
+    "$((0x$1 - (0x$_pit_code - 0x$_pit_text + 0x100000) % 0x100000))"
+}
+
+# Physical image base (_text)
+truth_pbase=""
+[ -z "$truth_ptext_lo" ] ||
+  truth_pbase=$(phys_image_truth "$truth_ptext_lo" "$truth_text" \
+    "$truth_stext" "$(uname -m)")
 
 # Kernel data / bss physical ranges (from /proc/iomem, when present)
 extract_iomem_range 'Kernel data'
@@ -615,7 +656,7 @@ printf '%s\n' "$tagged_lines" | while IFS= read -r line; do
     case "$region_name" in
       virt_page_offset) c_truth=$truth_page_offset ;;
       virt_image_base)  c_truth=$truth_stext ;;
-      phys_image_base)  c_truth=$truth_ptext_lo ;;
+      phys_image_base)  c_truth=$truth_pbase ;;
       *)                c_truth= ;;
     esac
     if [ -z "$value" ]; then
@@ -754,24 +795,24 @@ printf '%s\n' "$tagged_lines" | while IFS= read -r line; do
       physical_start)
         # The real phys base sits at physical_start + KASLR offset, so the
         # configured minimum start can never exceed the real base.
-        if [ -z "$truth_ptext_lo" ]; then
+        if [ -z "$truth_pbase" ]; then
           skip "S physical_start=$value — no /proc/iomem Kernel code base"
-        elif hex_le "$(hex16 "$value")" "$truth_ptext_lo"; then
-          pass "S physical_start=$value — at/below real phys base (0x$truth_ptext_lo)"
+        elif hex_le "$(hex16 "$value")" "$truth_pbase"; then
+          pass "S physical_start=$value — at/below real phys base (0x$truth_pbase)"
         else
-          fail "S physical_start=$value — above real phys base (0x$truth_ptext_lo)"
+          fail "S physical_start=$value — above real phys base (0x$truth_pbase)"
         fi
         ;;
       phys_kernel_align)
         # The real phys base must be a multiple of the KASLR physical alignment.
-        if [ -z "$truth_ptext_lo" ]; then
+        if [ -z "$truth_pbase" ]; then
           skip "S phys_kernel_align=$value — no /proc/iomem Kernel code base"
         elif [ "$(( value ))" -eq 0 ]; then
           skip "S phys_kernel_align=$value — zero"
-        elif [ "$(( 0x$truth_ptext_lo % value ))" -eq 0 ]; then
+        elif [ "$(( 0x$truth_pbase % value ))" -eq 0 ]; then
           pass "S phys_kernel_align=$value — real phys base is $value-aligned"
         else
-          fail "S phys_kernel_align=$value — real phys base 0x$truth_ptext_lo not $value-aligned"
+          fail "S phys_kernel_align=$value — real phys base 0x$truth_pbase not $value-aligned"
         fi
         ;;
       *)
@@ -1118,8 +1159,8 @@ done
 # Validate the engine's RESOLVED image-base windows (rendered summary), not just
 # the per-component leaks: the real _text base must fall inside the guaranteed
 # window. The window is the image base (_text), so both sides compare _text to
-# _text -- virt _text from /proc/kallsyms, phys _text from /proc/iomem "Kernel
-# code" (whose start the kernel sets to __pa_symbol(_text)). Comparing _stext
+# _text -- virt _text from /proc/kallsyms, phys _text from the /proc/iomem
+# "Kernel code" line, wherever that line starts. Comparing _stext
 # here would false-fail on arches whose _text->_stext head gap is non-zero.
 # The guaranteed row is always rendered by `kasld -v`; piping a single
 # component's output has no window, and validate_inferred skips it.
@@ -1128,7 +1169,7 @@ virt_win=$(printf '%s\n' "$raw_input" | grep 'Virtual Image Base' | grep 'guaran
 phys_win=$(printf '%s\n' "$raw_input" | grep 'Physical Image Base' | grep 'guaranteed' | head -1)
 validate_inferred "Resolved virt image-base window" "$truth_text" "$virt_win" \
   "Virtual image base"
-validate_inferred "Resolved phys image-base window" "$truth_ptext_lo" "$phys_win" \
+validate_inferred "Resolved phys image-base window" "$truth_pbase" "$phys_win" \
   "Physical image base"
 
 # -------------------------------------------------------------------------

@@ -119,6 +119,8 @@ HERE=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(CDPATH='' cd -- "$HERE/../.." && pwd)
 # shellcheck source=tests/lib/arch-names.sh
 . "$ROOT/tests/lib/arch-names.sh"
+# shellcheck source=tests/lib/image-truth.sh
+. "$ROOT/tests/lib/image-truth.sh"
 BUILD_DIR=${BUILD_DIR:-$ROOT/build}
 QEMU_DIR=${QEMU_DIR:-}
 ALPINE_VER=${ALPINE_VER:-3.21}
@@ -430,10 +432,15 @@ window_containment() {
 # Physical soundness for a boot log: window_containment's word for the physical
 # image base, or NA where this architecture gives the question no meaning.
 #
-# Truth = the lowest "Kernel code" address in the root-captured /proc/iomem dump
-# (raw "START-END : Kernel code" format). Window = the resolved guaranteed one,
+# Truth = the image base behind the first "Kernel code" line of the root-captured
+# /proc/iomem dump (raw "START-END : Kernel code" format), read against the
+# symbols the same log carries. Window = the resolved guaranteed one,
 # `kaslr.inferred_physical`, read with its carved sub-ranges out of the one
 # object, so the bounds and the holes cannot describe different windows.
+#
+# A resolved base has no such window. The document states it as equal layout
+# bounds instead, and it is held to equality: the strongest answer the engine
+# gives is the last one that should go unchecked.
 #
 # Only meaningful on DECOUPLED arches: where text tracks the direct map (coupled)
 # the phys base is a projection of the virt base and the window is the wide honest
@@ -445,7 +452,15 @@ phys_verdict() {
   _pt=$(grep -am1 -aE '[0-9a-fA-F]+-[0-9a-fA-F]+ : Kernel code' "$_plog" \
         | sed -E 's/^[[:space:]]*([0-9a-fA-F]+)-.*/\1/')
   [ -n "$_pt" ] || { echo NA; return; }
-  window_containment "$_plog" inferred_physical "$_pt"
+  _pt=$(phys_image_truth "$(norm "$_pt")" \
+    "$(norm "$(awk '/ _text$/ { print $1; exit }' "$_plog")")" \
+    "$(norm "$(awk '/ _stext$/ { print $1; exit }' "$_plog")")")
+  _pw=$(window_containment "$_plog" inferred_physical "$_pt")
+  [ "$_pw" = NA ] || { echo "$_pw"; return; }
+  _pl=$(grep -am1 -oE '"phys_kaslr_text_min": *"0x[0-9a-fA-F]+"' "$_plog" | grep -oE '0x[0-9a-fA-F]+')
+  _ph=$(grep -am1 -oE '"phys_kaslr_text_max": *"0x[0-9a-fA-F]+"' "$_plog" | grep -oE '0x[0-9a-fA-F]+')
+  { [ -n "$_pl" ] && [ "$_pl" = "$_ph" ]; } || { echo NA; return; }
+  if [ "$(norm "$_pl")" = "$_pt" ]; then echo Y; else echo N; fi
 }
 
 # region_verdict <log>: gates the RANDOMIZE_MEMORY region bases (direct map,

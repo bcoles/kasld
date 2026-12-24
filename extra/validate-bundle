@@ -37,6 +37,8 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 . "$ROOT/tests/lib/qemu-target.sh"
 # shellcheck source=tests/lib/host-build.sh
 . "$ROOT/tests/lib/host-build.sh"
+# shellcheck source=tests/lib/image-truth.sh
+. "$ROOT/tests/lib/image-truth.sh"
 
 die() { echo "$PROG: $*" >&2; exit 2; }
 
@@ -530,6 +532,10 @@ if [ -s "$IM" ]; then
     case "$truth_ptext" in
     0000000000000000) truth_ptext="" ;;
     esac
+    # The line can start at _stext rather than at the base.
+    [ -z "$truth_ptext" ] ||
+      truth_ptext=$(phys_image_truth "$truth_ptext" "$truth_vtext" \
+        "$truth_stext" "$ARCH")
   fi
 fi
 
@@ -556,7 +562,7 @@ else
   printf '  virt _text  = %s(unavailable — no --kallsyms?)%s\n' "$DIM" "$RESET"
 fi
 if [ -n "$truth_ptext" ]; then
-  printf '  phys text   = 0x%s  (iomem "Kernel code" start)\n' "$truth_ptext"
+  printf '  phys text   = 0x%s  (iomem "Kernel code" line)\n' "$truth_ptext"
 else
   printf '  phys text   = %s(unavailable — kptr_restrict?)%s\n' "$DIM" "$RESET"
 fi

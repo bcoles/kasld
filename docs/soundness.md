@@ -306,6 +306,16 @@ constraint `c`. By S, `T_q` is in `adm(c)`, so `T_q` is not in the hole. `T_q`
 is in `gamma(e)` by T1 and in none of the removed holes, hence in the carved
 set.
 
+The resolver uses the same argument once itself. Where an interval holds a
+residue, `estimate_resolve()` ends by moving each edge inward to the nearest
+member of the class that no exclusion removes. The truth is one of those members
+by the proof above, so it lies between the moved edges, and a window with one
+member left resolves to that address instead of a range around it. A moved edge
+rests on the bound it started from, on the residue, and on any exclusion that
+removed a member it passed, so it carries the lowest confidence among them. If
+the exclusions remove every member the evidence is contradictory: the edges stay
+where the constraints put them, and the count is zero.
+
 The theorem has a side-condition the accessors state and callers must honour:
 the carving floor must be the floor the estimate was resolved at. Carving with a
 lower floor would remove candidates on the strength of evidence the estimate

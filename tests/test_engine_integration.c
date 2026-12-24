@@ -1872,7 +1872,7 @@ static void test_full_engine_arm64_iomem_code_start_sound(void) {
                               (unsigned long)KASLR_PHYS_ALIGN) ==
                (leak_virt ? 1ul : 2ul));
       if (leak_virt) {
-        TH_CHECK(p->stride && phys % p->stride == p->stride_offset);
+        TH_CHECK(p->lo == phys && p->hi == phys);
         TH_CHECK(v->lo == virt && v->hi == virt);
       }
     }
@@ -2936,11 +2936,8 @@ static void test_full_engine_arm32_iomem_selects_text_offset(void) {
 
   TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == phys);
   TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == phys);
-  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo <= virt);
-  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi >= virt);
-  TH_CHECK(quantity_slots(Q_VIRT_IMAGE_BASE, &e.est[Q_VIRT_IMAGE_BASE],
-                          CONF_INFERRED, e.constraints, e.n_constraints,
-                          (unsigned long)KASLR_VIRT_ALIGN) == 1);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo == virt);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == virt);
 #endif
 }
 
