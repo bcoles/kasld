@@ -1096,10 +1096,12 @@ It serves two roles:
   the reproducible, boot-free complement to `tests/vm/run` (layer 5): it catches
   the *window-excludes-truth* soundness class in CI without a live boot. Native
   arches validate directly; foreign arches replay under qemu-user (`QEMU_DIR` or
-  PATH). Truth-bearing fixtures come from `extra/collect --kallsyms` captures or
-  from `tests/vm/run <arch> capture` (a live boot that frames the fact-set back
-  over the serial console). It is `jq`-gated and skips arches whose binary or
-  qemu-user is absent, so it degrades cleanly.
+  PATH). A run in which any component could not be started fails, on either gate:
+  with nothing read, every window is the widest the architecture admits, which
+  contains any truth. Truth-bearing fixtures come from `extra/collect --kallsyms`
+  captures or from `tests/vm/run <arch> capture` (a live boot that frames the
+  fact-set back over the serial console). It is `jq`-gated and skips arches whose
+  binary or qemu-user is absent, so it degrades cleanly.
 
 - **Truth-free perturbation gate** — `make test-fixtures-perturb`
   (`tests/validate-fixtures --perturb`, `extra/validate-bundle --perturb`) is the

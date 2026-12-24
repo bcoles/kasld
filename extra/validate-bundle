@@ -177,14 +177,12 @@ done
 [ -n "$BIN" ] || die "kasld binary missing: build/${SUB%%-*}-*/kasld (run 'make cross')"
 
 # Decide: native (host can run it directly) or qemu-user (foreign arch).
-QEMU_NOTE=""
 if host_runs_machine "$ARCH"; then
   RUNNER=""
 else
   [ -n "$QBIN" ] || die "no qemu-user binary exists for arch '$ARCH'; validate this bundle natively on a matching host"
   RUNNER=$(resolve_qemu "$QBIN")
   [ -n "$RUNNER" ] || die "foreign-arch bundle ($ARCH): $(qemu_unavailable "$QBIN") (QEMU_DIR=$QEMU_DIR or PATH)"
-  QEMU_NOTE="qemu-user replay; component subprocesses don't exec under nested qemu — engine sees no leaks, windows reflect static arch tops"
 fi
 
 # ---------------------------------------------------------------------------
@@ -201,22 +199,30 @@ JSON=$TMP/kasld.json
 # pure function of the captured files: deterministic, host-independent, and
 # sound for a bundle captured on a different machine.
 # run_kasld_sysroot SYSROOT OUT — run the arch-correct binary (native or under
-# qemu-user) over an arbitrary sysroot.
+# qemu-user) over an arbitrary sysroot. Its stderr is left in $TMP/err.
 run_kasld_sysroot() {
   if [ -n "$RUNNER" ]; then
     # KASLD_EXEC_WRAPPER is what lets the orchestrator execve its component
     # children on a foreign architecture: it execve's them directly, which the
     # host kernel refuses for a guest-arch ELF unless binfmt_misc is
-    # registered. Without it the run completes having read nothing, every
-    # quantity stays at its a-priori window, and a perturbation of the input
-    # cannot move an output that no component produced -- so the sweep passes
-    # on every foreign capture without testing anything.
+    # registered.
     KASLD_SYSROOT="$1" KASLD_UNAME_RELEASE="$REL" KASLD_EXEC_WRAPPER="$RUNNER" \
-      "$RUNNER" "$BIN" -j -q > "$2" 2>/dev/null
+      "$RUNNER" "$BIN" -j -q > "$2" 2>"$TMP/err"
   else
     KASLD_SYSROOT="$1" KASLD_UNAME_RELEASE="$REL" \
-      "$BIN" -j -q > "$2" 2>/dev/null
+      "$BIN" -j -q > "$2" 2>"$TMP/err"
   fi
+}
+
+# components_started JSON — true when every component the run launched started.
+#
+# A run whose components cannot be executed still completes and still emits a
+# document. Nothing was read, so every quantity stays at the widest window the
+# architecture admits -- which contains any truth, and which no change to the
+# input can move. The containment checks and the perturbation sweep would both
+# pass on it without having tested anything, so either fails it instead.
+components_started() {
+  [ "$(jq -r '.component_stats.not_started // 0' "$1" 2>/dev/null)" = 0 ]
 }
 
 # guaranteed_sig JSON — the sound-window layout fields as a stable signature,
@@ -353,7 +359,10 @@ perturb_case() {
     PARSE-ERROR) nare "$pc_name" "kasld produced no/invalid JSON on the real run" ;;
     EMPTY)       nare "$pc_name" "no guaranteed window resolved — nothing to move" ;;
     *)
-      if [ "$pc_sr" = "$pc_sf" ]; then
+      if ! components_started "$TMP/pc-real.json" ||
+         ! components_started "$TMP/pc-fake.json"; then
+        fail "$pc_name" "components did not start — nothing was compared"
+      elif [ "$pc_sr" = "$pc_sf" ]; then
         pass "$pc_name" "guaranteed window unchanged under the fake"
       else
         fail "$pc_name" "guaranteed window MOVED under the fake"
@@ -398,18 +407,9 @@ if [ "$PERTURB" = 1 ]; then
   exit 0
 fi
 
-# Don't gate on exit code: kasld returns the count of failed component
-# subprocesses (sometimes >0 even on a healthy bundle — kasld_classify_outcome()
-# maps "no_result"/"unavailable"/"timed_out" outcomes that feed stats.no_result
-# and a non-zero summary on some paths, and under qemu-user every component
-# fails to exec). The output JSON is what matters.
-if [ -n "$RUNNER" ]; then
-  KASLD_SYSROOT="$SR" KASLD_UNAME_RELEASE="$REL" \
-    "$RUNNER" "$BIN" -j -q > "$JSON" 2>"$TMP/err"
-else
-  KASLD_SYSROOT="$SR" KASLD_UNAME_RELEASE="$REL" \
-    "$BIN" -j -q > "$JSON" 2>"$TMP/err"
-fi
+# The exit status decides nothing here: a run that found no address exits 1, and
+# a capture from a hardened host legitimately does that. The document is judged.
+run_kasld_sysroot "$SR" "$JSON"
 if [ ! -s "$JSON" ]; then
   echo "$PROG: kasld produced empty JSON" >&2
   [ -s "$TMP/err" ] && { echo "stderr (first lines):" >&2; head -5 "$TMP/err" >&2; }
@@ -545,8 +545,8 @@ fi
 printf '%sBundle:%s %s\n' "$BOLD" "$RESET" "$BUNDLE"
 printf '  arch=%s  distro=%s  kernel=%s\n' "$ARCH" "$DISTRO" "$REL"
 printf '  binary: %s\n' "$BIN"
-if [ -n "$QEMU_NOTE" ]; then
-  printf '  %srunner: %s%s\n' "$YELLOW" "$QEMU_NOTE" "$RESET"
+if [ -n "$RUNNER" ]; then
+  printf '  runner: %s\n' "$RUNNER"
 fi
 echo
 
@@ -662,6 +662,10 @@ fi
 # Soundness checks.
 # ---------------------------------------------------------------------------
 printf '%sSoundness:%s\n' "$BOLD" "$RESET"
+
+if ! components_started "$JSON"; then
+  fail "components" "$(get '.component_stats.not_started') of $(get '.component_stats.total') did not start — the windows below prove nothing"
+fi
 
 # Virt KASLR window
 if [ -n "$vmin" ] && [ -n "$vmax" ]; then
