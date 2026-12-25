@@ -5,8 +5,8 @@
 // _text is congruent to a fixed RESIDUE modulo the compile-time
 // KASLR_VIRT_ALIGN, where that residue is KERNEL_VIRT_TEXT_DEFAULT mod
 // KASLR_VIRT_ALIGN and comes from nowhere else — it is what
-// kasld_floor_text_base/kasld_ceil_text_base bind. So for a sound bound on
-// _text:
+// kasld_floor_virt_text_bound/kasld_ceil_virt_text_bound bind. So for a sound
+// bound on _text:
 //   - the largest grid point <= the upper bound is still >= _text, and
 //   - the smallest grid point >= the lower bound is still <= _text.
 // Flooring the ceiling and raising the floor to the grid are therefore SOUND
@@ -32,19 +32,19 @@
 // unaligned bound is the tightest one (the interior-sample ceiling and the
 // image-size-derived floor under the more restricted reader profiles).
 //
-// Compile-time KASLR_VIRT_ALIGN (via
-// kasld_floor_text_base/kasld_ceil_text_base), NOT the resolved
-// Q_VIRT_KASLR_ALIGN: the compile-time residue is valid modulo the compile-time
-// granule on every arch unconditionally, whereas a runtime-raised alignment
-// (only x86_64's boot_params_kaslr_align today) could invalidate the residue
-// modulo the larger granule on a nonzero-residue arch. The source-specific
-// ceiling rules already capture the escalation win where it is sound (x86_64,
-// residue 0).
+// Compile-time KASLR_VIRT_ALIGN, NOT the resolved Q_VIRT_KASLR_ALIGN: the
+// compile-time residue is valid modulo the compile-time granule on every arch
+// unconditionally, whereas a runtime-raised alignment (only x86_64's
+// boot_params_kaslr_align today) could invalidate the residue modulo the larger
+// granule on a nonzero-residue arch. The source-specific ceiling rules already
+// capture the escalation win where it is sound (x86_64, residue 0).
 //
-// Gated on IMAGE_BASE_RESIDUE_FIXED: the snap is sound only where _text's
-// residue modulo KASLR_VIRT_ALIGN is an architectural constant. On arm32 the
-// residue is config-dependent (variable TEXT_OFFSET / section-map padding), so
-// the rule is inert there — snapping would floor a bound below the true base.
+// The snap to KASLR_VIRT_ALIGN is sound only where _text's residue modulo it is
+// an architectural constant, so the helpers answer to IMAGE_BASE_RESIDUE_FIXED.
+// Where that is 0 they fall back to IMAGE_BASE_MIN_GRID. On mips that is the
+// page: the link address varies by board and need not be a multiple of the
+// step. On arm32 and riscv it is 1 and the rule emits nothing, since a snap
+// there could floor a bound below the true base.
 //
 // Self-edge (reads est[Q_VIRT_IMAGE_BASE], writes the same quantity): reviewed
 // in tests/check-self-edges; soundness test in tests/test_engine.c. Idempotent
@@ -57,9 +57,6 @@
 
 #include <string.h>
 
-/* Only used on arches with a fixed _text residue; guarded so the inert-arch
- * build (which compiles out the caller below) does not warn it unused. */
-#if IMAGE_BASE_RESIDUE_FIXED
 static void emit_bound(struct constraint *c, enum constraint_op op,
                        unsigned long value, enum kasld_confidence conf,
                        uint32_t from) {
@@ -72,21 +69,12 @@ static void emit_bound(struct constraint *c, enum constraint_op op,
   c->lineage_count = 1;
   snprintf(c->origin, ORIGIN_LEN, "image_base_grid_align");
 }
-#endif
 
 int rule_image_base_grid_align(const struct evidence_set *ev,
                                const struct estimate *est,
                                struct constraint *out, int out_max) {
   (void)ev; /* reads only the resolved estimate, never raw evidence */
-#if !IMAGE_BASE_RESIDUE_FIXED
-  /* _text's grid residue is not architecturally fixed on this arch; snapping a
-   * bound to the assumed grid could cross the true base. Inert. */
-  (void)est;
-  (void)out;
-  (void)out_max;
-  return 0;
-#else
-
+  const unsigned long align = (unsigned long)KASLR_VIRT_ALIGN;
   const struct estimate *e = &est[Q_VIRT_IMAGE_BASE];
   if (e->kind != LK_INTERVAL)
     return 0;
@@ -98,7 +86,7 @@ int rule_image_base_grid_align(const struct evidence_set *ev,
    * estimate; the lo guard is defensive against an already-unsatisfiable input
    * (a window with no grid candidate). */
   if (e->hi_binding != 0 && n < out_max) {
-    unsigned long floored = kasld_floor_text_base(e->hi);
+    unsigned long floored = kasld_floor_virt_text_bound(e->hi, align);
     if (floored < e->hi && floored >= e->lo)
       emit_bound(&out[n++], C_UPPER_BOUND, floored, e->hi_conf, e->hi_binding);
   }
@@ -107,11 +95,10 @@ int rule_image_base_grid_align(const struct evidence_set *ev,
    * always holds, so ceiled <= hi for any satisfiable estimate; the hi guard is
    * the same defensive check against a candidate-free window. */
   if (e->lo_binding != 0 && n < out_max) {
-    unsigned long ceiled = kasld_ceil_text_base(e->lo);
+    unsigned long ceiled = kasld_ceil_virt_text_bound(e->lo, align);
     if (ceiled > e->lo && ceiled <= e->hi)
       emit_bound(&out[n++], C_LOWER_BOUND, ceiled, e->lo_conf, e->lo_binding);
   }
 
   return n;
-#endif
 }

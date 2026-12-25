@@ -176,17 +176,21 @@ static void mk_est_virt_base(struct estimate est[Q__COUNT], unsigned long lo,
   est[Q_VIRT_IMAGE_BASE].hi_conf = c;
 }
 
+/* Whether image-base bounds have any grid to round to: the KASLR granule where
+ * _text's offset within it is fixed, or a finer one the arch states instead. */
+#define KASLD_TEST_IMAGE_BASE_HAS_GRID                                         \
+  (IMAGE_BASE_RESIDUE_FIXED || IMAGE_BASE_MIN_GRID > 1)
+
 /* SOUNDNESS (self-edge review): snapping either edge lands on a grid point on
  * the _text side of the truth — the ceiling floors DOWN to >= _text, the floor
  * raises UP to <= _text — never crossing it. `lo_g`/`hi_g` carry the arch's
  * residue (kasld_floor/ceil_text_base preserve KERNEL_VIRT_TEXT_DEFAULT's
- * sub-alignment offset), so under `make test-cross` this exercises the
- * sub-offset arches (riscv64 +0x2000, arm32 +0x8000, s390 +0x100000, mips
- * +0x400) where a plain floor/ceil(v, align) would cross the truth. */
+ * sub-alignment offset). Such points are on the page grid as well, so the same
+ * expectations hold on mips, where that is the grid the rule snaps to. */
 static void test_image_base_grid_align_sound(void) {
-#if !IMAGE_BASE_RESIDUE_FIXED
-  /* Residue not architecturally fixed (arm32): the rule is inert — snapping a
-   * bound to the assumed grid could cross the true base. */
+#if !KASLD_TEST_IMAGE_BASE_HAS_GRID
+  /* Nothing is known of _text's low bits (arm32, riscv): the rule is inert —
+   * snapping a bound to an assumed grid could cross the true base. */
   struct estimate est_off[Q__COUNT];
   struct constraint out_off[4];
   struct estimate top_off;
@@ -284,6 +288,29 @@ static void test_image_base_grid_align_admits_a_finely_aligned_base(void) {
 #endif
 }
 
+/* SOUNDNESS (mips): the snap goes no further than the page, because a board may
+ * link its image on any page of a 64 KiB step. The step stays what candidates
+ * are counted on, and a coarser resolved one moves no edge. */
+static void test_image_base_grid_align_stops_at_the_page_on_mips(void) {
+#if defined(__mips__)
+  const unsigned long base = (unsigned long)PAGE_OFFSET + 0x41000ul; /* ath25 */
+  struct estimate est[Q__COUNT];
+  struct constraint out[4];
+
+  mk_est_virt_base(est, base - 7ul, base + 7ul, CONF_INFERRED);
+  TH_CHECK(rule_image_base_grid_align(NULL, est, out, 4) == 2);
+  TH_CHECK(out[0].value == base);
+  TH_CHECK(out[1].value == base);
+
+  mk_est_virt_base(est, base - 7ul, base + 0x5007ul, CONF_INFERRED);
+  est[Q_VIRT_KASLR_ALIGN].lo = 0x100000ul;
+  TH_CHECK(rule_image_base_resolved_grid_align(NULL, est, out, 4) == 0);
+
+  TH_CHECK((unsigned long)KASLR_VIRT_ALIGN == 0x10000ul);
+  TH_CHECK((unsigned long)KASLR_PHYS_ALIGN == 0x10000ul);
+#endif
+}
+
 /* SOUNDNESS: every position the architecture can place _text at lies on the
  * grid its candidates are counted over.
  *
@@ -314,7 +341,7 @@ static void test_image_align_spans_every_admissible_text_position(void) {
 
 /* FUNCTIONAL end-to-end: with the raw interior-sample ceiling as the tightest
  * bound, the rule snaps the resolved ceiling down to the grid — except where
- * the residue is not architecturally fixed (arm32), where it leaves the raw
+ * nothing is known of _text's low bits (arm32, riscv), where it leaves the raw
  * ceiling untouched (snapping would be unsound). */
 static void test_image_base_grid_align_tightens(void) {
   struct engine e;
@@ -334,7 +361,7 @@ static void test_image_base_grid_align_tightens(void) {
   engine_run(&e, rules, 2);
 
   TH_CHECK(grid < sample); /* the sample was off-grid */
-#if IMAGE_BASE_RESIDUE_FIXED
+#if KASLD_TEST_IMAGE_BASE_HAS_GRID
   TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == grid);   /* ceiling snapped down */
   TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi >= top.lo); /* still sound, non-empty */
 #else
@@ -1790,10 +1817,10 @@ static void test_phys_bits_ceiling(void) {
   if (expect > KERNEL_PHYS_DEFAULT && expect < top.hi)
     TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == expect);
 #else
-  unsigned long expect =
-      (PAGE_OFFSET + IMAGE_BASE_OFFSET +
-       ((1UL << bits) - KASLD_MIN_IMAGE_SIZE) - PHYS_OFFSET) &
-      ~(KASLR_VIRT_ALIGN - 1);
+  unsigned long expect = kasld_floor_virt_text_bound(
+      PAGE_OFFSET + IMAGE_BASE_OFFSET + ((1UL << bits) - KASLD_MIN_IMAGE_SIZE) -
+          PHYS_OFFSET,
+      (unsigned long)KASLR_VIRT_ALIGN);
   struct estimate vtop;
   quantities[Q_VIRT_IMAGE_BASE].init_top(&vtop);
   if (expect > VIRT_TEXT_MIN_DEFAULT_CONFIG && expect < vtop.hi)
@@ -10707,6 +10734,7 @@ int main(void) {
   RUN(test_image_base_grid_align_admits_a_finely_aligned_base);
   RUN(test_module_base_no_kaslr_ceiling);
   RUN(test_module_base_execmem_window_from_kaslr_flag);
+  RUN(test_image_base_grid_align_stops_at_the_page_on_mips);
   RUN(test_image_align_spans_every_admissible_text_position);
   RUN(test_image_base_grid_align_tightens);
   RUN(test_image_base_grid_align_noop);

@@ -128,8 +128,8 @@ therefore exceed the figure here without either being wrong.
 | x86_32 | `0xc0000000` | `PAGE_OFFSET` (3G/1G vmsplit default) | 8 KiB | 2 MiB⁶ | 248² | ~8 bits |
 | arm64 | `0xffff800080000000`³ | `KIMAGE_VADDR` = `_PAGE_END(VA_BITS_MIN)` + module-region size (`memory.h`) | 64 KiB | 64 KiB⁴ | ~1073M | ~30 bits |
 | arm32 | `0xc0008000` | `PAGE_OFFSET` + `TEXT_OFFSET` (`0x8000`, from `arch/arm/Makefile`) | 32 KiB | — | — | No KASLR |
-| MIPS32 | `0x80100000` | KSEG0 (`0x80000000`) + 1 MiB load offset; `_text` is the linker load address, so the head gap in `head.S` (`0x400`) separates `_stext`, not `_text` | 64 KiB | 64 KiB | varies | varies |
-| MIPS64 | `0xffffffff80100000` | CKSEG0 (`0xffffffff80000000`) + 1 MiB load offset; `_stext` sits `0x400` above it, as on MIPS32 | 64 KiB | 64 KiB | varies | varies |
+| MIPS32 | `0x80100000` | KSEG0 (`0x80000000`) + 1 MiB load offset; `_text` is the linker load address, so the head gap in `head.S` (`0x400`) separates `_stext`, not `_text` | 4 KiB⁷ | 64 KiB | varies | varies |
+| MIPS64 | `0xffffffff80100000` | CKSEG0 (`0xffffffff80000000`) + 1 MiB load offset; `_stext` sits `0x400` above it, as on MIPS32 | 4 KiB⁷ | 64 KiB | varies | varies |
 | s390 | `0x3FFE0100000` | `CONFIG_KERNEL_IMAGE_BASE` + `TEXT_OFFSET` (1 MiB) | 16 KiB | 16 KiB⁵ | varies⁵ | ≥17 bits⁵ |
 | PowerPC32 | `0xc0000000` | `PAGE_OFFSET` (3G/1G default); BookE only | 4 KiB | 16 KiB¹ | varies | varies |
 | PowerPC64 | `0xc000000000000000` | `PAGE_OFFSET` (Kconfig) | 16 KiB | — | — | No KASLR |
@@ -219,6 +219,13 @@ constant: `CONFIG_PHYSICAL_ALIGN` ranges from the architectural minimum up to
 16 MiB on both targets, and the slot and entropy columns assume its 2 MiB
 default. Distro kernels do raise it. See
 [x86 slot granularity (CONFIG_PHYSICAL_ALIGN)](#x86-slot-granularity-config_physical_align).
+
+⁷ MIPS KASLR moves the image in 64 KiB steps from the address it was linked at
+(`arch/mips/kernel/relocate.c`). Each board sets that address in its
+`arch/mips/<board>/Platform` file, and on boards without KASLR it is not always
+a multiple of 64 KiB: BCM47xx and MT7621 link at `0x80001000`, Lantiq at
+`0x80002000`. Only the page is guaranteed, so KASLD rounds a bound to 4 KiB and
+counts candidates on the 64 KiB step.
 
 | Architecture | Max slots | Approx. `kernel_size` | Typical runtime slots | Reduction |
 |---|---|---|---|---|

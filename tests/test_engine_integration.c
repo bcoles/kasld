@@ -3097,6 +3097,82 @@ static void test_full_engine_property_arm32(void) {
 #endif
 }
 
+/* Draw one mips placement, as an offset from the start of the unmapped segment.
+ *
+ * KASLR moves the image by whole 64 KiB steps from where it was linked, so half
+ * the runs land on that grid. The rest do not: a board without KASLR runs where
+ * its Platform file links it, which need only be page aligned, and a crash
+ * kernel is linked at whichever page its reserved region starts on.
+ *
+ * The addresses are literals, from arch/mips/<board>/Platform. Reading the
+ * arch's own alignment here would make the generator agree with whatever that
+ * constant says rather than test it. */
+#if defined(__mips__)
+static unsigned long prop_mips_offset(struct prop_rng *r, unsigned long span) {
+  static const unsigned long links[] = {
+      0x0ul,        /* ralink */
+      0x1000ul,     /* bcm47xx, MT7621 */
+      0x2000ul,     /* lantiq */
+      0x4000ul,     /* SGI IP32 */
+      0x41000ul,    /* ath25 */
+      0x101000ul,   /* rb532, n64 */
+      0x08002000ul, /* SGI IP22, 32-bit */
+      0x08004000ul, /* SGI IP22, 64-bit */
+  };
+  if (prop_coin(r))
+    return prop_aligned(r, 0x100000ul, span, 0x10000ul);
+  if (prop_coin(r))
+    return links[prop_rand(r) % (sizeof(links) / sizeof(links[0]))];
+  return prop_aligned(r, 0ul, span, 0x1000ul);
+}
+
+/* Offer a pointer into the image's text, half the time from its first 64 KiB.
+ * Only a pointer that close to _text can expose a ceiling rounded too low. */
+static void prop_mips_interior(struct prop_rng *r, struct engine *e,
+                               unsigned long stext, unsigned long len) {
+  if (prop_coin(r))
+    add_interior(e, KASLD_TYPE_VIRT, REGION_KERNEL_TEXT,
+                 stext + (unsigned long)(prop_rand(r) %
+                                         (prop_coin(r) ? 0x10000ul : len)));
+}
+#endif
+
+/* REGRESSION (mips): _text is page aligned, not 64 KiB aligned, on a board that
+ * links there. A pointer from the first 64 KiB of such an image must not round
+ * to a ceiling below it, and _stext must still resolve the base to one address,
+ * with the exception fill before it or without. */
+static void test_full_engine_mips_link_address_off_step_sound(void) {
+#if defined(__mips__)
+  static const unsigned long links[] = {0x1000ul, 0x2000ul, 0x4000ul, 0x41000ul,
+                                        0x101000ul};
+  static const unsigned long fills[] = {0x400ul, 0ul};
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+
+  for (unsigned i = 0; i < sizeof(links) / sizeof(links[0]); i++) {
+    const unsigned long virt = (unsigned long)PAGE_OFFSET + links[i];
+    struct engine e;
+    engine_init(&e);
+    add_interior(&e, KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, virt + 0x4000ul);
+    engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
+    TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo <= virt);
+    TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi >= virt);
+    TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo <= links[i]);
+    TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi >= links[i]);
+
+    for (unsigned j = 0; j < 2; j++) {
+      engine_init(&e);
+      add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, virt + fills[j], 0,
+               "_stext");
+      engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
+      TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo == virt);
+      TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == virt);
+    }
+  }
+#endif
+}
+
 /* Property test: mips32 whole-engine containment — mips64's axes at 32-bit
  * width. Same coupling, same fixed linear map, same two head-gap configs; what
  * differs is that every address, the RAM total and the projections between them
@@ -3126,7 +3202,8 @@ static void test_full_engine_property_mips32(void) {
     struct prop_rng r = {seed * 0x100000001B3ull + 0x3D49B5ull};
 
     unsigned long gap = (1ul + prop_rand(&r) % 8ul) * 0x100000ul;
-    unsigned long image = gap + (prop_rand(&r) % 8ul) * 0x100000ul;
+    unsigned long image =
+        gap + (unsigned long)(prop_rand(&r) % 2048ul) * 0x1000ul;
     /* The image must land where the linear map can still reach its physical
      * base: KSEG0 is the smaller of the two windows on this arch. */
     unsigned long vmax =
@@ -3134,19 +3211,21 @@ static void test_full_engine_property_mips32(void) {
     if (vmax > (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG)
       vmax = (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG;
     unsigned long virt =
-        prop_aligned(&r, (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
-                     vmax - image, (unsigned long)KASLR_VIRT_ALIGN);
+        (unsigned long)PAGE_OFFSET +
+        prop_mips_offset(&r, vmax - image - (unsigned long)PAGE_OFFSET);
     unsigned long phys =
         virt - (unsigned long)PAGE_OFFSET + (unsigned long)PHYS_OFFSET;
     /* The two gaps the arch ships, stated from head.S rather than read from
      * STEXT_OFFSET/STEXT_OFFSET_MAX — a generator drawing from the constants
      * under test cannot contradict them. */
     unsigned long head = prop_coin(&r) ? 0x400ul : 0ul;
-    /* Deliberately allowed past the linear map's reach: a machine with more
-     * RAM than KSEG0 covers is the configuration this arch adds. */
-    unsigned long memtotal = phys + image +
-                             (unsigned long)(prop_rand(&r) % 0x20000000ull) +
-                             0x04000000ul;
+    /* Half the runs leave one page of RAM above the image, so that a ceiling
+     * rounded too far down excludes it. The rest are deliberately allowed past
+     * the linear map's reach: a machine with more RAM than KSEG0 covers is the
+     * configuration this arch adds. */
+    unsigned long memtotal = phys + image + 0x1000ul;
+    if (prop_coin(&r))
+      memtotal += (unsigned long)(prop_rand(&r) % 0x20000000ull) + 0x04000000ul;
 
     struct engine e;
     engine_init(&e);
@@ -3157,6 +3236,7 @@ static void test_full_engine_property_mips32(void) {
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_DATA, virt + gap, 0,
                "_edata");
+    prop_mips_interior(&r, &e, virt + head, gap - head);
     /* iomem's "Kernel code" is __pa_symbol(&_text) on mips, so the physical
      * witness is the image base and carries no head gap. */
     if (prop_coin(&r))
@@ -3490,11 +3570,12 @@ static void test_full_engine_property_mips64(void) {
     struct prop_rng r = {seed * 0x100000001B3ull + 0x6D49B5ull};
 
     unsigned long gap = (1ul + prop_rand(&r) % 16ul) * 0x100000ul;
-    unsigned long image = gap + (prop_rand(&r) % 16ul) * 0x100000ul;
+    unsigned long image =
+        gap + (unsigned long)(prop_rand(&r) % 4096ul) * 0x1000ul;
     unsigned long virt =
-        prop_aligned(&r, (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
-                     (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image,
-                     (unsigned long)KASLR_VIRT_ALIGN);
+        (unsigned long)PAGE_OFFSET +
+        prop_mips_offset(&r, (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG -
+                                 image - (unsigned long)PAGE_OFFSET);
     /* Coupled: text rides in a linear map the hardware places, so one slide
      * moves both bases and the projection is exact by construction. */
     unsigned long phys =
@@ -3508,9 +3589,11 @@ static void test_full_engine_property_mips64(void) {
      * head.S reserves 0x400 before _stext, except where the exception fill is
      * configured out and the gap is 0. */
     unsigned long head = prop_coin(&r) ? 0x400ul : 0ul;
-    unsigned long memtotal = phys + image +
-                             (unsigned long)(prop_rand(&r) % 0x20000000ull) +
-                             0x08000000ul;
+    /* Half the runs leave one page of RAM above the image, so that a ceiling
+     * rounded too far down excludes it. */
+    unsigned long memtotal = phys + image + 0x1000ul;
+    if (prop_coin(&r))
+      memtotal += (unsigned long)(prop_rand(&r) % 0x20000000ull) + 0x08000000ul;
 
     struct engine e;
     engine_init(&e);
@@ -3522,6 +3605,7 @@ static void test_full_engine_property_mips64(void) {
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_DATA, virt + gap, 0,
                "_edata");
+    prop_mips_interior(&r, &e, virt + head, gap - head);
     /* iomem's "Kernel code" is __pa_symbol(&_text) on mips, so the physical
      * witness is the image base itself and carries no head gap. */
     if (prop_coin(&r))
@@ -3982,6 +4066,7 @@ int main(void) {
   RUN(test_full_engine_property_x86_32_floor);
   RUN(test_full_engine_property_arm64);
   RUN(test_full_engine_riscv64_top_slot_sound);
+  RUN(test_full_engine_mips_link_address_off_step_sound);
   RUN(test_full_engine_property_riscv64);
   RUN(test_full_engine_property_s390);
   RUN(test_full_engine_property_x86_32);

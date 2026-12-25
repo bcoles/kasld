@@ -1151,6 +1151,21 @@ static inline unsigned long kasld_page_offset_if_known(void) {
  * Enforced by the mandatory-macro block near the top of this header; there is
  * deliberately no #define here to fall back to. */
 
+/* IMAGE_BASE_MIN_GRID -- where IMAGE_BASE_RESIDUE_FIXED is 0, an alignment
+ * _text still has in every configuration, on both axes. The helpers round to it
+ * in place of the KASLR granule, which is what lets a leaked _stext resolve to
+ * one address on mips, where the head gap is a range narrower than a page.
+ *
+ * 1 says nothing coarser than a byte is established, and leaves bounds as they
+ * are. It is not used where the residue is fixed, since the granule itself is
+ * then the grid. */
+#ifndef IMAGE_BASE_MIN_GRID
+#define IMAGE_BASE_MIN_GRID 1ul
+#endif
+#if IMAGE_BASE_RESIDUE_FIXED && IMAGE_BASE_MIN_GRID > 1
+#error "IMAGE_BASE_MIN_GRID has no effect where IMAGE_BASE_RESIDUE_FIXED is 1"
+#endif
+
 /* Physical firmware load offset (DRAM base -> phys image base). 0 where
  * firmware loads the image at the DRAM base; riscv64 overrides to 2 MiB
  * (OpenSBI). Defined here so the OpenSBI component (compiled for every arch)
@@ -1729,37 +1744,46 @@ static inline unsigned long kasld_ceil_text_base(unsigned long addr) {
  * align on the virtual axis (NOT IMAGE_BASE_OFFSET, a different quantity on
  * s390 and loongarch64), and 0 on the physical one. Where it is 0, the slot is
  * known and the offset into it is not: riscv places _start on the slot and
- * _text a head section above, whose size varies by build. Any address in the
- * window may then be the base, so the bound is returned as it was given. That
- * costs less than one slot. */
+ * _text a head section above, whose size varies by build, and mips slides from
+ * a link address that is not a multiple of the step on every board. The bound
+ * then moves only as far as IMAGE_BASE_MIN_GRID allows, and where that is 1 it
+ * is returned as it was given. Either way the cost is less than one slot. */
+static inline unsigned long kasld_image_base_grid(unsigned long align) {
+  return IMAGE_BASE_RESIDUE_FIXED ? align : (unsigned long)IMAGE_BASE_MIN_GRID;
+}
+
 static inline unsigned long kasld_floor_virt_text_bound(unsigned long v,
                                                         unsigned long align) {
-  if (!IMAGE_BASE_RESIDUE_FIXED || align == 0)
+  const unsigned long grid = kasld_image_base_grid(align);
+  if (grid <= 1)
     return v;
-  return kasld_floor_aligned_suboffset(v, align,
+  return kasld_floor_aligned_suboffset(v, grid,
                                        (unsigned long)KERNEL_VIRT_TEXT_DEFAULT);
 }
 
 static inline unsigned long kasld_ceil_virt_text_bound(unsigned long v,
                                                        unsigned long align) {
-  if (!IMAGE_BASE_RESIDUE_FIXED || align == 0)
+  const unsigned long grid = kasld_image_base_grid(align);
+  if (grid <= 1)
     return v;
-  return kasld_ceil_aligned_suboffset(v, align,
+  return kasld_ceil_aligned_suboffset(v, grid,
                                       (unsigned long)KERNEL_VIRT_TEXT_DEFAULT);
 }
 
 static inline unsigned long kasld_floor_phys_text_bound(unsigned long v,
                                                         unsigned long align) {
-  if (!IMAGE_BASE_RESIDUE_FIXED || align == 0)
+  const unsigned long grid = kasld_image_base_grid(align);
+  if (grid <= 1)
     return v;
-  return kasld_floor_aligned_suboffset(v, align, 0ul);
+  return kasld_floor_aligned_suboffset(v, grid, 0ul);
 }
 
 static inline unsigned long kasld_ceil_phys_text_bound(unsigned long v,
                                                        unsigned long align) {
-  if (!IMAGE_BASE_RESIDUE_FIXED || align == 0)
+  const unsigned long grid = kasld_image_base_grid(align);
+  if (grid <= 1)
     return v;
-  return kasld_ceil_aligned_suboffset(v, align, 0ul);
+  return kasld_ceil_aligned_suboffset(v, grid, 0ul);
 }
 
 /* Normalise an observed kernel-base address to the IMAGE BASE (_text), the

@@ -102,27 +102,44 @@
 // the level also asserts holds trivially.
 #define MODULES_BAND_STRENGTH MOD_BAND_PINNED
 
+// _text sits at the address the image was linked for, plus the KASLR offset.
+// The link address comes from arch/mips/<board>/Platform, and all of those are
+// multiples of 4 KiB. A crash kernel links at CONFIG_PHYSICAL_START instead,
+// and kexec accepts only page-aligned segments. No coarser alignment holds for
+// every board:
+//
+//   bcm47xx, ralink MT7621   0x80001000
+//   lantiq                   0x80002000
+//   ath25                    0x80041000
+//   rb532                    0x80101000
+//   SGI IP22                 0x88002000
+//
+// So the page is what _text is guaranteed to have, and the KASLR step below is
+// stated separately.
+#define IMAGE_ALIGN 0x1000ul
+
 // KASLR offset is shifted left 16 bits (64 KiB granularity).
 // https://elixir.bootlin.com/linux/v6.12/source/arch/mips/kernel/relocate.c#L276
-#define IMAGE_ALIGN 0x10000ul
+#define KASLR_VIRT_ALIGN 0x10000ul
+#define KASLR_PHYS_ALIGN 0x10000ul
 
 // The granularity is the architecture's, not a build's: relocate.c computes
 // `offset = get_random_boot() << 16`, a constant shift, and physical and
 // virtual text move together here.
 // https://elixir.bootlin.com/linux/latest/source/arch/mips/kernel/relocate.c
 //
-// The 64 KiB grid survives the wrap path for a reason the expression does not
+// The 64 KiB step survives the wrap path for a reason the expression does not
 // state. Where the drawn offset lands below the kernel image, relocate.c adds
 // ALIGN(kernel_length, 0xffff) to it -- a non-power-of-two argument, so the
 // mask is ~0xfffe, which clears bits 1 through 15 and leaves bit 0 alone. The
 // sum stays a multiple of 64 KiB only because the image length is even. The
-// grid is right; it is reached by accident of that expression, which is worth
+// step is right; it is reached by accident of that expression, which is worth
 // knowing if the expression ever changes.
 #define KASLR_ALIGN_FIXED 1
 
 // _text IS the linker load address on mips: the linker script sets
 // `_text = .` at LINKER_LOAD_ADDRESS and only then emits HEAD_TEXT, so nothing
-// precedes it and its residue within the 64 KiB KASLR granule is zero.
+// precedes it.
 //
 // The 0x400 below is the OTHER offset: head.S reserves an exception-vector
 // fill between _text and _stext, so _stext = _text + 0x400. It was carried as
@@ -171,8 +188,11 @@
 
 #define KASLR_SUPPORTED 1
 
-// Residue 0: _text IS the linker load address (see IMAGE_BASE_OFFSET above),
-// and KASLR relocates by whole 64 KiB granules, so it stays on the grid.
-#define IMAGE_BASE_RESIDUE_FIXED 1
+// The offset of _text within a 64 KiB step is the link address's, which differs
+// by board (see IMAGE_ALIGN). Boards that can enable KASLR link on a multiple
+// of 64 KiB, but nothing observed says which board this is, so a bound is
+// rounded only to the page.
+#define IMAGE_BASE_RESIDUE_FIXED 0
+#define IMAGE_BASE_MIN_GRID IMAGE_ALIGN
 
 #endif /* KASLD_MIPS32_H */

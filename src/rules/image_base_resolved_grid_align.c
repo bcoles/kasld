@@ -29,14 +29,15 @@
 //
 // Both axes: the virtual base carries KERNEL_VIRT_TEXT_DEFAULT's sub-offset
 // residue and the physical base carries none. Where IMAGE_BASE_RESIDUE_FIXED is
-// 0 that sub-offset is not known, the rounding helpers return each bound as
-// given, and the rule emits nothing. The phys axis is decoupled-only
+// 0 that sub-offset is not known, a coarser granule says nothing more about
+// where the base can be, and the rule emits nothing. The phys axis is
+// decoupled-only
 // (#if !TEXT_TRACKS_DIRECTMAP), matching ceiling_from_image_size — on coupled
 // arches phys and virt slide together and the virt snap covers both.
 //
-// Gated on the resolved granule being strictly coarser than the compile-time
-// one: image_base_grid_align already covers the equal case, and this rule adds
-// nothing there.
+// Gated on the resolved granule giving a strictly coarser grid than the
+// compile-time one: image_base_grid_align already covers the equal case, and
+// this rule adds nothing there.
 //
 // Self-edges (reads est[Q_VIRT_IMAGE_BASE] / est[Q_PHYS_IMAGE_BASE], writes the
 // same quantities): reviewed in tests/check-self-edges; soundness tests in
@@ -48,6 +49,12 @@
 #include "include/kasld/engine_rules.h"
 
 #include <string.h>
+
+/* Whether the resolved granule `align` rules out positions the compile-time
+ * granule `floor` admits. */
+static int raises_grid(unsigned long align, unsigned long floor) {
+  return kasld_image_base_grid(align) > kasld_image_base_grid(floor);
+}
 
 /* Fill a snapped-bound constraint except its quantity, which each axis sets
  * literally below (so the self-edge guard's static write-detection sees it). */
@@ -76,7 +83,8 @@ int rule_image_base_resolved_grid_align(const struct evidence_set *ev,
   {
     const struct estimate *e = &est[Q_VIRT_IMAGE_BASE];
     unsigned long align = est[Q_VIRT_KASLR_ALIGN].lo;
-    if (e->kind == LK_INTERVAL && align > (unsigned long)KASLR_VIRT_ALIGN) {
+    if (e->kind == LK_INTERVAL &&
+        raises_grid(align, (unsigned long)KASLR_VIRT_ALIGN)) {
       if (e->hi_binding != 0 && n < out_max) {
         unsigned long f = kasld_floor_virt_text_bound(e->hi, align);
         if (f < e->hi && f >= e->lo) {
@@ -100,7 +108,8 @@ int rule_image_base_resolved_grid_align(const struct evidence_set *ev,
   {
     const struct estimate *e = &est[Q_PHYS_IMAGE_BASE];
     unsigned long align = est[Q_PHYS_KASLR_ALIGN].lo;
-    if (e->kind == LK_INTERVAL && align > (unsigned long)KASLR_PHYS_ALIGN) {
+    if (e->kind == LK_INTERVAL &&
+        raises_grid(align, (unsigned long)KASLR_PHYS_ALIGN)) {
       if (e->hi_binding != 0 && n < out_max) {
         unsigned long f = kasld_floor_phys_text_bound(e->hi, align);
         if (f < e->hi && f >= e->lo) {
