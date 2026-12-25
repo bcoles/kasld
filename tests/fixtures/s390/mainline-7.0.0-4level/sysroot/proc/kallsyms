@@ -1,0 +1,16 @@
+001ffffffe4b4000 T _stext
+001ffffffe4b4000 T _text
+001fffffff4e9000 T _etext
+001fffffff4e9000 D __start_rodata
+001fffffffa40000 D _sdata
+001fffffffa40000 D __end_rodata
+001fffffffcaa000 T _edata
+001fffffffcaa000 T _sinittext
+001fffffffcaa000 T __init_begin
+001fffffffcff000 T _einittext
+001ffffffff07000 D __per_cpu_start
+001ffffffff1f400 D __per_cpu_end
+001ffffffff20000 B __bss_start
+001ffffffff20000 B __init_end
+0020000000000000 B _end
+0020000000000000 B __bss_stop

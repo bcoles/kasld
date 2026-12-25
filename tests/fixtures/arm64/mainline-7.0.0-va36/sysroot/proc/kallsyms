@@ -1,0 +1,16 @@
+fffffffb09000000 T _text
+fffffffb09010000 T _stext
+fffffffb0a1d0000 D _etext
+fffffffb0a1d0000 D __start_rodata
+fffffffb0af38000 D __end_rodata
+fffffffb0af60000 T _sinittext
+fffffffb0af60000 T __init_begin
+fffffffb0affc524 T _einittext
+fffffffb0b1f8000 D __per_cpu_start
+fffffffb0b2077d8 D __per_cpu_end
+fffffffb0bb80000 D _sdata
+fffffffb0bb80000 D __init_end
+fffffffb0c080a00 R _edata
+fffffffb0c084000 B __bss_start
+fffffffb0c143df8 B __bss_stop
+fffffffb0c160000 B _end

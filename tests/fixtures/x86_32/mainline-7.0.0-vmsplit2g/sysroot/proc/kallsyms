@@ -1,0 +1,16 @@
+94400000 T _stext
+94400000 T _text
+953c52d0 T _etext
+953c6000 D __start_rodata
+9593b000 D _sdata
+9593b000 D __end_rodata
+95b68600 D _edata
+95b8c000 T _sinittext
+95b8c000 D __init_begin
+95bdf0c1 T _einittext
+95c39000 D __per_cpu_start
+95c4f06c D __per_cpu_end
+95c50000 R __init_end
+95c5d000 B __bss_start
+95cd9000 B __bss_stop
+95f01000 B _end

@@ -1,0 +1,27 @@
+09000000-09000fff : pl011@9000000
+  09000000-09000fff : pl011@9000000
+09010000-09010fff : pl031@9010000
+  09010000-09010fff : rtc-pl031
+09030000-09030fff : pl061@9030000
+  09030000-09030fff : pl061@9030000
+10000000-3efeffff : pcie@10000000
+  10000000-1003ffff : 0000:00:01.0
+  10040000-10040fff : 0000:00:01.0
+40000000-7fffffff : System RAM
+  40080000-4102ffff : Kernel code
+  41030000-4142ffff : reserved
+  41430000-415f1fff : Kernel data
+  48000000-49061fff : reserved
+  49200000-492fffff : reserved
+  7cc00000-7cdfffff : reserved
+  7cfe5000-7ddfffff : reserved
+  7dfce000-7dfcefff : reserved
+  7dfcf000-7dfe4fff : reserved
+  7dfe7000-7dfebfff : reserved
+  7dfec000-7dff4fff : reserved
+  7dff5000-7dffffff : reserved
+  7e000000-7fffffff : reserved
+4010000000-401fffffff : PCI ECAM
+8000000000-ffffffffff : pcie@10000000
+  8000000000-8000003fff : 0000:00:01.0
+    8000000000-8000003fff : virtio-pci-modern
