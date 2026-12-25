@@ -114,13 +114,6 @@ struct kasld_layout layout = {
     .virt_kaslr_text_min = VIRT_TEXT_MIN_DEFAULT_CONFIG,
     .virt_kaslr_text_max = VIRT_TEXT_MAX_DEFAULT_CONFIG,
     .virt_kaslr_align = KASLR_VIRT_ALIGN,
-    /* Smallest page the architecture admits. The module band is placed on
-       page boundaries, so this is the finest grid its base can sit on until
-       an observation says the target's pages are larger. Erring small
-       overstates the slot count, which overstates residual entropy -- an
-       upper bound on what KASLR retains, so never a claim of more recovery
-       than was achieved. */
-    .virt_module_align = PAGE_SIZE_MIN,
     .phys_kaslr_text_min = _PHYS_KASLR_TEXT_MIN,
     .phys_kaslr_text_max = _PHYS_KASLR_TEXT_MAX,
     .phys_kaslr_align = _PHYS_KASLR_ALIGN,
@@ -1587,41 +1580,6 @@ static struct kasld_memmap g_memmap;
 static int g_have_likely;
 #endif
 
-/* Fill a memory-KASLR region's speculative "likely" sub-window from the
- * all-signals snapshot. Emits only when the likely estimate is strictly tighter
- * than the guaranteed engine window [g_lo, g_hi] — otherwise there is nothing
- * to add. A set window is signalled to callers via out_lo and out_hi (both 0 =
- * none).
- *
- * The CLAMP is what makes likely ⊆ guaranteed structural, exactly as at the
- * vtext/ptext boundary: the result is confined to [g_lo, g_hi] and reported
- * only when non-empty and strictly tighter. Nothing else is needed for the
- * invariant.
- *
- * There was formerly an additional `shown` gate here, set by callers to whether
- * the region's GUARANTEED row had been narrowed. It was redundant against the
- * clamp and wrong in effect: it suppressed every likely-only narrowing of these
- * three quantities, whatever the source. That is precisely what a
- * range-classified witness produces — REGION_DIRECTMAP_BAND is barred from the
- * guaranteed window by design, so the likely window is the only one it may
- * shape, and the gate hid the one contribution it was allowed to make. Its
- * comment also claimed to test for "no guaranteed row", but render.c adds the
- * memory-KASLR guaranteed rows unconditionally wherever
- * RANDOMIZE_MEMORY_ALIGN > 0, so no such case existed.
- *
- * A likely row may therefore now sit beside a guaranteed row reading "not
- * narrowed". That is already how the image base behaves, the row carries
- * GRADE_LIKELY, and it is strictly more than showing nothing. */
-static void fill_mem_likely(const struct estimate *l, unsigned long g_lo,
-                            unsigned long g_hi, unsigned long *out_lo,
-                            unsigned long *out_hi) {
-  *out_lo = 0;
-  *out_hi = 0;
-  if (l->lo > l->hi) /* a bottom estimate */
-    return;
-  kasld_clamp_likely_window(l->lo, l->hi, g_lo, g_hi, out_lo, out_hi);
-}
-
 /* The reported text base is the IMAGE BASE (_text). A KERNEL_IMAGE anchor is
  * the image base directly; a KERNEL_TEXT anchor is _stext, normalized down by
  * the head gap the arch declares in STEXT_OFFSET (a no-op where that is 0).
@@ -1682,11 +1640,9 @@ static unsigned long observed_stext_base(enum kasld_addr_type type) {
 /* Did evidence move either edge of Q_PAGE_OFFSET off the architecture's own
  * bracket? The reference is the quantity's honest top, read back through the
  * same accessor as the resolved estimate so the two cannot describe the lattice
- * differently. Both the rendered singular base and the reported window key off
- * this, so they cannot disagree about whether anything was learned. */
+ * differently. */
 /* Guarded to its only caller's condition: the coupled-arch branch in
- * compute_kaslr_info() below. Elsewhere the window is projected whole and
- * unconditionally, so nothing asks whether it moved. */
+ * compute_kaslr_info() below. */
 #if TEXT_TRACKS_DIRECTMAP
 static int page_offset_narrowed(void) {
   struct estimate top;
@@ -1815,83 +1771,10 @@ void compute_kaslr_info(struct summary *s, const struct engine *auth,
     s->kaslr.pslide = 0;
   }
 
-  /* Speculative "likely" window from the all-signals snapshot.
-   * The guaranteed window above is layout.{virt,phys}_kaslr_text_{min,max}
-   * (`auth` = the sound resolution). likely is clamped INTO guaranteed
-   * at this boundary so likely ⊆ guaranteed holds structurally (not merely "by
-   * construction" assuming rule monotonicity); the clamp also gates on the
-   * result being non-empty and strictly tighter than guaranteed. */
-  /* The likely windows are NOT projected onto the summary. The report model
-   * builds them from `likely->est` itself, and every format reads them there;
-   * these fields were computed, stored, and consumed by nothing. The slot
-   * counts existed only to feed the bit counts, and the bit counts only to be
-   * rendered. */
-
-  /* The resolved linear-map window, reported when evidence narrowed it from the
-   * architecture's own bracket and suppressed when it did not. The reference
-   * for "narrowed" is the quantity's honest top, read back through the same
-   * accessor as the resolved estimate so the two cannot describe the lattice
-   * differently.
-   *
-   * Not a comparison against the compile-time PAGE_OFFSET: that answers a
-   * question about the TARGET with a property of the analysing build, and hides
-   * a resolved edge wherever the two happen to coincide. Nor against
-   * KERNEL_VIRT_VAS_END, which is a different quantity — on the architectures
-   * whose kernel address space starts or ends outside the linear map, an
-   * untouched upper edge compares unequal and reports a bound nothing
-   * established.
-   *
-   * Both edges move together, as they do for the vmalloc / vmemmap fields
-   * below: each of these windows is seeded from its own quantity's honest top,
-   * so an untightened edge is STILL A BOUND and there is no sentinel to test
-   * for. The window is projected whole and unconditionally, exactly as the
-   * image base projects layout.virt_kaslr_text_{min,max}.
-   *
-   * How much the engine learned is carried by the slot counts layout_add()
-   * already takes — "N of M" says some of it was, "M" alone says none of it
-   * was, the way every other row reports it. Nulling an edge to signal the same
-   * thing would instead report a real bracket as no bracket, since fmt_range()
-   * prints "not narrowed" only when both edges are 0, its no-information
-   * fallback. */
-  s->kaslr.virt_page_offset_min = layout.virt_page_offset_min;
-  s->kaslr.virt_page_offset_max = layout.virt_page_offset_max;
-  /* Projected whole, as virt_page_offset is: the seed above is a real bracket,
-   * so there is no sentinel to test for and nothing to null. */
-  s->kaslr.virt_vmalloc_min = layout.virt_vmalloc_base_min;
-  s->kaslr.virt_vmalloc_max = layout.virt_vmalloc_base_max;
-  s->kaslr.virt_vmemmap_min = layout.virt_vmemmap_base_min;
-  s->kaslr.virt_vmemmap_max = layout.virt_vmemmap_base_max;
-  s->kaslr.virt_module_min = layout.virt_module_base_min;
-  s->kaslr.virt_module_max = layout.virt_module_base_max;
-
-  /* Residual slot counts for the memory-KASLR regions: the projected count
-   * already reflects interior C_EXCLUDE holes and any stride class, so the
-   * entropy the renderer prints follows the estimate rather than the width of
-   * its hull. Only a both-sided window
-   * displays a count, so gate on min && max -- a presentation rule, asked here
-   * where those edges are in hand. */
-  s->kaslr.virt_page_offset_slots =
-      (s->kaslr.virt_page_offset_min && s->kaslr.virt_page_offset_max)
-          ? layout.virt_page_offset_slots
-          : 0;
-  s->kaslr.virt_vmalloc_slots =
-      (s->kaslr.virt_vmalloc_min && s->kaslr.virt_vmalloc_max)
-          ? layout.virt_vmalloc_slots
-          : 0;
-  s->kaslr.virt_vmemmap_slots =
-      (s->kaslr.virt_vmemmap_min && s->kaslr.virt_vmemmap_max)
-          ? layout.virt_vmemmap_slots
-          : 0;
-  s->kaslr.virt_module_slots =
-      (s->kaslr.virt_module_min && s->kaslr.virt_module_max)
-          ? layout.virt_module_slots
-          : 0;
-  s->kaslr.virt_module_align = layout.virt_module_align;
-
   if (auth) {
-    /* Baseline for the direct-map residual, the counterpart of vbits_top. The
-     * denominator is NOT Q_PAGE_OFFSET's honest top (an addressable range,
-     * which would read as entropy the kernel never had) but the window
+    /* Baseline for the direct-map residual. The denominator is NOT
+     * Q_PAGE_OFFSET's honest top (an addressable range, which would read as
+     * entropy the kernel never had) but the window
      * kernel_randomize_memory() actually draws page_offset_base from, counted
      * at the same PUD grain as the residual so the two are comparable.
      *
@@ -1941,35 +1824,6 @@ void compute_kaslr_info(struct summary *s, const struct engine *auth,
         }
       }
     }
-  }
-
-  /* Speculative "likely" sub-windows for the memory-KASLR regions: the engine's
-   * all-signals snapshot may narrow a region below the sound floor -- a
-   * range-classified REGION_DIRECTMAP_BAND witness, which is barred from the
-   * guaranteed window by design, or a future directmap/vmalloc side-channel.
-   * Each is a refinement of the guaranteed window because fill_mem_likely()
-   * clamps it into layout.virt_*_base_{min,max} (what engine_sync_authoritative
-   * wrote from `auth`) and reports only when strictly tighter. */
-  if (likely && !s->kaslr.disabled && !s->kaslr.unsupported) {
-    /* Each region's likely sub-window is signalled by its own *_likely_max != 0
-     * (set by fill_mem_likely only when clamped strictly tighter); renderers
-     * gate per-region on that. */
-    fill_mem_likely(&likely->est[Q_PAGE_OFFSET], layout.virt_page_offset_min,
-                    layout.virt_page_offset_max,
-                    &s->kaslr.virt_page_offset_likely_min,
-                    &s->kaslr.virt_page_offset_likely_max);
-    fill_mem_likely(&likely->est[Q_VMALLOC_BASE], layout.virt_vmalloc_base_min,
-                    layout.virt_vmalloc_base_max,
-                    &s->kaslr.virt_vmalloc_likely_min,
-                    &s->kaslr.virt_vmalloc_likely_max);
-    fill_mem_likely(&likely->est[Q_VMEMMAP_BASE], layout.virt_vmemmap_base_min,
-                    layout.virt_vmemmap_base_max,
-                    &s->kaslr.virt_vmemmap_likely_min,
-                    &s->kaslr.virt_vmemmap_likely_max);
-
-    /* Hole-aware slot count for each likely sub-window: count over the
-     * all-signals estimate clamped to the region's likely [min, max]
-     * (quantity_ranges carves holes against that clamped interval). */
   }
 
 #if !TEXT_TRACKS_DIRECTMAP
@@ -2893,7 +2747,7 @@ void kasld_project_posture(const char *const *exclude, int n_exclude,
  * resolved beyond its honest compile-time window the reported window is simply
  * that window — the engine never commits to an unproven default.
  * vmalloc/vmemmap are synced only when actually constrained (lo/hi_binding
- * set), preserving compute_kaslr_info's unset-sentinel logic.
+ * set), which leaves the honest window they were seeded with.
  *
  * NOT gated out of KASLD_TESTING: this is a pure projection from engine
  * estimates (engine.h types, available everywhere) onto the layout
@@ -2920,7 +2774,7 @@ typedef char engine_sync_projects_every_quantity[(Q__COUNT == 9) ? 1 : -1];
 static void engine_sync_authoritative(const struct engine *e) {
   const struct estimate *vt = &e->est[Q_VIRT_IMAGE_BASE];
   /* Project the resolved virtual-text window onto BOTH the KASLR window
-   * (virt_kaslr_text_*, read by the entropy/slot math in compute_kaslr_info)
+   * (virt_kaslr_text_*, read by compute_kaslr_info for a pinned base)
    * and the kernel image-placement range (virt_image_base_*, read by the
    * rendered memory map). They must stay equal post-resolution or the diagram's
    * "kernel text" band disagrees with the reported "Virtual Image Base" (grade
@@ -3154,52 +3008,6 @@ static void engine_sync_authoritative(const struct engine *e) {
     }
   }
 #endif
-
-  /* Candidate counts, last: every window and alignment this reads is final by
-   * here, and the count must be taken from the same resolution as the window it
-   * counts. quantity_slots() is the only answer that carves the estimate's
-   * interior C_EXCLUDE holes; the alignments are the engine-resolved ones
-   * projected above, not the compile-time defaults.
-   *
-   * Counted unconditionally. Whether a count is worth PRESENTING is a question
-   * about the window's shape -- both edges known, and so on -- which the
-   * summary builder asks where those edges are in hand. Gating here instead
-   * would put a presentation rule in the projection and answer it from fields
-   * that do not exist yet. */
-  layout.virt_kaslr_slots = quantity_slots(
-      Q_VIRT_IMAGE_BASE, &e->est[Q_VIRT_IMAGE_BASE], KASLD_SOUND_FLOOR,
-      e->constraints, e->n_constraints, layout.virt_kaslr_align);
-  /* Both image-base counts are taken here, on every arch. The phys window is
-   * projected under !TEXT_TRACKS_DIRECTMAP above because only a decoupled arch
-   * resolves it separately; the count is still meaningful on a coupled arch,
-   * where the estimate carries the locked-to-virt window. */
-  layout.phys_kaslr_slots = quantity_slots(
-      Q_PHYS_IMAGE_BASE, &e->est[Q_PHYS_IMAGE_BASE], KASLD_SOUND_FLOOR,
-      e->constraints, e->n_constraints, layout.phys_kaslr_align);
-  layout.virt_page_offset_slots =
-      quantity_slots(Q_PAGE_OFFSET, &e->est[Q_PAGE_OFFSET], KASLD_SOUND_FLOOR,
-                     e->constraints, e->n_constraints, RANDOMIZE_MEMORY_ALIGN);
-  layout.virt_vmalloc_slots =
-      quantity_slots(Q_VMALLOC_BASE, &e->est[Q_VMALLOC_BASE], KASLD_SOUND_FLOOR,
-                     e->constraints, e->n_constraints, RANDOMIZE_MEMORY_ALIGN);
-  layout.virt_vmemmap_slots =
-      quantity_slots(Q_VMEMMAP_BASE, &e->est[Q_VMEMMAP_BASE], KASLD_SOUND_FLOOR,
-                     e->constraints, e->n_constraints, RANDOMIZE_MEMORY_ALIGN);
-  /* The module base is page-granular on every arch that randomizes it (x86_64
-   * draws a whole number of pages; the arm64 bounding box and the
-   * PAGE_OFFSET-derived bands are page-aligned), so KASLD_LAYOUT_GRANULE is
-   * the pitch
-   * rather than RANDOMIZE_MEMORY_ALIGN, which is an x86_64 memory-KASLR
-   * constant and 0 elsewhere. */
-  /* The pitch is the TARGET kernel's page. An observation replaces the
-   * compile-time floor the layout starts at; without one that floor stands,
-   * which is the conservative direction (see its definition). */
-  unsigned long obs_page = kasld_page_size_observed(&e->ev, NULL, NULL);
-  if (obs_page)
-    layout.virt_module_align = obs_page;
-  layout.virt_module_slots = quantity_slots(
-      Q_MODULE_BASE, &e->est[Q_MODULE_BASE], KASLD_SOUND_FLOOR, e->constraints,
-      e->n_constraints, layout.virt_module_align);
 }
 #ifndef KASLD_TESTING
 

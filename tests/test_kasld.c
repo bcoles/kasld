@@ -2253,11 +2253,10 @@ static void test_engine_sync_projects_all_fields(void) {
   TH_CHECK(layout.virt_kernel_vas_start == vas_floor_before);
 }
 
-/* Contract test for the candidate COUNTS engine_sync_authoritative() projects.
- * Separate from the edge test above because a count answers a different
- * question than a window edge: not "did the field get written" but "was it
- * counted at the resolved alignment, over evidence at the sound floor, with
- * interior holes removed".
+/* The candidate COUNTS the report model states for a resolution handed to
+ * compute_kaslr_info(). A count answers a different question than a window
+ * edge: was it taken at the resolved alignment, over evidence at the sound
+ * floor, with interior holes removed.
  *
  * Those three are independent, and each has a wrong answer that a window
  * assertion cannot see -- counting at PAGE_SIZE rather than the resolved
@@ -2265,16 +2264,22 @@ static void test_engine_sync_projects_all_fields(void) {
  * carving at CONF_BRUTE so a heuristic claim narrows the GUARANTEED window.
  * The fixture is built so all three land on different totals and one exact
  * assertion separates them. */
-static void test_engine_sync_projects_slot_counts(void) {
+static void test_compute_kaslr_info_counts_reach_the_model(void) {
+  struct summary s = {0};
+  struct kasld_report rep;
+  const struct kasld_report_quantity *it;
+  /* Coarser than any architecture's own minimum: the model counts on the
+   * coarser of the two, so a finer step here would go unread on some. */
+  const unsigned long step = 0x800000ul;
   struct engine e;
   memset(&e, 0, sizeof(e));
 
   e.est[Q_VIRT_IMAGE_BASE].lo = FX_TEXT;
   e.est[Q_VIRT_IMAGE_BASE].hi = FX_TEXT + 0x0e000000ul;
-  e.est[Q_VIRT_KASLR_ALIGN].lo = 0x200000ul;
+  e.est[Q_VIRT_KASLR_ALIGN].lo = step;
   e.est[Q_PHYS_IMAGE_BASE].lo = 0x4000000ul;
   e.est[Q_PHYS_IMAGE_BASE].hi = 0x3c000000ul;
-  e.est[Q_PHYS_KASLR_ALIGN].lo = 0x200000ul;
+  e.est[Q_PHYS_KASLR_ALIGN].lo = step;
   e.est[Q_VMALLOC_BASE].lo = (unsigned long)PAGE_OFFSET + 0x11000000ul;
   e.est[Q_VMALLOC_BASE].lo_binding = 1;
   e.est[Q_VMALLOC_BASE].hi = (unsigned long)PAGE_OFFSET + 0x12000000ul;
@@ -2302,33 +2307,31 @@ static void test_engine_sync_projects_slot_counts(void) {
   e.constraints[1].id = 2;
   e.n_constraints = 2;
 
-  layout.virt_kaslr_align = 0;
-  layout.virt_kaslr_slots = 0;
-  layout.phys_kaslr_slots = 0;
-  layout.virt_vmalloc_slots = 0;
+  reset_results();
+  compute_kaslr_info(&s, &e, NULL, NULL, &rep);
 
-  engine_sync_authoritative(&e);
-
-  /* 0x0e000000 of window at 2 MiB granularity is 112 whole strides plus the
+  /* 0x0e000000 of window at 8 MiB granularity is 28 whole strides plus the
    * floor itself, less the one proven hole. Counting at PAGE_SIZE, dropping
    * the constraint set, or carving at CONF_BRUTE each lands elsewhere. */
-  TH_CHECK(layout.virt_kaslr_align == 0x200000ul);
-  TH_CHECK(layout.virt_kaslr_slots == 112);
+  it = kasld_report_find(&rep, Q_VIRT_IMAGE_BASE);
+  TH_CHECK(it != NULL);
+  TH_CHECK(it->align_min == step);
+  TH_CHECK(it->guaranteed.candidates == 28);
 
-  /* Taken on every arch, not only the decoupled ones that resolve a separate
-   * phys window: 0x38000000 at the same granularity, no holes. The align a
-   * coupled arch mirrors from the virt side is the same 2 MiB. */
-  TH_CHECK(layout.phys_kaslr_slots == 449);
+  /* 0x38000000 at the same granularity, no holes. */
+  it = kasld_report_find(&rep, Q_PHYS_IMAGE_BASE);
+  TH_CHECK(it != NULL);
+  TH_CHECK(it->align_min == step);
+  TH_CHECK(it->guaranteed.candidates == 113);
 
 #if RANDOMIZE_MEMORY_ALIGN
   /* Memory KASLR moves the direct map, vmalloc and vmemmap bases on a coarser
    * pitch than the image base: 16 MiB of window at that pitch is the floor and
    * nothing above it. */
-  TH_CHECK(layout.virt_vmalloc_slots ==
+  it = kasld_report_find(&rep, Q_VMALLOC_BASE);
+  TH_CHECK(it != NULL);
+  TH_CHECK(it->guaranteed.candidates ==
            0x1000000ul / RANDOMIZE_MEMORY_ALIGN + 1);
-#else
-  /* No memory KASLR here, so no pitch to count on. */
-  TH_CHECK(layout.virt_vmalloc_slots == 0);
 #endif
 }
 
@@ -4220,6 +4223,7 @@ int main(void) {
   RUN(test_compute_kaslr_info_uses_kernel_image_anchor);
   RUN(test_compute_kaslr_info_engine_pin_overrides_raw_anchor);
   RUN(test_compute_kaslr_info_page_size_reaches_the_model);
+  RUN(test_compute_kaslr_info_counts_reach_the_model);
   RUN(test_compute_kaslr_info_likely_window_reaches_the_model);
   RUN(test_compute_kaslr_info_directmap_base_follows_likely);
   RUN(test_compute_kaslr_info_falls_back_to_kernel_text);
@@ -4264,7 +4268,6 @@ int main(void) {
   RUN(test_discard_ledger_aggregates_and_reports_truncation);
   RUN(test_discard_project_engine_classifies_correctly);
   RUN(test_discard_project_engine_conflict_without_constraint);
-  RUN(test_engine_sync_projects_slot_counts);
   RUN(test_engine_sync_selects_directmap_base_by_level);
   RUN(test_engine_sync_module_band_keeps_its_range);
   RUN(test_engine_sync_module_band_rejects_out_of_union);

@@ -235,7 +235,7 @@ static void stage_likely_reset(void) {
   t_excl_q = Q_VIRT_IMAGE_BASE;
 }
 
-/* Counts a test stages to drive the report model it renders.
+/* Windows and counts a test stages to drive the report model it renders.
  *
  * These were fields of `struct summary`, written by the orchestrator and read
  * by nothing in the program -- the harness was their only consumer. They live
@@ -244,6 +244,12 @@ static void stage_likely_reset(void) {
  * them before. */
 struct test_staging {
   unsigned long vslots, pslots, vtop_slots, varch_slots, parch_slots;
+  unsigned long virt_page_offset_min, virt_page_offset_max,
+      virt_page_offset_slots;
+  unsigned long virt_vmalloc_min, virt_vmalloc_max, virt_vmalloc_slots;
+  unsigned long virt_vmemmap_min, virt_vmemmap_max, virt_vmemmap_slots;
+  unsigned long virt_module_min, virt_module_max, virt_module_slots;
+  unsigned long virt_page_offset_likely_min, virt_page_offset_likely_max;
   unsigned long virt_page_offset_likely_slots, virt_vmalloc_likely_slots,
       virt_vmemmap_likely_slots;
   unsigned long virt_page_offset_bits_top;
@@ -331,23 +337,23 @@ static void test_build_report(const struct summary *s, struct kasld_report *r) {
 
 #if RANDOMIZE_MEMORY_ALIGN > 0
   it = stage_item(r, Q_PAGE_OFFSET, "Direct Map Base",
-                  s->kaslr.virt_page_offset_min, s->kaslr.virt_page_offset_max,
-                  s->kaslr.virt_page_offset_slots,
+                  t_stage.virt_page_offset_min, t_stage.virt_page_offset_max,
+                  t_stage.virt_page_offset_slots,
                   s->kaslr.virt_page_offset_top_slots,
                   (unsigned long)RANDOMIZE_MEMORY_ALIGN);
-  if (s->kaslr.virt_page_offset_likely_max)
-    stage_window(&it->likely, s->kaslr.virt_page_offset_likely_min,
-                 s->kaslr.virt_page_offset_likely_max,
+  if (t_stage.virt_page_offset_likely_max)
+    stage_window(&it->likely, t_stage.virt_page_offset_likely_min,
+                 t_stage.virt_page_offset_likely_max,
                  t_stage.virt_page_offset_likely_slots);
-  stage_item(r, Q_VMALLOC_BASE, "Vmalloc Base", s->kaslr.virt_vmalloc_min,
-             s->kaslr.virt_vmalloc_max, s->kaslr.virt_vmalloc_slots, 0,
+  stage_item(r, Q_VMALLOC_BASE, "Vmalloc Base", t_stage.virt_vmalloc_min,
+             t_stage.virt_vmalloc_max, t_stage.virt_vmalloc_slots, 0,
              (unsigned long)RANDOMIZE_MEMORY_ALIGN);
-  stage_item(r, Q_VMEMMAP_BASE, "Vmemmap Base", s->kaslr.virt_vmemmap_min,
-             s->kaslr.virt_vmemmap_max, s->kaslr.virt_vmemmap_slots, 0,
+  stage_item(r, Q_VMEMMAP_BASE, "Vmemmap Base", t_stage.virt_vmemmap_min,
+             t_stage.virt_vmemmap_max, t_stage.virt_vmemmap_slots, 0,
              (unsigned long)RANDOMIZE_MEMORY_ALIGN);
 #else
-  stage_item(r, Q_PAGE_OFFSET, "Direct Map Base", s->kaslr.virt_page_offset_min,
-             s->kaslr.virt_page_offset_max, s->kaslr.virt_page_offset_slots,
+  stage_item(r, Q_PAGE_OFFSET, "Direct Map Base", t_stage.virt_page_offset_min,
+             t_stage.virt_page_offset_max, t_stage.virt_page_offset_slots,
              s->kaslr.virt_page_offset_top_slots, 0);
 #endif
 
@@ -369,9 +375,8 @@ static void test_build_report(const struct summary *s, struct kasld_report *r) {
     sv->guaranteed.candidates = 1;
   }
 
-  stage_item(r, Q_MODULE_BASE, "Module Region Base", s->kaslr.virt_module_min,
-             s->kaslr.virt_module_max, s->kaslr.virt_module_slots, 0,
-             s->kaslr.virt_module_align);
+  stage_item(r, Q_MODULE_BASE, "Module Region Base", t_stage.virt_module_min,
+             t_stage.virt_module_max, t_stage.virt_module_slots, 0, 0);
 }
 
 /* The Sources count on the evidence row naming `label`, and `pos` where given
@@ -502,6 +507,7 @@ static void set_rich_render_state(struct summary *s) {
   stage_likely_reset();
   num_scalar_facts = 0;
   memset(s, 0, sizeof(*s));
+  memset(&t_stage, 0, sizeof(t_stage));
 
   /* Use the kasld_layout's own (compile-time) text-base default for the
    * VIRT/KERNEL_TEXT result so it lies inside whatever in_bounds() expects.
@@ -585,8 +591,8 @@ static void test_render_oneline_dmap_not_asserted_when_unpinned(void) {
   memset(&t_stage, 0, sizeof(t_stage));
 
   /* Bounded from above only: nothing proves where the base sits. */
-  s.kaslr.virt_page_offset_min = 0;
-  s.kaslr.virt_page_offset_max = (unsigned long)PAGE_OFFSET;
+  t_stage.virt_page_offset_min = 0;
+  t_stage.virt_page_offset_max = (unsigned long)PAGE_OFFSET;
 
   /* A direct-map leak, which is what arms the fallback: on its own it confirms
    * the linear map exists, and the regression treated that as confirming WHERE
@@ -1007,9 +1013,9 @@ static void test_render_directmap_entropy_denominator(void) {
   /* A narrowed, non-pinned direct-map window (no likely sub-window, so the
    * bare-window row renders). Offsets from the arch PAGE_OFFSET macro so the
    * constants fit `unsigned long` on 32-bit arches. */
-  s.kaslr.virt_page_offset_min = (unsigned long)PAGE_OFFSET + 0x01000000ul;
-  s.kaslr.virt_page_offset_max = (unsigned long)PAGE_OFFSET + 0x09000000ul;
-  s.kaslr.virt_page_offset_slots = 16;
+  t_stage.virt_page_offset_min = (unsigned long)PAGE_OFFSET + 0x01000000ul;
+  t_stage.virt_page_offset_max = (unsigned long)PAGE_OFFSET + 0x09000000ul;
+  t_stage.virt_page_offset_slots = 16;
   t_stage.virt_page_offset_bits = 4;
   t_stage.virt_page_offset_bits_top = 14;
   s.kaslr.virt_page_offset_top_slots = 16384;
@@ -1074,11 +1080,11 @@ static void test_render_memory_likely_window(void) {
   /* Guaranteed direct-map (page_offset) range with a tighter pinned likely
    * best-guess. Based on the arch PAGE_OFFSET macro so the constants fit
    * `unsigned long` on 32-bit arches too (matches set_richer_render_state). */
-  s.kaslr.virt_page_offset_min = (unsigned long)PAGE_OFFSET + 0x01000000ul;
-  s.kaslr.virt_page_offset_max = (unsigned long)PAGE_OFFSET + 0x09000000ul;
-  s.kaslr.virt_page_offset_likely_min =
+  t_stage.virt_page_offset_min = (unsigned long)PAGE_OFFSET + 0x01000000ul;
+  t_stage.virt_page_offset_max = (unsigned long)PAGE_OFFSET + 0x09000000ul;
+  t_stage.virt_page_offset_likely_min =
       (unsigned long)PAGE_OFFSET + 0x03000000ul;
-  s.kaslr.virt_page_offset_likely_max = s.kaslr.virt_page_offset_likely_min;
+  t_stage.virt_page_offset_likely_max = t_stage.virt_page_offset_likely_min;
 
   verbose = 1;               /* verbose Memory KASLR block */
   set_render_mode(OUT_TEXT); /* text */
@@ -1129,16 +1135,16 @@ static void test_render_directmap_base_promoted(void) {
   layout.virt_page_offset_unrandomized = (unsigned long)PAGE_OFFSET_BASE_L4;
   unsigned long align = (unsigned long)RANDOMIZE_MEMORY_ALIGN;
   unsigned long base = (unsigned long)PAGE_OFFSET_BASE_L4 + 20ul * align;
-  s.kaslr.virt_page_offset_min = (unsigned long)PAGE_OFFSET_BASE_L4;
-  s.kaslr.virt_page_offset_max = base; /* guaranteed window top */
-  s.kaslr.virt_page_offset_slots = 21;
+  t_stage.virt_page_offset_min = (unsigned long)PAGE_OFFSET_BASE_L4;
+  t_stage.virt_page_offset_max = base; /* guaranteed window top */
+  t_stage.virt_page_offset_slots = 21;
   /* A genuine pin, which is what "promoted" means: the engine resolved the
    * direct-map base to one value, and the count says so. A bracket one grain
    * WIDE is not this -- [base - align, base] has a grid point at each end, so
    * the engine counts two candidates, and an offset measured from one of them
    * is not a measurement of the base. */
-  s.kaslr.virt_page_offset_likely_min = base;
-  s.kaslr.virt_page_offset_likely_max = base;
+  t_stage.virt_page_offset_likely_min = base;
+  t_stage.virt_page_offset_likely_max = base;
   t_stage.virt_page_offset_likely_slots = 1;
 
   set_render_mode(OUT_TEXT); /* default text readout */
@@ -1177,15 +1183,15 @@ static void test_render_directmap_base_promoted_unbounded(void) {
   layout.virt_page_offset_unrandomized = (unsigned long)PAGE_OFFSET_BASE_L4;
   unsigned long align = (unsigned long)RANDOMIZE_MEMORY_ALIGN;
   unsigned long base = (unsigned long)PAGE_OFFSET_BASE_L4 + 20ul * align;
-  s.kaslr.virt_page_offset_min = (unsigned long)PAGE_OFFSET_BASE_L4; /* floor */
-  s.kaslr.virt_page_offset_max = 0; /* UNBOUNDED above (no sound ceiling) */
+  t_stage.virt_page_offset_min = (unsigned long)PAGE_OFFSET_BASE_L4; /* floor */
+  t_stage.virt_page_offset_max = 0; /* UNBOUNDED above (no sound ceiling) */
   /* A genuine pin, which is what "promoted" means: the engine resolved the
    * direct-map base to one value, and the count says so. A bracket one grain
    * WIDE is not this -- [base - align, base] has a grid point at each end, so
    * the engine counts two candidates, and an offset measured from one of them
    * is not a measurement of the base. */
-  s.kaslr.virt_page_offset_likely_min = base;
-  s.kaslr.virt_page_offset_likely_max = base;
+  t_stage.virt_page_offset_likely_min = base;
+  t_stage.virt_page_offset_likely_max = base;
   t_stage.virt_page_offset_likely_slots = 1;
 
   set_render_mode(OUT_TEXT); /* default text readout */
@@ -1234,14 +1240,14 @@ static void test_render_directmap_offset_follows_paging_level(void) {
     unsigned long base = refs[i] + 20ul * align;
     layout.virt_page_offset_unrandomized = refs[i];
     t_stage.vslots = 60;
-    s.kaslr.virt_page_offset_min = refs[i];
-    s.kaslr.virt_page_offset_max = base;
-    s.kaslr.virt_page_offset_slots = 21;
+    t_stage.virt_page_offset_min = refs[i];
+    t_stage.virt_page_offset_max = base;
+    t_stage.virt_page_offset_slots = 21;
     /* Pinned, so the offset annotates a resolved value rather than one end of
      * a bracket: a window one grain wide holds a grid point at each end, which
      * is two candidates, and an offset from one of them measures nothing. */
-    s.kaslr.virt_page_offset_likely_min = base;
-    s.kaslr.virt_page_offset_likely_max = base;
+    t_stage.virt_page_offset_likely_min = base;
+    t_stage.virt_page_offset_likely_max = base;
     t_stage.virt_page_offset_likely_slots = 1;
 
     set_render_mode(OUT_TEXT);
@@ -1271,14 +1277,14 @@ static void test_render_directmap_offset_follows_paging_level(void) {
     unsigned long base = (unsigned long)PAGE_OFFSET_BASE_L4 + 20ul * align;
     layout.virt_page_offset_unrandomized = 0;
     t_stage.vslots = 60;
-    s.kaslr.virt_page_offset_min = (unsigned long)PAGE_OFFSET_BASE_L4;
-    s.kaslr.virt_page_offset_max = base;
-    s.kaslr.virt_page_offset_slots = 21;
+    t_stage.virt_page_offset_min = (unsigned long)PAGE_OFFSET_BASE_L4;
+    t_stage.virt_page_offset_max = base;
+    t_stage.virt_page_offset_slots = 21;
     /* Pinned, so the offset annotates a resolved value rather than one end of
      * a bracket: a window one grain wide holds a grid point at each end, which
      * is two candidates, and an offset from one of them measures nothing. */
-    s.kaslr.virt_page_offset_likely_min = base;
-    s.kaslr.virt_page_offset_likely_max = base;
+    t_stage.virt_page_offset_likely_min = base;
+    t_stage.virt_page_offset_likely_max = base;
     t_stage.virt_page_offset_likely_slots = 1;
 
     set_render_mode(OUT_TEXT);
@@ -1383,12 +1389,12 @@ static void test_render_window_row_always_graded(void) {
   unsigned long align = (unsigned long)RANDOMIZE_MEMORY_ALIGN;
   t_stage.vslots = 60;
   /* A bounded direct-map window and deliberately NO likely window. */
-  s.kaslr.virt_page_offset_min = (unsigned long)PAGE_OFFSET_BASE_L4;
-  s.kaslr.virt_page_offset_max =
+  t_stage.virt_page_offset_min = (unsigned long)PAGE_OFFSET_BASE_L4;
+  t_stage.virt_page_offset_max =
       (unsigned long)PAGE_OFFSET_BASE_L4 + 12ul * align;
-  s.kaslr.virt_page_offset_slots = 13;
-  s.kaslr.virt_page_offset_likely_min = 0;
-  s.kaslr.virt_page_offset_likely_max = 0;
+  t_stage.virt_page_offset_slots = 13;
+  t_stage.virt_page_offset_likely_min = 0;
+  t_stage.virt_page_offset_likely_max = 0;
 
   set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
@@ -1495,10 +1501,10 @@ static void test_render_markdown_text_order_caution(void) {
   num_scalar_facts = 0;
 }
 
-/* The verbose Memory-KASLR candidate count comes from the engine's hole-aware
- * slot field (s->kaslr.virt_page_offset_slots), NOT a renderer-local
- * (max-min)/align. Set a slot count the naive formula could never produce for
- * this window and assert it is what renders. */
+/* The verbose Memory-KASLR candidate count is the hole-aware one the report
+ * model carries, NOT a renderer-local (max-min)/align. Set a slot count the
+ * naive formula could never produce for this window and assert it is what
+ * renders. */
 static void test_render_memory_kaslr_uses_stored_slots(void) {
 #if RANDOMIZE_MEMORY_ALIGN > 0
   struct summary s;
@@ -1511,9 +1517,9 @@ static void test_render_memory_kaslr_uses_stored_slots(void) {
 
   t_stage.vslots = 60; /* keep render_kaslr_text from early-returning */
   /* Both-sided direct-map window (portable constants). */
-  s.kaslr.virt_page_offset_min = (unsigned long)PAGE_OFFSET + 0x01000000ul;
-  s.kaslr.virt_page_offset_max = (unsigned long)PAGE_OFFSET + 0x09000000ul;
-  s.kaslr.virt_page_offset_slots = 7; /* engine-supplied; naive width gives 0 */
+  t_stage.virt_page_offset_min = (unsigned long)PAGE_OFFSET + 0x01000000ul;
+  t_stage.virt_page_offset_max = (unsigned long)PAGE_OFFSET + 0x09000000ul;
+  t_stage.virt_page_offset_slots = 7; /* engine-supplied; naive width gives 0 */
 
   verbose = 1;
   set_render_mode(OUT_TEXT);
@@ -1817,10 +1823,10 @@ static void test_render_memory_kaslr_slots_reach_machine_formats(void) {
   memset(&t_stage, 0, sizeof(t_stage));
   t_stage.vslots = 60;
   unsigned long align = (unsigned long)RANDOMIZE_MEMORY_ALIGN;
-  s.kaslr.virt_page_offset_min = (unsigned long)PAGE_OFFSET_BASE_L4;
-  s.kaslr.virt_page_offset_max =
+  t_stage.virt_page_offset_min = (unsigned long)PAGE_OFFSET_BASE_L4;
+  t_stage.virt_page_offset_max =
       (unsigned long)PAGE_OFFSET_BASE_L4 + 8ul * align;
-  s.kaslr.virt_page_offset_slots = 7; /* engine value; a naive width gives 9 */
+  t_stage.virt_page_offset_slots = 7; /* engine value; a naive width gives 9 */
   t_stage.virt_page_offset_bits = 3;
 
   set_render_mode(OUT_JSON); /* json */
@@ -2987,17 +2993,17 @@ static void test_render_map_single_module_is_not_pinned(void) {
   layout.modules_start = layout.modules_end = addr;
   layout.virt_module_base_min = 0;
   map_test_push(REGION_MODULE, addr);
-  s.kaslr.virt_module_min = addr - 0x100000ul;
-  s.kaslr.virt_module_max = addr;
-  s.kaslr.virt_module_slots = 257;
+  t_stage.virt_module_min = addr - 0x100000ul;
+  t_stage.virt_module_max = addr;
+  t_stage.virt_module_slots = 257;
   capture_stdout(wrap_render_summary, &s);
   map = strstr(render_cap, "Virtual address space");
   /* The address follows its label with no column padding. */
   snprintf(hex, sizeof(hex), "modules (257 candidates) -- leak 0x%lx", addr);
   TH_CHECK(map_line_with(map, hex, line, sizeof(line)));
 
-  s.kaslr.virt_module_min = s.kaslr.virt_module_max = addr;
-  s.kaslr.virt_module_slots = 1;
+  t_stage.virt_module_min = t_stage.virt_module_max = addr;
+  t_stage.virt_module_slots = 1;
   capture_stdout(wrap_render_summary, &s);
   map = strstr(render_cap, "Virtual address space");
   TH_CHECK(map_line_with(map, "modules (pinned)", line, sizeof(line)));
@@ -3220,8 +3226,8 @@ static void test_render_map_memory_regions_are_ordered(void) {
   /* A pinned direct map states its base, and one known base is enough for the
    * band not to call its boundaries unknown. */
   layout.virt_page_offset_max = floor;
-  s.kaslr.virt_page_offset_min = s.kaslr.virt_page_offset_max = floor;
-  s.kaslr.virt_page_offset_slots = 1;
+  t_stage.virt_page_offset_min = t_stage.virt_page_offset_max = floor;
+  t_stage.virt_page_offset_slots = 1;
   scalar_facts[0].fact = SF_PHYS_MAX_PFN;
   scalar_facts[0].value = 0x100000ul;
   scalar_facts[0].conf = CONF_PARSED;
@@ -3239,6 +3245,7 @@ static void test_render_map_memory_regions_are_ordered(void) {
   num_scalar_facts = 0;
   layout.virt_page_offset_max = floor + (1ul << 40);
   memset(&s, 0, sizeof(s));
+  memset(&t_stage, 0, sizeof(t_stage));
 
   /* A vmemmap address: its row alone turns solid, and carries it. */
   map_test_push(REGION_VMEMMAP, in_vmm);
@@ -4010,6 +4017,7 @@ static void render_map_with_memtotal(struct summary *s,
   stage_likely_reset();
   num_scalar_facts = 0;
   memset(s, 0, sizeof(*s));
+  memset(&t_stage, 0, sizeof(t_stage));
 
   scalar_facts[num_scalar_facts].fact = SF_PHYS_MEMTOTAL;
   scalar_facts[num_scalar_facts].value = memtotal;
@@ -4155,9 +4163,9 @@ static void test_render_region_excluded_ranges_are_disclosed(void) {
    * test would describe an address space the target does not have. */
   set_rich_render_state(&s);
   base = layout.modules_start;
-  s.kaslr.virt_module_min = base;
-  s.kaslr.virt_module_max = base + 0x400000ul;
-  s.kaslr.virt_module_slots = 1025;
+  t_stage.virt_module_min = base;
+  t_stage.virt_module_max = base + 0x400000ul;
+  t_stage.virt_module_slots = 1025;
   t_excl_q = Q_MODULE_BASE;
   t_excl_lo = base + 0x1000ul;
   t_excl_hi = base + 0x2000ul;
@@ -4193,18 +4201,18 @@ static void test_render_region_excluded_ranges_are_disclosed(void) {
    * holes landing in the wrong object would be visible. */
   set_rich_render_state(&s);
   /* All three regions, so the one carrying holes has a sibling after it. */
-  s.kaslr.virt_page_offset_min = (unsigned long)PAGE_OFFSET + 0x01000000ul;
-  s.kaslr.virt_page_offset_max = (unsigned long)PAGE_OFFSET + 0x02000000ul;
-  s.kaslr.virt_page_offset_slots = 2;
-  s.kaslr.virt_vmalloc_min = (unsigned long)PAGE_OFFSET + 0x11000000ul;
-  s.kaslr.virt_vmalloc_max = (unsigned long)PAGE_OFFSET + 0x11400000ul;
-  s.kaslr.virt_vmalloc_slots = 4;
-  s.kaslr.virt_vmemmap_min = (unsigned long)PAGE_OFFSET + 0x13000000ul;
-  s.kaslr.virt_vmemmap_max = (unsigned long)PAGE_OFFSET + 0x14000000ul;
-  s.kaslr.virt_vmemmap_slots = 8;
+  t_stage.virt_page_offset_min = (unsigned long)PAGE_OFFSET + 0x01000000ul;
+  t_stage.virt_page_offset_max = (unsigned long)PAGE_OFFSET + 0x02000000ul;
+  t_stage.virt_page_offset_slots = 2;
+  t_stage.virt_vmalloc_min = (unsigned long)PAGE_OFFSET + 0x11000000ul;
+  t_stage.virt_vmalloc_max = (unsigned long)PAGE_OFFSET + 0x11400000ul;
+  t_stage.virt_vmalloc_slots = 4;
+  t_stage.virt_vmemmap_min = (unsigned long)PAGE_OFFSET + 0x13000000ul;
+  t_stage.virt_vmemmap_max = (unsigned long)PAGE_OFFSET + 0x14000000ul;
+  t_stage.virt_vmemmap_slots = 8;
   t_excl_q = Q_VMALLOC_BASE;
-  t_excl_lo = s.kaslr.virt_vmalloc_min + 0x1000ul;
-  t_excl_hi = s.kaslr.virt_vmalloc_min + 0x2000ul;
+  t_excl_lo = t_stage.virt_vmalloc_min + 0x1000ul;
+  t_excl_hi = t_stage.virt_vmalloc_min + 0x2000ul;
   t_excl_total = 1;
 
   verbose = 1;
@@ -4233,10 +4241,10 @@ static void test_render_directmap_residual_has_a_denominator(void) {
 #if RANDOMIZE_MEMORY_ALIGN > 0
   struct summary s;
   set_rich_render_state(&s);
-  s.kaslr.virt_page_offset_min = (unsigned long)PAGE_OFFSET_BASE_L4;
-  s.kaslr.virt_page_offset_max = (unsigned long)PAGE_OFFSET_BASE_L4 +
+  t_stage.virt_page_offset_min = (unsigned long)PAGE_OFFSET_BASE_L4;
+  t_stage.virt_page_offset_max = (unsigned long)PAGE_OFFSET_BASE_L4 +
                                  12ul * (unsigned long)RANDOMIZE_MEMORY_ALIGN;
-  s.kaslr.virt_page_offset_slots = 13;
+  t_stage.virt_page_offset_slots = 13;
   s.kaslr.virt_page_offset_top_slots = 16384;
 
   verbose = 1;
@@ -4339,14 +4347,14 @@ static void test_render_oneline_region_key_needs_one_candidate(void) {
 
   set_rich_render_state(&s);
   base =
-      s.kaslr.virt_module_min ? s.kaslr.virt_module_min : 0xffffffffc0000000ul;
+      t_stage.virt_module_min ? t_stage.virt_module_min : 0xffffffffc0000000ul;
 
   /* A window with room in it: the window is stated, never a bare address. The
    * bare form is reserved for a resolved value, and a consumer tests for it by
    * the absence of a bracket. */
-  s.kaslr.virt_module_min = base;
-  s.kaslr.virt_module_max = base + 0x400000ul;
-  s.kaslr.virt_module_slots = 1025;
+  t_stage.virt_module_min = base;
+  t_stage.virt_module_max = base + 0x400000ul;
+  t_stage.virt_module_slots = 1025;
   set_render_mode(OUT_ONELINE);
   capture_stdout(wrap_render_summary, &s);
   {
@@ -4360,8 +4368,8 @@ static void test_render_oneline_region_key_needs_one_candidate(void) {
   }
 
   /* The same region resolved: the address, now that it is one. */
-  s.kaslr.virt_module_max = base;
-  s.kaslr.virt_module_slots = 1;
+  t_stage.virt_module_max = base;
+  t_stage.virt_module_slots = 1;
   capture_stdout(wrap_render_summary, &s);
   set_render_mode(OUT_TEXT);
   {
@@ -4392,9 +4400,9 @@ static void test_render_oneline_dmap_is_base_not_interior(void) {
   /* Engine-resolved base: the window admits exactly this address. A floor
    * alone is not a resolved base -- `dmap=` states a value only where one
    * candidate remains, since a floor cannot be translated through. */
-  s.kaslr.virt_page_offset_min = base;
-  s.kaslr.virt_page_offset_max = base;
-  s.kaslr.virt_page_offset_slots = 1;
+  t_stage.virt_page_offset_min = base;
+  t_stage.virt_page_offset_max = base;
+  t_stage.virt_page_offset_slots = 1;
   unsigned long saved = layout.virt_page_offset;
   layout.virt_page_offset = base;
 
@@ -4867,7 +4875,7 @@ static void test_render_text_leaks_count_is_groups_not_contributors(void) {
  *     promotion)
  *   - layout.phys_kaslr_text_min/max non-zero (drives render_memory_kaslr_bound
  *     and the phys-band rendering)
- *   - summary.kaslr.virt_page_offset_min/max + virt_vmalloc_min/max +
+ *   - t_stage.virt_page_offset_min/max + virt_vmalloc_min/max +
  * virt_vmemmap_min/max populated (drives the memory_kaslr block in render_text
  * and render_memory_kaslr_bound's pinned / one-sided / both-sided branches) */
 static void set_richer_render_state(struct summary *s) {
@@ -4908,15 +4916,15 @@ static void set_richer_render_state(struct summary *s) {
    * window branch (min < max). */
   /* pinned: min == max. quantity_slots() reports one candidate for a pinned
      estimate, so the fixture carries the count a real run would. */
-  s->kaslr.virt_page_offset_min = (unsigned long)PAGE_OFFSET + 0x01000000ul;
-  s->kaslr.virt_page_offset_max = (unsigned long)PAGE_OFFSET + 0x01000000ul;
-  s->kaslr.virt_page_offset_slots = 1;
+  t_stage.virt_page_offset_min = (unsigned long)PAGE_OFFSET + 0x01000000ul;
+  t_stage.virt_page_offset_max = (unsigned long)PAGE_OFFSET + 0x01000000ul;
+  t_stage.virt_page_offset_slots = 1;
   /* one-sided: min only */
-  s->kaslr.virt_vmalloc_min = (unsigned long)PAGE_OFFSET + 0x11000000ul;
-  s->kaslr.virt_vmalloc_max = 0;
+  t_stage.virt_vmalloc_min = (unsigned long)PAGE_OFFSET + 0x11000000ul;
+  t_stage.virt_vmalloc_max = 0;
   /* window: min < max */
-  s->kaslr.virt_vmemmap_min = (unsigned long)PAGE_OFFSET + 0x13000000ul;
-  s->kaslr.virt_vmemmap_max = (unsigned long)PAGE_OFFSET + 0x14000000ul;
+  t_stage.virt_vmemmap_min = (unsigned long)PAGE_OFFSET + 0x13000000ul;
+  t_stage.virt_vmemmap_max = (unsigned long)PAGE_OFFSET + 0x14000000ul;
 }
 
 static void test_render_text_with_memory_kaslr_bound(void) {
@@ -4968,6 +4976,7 @@ static void seed_two_regions_one_section(struct summary *s) {
   stage_likely_reset();
   num_scalar_facts = 0;
   memset(s, 0, sizeof(*s));
+  memset(&t_stage, 0, sizeof(t_stage));
 
   struct result *ram = push_result();
   ram->type = KASLD_TYPE_PHYS;

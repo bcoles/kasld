@@ -141,9 +141,7 @@ struct kasld_layout {
   unsigned long phys_kaslr_align;
   /* Engine-resolved direct-map / RANDOMIZE_MEMORY region bounds. Distinct
    * from layout.virt_page_offset (a single rendered anchor): these are the
-   * [min, max] window the engine proved. Folded in here so the seam between
-   * engine_sync_authoritative() and compute_kaslr_info() is one global
-   * (layout) instead of two (layout + an orchestrator-private g_ctx). */
+   * [min, max] window the engine proved, read by the address-space map. */
   unsigned long virt_page_offset_min;
   unsigned long virt_page_offset_max;
   unsigned long virt_vmalloc_base_min;
@@ -170,32 +168,6 @@ struct kasld_layout {
    * no memory regions at all. Renderers omit the annotation at zero rather
    * than measure from a guess. */
   unsigned long virt_page_offset_unrandomized;
-
-  /* Candidate counts, projected beside the windows they belong to.
-   *
-   * How many placements a quantity still admits is not (hi - lo) / align: the
-   * estimate's interior C_EXCLUDE holes are carved at READ time, so only
-   * quantity_slots() over the estimate AND its constraint set can answer it. A
-   * flat division is hole-blind and over-counts.
-   *
-   * They live here because that answer needs the engine, and the summary
-   * builder is a consumer of this struct rather than of the engine. Projecting
-   * them at the same moment as the window they count keeps the two describing
-   * one resolution -- and leaves no computation for a build without an engine
-   * to substitute a second, hole-blind definition for.
-   *
-   * Zero means "no count resolved", which is also the value a caller that seeds
-   * this struct directly gets without asking. */
-  unsigned long virt_kaslr_slots;
-  unsigned long phys_kaslr_slots;
-  unsigned long virt_page_offset_slots;
-  unsigned long virt_vmalloc_slots;
-  unsigned long virt_vmemmap_slots;
-  unsigned long virt_module_slots;
-  /* Slot pitch the module-band count was taken at: the target's page size
-     where it is known, PAGE_SIZE_MIN where it is not. Carried rather than
-     recomputed so the count and the pitch shown beside it cannot disagree. */
-  unsigned long virt_module_align;
 };
 
 /* The discard ledger: what left the pipeline, and why. Its own translation
@@ -583,41 +555,6 @@ struct kaslr_info {
                            + head gap */
   long pslide;
   int has_phys;
-  /* Entropy the virtual KASLR window started with, counted over
-   * Q_VIRT_IMAGE_BASE's honest top at the same alignment as vbits. The
-   * baseline that makes vbits interpretable: "5 bits remain" says nothing
-   * without it. 0 means not computed, and every format then reports the
-   * residual alone.
-   *
-   * Virtual only, deliberately. That quantity's honest top IS the arch's
-   * KASLR window, so the ratio means what a reader will take it to mean. The
-   * physical and direct-map tops are addressable-range bounds rather than
-   * randomization windows, so a denominator drawn from them would read as
-   * KASLR entropy the kernel never had. (The direct map does get a baseline —
-   * see virt_page_offset_top_slots — but from the RANDOMIZE_MEMORY budget
-   * model, not from Q_PAGE_OFFSET's top.) */
-  /* Memory KASLR (x86_64 CONFIG_RANDOMIZE_MEMORY) */
-  unsigned long virt_page_offset_min;
-  unsigned long virt_page_offset_max;
-  unsigned long virt_vmalloc_min;
-  unsigned long virt_vmalloc_max;
-  unsigned long virt_vmemmap_min;
-  unsigned long virt_vmemmap_max;
-  /* Q_MODULE_BASE: where the module region can start. Distinct from the
-   * modules_start/end band the map draws (see struct layout). */
-  unsigned long virt_module_min;
-  unsigned long virt_module_max;
-  /* Speculative "likely" sub-windows for the memory-KASLR regions above, from
-   * the all-signals snapshot (engine_resolve). Each is a subset of its region's
-   * guaranteed min/max and MAY be wrong. 0/0 = none (no sub-floor signal
-   * narrowed the region beyond its guaranteed window). */
-  unsigned long virt_page_offset_likely_min, virt_page_offset_likely_max;
-  unsigned long virt_vmalloc_likely_min, virt_vmalloc_likely_max;
-  unsigned long virt_vmemmap_likely_min, virt_vmemmap_likely_max;
-  /* Hole-aware residual slot count for the direct map, from quantity_slots()
-   * over the resolved estimate, so interior C_EXCLUDE holes are excluded. 0
-   * when the region is unresolved or is not a both-sided window. */
-  unsigned long virt_page_offset_slots;
   /* The direct map's starting candidate count, from the budget window
    * kernel_randomize_memory() draws page_offset_base from. Carried raw rather
    * than in bits: ilog2 rounds up, so a bit count over-states the baseline and
@@ -631,10 +568,6 @@ struct kaslr_info {
    * windows differ: vmalloc's floor sits above the direct map it follows. 0
    * where the model could not be evaluated. */
   unsigned long virt_vmalloc_top_slots;
-  unsigned long virt_vmalloc_slots;
-  unsigned long virt_vmemmap_slots;
-  unsigned long virt_module_slots;
-  unsigned long virt_module_align;
 };
 
 struct summary {
