@@ -2062,7 +2062,13 @@ void compute_kaslr_info(struct summary *s, const struct engine *auth,
       cv.floor = KASLD_SOUND_FLOOR;
       cvp = &cv;
     }
-    kasld_report_build(gv, lv, cvp, pts, posture,
+    /* The page size sets the grain of guaranteed counts, so one below the sound
+     * floor is not passed on: too large a page would count too few. */
+    enum kasld_confidence page_conf;
+    unsigned long page = kasld_page_size_observed(&auth->ev, &page_conf, NULL);
+    if (page_conf < KASLD_SOUND_FLOOR)
+      page = 0;
+    kasld_report_build(gv, lv, cvp, pts, page, posture,
                        kasld_fact_source() == KASLD_FACTS_CAPTURE, report);
   }
 }

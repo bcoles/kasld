@@ -128,9 +128,12 @@ static int q_grain_exact(enum kasld_quantity q, const struct estimate *est,
  * architecture -- which yields no count at all rather than a coarse one. A
  * quantity that sits on no modelled grid returns 0, and has no candidate count
  * to state; that is a property of the quantity, not a judgement about whether
- * the count is worth showing. */
+ * the count is worth showing. `page` is the target's page size, or the smallest
+ * the architecture admits where that is not known. */
 static unsigned long q_grain_value(enum kasld_quantity q,
-                                   const struct estimate *est) {
+                                   const struct estimate *est,
+                                   unsigned long page) {
+  (void)page; /* unread where every base has a grain of its own */
   switch (q) {
   /* The resolved alignment or the architecture's own, whichever is coarser.
    *
@@ -162,14 +165,14 @@ static unsigned long q_grain_value(enum kasld_quantity q,
     /* Not randomized here, but still bounded, and a base is page-granular at
      * worst -- so there is a real pitch to count on. "At worst" is what makes
      * it a floor: a coarser true grain would mean fewer candidates. */
-    return KASLD_LAYOUT_GRANULE;
+    return page;
 #endif
   case Q_MODULE_BASE:
 #ifdef MODULES_BASE_RANDOM_STEP
     /* The allocator's own step, where the architecture states one. */
     return (unsigned long)MODULES_BASE_RANDOM_STEP;
 #else
-    return KASLD_LAYOUT_GRANULE;
+    return page;
 #endif
   case Q_VA_BITS:
     return 0; /* a finite set of sizes sits on no grid */
@@ -179,8 +182,8 @@ static unsigned long q_grain_value(enum kasld_quantity q,
 }
 
 static unsigned long q_grain(enum kasld_quantity q, const struct estimate *est,
-                             int *exact) {
-  unsigned long grain = q_grain_value(q, est);
+                             unsigned long page, int *exact) {
+  unsigned long grain = q_grain_value(q, est, page);
   *exact = q_grain_exact(q, est, grain);
   return grain;
 }
@@ -539,8 +542,9 @@ void kasld_report_build(struct kasld_resolution_view guaranteed,
                         struct kasld_resolution_view likely,
                         const struct kasld_resolution_view *config,
                         const struct kasld_report_point *points,
-                        enum kasld_posture posture, int replay,
-                        struct kasld_report *out) {
+                        unsigned long page_size, enum kasld_posture posture,
+                        int replay, struct kasld_report *out) {
+  const unsigned long page = page_size ? page_size : PAGE_SIZE_MIN;
   memset(out, 0, sizeof(*out));
   out->posture = posture;
   out->replay = replay;
@@ -562,7 +566,7 @@ void kasld_report_build(struct kasld_resolution_view guaranteed,
     it->key = quantities[q].name;
     it->label = q_labels[q];
 
-    grain = q_grain(q, guaranteed.est, &it->align_exact);
+    grain = q_grain(q, guaranteed.est, page, &it->align_exact);
     it->align_min = grain;
 
     /* What the engine was willing to consider, counted the same way the

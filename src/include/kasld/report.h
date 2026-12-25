@@ -391,12 +391,16 @@ int kasld_report_value(const struct kasld_report_quantity *it,
  * It is counted here rather than by the caller because the count has to be
  * taken on the same grain as the numerator, and `q_grain` chooses that grain
  * once, below. NULL where no such resolution was run, which leaves the
- * denominator to the tiers described at `entropy_top`. */
+ * denominator to the tiers described at `entropy_top`.
+ *
+ * `page_size` is the target's page size, or 0 where it is not proven. A base
+ * the architecture gives no coarser grain is counted on it, and with 0 on the
+ * smallest page the architecture admits, which can only count too many. */
 void kasld_report_build(struct kasld_resolution_view guaranteed,
                         struct kasld_resolution_view likely,
                         const struct kasld_resolution_view *config,
                         const struct kasld_report_point *points,
-                        enum kasld_posture posture, int replay,
-                        struct kasld_report *out);
+                        unsigned long page_size, enum kasld_posture posture,
+                        int replay, struct kasld_report *out);
 
 #endif /* KASLD_REPORT_H */

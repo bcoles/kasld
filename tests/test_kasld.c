@@ -1016,6 +1016,48 @@ static void test_compute_kaslr_info_directmap_base_follows_likely(void) {
   layout.virt_page_offset = before;
 }
 
+/* The page size the evidence proves is the grain the model counts a
+ * page-granular base on. One below the sound floor is not used: the count
+ * belongs to the guaranteed window, and too large a page would count too few.
+ *
+ * Asserted against the architecture's largest page, so it says something only
+ * where more than one is admitted. */
+static void test_compute_kaslr_info_page_size_reaches_the_model(void) {
+  static const struct {
+    enum kasld_confidence conf;
+    unsigned long grain;
+  } cases[] = {
+      {CONF_PARSED, PAGE_SIZE_MAX},
+      {CONF_HEURISTIC, PAGE_SIZE_MIN},
+  };
+  struct engine auth;
+
+  reset_results();
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    struct summary s = {0};
+    struct kasld_report rep;
+    const struct kasld_report_quantity *it;
+
+    memset(&auth, 0, sizeof(auth));
+    auth.ev.obs[0].valid = 1;
+    auth.ev.obs[0].id = 1;
+    auth.ev.obs[0].value_kind = OBS_SCALAR;
+    auth.ev.obs[0].scalar_fact = SF_PAGE_SIZE;
+    auth.ev.obs[0].scalar_value = PAGE_SIZE_MAX;
+    auth.ev.obs[0].conf = cases[i].conf;
+    auth.ev.n_obs = 1;
+
+    compute_kaslr_info(&s, &auth, NULL, NULL, &rep);
+    it = kasld_report_find(&rep, Q_MODULE_BASE);
+    TH_CHECK(it != NULL);
+#ifdef MODULES_BASE_RANDOM_STEP
+    TH_CHECK(it->align_min == (unsigned long)MODULES_BASE_RANDOM_STEP);
+#else
+    TH_CHECK(it->align_min == cases[i].grain);
+#endif
+  }
+}
+
 static void test_compute_kaslr_info_likely_window_reaches_the_model(void) {
   struct engine auth;
   struct engine_resolution likely;
@@ -4177,6 +4219,7 @@ int main(void) {
   BEGIN_CATEGORY("compute_kaslr_info");
   RUN(test_compute_kaslr_info_uses_kernel_image_anchor);
   RUN(test_compute_kaslr_info_engine_pin_overrides_raw_anchor);
+  RUN(test_compute_kaslr_info_page_size_reaches_the_model);
   RUN(test_compute_kaslr_info_likely_window_reaches_the_model);
   RUN(test_compute_kaslr_info_directmap_base_follows_likely);
   RUN(test_compute_kaslr_info_falls_back_to_kernel_text);

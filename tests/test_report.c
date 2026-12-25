@@ -126,7 +126,7 @@ int main(void) {
   lv.cs = NULL;
   lv.n_cs = 0;
   lv.floor = CONF_BRUTE;
-  kasld_report_build(gv, lv, NULL, NULL, RPOSTURE_RANDOMIZED, 0, &r);
+  kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
 
   CHECK(r.n_quantities > 0);
   for (int i = 0; i < r.n_quantities; i++) {
@@ -181,7 +181,7 @@ int main(void) {
   lv.est = lest;
   lv.cs = NULL;
   lv.n_cs = 0;
-  kasld_report_build(gv, lv, NULL, NULL, RPOSTURE_RANDOMIZED, 0, &r);
+  kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
 
   for (int i = 0; i < r.n_quantities; i++) {
     const struct kasld_report_quantity *it = &r.quantities[i];
@@ -217,7 +217,7 @@ int main(void) {
     gv.cs = cs;
     gv.n_cs = 1;
     lv.est = NULL;
-    kasld_report_build(gv, lv, NULL, NULL, RPOSTURE_RANDOMIZED, 0, &r);
+    kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
 
     for (int i = 0; i < r.n_quantities; i++) {
       const struct kasld_report_quantity *it = &r.quantities[i];
@@ -276,7 +276,7 @@ int main(void) {
     gv.n_cs = 4;
     gv.floor = CONF_INFERRED;
     lv.est = NULL;
-    kasld_report_build(gv, lv, NULL, NULL, RPOSTURE_RANDOMIZED, 0, &r);
+    kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
 
     for (int i = 0; i < r.n_quantities; i++) {
       const struct kasld_report_quantity *it = &r.quantities[i];
@@ -339,7 +339,7 @@ int main(void) {
     gv.n_cs = N_HOLES;
     gv.floor = CONF_INFERRED;
     lv.est = NULL;
-    kasld_report_build(gv, lv, NULL, NULL, RPOSTURE_RANDOMIZED, 0, &r);
+    kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
 
     for (int i = 0; i < r.n_quantities; i++) {
       const struct kasld_report_quantity *it = &r.quantities[i];
@@ -378,7 +378,7 @@ int main(void) {
     gv.n_cs = 1;
     gv.floor = CONF_INFERRED;
     lv.est = NULL;
-    kasld_report_build(gv, lv, NULL, NULL, RPOSTURE_RANDOMIZED, 0, &r);
+    kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
 
     for (int i = 0; i < r.n_quantities; i++) {
       const struct kasld_report_quantity *it = &r.quantities[i];
@@ -407,7 +407,7 @@ int main(void) {
 
     /* Identical sets: the likely view reached the same answer, and saying so
      * twice would restate the proven one under a weaker grade. */
-    kasld_report_build(gv, lv, NULL, NULL, RPOSTURE_RANDOMIZED, 0, &r);
+    kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
     it = kasld_report_find(&r, Q_VA_BITS);
     CHECK(it != NULL);
     CHECK(it->guaranteed.shape == RSHAPE_SET);
@@ -427,7 +427,7 @@ int main(void) {
       c.conf = CONF_PARSED;
       estimate_meet(&lest[Q_VA_BITS], &quantities[Q_VA_BITS], &c);
     }
-    kasld_report_build(gv, lv, NULL, NULL, RPOSTURE_RANDOMIZED, 0, &r);
+    kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
     it = kasld_report_find(&r, Q_VA_BITS);
     CHECK(it != NULL);
     CHECK(kasld_report_likely_is_tighter(it));
@@ -467,7 +467,7 @@ int main(void) {
     memset(pts, 0, sizeof(pts));
     pts[Q_VIRT_IMAGE_BASE].present = 1;
     pts[Q_VIRT_IMAGE_BASE].value = lo + span / 2;
-    kasld_report_build(gv, lv, NULL, pts, RPOSTURE_RANDOMIZED, 0, &r);
+    kasld_report_build(gv, lv, NULL, pts, 0, RPOSTURE_RANDOMIZED, 0, &r);
     it = kasld_report_find(&r, Q_VIRT_IMAGE_BASE);
     CHECK(it != NULL);
     CHECK(it->guaranteed.candidates > 1);
@@ -480,7 +480,7 @@ int main(void) {
     memset(pts, 0, sizeof(pts));
     pts[Q_VIRT_IMAGE_BASE].present = 1;
     pts[Q_VIRT_IMAGE_BASE].value = gest[Q_VIRT_IMAGE_BASE].lo;
-    kasld_report_build(gv, lv, NULL, pts, RPOSTURE_RANDOMIZED, 0, &r);
+    kasld_report_build(gv, lv, NULL, pts, 0, RPOSTURE_RANDOMIZED, 0, &r);
     it = kasld_report_find(&r, Q_VIRT_IMAGE_BASE);
     CHECK(it != NULL);
     CHECK(it->guaranteed.candidates == 1);
@@ -491,7 +491,7 @@ int main(void) {
     memset(pts, 0, sizeof(pts));
     pts[Q_VIRT_IMAGE_BASE].present = 1;
     pts[Q_VIRT_IMAGE_BASE].value = gest[Q_VIRT_IMAGE_BASE].lo + 0x1000ul;
-    kasld_report_build(gv, lv, NULL, pts, RPOSTURE_RANDOMIZED, 0, &r);
+    kasld_report_build(gv, lv, NULL, pts, 0, RPOSTURE_RANDOMIZED, 0, &r);
     it = kasld_report_find(&r, Q_VIRT_IMAGE_BASE);
     CHECK(it != NULL);
     CHECK(!it->has_point);
@@ -528,7 +528,7 @@ int main(void) {
      * that the supplied value arrives would pass on a builder that ignored the
      * supply and happened to compute the same figure. */
     memset(pts, 0, sizeof(pts));
-    kasld_report_build(gv, lv, NULL, pts, RPOSTURE_RANDOMIZED, 0, &r);
+    kasld_report_build(gv, lv, NULL, pts, 0, RPOSTURE_RANDOMIZED, 0, &r);
     it = kasld_report_find(&r, Q_PAGE_OFFSET);
     CHECK(it != NULL);
     unsupplied = it->entropy_top;
@@ -536,7 +536,7 @@ int main(void) {
 
     memset(pts, 0, sizeof(pts));
     pts[Q_PAGE_OFFSET].entropy_top = 16384;
-    kasld_report_build(gv, lv, NULL, pts, RPOSTURE_RANDOMIZED, 0, &r);
+    kasld_report_build(gv, lv, NULL, pts, 0, RPOSTURE_RANDOMIZED, 0, &r);
     it = kasld_report_find(&r, Q_PAGE_OFFSET);
     CHECK(it != NULL);
     CHECK(it->entropy_top == 16384);
@@ -589,7 +589,7 @@ int main(void) {
       /* Unbound zero floor: still both edges, and counted over the whole of
        * the architecture's own window -- so the count equals the search top it
        * would be measured against, rather than being withheld. */
-      kasld_report_build(gv, lv, NULL, NULL, RPOSTURE_RANDOMIZED, 0, &r);
+      kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
       it = kasld_report_find(&r, zq);
       CHECK(it != NULL);
       CHECK(it->guaranteed.present);
@@ -607,7 +607,7 @@ int main(void) {
       gest[zq].hi_binding = 1;
       gest[zq].lo_conf = CONF_PARSED;
       gest[zq].hi_conf = CONF_PARSED;
-      kasld_report_build(gv, lv, NULL, NULL, RPOSTURE_RANDOMIZED, 0, &r);
+      kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
       it = kasld_report_find(&r, zq);
       CHECK(it != NULL);
       CHECK(it->guaranteed.present);
@@ -632,15 +632,15 @@ int main(void) {
     lv.n_cs = 0;
     lv.floor = CONF_BRUTE;
 
-    kasld_report_build(gv, lv, NULL, NULL, RPOSTURE_RANDOMIZED, 1, &r);
+    kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 1, &r);
     CHECK(r.replay == 1);
-    kasld_report_build(gv, lv, NULL, NULL, RPOSTURE_RANDOMIZED, 0, &r);
+    kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
     CHECK(r.replay == 0);
 
     /* An empty resolution returns early from the builder; the flag is set
      * before that return, so a run that resolved nothing is still labelled. */
     gv.est = NULL;
-    kasld_report_build(gv, lv, NULL, NULL, RPOSTURE_RANDOMIZED, 1, &r);
+    kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 1, &r);
     CHECK(r.replay == 1);
     CHECK(r.n_quantities == 0);
   }
@@ -670,7 +670,7 @@ int main(void) {
 
     /* A floor alone: the architecture's minimum bounds the grain from below and
      * says nothing about the kernel this run is looking at. */
-    kasld_report_build(gv, lv, NULL, NULL, RPOSTURE_RANDOMIZED, 0, &r);
+    kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
     it = kasld_report_find(&r, Q_VIRT_IMAGE_BASE);
     CHECK(it != NULL);
     CHECK(!it->align_exact);
@@ -681,7 +681,7 @@ int main(void) {
      * The count does not move -- only what the count is claimed to be. */
     gest[Q_VIRT_KASLR_ALIGN].lo = grain;
     gest[Q_VIRT_KASLR_ALIGN].hi = grain;
-    kasld_report_build(gv, lv, NULL, NULL, RPOSTURE_RANDOMIZED, 0, &r);
+    kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
     it = kasld_report_find(&r, Q_VIRT_IMAGE_BASE);
     CHECK(it != NULL);
     CHECK(it->align_min == grain);
@@ -693,7 +693,7 @@ int main(void) {
     if (grain > 1) {
       gest[Q_VIRT_KASLR_ALIGN].lo = grain / 2;
       gest[Q_VIRT_KASLR_ALIGN].hi = grain / 2;
-      kasld_report_build(gv, lv, NULL, NULL, RPOSTURE_RANDOMIZED, 0, &r);
+      kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
       it = kasld_report_find(&r, Q_VIRT_IMAGE_BASE);
       CHECK(it != NULL);
       CHECK(it->align_min == grain);
@@ -704,7 +704,8 @@ int main(void) {
   /* 12. The module row is counted on the allocator's own step where the
    *     architecture states one, and marked exact because that step IS the
    *     pitch rather than a floor under it. Where no step is declared the
-   *     page-granular floor stands and the count is a ceiling.
+   *     smallest page the architecture admits stands and the count is a
+   *     ceiling.
    *
    *     Asserted against the declaration rather than against a value, so this
    *     holds on every architecture `make test-cross` runs it on. */
@@ -720,7 +721,7 @@ int main(void) {
     lv.cs = NULL;
     lv.n_cs = 0;
     lv.floor = CONF_BRUTE;
-    kasld_report_build(gv, lv, NULL, NULL, RPOSTURE_RANDOMIZED, 0, &r);
+    kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
 
     it = kasld_report_find(&r, Q_MODULE_BASE);
     if (it != NULL) {
@@ -728,9 +729,58 @@ int main(void) {
       CHECK(it->align_min == (unsigned long)MODULES_BASE_RANDOM_STEP);
       CHECK(it->align_exact);
 #else
-      CHECK(it->align_min == (unsigned long)KASLD_LAYOUT_GRANULE);
+      CHECK(it->align_min == (unsigned long)PAGE_SIZE_MIN);
       CHECK(!it->align_exact);
 #endif
+    }
+  }
+
+  /* 13. A base the architecture gives no coarser grain is counted on the
+   *     target's page. Counted on a smaller one, a window on a 64 KiB-page
+   *     kernel states sixteen times the bases that fit. Where the architecture
+   *     states a grain of its own, the page size does not move it. */
+  {
+    const unsigned long page = 0x10000ul;
+    const enum kasld_quantity qs[] = {Q_MODULE_BASE, Q_PAGE_OFFSET};
+
+    tops(gest);
+    gv.est = gest;
+    gv.cs = NULL;
+    gv.n_cs = 0;
+    gv.floor = CONF_INFERRED;
+    lv.est = NULL;
+    lv.cs = NULL;
+    lv.n_cs = 0;
+    lv.floor = CONF_BRUTE;
+    for (size_t i = 0; i < sizeof(qs) / sizeof(qs[0]); i++) {
+      /* A window of whole 1 MiB steps, whatever the architecture's own is. */
+      gest[qs[i]].lo = (gest[qs[i]].lo + 0xffffful) & ~0xffffful;
+      gest[qs[i]].hi = gest[qs[i]].lo + 0x100000ul;
+    }
+
+    kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
+    const struct kasld_report small = r;
+    kasld_report_build(gv, lv, NULL, NULL, page, RPOSTURE_RANDOMIZED, 0, &r);
+
+    for (size_t i = 0; i < sizeof(qs) / sizeof(qs[0]); i++) {
+      const struct kasld_report_quantity *a = kasld_report_find(&small, qs[i]);
+      const struct kasld_report_quantity *b = kasld_report_find(&r, qs[i]);
+      int fixed_grain = qs[i] == Q_PAGE_OFFSET && RANDOMIZE_MEMORY_ALIGN > 0;
+#ifdef MODULES_BASE_RANDOM_STEP
+      if (qs[i] == Q_MODULE_BASE)
+        fixed_grain = 1;
+#endif
+      CHECK(a != NULL && b != NULL);
+      if (fixed_grain) {
+        CHECK(b->align_min == a->align_min);
+        CHECK(b->guaranteed.candidates == a->guaranteed.candidates);
+        continue;
+      }
+      CHECK(a->align_min == (unsigned long)PAGE_SIZE_MIN);
+      CHECK(a->guaranteed.candidates == 0x100000ul / PAGE_SIZE_MIN + 1);
+      CHECK(b->align_min == page);
+      CHECK(b->guaranteed.candidates == 0x100000ul / page + 1);
+      CHECK(!b->align_exact);
     }
   }
 
