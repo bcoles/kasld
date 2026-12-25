@@ -5,7 +5,7 @@
 // The kernel image must fit entirely within physical RAM. The cleanest
 // statement of that on a decoupled arch is:
 //
-//   phys_image_base <= dram_top - kernel_size
+//   phys_image_base <= dram_top + 1 - kernel_size
 //
 // where dram_top is the highest spanned-RAM physical address observed
 // from the system's memory map (REGION_RAM POS_TOP — emitted by

@@ -6,7 +6,7 @@
 // top of physical RAM, so on a coupled arch the highest observed RAM address
 // caps the virtual text base:
 //
-//   phys_ceiling = dram_top - kernel_size
+//   phys_ceiling = dram_top + 1 - kernel_size
 //   virt_ceiling = (phys_ceiling - PHYS_OFFSET) + PAGE_OFFSET_runtime
 //                  + IMAGE_BASE_OFFSET                (aligned down)
 //
@@ -14,7 +14,8 @@
 // virt_ceiling_from_memtotal, so it fires only once virt_page_offset is pinned.
 // As a pure rule it takes kernel_size from evidence_image_size_min()
 // (emitted by the bridge / a component), never by reading /boot itself.
-// dram_top is the max `hi` of any RAM-region address observation.
+// dram_top is the max `hi` of any RAM-region address observation, the address
+// of the last byte of RAM.
 //
 // Decoupled arches: inert (the physical ceilings cover that case directly).
 // ---
@@ -65,7 +66,7 @@ int rule_dram_ceiling(const struct evidence_set *ev, const struct estimate *est,
   if (dram_top <= PHYS_OFFSET || dram_top - PHYS_OFFSET <= kernel_size)
     return 0;
 
-  unsigned long phys_ceiling = dram_top - kernel_size;
+  unsigned long phys_ceiling = dram_top - kernel_size + 1; /* hi inclusive */
   unsigned long phys_span = phys_ceiling - (unsigned long)PHYS_OFFSET;
   /* A 32-bit highmem kernel linearly maps only lowmem; a phys ceiling that lies
    * in highmem projects above the address space, so page_offset + phys_span

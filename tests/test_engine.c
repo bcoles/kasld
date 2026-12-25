@@ -1791,6 +1791,45 @@ static void test_virt_ceiling_from_memtotal(void) {
 #endif
 }
 
+/* The preferred path: a RAM extent, whose end is the address of the last byte.
+ * The highest base that fits is one past that byte less the image size. */
+static void test_virt_ceiling_from_ram_extent(void) {
+  struct engine e;
+  engine_init(&e);
+  unsigned long dram_end = PHYS_OFFSET + 0x40000000ul; /* 1 GiB of RAM */
+  unsigned long po = po_admissible(0);
+  struct observation pl = mk_obs(KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, po,
+                                 LO_SET, POS_BASE, CONF_PARSED);
+  evidence_add(&e.ev, &pl);
+
+  struct observation ram;
+  memset(&ram, 0, sizeof(ram));
+  ram.value_kind = OBS_ADDRESS;
+  ram.type = KASLD_TYPE_PHYS;
+  ram.region = REGION_RAM;
+  ram.hi = dram_end - 1;
+  ram.set_mask = HI_SET;
+  ram.conf = CONF_PARSED;
+  evidence_add(&e.ev, &ram);
+
+  const rule_fn rules[] = {rule_page_offset_from_landmark,
+                           rule_virt_ceiling_from_memtotal};
+  engine_run(&e, rules, 2);
+
+  struct estimate vtop;
+  quantities[Q_VIRT_IMAGE_BASE].init_top(&vtop);
+#if !TEXT_TRACKS_DIRECTMAP
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == vtop.hi); /* inert on decoupled */
+#else
+  unsigned long expect = kasld_floor_virt_text_bound(
+      ((dram_end - KASLD_MIN_IMAGE_SIZE) - PHYS_OFFSET) + po +
+          IMAGE_BASE_OFFSET,
+      KASLR_VIRT_ALIGN);
+  if (expect > VIRT_TEXT_MIN_DEFAULT_CONFIG && expect < vtop.hi)
+    TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == expect);
+#endif
+}
+
 /* phys_bits_ceiling: CPU physical-address-width ceiling. */
 
 static void test_phys_bits_ceiling(void) {
@@ -1846,7 +1885,7 @@ static void test_dram_ceiling(void) {
   struct engine e;
   engine_init(&e);
   unsigned long ksize = 0x1000000ul;                   /* 16 MiB image */
-  unsigned long dram_top = PHYS_OFFSET + 0x40000000ul; /* 1 GiB of RAM */
+  unsigned long dram_end = PHYS_OFFSET + 0x40000000ul; /* 1 GiB of RAM */
   struct observation is = mk_scalar(SF_IMAGE_SIZE_MIN, ksize, CONF_PARSED);
   evidence_add(&e.ev, &is);
 
@@ -1864,7 +1903,7 @@ static void test_dram_ceiling(void) {
   ram.value_kind = OBS_ADDRESS;
   ram.type = KASLD_TYPE_PHYS;
   ram.region = REGION_RAM;
-  ram.hi = dram_top;
+  ram.hi = dram_end - 1; /* the last byte of RAM */
   ram.set_mask = HI_SET;
   ram.conf = CONF_PARSED;
   evidence_add(&e.ev, &ram);
@@ -1878,7 +1917,7 @@ static void test_dram_ceiling(void) {
   TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == vtop.hi); /* inert on decoupled */
 #else
   unsigned long expect = kasld_floor_virt_text_bound(
-      ((dram_top - ksize) - PHYS_OFFSET) + po + IMAGE_BASE_OFFSET,
+      ((dram_end - ksize) - PHYS_OFFSET) + po + IMAGE_BASE_OFFSET,
       KASLR_VIRT_ALIGN);
   if (expect > VIRT_TEXT_MIN_DEFAULT_CONFIG && expect < vtop.hi)
     TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == expect);
@@ -1914,13 +1953,13 @@ static void test_dram_ceiling_no_highmem_wrap(void) {
   unsigned long vmin = (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG;
   unsigned long target = vmin + (vtop.hi - vmin) / 2;
   unsigned long phys_span = target - po - (unsigned long)IMAGE_BASE_OFFSET;
-  unsigned long dram_top = (unsigned long)PHYS_OFFSET + ksize + phys_span;
+  unsigned long dram_end = (unsigned long)PHYS_OFFSET + ksize + phys_span;
   struct observation ram;
   memset(&ram, 0, sizeof(ram));
   ram.value_kind = OBS_ADDRESS;
   ram.type = KASLD_TYPE_PHYS;
   ram.region = REGION_RAM;
-  ram.hi = dram_top;
+  ram.hi = dram_end - 1;
   ram.set_mask = HI_SET;
   ram.conf = CONF_PARSED;
   evidence_add(&e.ev, &ram);
@@ -10778,6 +10817,7 @@ int main(void) {
   RUN(test_phys_ceiling_prefers_dram_top_over_memtotal);
   RUN(test_phys_ceiling_no_dram_floor);
   RUN(test_virt_ceiling_from_memtotal);
+  RUN(test_virt_ceiling_from_ram_extent);
   RUN(test_phys_bits_ceiling);
   RUN(test_phys_bits_absent);
   RUN(test_image_size_text_data_gap);

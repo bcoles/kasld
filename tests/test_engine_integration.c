@@ -1412,10 +1412,10 @@ static void test_full_engine_ppc_memory_limit_caps_dram(void) {
 
   const struct estimate *vt = &e.est[Q_VIRT_IMAGE_BASE];
   TH_CHECK(!estimate_is_bottom(vt, &quantities[Q_VIRT_IMAGE_BASE]));
-  /* dram_ceiling: phys_ceiling = (limit-1) - ksize; virt_ceiling = that +
-   * PAGE_OFFSET + IMAGE_BASE_OFFSET. The resolved hi must be at or below that.
-   */
-  const unsigned long virt_ceiling = (limit - 1 - ksize) + 0xc000000000000000ul;
+  /* dram_ceiling: the image may end where the limit is, so phys_ceiling =
+   * limit - ksize; virt_ceiling = that + PAGE_OFFSET + IMAGE_BASE_OFFSET. The
+   * resolved hi must be at or below that. */
+  const unsigned long virt_ceiling = (limit - ksize) + 0xc000000000000000ul;
   TH_CHECK(vt->hi <= virt_ceiling);
   /* And the true text base (phys 0 / virt 0xc00...000) is still admitted. */
   const unsigned long t_virt = 0xc000000000000000ul;
@@ -2583,6 +2583,40 @@ static void test_full_engine_x86_32_low_ram_base_sound(void) {
 #endif
 }
 
+/* REGRESSION: an image may end on the last byte of RAM. The end of a RAM extent
+ * is that byte's address, so subtracting the image size from it lands one below
+ * the highest base that fits, and rounding to the grid then takes a whole slot
+ * more. Coupled arches whose linear map starts at a fixed physical address: the
+ * ceiling reaches the virtual base through that map. */
+static void test_full_engine_image_ends_at_ram_top_sound(void) {
+#if TEXT_TRACKS_DIRECTMAP && LINEAR_MAP_ANCHOR != LM_ANCHOR_LOAD_ADDR
+  const unsigned long image = 0x1000000ul, phys = 0x7000000ul;
+  const unsigned long ram_end = 0x8000000ul;
+  const unsigned long virt = (unsigned long)PAGE_OFFSET + phys;
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+  struct engine e;
+  engine_init(&e);
+
+  TH_CHECK(phys + image == ram_end);
+  add_addr(&e, KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, (unsigned long)PAGE_OFFSET,
+           0, "page_offset");
+  add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, 0, ram_end - 1, NULL);
+  add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
+  engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
+
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo <= virt);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi >= virt);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo <= phys);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi >= phys);
+#if IMAGE_BASE_OFFSET == 0
+  /* Nor any higher: the next slot up would end past RAM. */
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == virt);
+#endif
+#endif
+}
+
 /* Property test: x86_32 whole-engine containment — a COUPLED arch. Kernel text
  * sits in the linear map, so virt and phys text bases share one KASLR slide:
  * virt = fixture_coupled_virt(phys). The generator draws phys and derives
@@ -2614,9 +2648,11 @@ static void test_full_engine_property_x86_32(void) {
     unsigned long po = po_choices[prop_rand(&r) %
                                   (sizeof(po_choices) / sizeof(po_choices[0]))];
     unsigned long virt = phys - (unsigned long)PHYS_OFFSET + po;
-    unsigned long memtotal = phys + image +
-                             (unsigned long)(prop_rand(&r) % 0x08000000ull) +
-                             0x02000000ul;
+    /* Half the runs end RAM where the image ends, so that a ceiling rounded too
+     * far down excludes it. */
+    unsigned long memtotal = phys + image;
+    if (prop_coin(&r))
+      memtotal += (unsigned long)(prop_rand(&r) % 0x08000000ull) + 0x02000000ul;
 
     struct engine e;
     engine_init(&e);
@@ -2735,8 +2771,10 @@ static void test_full_engine_property_riscv32(void) {
     unsigned long virt = 0xc0002000ul;
     unsigned long phys = load + 0x2000ul;
     unsigned long ram_lo = prop_coin(&r) ? dram : load;
-    unsigned long ram_hi = load + image + 0x04000000ul - 1 +
-                           (unsigned long)(prop_rand(&r) % 0x10000000ull);
+    /* Half the runs end RAM where the image ends. */
+    unsigned long ram_hi = phys + image - 1;
+    if (prop_coin(&r))
+      ram_hi += (unsigned long)(prop_rand(&r) % 0x10000000ull) + 0x04000000ul;
 
     struct engine e;
     engine_init(&e);
@@ -2791,9 +2829,11 @@ static void test_full_engine_property_ppc64(void) {
                                       (unsigned long)KASLR_PHYS_ALIGN);
     unsigned long virt =
         phys - (unsigned long)PHYS_OFFSET + (unsigned long)PAGE_OFFSET;
-    unsigned long memtotal = phys + image +
-                             (unsigned long)(prop_rand(&r) % 0x40000000ull) +
-                             0x10000000ul;
+    /* Half the runs end RAM where the image ends, so that a ceiling rounded too
+     * far down excludes it. */
+    unsigned long memtotal = phys + image;
+    if (prop_coin(&r))
+      memtotal += (unsigned long)(prop_rand(&r) % 0x40000000ull) + 0x10000000ul;
 
     struct engine e;
     engine_init(&e);
@@ -2886,9 +2926,11 @@ static void test_full_engine_property_ppc32(void) {
     unsigned long virt = phys - (unsigned long)PHYS_OFFSET + po;
     if (virt < (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG)
       continue;
-    unsigned long memtotal = phys + image +
-                             (unsigned long)(prop_rand(&r) % 0x10000000ull) +
-                             0x04000000ul;
+    /* Half the runs end RAM where the image ends, so that a ceiling rounded too
+     * far down excludes it. */
+    unsigned long memtotal = phys + image;
+    if (prop_coin(&r))
+      memtotal += (unsigned long)(prop_rand(&r) % 0x10000000ull) + 0x04000000ul;
 
     struct engine e;
     engine_init(&e);
@@ -3054,8 +3096,10 @@ static void test_full_engine_property_arm32(void) {
     unsigned long ram_lo = prop_coin(&r) ? dram : block;
     if (text_off > 0x200000ul && prop_coin(&r))
       ram_lo = block + 0x200000ul;
-    unsigned long ram_hi = phys + image + 0x04000000ul - 1 +
-                           (unsigned long)(prop_rand(&r) % 0x10000000ull);
+    /* Half the runs end RAM where the image ends. */
+    unsigned long ram_hi = phys + image - 1;
+    if (prop_coin(&r))
+      ram_hi += (unsigned long)(prop_rand(&r) % 0x10000000ull) + 0x04000000ul;
 
     struct engine e;
     engine_init(&e);
@@ -3219,11 +3263,11 @@ static void test_full_engine_property_mips32(void) {
      * STEXT_OFFSET/STEXT_OFFSET_MAX — a generator drawing from the constants
      * under test cannot contradict them. */
     unsigned long head = prop_coin(&r) ? 0x400ul : 0ul;
-    /* Half the runs leave one page of RAM above the image, so that a ceiling
-     * rounded too far down excludes it. The rest are deliberately allowed past
-     * the linear map's reach: a machine with more RAM than KSEG0 covers is the
+    /* Half the runs end RAM where the image ends, so that a ceiling rounded too
+     * far down excludes it. The rest are deliberately allowed past the linear
+     * map's reach: a machine with more RAM than KSEG0 covers is the
      * configuration this arch adds. */
-    unsigned long memtotal = phys + image + 0x1000ul;
+    unsigned long memtotal = phys + image;
     if (prop_coin(&r))
       memtotal += (unsigned long)(prop_rand(&r) % 0x20000000ull) + 0x04000000ul;
 
@@ -3317,9 +3361,11 @@ static void test_full_engine_property_loongarch64(void) {
         virt - (unsigned long)PAGE_OFFSET + (unsigned long)PHYS_OFFSET;
     unsigned long head =
         heads[prop_rand(&r) % (sizeof(heads) / sizeof(heads[0]))];
-    unsigned long memtotal = phys + image +
-                             (unsigned long)(prop_rand(&r) % 0x40000000ull) +
-                             0x10000000ul;
+    /* Half the runs end RAM where the image ends, so that a ceiling rounded too
+     * far down excludes it. */
+    unsigned long memtotal = phys + image;
+    if (prop_coin(&r))
+      memtotal += (unsigned long)(prop_rand(&r) % 0x40000000ull) + 0x10000000ul;
 
     struct engine e;
     engine_init(&e);
@@ -3589,9 +3635,9 @@ static void test_full_engine_property_mips64(void) {
      * head.S reserves 0x400 before _stext, except where the exception fill is
      * configured out and the gap is 0. */
     unsigned long head = prop_coin(&r) ? 0x400ul : 0ul;
-    /* Half the runs leave one page of RAM above the image, so that a ceiling
-     * rounded too far down excludes it. */
-    unsigned long memtotal = phys + image + 0x1000ul;
+    /* Half the runs end RAM where the image ends, so that a ceiling rounded too
+     * far down excludes it. */
+    unsigned long memtotal = phys + image;
     if (prop_coin(&r))
       memtotal += (unsigned long)(prop_rand(&r) % 0x20000000ull) + 0x08000000ul;
 
@@ -4069,6 +4115,7 @@ int main(void) {
   RUN(test_full_engine_mips_link_address_off_step_sound);
   RUN(test_full_engine_property_riscv64);
   RUN(test_full_engine_property_s390);
+  RUN(test_full_engine_image_ends_at_ram_top_sound);
   RUN(test_full_engine_property_x86_32);
   RUN(test_full_engine_property_mips64);
   RUN(test_full_engine_property_arm64_va);

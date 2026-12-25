@@ -9,9 +9,11 @@
 // maps to a virtual upper bound. It carries the SAME dram_top-vs-MemTotal
 // discipline as phys_ceiling_from_memtotal:
 //
-//   preferred:  virt_ceiling = PAGE_OFFSET_runtime + (dram_top - PHYS_OFFSET)
+//   preferred:  virt_ceiling = PAGE_OFFSET_runtime
+//                              + (dram_top + 1 - PHYS_OFFSET)
 //                              - min_image + IMAGE_BASE_OFFSET
 //               from the spanned DRAM extent (zoneinfo REGION_RAM POS_TOP),
+//               whose dram_top is the address of the last byte,
 //               at observation confidence — reaches the guaranteed window.
 //   fallback:   PAGE_OFFSET_runtime + (phys_floor - PHYS_OFFSET) + MemTotal
 //                              - min_image + IMAGE_BASE_OFFSET
@@ -118,7 +120,7 @@ int rule_virt_ceiling_from_memtotal(const struct evidence_set *ev,
     unsigned long virt_top = virt_page_offset + dram_span;
     if (virt_top <= min_image)
       return 0;
-    ceiling = virt_top - min_image + IMAGE_BASE_OFFSET;
+    ceiling = virt_top - min_image + 1 + IMAGE_BASE_OFFSET; /* hi inclusive */
     src_a = tsrc;
     cconf = tconf;
   } else {
