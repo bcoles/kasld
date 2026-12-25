@@ -20,6 +20,10 @@
 // stating it. All five are required: a missing figure makes the sum a partial
 // total, which bounds nothing.
 //
+// riscv is the exception. Kernels there have linked the init sections below
+// _text, outside the footprint, and the line does not say where they are, so
+// the init figure is required but not counted.
+//
 // UPPER BOUND — the "reserved" figure, which is every present page the
 // allocator did not receive. The image is reserved before the allocator starts
 // and its init sections are not freed until much later in boot, long after this
@@ -78,7 +82,7 @@ KASLD_META("method:parsed\n"
 #define F_ALL_SECTIONS (F_CODE | F_RWDATA | F_RODATA | F_INIT | F_BSS)
 
 struct mem_line {
-  unsigned long sections_kib; /* running sum of the five section figures */
+  unsigned long sections_kib; /* running sum of the F_IN_FOOTPRINT figures */
   unsigned long reserved_kib;
   unsigned seen;
   int have_reserved;
@@ -87,6 +91,13 @@ struct mem_line {
 /* Smallest sum worth believing: a real kernel's sections run to megabytes, so
  * anything under this is a misparse rather than a very small kernel. */
 #define MEM_SIZES_MIN_KIB 512UL
+
+/* Sections known to lie between _text and _end, and so counted in the sum. */
+#if defined(__riscv)
+#define F_IN_FOOTPRINT (F_ALL_SECTIONS & ~F_INIT)
+#else
+#define F_IN_FOOTPRINT F_ALL_SECTIONS
+#endif
 
 static const struct {
   const char *label;
@@ -120,7 +131,8 @@ static void take_token(struct mem_line *m, const char *tok) {
     if (m->seen & k_fields[i].bit)
       return;
     m->seen |= k_fields[i].bit;
-    m->sections_kib += v;
+    if (k_fields[i].bit & F_IN_FOOTPRINT)
+      m->sections_kib += v;
     return;
   }
   if (strcmp(end, "reserved") == 0 && !m->have_reserved) {

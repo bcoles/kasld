@@ -10,7 +10,9 @@
 // readers return REAL values parsed from the running kernel's image, never a
 // guess:
 //
-//   - EFI/PE Image header (arm64, riscv64): exact image_size (_end - _text).
+//   - EFI/PE Image header: image_size, which is _end - _text on arm64 and so
+//     exact, and _end - _start on riscv, where _text lies above _start and the
+//     figure is an upper bound only.
 //   - x86 bzImage setup header: exact init_size (no privilege; not
 //   boot_params).
 //   - ELF vmlinux (ppc, mips, ...): _end - _text from its own symbol table.
@@ -19,9 +21,10 @@
 //   - whole-file gzip vmlinuz: the ISIZE trailer = decompressed size
 //     (_edata - _text). This EXCLUDES BSS, so it is a sound lower bound only,
 //     not a footprint upper bound.
-//   - EFI zboot container (arm64, riscv64, loongarch64): the exact footprint
-//     its payload declares, read by the component, which corroborates it
-//     against the container's own length word before using either.
+//   - EFI zboot container (arm64, riscv64, loongarch64): the size its payload's
+//     Image header states, bounding what that header bounds, read by the
+//     component, which corroborates it against the container's own length word
+//     before using either.
 //   - .BTF section length (/sys/kernel/btf/vmlinux): a section inside the
 //     image, so its length is a sound lower bound. The weakest of the readers
 //     and the only one needing neither /boot nor dmesg nor a relaxed sysctl.
@@ -31,10 +34,11 @@
 //     whose vmlinuz exposes no size field; vmlinuz is world-readable where
 //     System.map usually is not.
 //
-// The first four are exact and serve both directions; the component emits them
-// as both SF_IMAGE_SIZE_MIN and SF_IMAGE_SIZE_MAX. The gzip and file-size
-// readers are lower-bound-only, emitted as SF_IMAGE_SIZE_MIN. The file size is
-// used at ratio 1.0 only (a sound
+// Each reader reports which end of the footprint its answer bounds, and the
+// component emits SF_IMAGE_SIZE_MIN, SF_IMAGE_SIZE_MAX or both to match. The
+// gzip and file-size readers are lower-bound-only, and answer only where
+// BOOT_IMAGE_SIZE_FLOORS_FOOTPRINT says a size measured on the file is one. The
+// file size is used at ratio 1.0 only (a sound
 // lower bound) -- there is deliberately no ratio ABOVE 1.0, which would
 // over-estimate the footprint and be unsound for the ceiling. ELF vmlinux is
 // excluded from the file-size bound: its on-disk symbol/section data is not
@@ -113,8 +117,9 @@ kasld_image_size_plausible(unsigned long long v) {
  *
  * Three values and not a flag because all three occur. x86's bzImage init_size
  * is at or above the footprint and never below it (arch/x86/boot/header.S takes
- * the greater of the image and the decompressor's workspace), so it bounds the
- * image-base floor alone; a span resting on a partial symbol pair is at or
+ * the greater of the image and the decompressor's workspace), and so is riscv's
+ * image_size, which counts what is linked ahead of _text; those bound the
+ * image-base floor alone. A span resting on a partial symbol pair is at or
  * below, so it bounds the ceiling alone; only a declared _end - _text is both.
  */
 enum kasld_image_bound {
@@ -132,6 +137,17 @@ kasld_image_bounded(unsigned long v, enum kasld_image_bound kind,
   if (out)
     *out = v ? kind : KIMG_BOUND_NONE;
   return v;
+}
+
+/* A size measured on the /boot file -- its length, or the decompressed length
+ * it records -- as a lower bound on the footprint. Whether it is one belongs to
+ * the architecture, so every reader that measures the file returns through this
+ * and answers nothing where BOOT_IMAGE_SIZE_FLOORS_FOOTPRINT is 0. */
+__attribute__((unused)) static unsigned long
+kasld_image_file_floor(unsigned long long v, enum kasld_image_bound *bound) {
+  return kasld_image_bounded(
+      BOOT_IMAGE_SIZE_FLOORS_FOOTPRINT ? kasld_image_size_plausible(v) : 0,
+      KIMG_BOUND_LOWER, bound);
 }
 
 /* Little-endian field reads over a caller-bounded buffer. Every image header
@@ -161,8 +177,9 @@ __attribute__((unused)) static uint64_t kasld_rd_le64(const uint8_t *p) {
 #define KIMG_MAGIC_RISCV 0x05435352u /* "RSC\x05" */
 #define KIMG_MAGIC_LINUX_PE 0x818223cdu
 
-/* The exact in-memory extent (_end - _text, BSS included) declared in the first
- * 64 bytes of a decompressed kernel image, or 0 when the prefix declares none.
+/* The in-memory extent, BSS included, declared in the first 64 bytes of a
+ * decompressed kernel image, or 0 when the prefix declares none. *bound says
+ * which end of the footprint it proves, and may be NULL.
  *
  * arm64 and riscv64 place image_size as a u64 LE at offset 16 behind their own
  * magic at offset 56 (arch/arm64/include/asm/image.h,
@@ -172,9 +189,19 @@ __attribute__((unused)) static uint64_t kasld_rd_le64(const uint8_t *p) {
  * offset 56 -- which an x86 bzImage carries too, over unrelated bytes at offset
  * 16. `established` therefore gates that magic: it is set only for a payload
  * taken out of an EFI zboot container, which exists for arm64, riscv and
- * loongarch alone, so no x86 image can reach the offset-16 read through it. */
+ * loongarch alone, so no x86 image can reach the offset-16 read through it.
+ *
+ * arm64 and loongarch64 count from _text, which is the footprint itself. riscv
+ * counts from _start (arch/riscv/kernel/head.S), and _text follows everything
+ * linked between the two: the head section, and on some kernels the init
+ * sections as well (arch/riscv/kernel/vmlinux.lds.S). Nothing in the header
+ * says how much that is, so there the figure is an upper bound and no more. */
 __attribute__((unused)) static unsigned long
-kasld_image_extent_from_prefix(const uint8_t *p, size_t n, int established) {
+kasld_image_extent_from_prefix(const uint8_t *p, size_t n, int established,
+                               enum kasld_image_bound *bound) {
+  if (bound)
+    *bound = KIMG_BOUND_NONE;
+
   /* 60 bytes: the magic is the last field read, at offsets 56-59. */
   if (n < 60)
     return 0;
@@ -185,16 +212,18 @@ kasld_image_extent_from_prefix(const uint8_t *p, size_t n, int established) {
     return 0;
 
   uint64_t extent = kasld_rd_le64(p + 16);
-  return kasld_image_size_plausible(extent);
+  return kasld_image_bounded(
+      kasld_image_size_plausible(extent),
+      magic == KIMG_MAGIC_RISCV ? KIMG_BOUND_UPPER : KIMG_BOUND_EXACT, bound);
 }
 
-/* Read exact image_size from a Linux EFI/PE Image header (arm64, riscv64).
+/* Read image_size from a Linux EFI/PE Image header (arm64, riscv64).
  * The header (arch/arm64/include/asm/image.h, arch/riscv/include/asm/image.h)
  * places image_size as a u64 LE field at byte offset 16, with "MZ" at offset 0
  * and an arch magic at offset 56 ("ARM\x64" / "RSC\x05"). An x86 bzImage also
  * starts with "MZ" but has a different layout, so the offset-56 magic is
- * required before trusting offset 16. image_size is _end - _text (includes
- * BSS): the exact footprint. Returns 0 on failure. */
+ * required before trusting offset 16. Which end of the footprint image_size
+ * bounds is kasld_image_extent_from_prefix()'s answer. Returns 0 on failure. */
 __attribute__((unused)) static unsigned long
 kasld_image_size_from_header(const char *release,
                              enum kasld_image_bound *bound) {
@@ -223,9 +252,9 @@ kasld_image_size_from_header(const char *release,
      * the two arch magics are accepted. An x86 bzImage carries "MZ" and
      * LINUX_PE_MAGIC but not these, so it falls through to the other readers
      * rather than having its offset-16 bytes read as a size. */
-    unsigned long image_size = kasld_image_extent_from_prefix(hdr, n, 0);
+    unsigned long image_size = kasld_image_extent_from_prefix(hdr, n, 0, bound);
     if (image_size)
-      return kasld_image_bounded(image_size, KIMG_BOUND_EXACT, bound);
+      return image_size;
   }
   return 0;
 }
@@ -688,7 +717,9 @@ __attribute__((unused)) static int kasld_zboot_header(const uint8_t *h,
  * 1f 8b 08 at offset 0), via its ISIZE trailer -- the last four bytes of the
  * file -- with no actual decompression. The result is _edata - _text: it
  * EXCLUDES BSS, so it is a sound LOWER bound on the footprint but not an upper
- * bound. Returns 0 if the file does not begin a gzip stream. */
+ * bound. Returns 0 if the file does not begin a gzip stream, and wherever what
+ * the stream holds does not start at _text or is not a flat image (see
+ * kasld_image_file_floor). */
 __attribute__((unused)) static unsigned long
 kasld_image_size_from_gzip(const char *release, enum kasld_image_bound *bound) {
   if (bound)
@@ -733,8 +764,9 @@ kasld_image_size_from_gzip(const char *release, enum kasld_image_bound *bound) {
       isize = kasld_gzip_isize(fp, fsize);
 
     fclose(fp);
-    if (kasld_image_size_plausible(isize))
-      return kasld_image_bounded(isize, KIMG_BOUND_LOWER, bound);
+    isize = kasld_image_file_floor(isize, bound);
+    if (isize)
+      return isize;
   }
   return 0;
 }
@@ -833,7 +865,8 @@ kasld_image_size_from_zimage(const char *release,
  * ELF vmlinux is rejected: an ELF file carries symbol/section data that is NOT
  * loaded, so its on-disk size can EXCEED the footprint and is not a lower bound
  * (ppc/mips are read exactly by kasld_image_size_from_elf first). Returns 0 on
- * an unreadable file, an ELF, or a size below the plausibility floor. */
+ * an unreadable file, an ELF, a size below the plausibility floor, or an
+ * architecture whose file size bounds nothing (see kasld_image_file_floor). */
 __attribute__((unused)) static unsigned long
 kasld_image_size_from_vmlinuz(const char *release,
                               enum kasld_image_bound *bound) {
@@ -853,9 +886,7 @@ kasld_image_size_from_vmlinuz(const char *release,
   if (n == sizeof(magic) && magic[0] == 0x7f && magic[1] == 'E' &&
       magic[2] == 'L' && magic[3] == 'F')
     return 0; /* ELF on-disk size is not a footprint lower bound */
-  return kasld_image_bounded(
-      sz < 0 ? 0 : kasld_image_size_plausible((unsigned long long)sz),
-      KIMG_BOUND_LOWER, bound);
+  return kasld_image_file_floor(sz < 0 ? 0 : (unsigned long long)sz, bound);
 }
 
 /* The blob's size where its CONTENT cannot be read at all.
@@ -866,22 +897,18 @@ kasld_image_size_from_vmlinuz(const char *release,
  * dram_ceiling declines outright without a size, leaving the physical ceiling
  * at the architectural top rather than a DRAM-relative one.
  *
- * The size alone still bounds the footprint from below, but only for a blob --
- * an ELF carries unloaded symbol and section data and can exceed its footprint.
- * Which one this architecture ships is BOOT_IMAGE_SIZE_FLOORS_FOOTPRINT, and it
- * is consulted only here, where nothing better is available: an open that
- * SUCCEEDS is left to the readers above, whose magic check rejects a stray ELF
- * on its own evidence rather than on the axis.
+ * The size alone still bounds the footprint from below, but only where
+ * BOOT_IMAGE_SIZE_FLOORS_FOOTPRINT says so -- an ELF, for one, carries unloaded
+ * symbol and section data and can exceed its footprint, and here its magic
+ * cannot be read to tell. An open that SUCCEEDS is left to the readers above.
  *
- * Emitted as a lower bound and never as an exact size. Returns 0 where the
- * architecture ships an ELF, where the file opens, or where the size is
- * implausible. */
+ * Emitted as a lower bound and never as an exact size. Returns 0 where the axis
+ * is 0, where the file opens, or where the size is implausible. */
 __attribute__((unused)) static unsigned long
 kasld_image_size_from_stat(const char *release, enum kasld_image_bound *bound) {
   if (bound)
     *bound = KIMG_BOUND_NONE;
 
-#if BOOT_IMAGE_SIZE_FLOORS_FOOTPRINT
   char path[256];
   struct stat st;
 
@@ -895,13 +922,7 @@ kasld_image_size_from_stat(const char *release, enum kasld_image_bound *bound) {
     return 0; /* absent, not withheld -- nothing to bound */
   if (kasld_stat(path, &st) != 0 || st.st_size < 0)
     return 0;
-  return kasld_image_bounded(
-      kasld_image_size_plausible((unsigned long long)st.st_size),
-      KIMG_BOUND_LOWER, bound);
-#else
-  (void)release;
-  return 0;
-#endif
+  return kasld_image_file_floor((unsigned long long)st.st_size, bound);
 }
 
 /* The .BTF section's length, from /sys/kernel/btf/vmlinux.

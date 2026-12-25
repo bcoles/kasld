@@ -3,12 +3,14 @@
 // Emit the kernel image size, read from the running kernel's /boot artefacts.
 // The footprint is a two-ended interval; what each source proves decides which
 // fact(s) it emits:
-//   exact source (Image header / x86 bzImage / ELF / System.map / arm32 zImage
-//     table / EFI zboot payload) — the exact in-memory footprint
+//   exact source (arm64 Image header / ELF / System.map / arm32 zImage table /
+//     arm64 or loongarch64 EFI zboot payload) — the exact in-memory footprint
 //     (_end - _text); sound in both directions, so emits BOTH
 //     SF_IMAGE_SIZE_MIN (ceiling) and SF_IMAGE_SIZE_MAX (floor).
-//   lower-bound source (gzip ISIZE / compressed vmlinuz size) — below the
-//     footprint (excludes BSS), so emits SF_IMAGE_SIZE_MIN only.
+//   upper-bound source (x86 bzImage init_size / riscv Image header or zboot
+//     payload) — at or above the footprint, so emits SF_IMAGE_SIZE_MAX only.
+//   lower-bound source (partial symbol pair / gzip ISIZE / compressed vmlinuz
+//     size) — at or below the footprint, so emits SF_IMAGE_SIZE_MIN only.
 // x86 also supplies both facts from boot_params (boot_params_facts.c).
 //
 // An EFI zboot vmlinuz is a container, not a kernel image: the kernel inside it
@@ -141,8 +143,8 @@ static size_t payload_prefix(int fd, uint8_t *out, size_t n) {
 #endif
 }
 
-/* The exact footprint declared by the kernel image inside an EFI zboot
- * container, or 0.
+/* The size declared by the kernel image inside an EFI zboot container, or 0,
+ * with *bound as kasld_image_extent_from_prefix() gives it.
  *
  * Two independent encodings of the same number must agree: the container's
  * length word -- the padded payload length, which Makefile.zboot sets from the
@@ -155,8 +157,8 @@ static size_t payload_prefix(int fd, uint8_t *out, size_t n) {
  *
  * A payload whose compressor has no decoder here is left alone: the container
  * still yields its lower bound through kasld_image_size_from_gzip. */
-static unsigned long zboot_exact_size(const char *release,
-                                      enum kasld_image_bound *bound) {
+static unsigned long zboot_declared_size(const char *release,
+                                         enum kasld_image_bound *bound) {
   if (bound)
     *bound = KIMG_BOUND_NONE;
 
@@ -210,9 +212,10 @@ static unsigned long zboot_exact_size(const char *release,
     /* The prefix came out of a zboot container, which is built for arm64, riscv
      * and loongarch alone, so the offset-16 extent field is established for it:
      * no x86 image can reach that read by this path. */
-    unsigned long declared = kasld_image_extent_from_prefix(pre, got, 1);
+    enum kasld_image_bound kind;
+    unsigned long declared = kasld_image_extent_from_prefix(pre, got, 1, &kind);
     if (declared && trailer && declared == trailer)
-      return kasld_image_bounded(declared, KIMG_BOUND_EXACT, bound);
+      return kasld_image_bounded(declared, kind, bound);
   }
   return 0;
 }
@@ -247,40 +250,42 @@ int main(void) {
     return 0;
   const char *rel = uts.release;
 
-  /* One ordered search for a statement about the footprint (_end - _text,
-   * includes BSS), taking the first artefact that makes one. Which END each
+  /* One ordered search for statements about the footprint (_end - _text,
+   * includes BSS), ending at the first that gives it exactly. Which END each
    * source bounds is the source's own property and it reports it: the exact
    * footprint feeds both facts, a span resting on a partial symbol pair feeds
-   * the ceiling's lower bound alone, and x86's init_size -- at or above the
-   * footprint, never below -- feeds the image-base floor's upper bound alone.
+   * the ceiling's lower bound alone, and x86's init_size and riscv's image_size
+   * -- at or above the footprint, never below -- feed the image-base floor's
+   * upper bound alone. One that bounds a single end leaves the other to the
+   * sources after it.
    *
    * Offering a figure as the end it does not prove is worse than emitting
    * nothing: the evidence layer takes the MAX over lower bounds and the MIN
    * over upper bounds, so a wrong-sided figure displaces the exact facts
    * instead of widening the window. */
+  static unsigned long (*const readers[])(const char *,
+                                          enum kasld_image_bound *) = {
+      kasld_image_size_from_header, kasld_image_size_from_bzimage,
+      kasld_image_size_from_elf,    kasld_image_size_from_sysmap,
+      zboot_declared_size,          kasld_image_size_from_zimage,
+  };
   enum kasld_image_bound b = KIMG_BOUND_NONE;
-  unsigned long size = kasld_image_size_from_header(rel, &b);
-  if (!size)
-    size = kasld_image_size_from_bzimage(rel, &b);
-  if (!size)
-    size = kasld_image_size_from_elf(rel, &b);
-  if (!size)
-    size = kasld_image_size_from_sysmap(rel, &b);
-  if (!size)
-    size = zboot_exact_size(rel, &b);
-  if (!size)
-    size = kasld_image_size_from_zimage(rel, &b);
-
-  int have_min = 0;
-  if (size && (b == KIMG_BOUND_EXACT || b == KIMG_BOUND_LOWER)) {
-    kasld_emit_scalar(SF_IMAGE_SIZE_MIN, size, CONF_PARSED);
-    have_min = 1;
+  int have_min = 0, have_max = 0;
+  for (size_t i = 0;
+       i < sizeof(readers) / sizeof(readers[0]) && b != KIMG_BOUND_EXACT; i++) {
+    unsigned long size = readers[i](rel, &b);
+    if (b == KIMG_BOUND_EXACT || b == KIMG_BOUND_LOWER) {
+      kasld_emit_scalar(SF_IMAGE_SIZE_MIN, size, CONF_PARSED);
+      have_min = 1;
+    }
+    if (b == KIMG_BOUND_EXACT || b == KIMG_BOUND_UPPER) {
+      kasld_emit_scalar(SF_IMAGE_SIZE_MAX, size, CONF_PARSED);
+      have_max = 1;
+    }
   }
-  if (size && (b == KIMG_BOUND_EXACT || b == KIMG_BOUND_UPPER))
-    kasld_emit_scalar(SF_IMAGE_SIZE_MAX, size, CONF_PARSED);
 
-  /* A source that bounded only the floor side leaves the ceiling's lower bound
-   * unstated, so the lower-bound readers are still consulted for it -- an x86
+  /* Where only the floor side was bounded, the ceiling's lower bound is still
+   * unstated, so the lower-bound readers are consulted for it -- an x86
    * bzImage gets its upper bound from init_size and its lower bound from the
    * compressed file's own length. Prefer a whole-file gzip stream's ISIZE
    * (decompressed, tighter) over the raw vmlinuz size (compressed, looser);
@@ -301,7 +306,7 @@ int main(void) {
     }
   }
 
-  if (size || have_min)
+  if (have_min || have_max)
     return 0;
 
   /* Nothing answered. The artefact being present but unreadable is this host's

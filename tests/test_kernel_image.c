@@ -100,8 +100,48 @@ static void test_image_header(void) {
   b[58] = 0x4d;
   b[59] = 0x64; /* "ARM\x64" => 0x644d5241 */
   wr("Image-hdr", b, sizeof(b));
-  TH_CHECK(kasld_image_size_from_header("hdr", NULL) == 24u * 1024 * 1024);
+  enum kasld_image_bound bnd = KIMG_BOUND_NONE;
+  TH_CHECK(kasld_image_size_from_header("hdr", &bnd) == 24u * 1024 * 1024);
+  TH_CHECK(bnd == KIMG_BOUND_EXACT);
 }
+
+/* A riscv Image header: the same field behind its own magic. */
+static void riscv_header(uint8_t b[64], unsigned long image_size) {
+  memset(b, 0, 64);
+  b[0] = 0x4d;
+  b[1] = 0x5a; /* "MZ" */
+  put_le(b + 16, image_size, 8);
+  put_le(b + 56, KIMG_MAGIC_RISCV, 4);
+}
+
+/* riscv states _end - _start, and _text lies above _start by everything linked
+ * ahead of it. The figure is therefore at or above the footprint, and offering
+ * it as the footprint itself excludes a base whose image ends where a
+ * reservation or RAM does. */
+static void test_image_header_riscv_is_an_upper_bound(void) {
+  uint8_t b[64];
+  riscv_header(b, 24u * 1024 * 1024);
+  wr("Image-rv", b, sizeof(b));
+  enum kasld_image_bound bnd = KIMG_BOUND_NONE;
+  TH_CHECK(kasld_image_size_from_header("rv", &bnd) == 24u * 1024 * 1024);
+  TH_CHECK(bnd == KIMG_BOUND_UPPER);
+
+  /* The same header as the payload of an EFI zboot container, where loongarch's
+   * is accepted too and counts from _text. */
+  TH_CHECK(kasld_image_extent_from_prefix(b, sizeof(b), 1, &bnd) != 0);
+  TH_CHECK(bnd == KIMG_BOUND_UPPER);
+  put_le(b + 56, KIMG_MAGIC_LINUX_PE, 4);
+  TH_CHECK(kasld_image_extent_from_prefix(b, sizeof(b), 1, &bnd) != 0);
+  TH_CHECK(bnd == KIMG_BOUND_EXACT);
+}
+
+/* A size measured on the /boot file bounds the footprint from below only where
+ * the architecture says so, and is no answer at all elsewhere. */
+#if BOOT_IMAGE_SIZE_FLOORS_FOOTPRINT
+#define FILE_FLOOR(v) (v)
+#else
+#define FILE_FLOOR(v) 0ul
+#endif
 
 /* x86 bzImage setup header: "HdrS" at 0x202, protocol >= 2.10, init_size at
  * 0x260. */
@@ -413,7 +453,8 @@ static void test_gzip_wholefile(void) {
   b[2] = 0x08;
   put_le(b + 60, 24u * 1024 * 1024, 4); /* ISIZE at end of a 64-byte file */
   wr("vmlinuz-gz", b, sizeof(b));
-  TH_CHECK(kasld_image_size_from_gzip("gz", NULL) == 24u * 1024 * 1024);
+  TH_CHECK(kasld_image_size_from_gzip("gz", NULL) ==
+           FILE_FLOOR(24u * 1024 * 1024));
 }
 
 /* An EFI zboot container is not read by the gzip reader at all: its length word
@@ -569,7 +610,8 @@ static void test_zimage_table_rejections(void) {
 static void test_vmlinuz_compressed_lb(void) {
   uint8_t head[4] = {0x42, 0x42, 0x42, 0x42}; /* not ELF/Image/bzImage/gzip */
   wr_sized("vmlinuz-cz", head, 4, 2 * 1024 * 1024);
-  TH_CHECK(kasld_image_size_from_vmlinuz("cz", NULL) == 2u * 1024 * 1024);
+  TH_CHECK(kasld_image_size_from_vmlinuz("cz", NULL) ==
+           FILE_FLOOR(2u * 1024 * 1024));
 }
 
 /* An ELF vmlinux's on-disk size is NOT a footprint lower bound (it carries
@@ -600,13 +642,8 @@ static void test_stat_denied_content(void) {
     return;
   }
   TH_CHECK(chmod(p, 0) == 0);
-#if BOOT_IMAGE_SIZE_FLOORS_FOOTPRINT
-  TH_CHECK(kasld_image_size_from_stat("denied", NULL) == 2u * 1024 * 1024);
-#else
-  /* The /boot artefact is an ELF on this architecture, so its size bounds
-   * nothing and the reader is compiled out. */
-  TH_CHECK(kasld_image_size_from_stat("denied", NULL) == 0);
-#endif
+  TH_CHECK(kasld_image_size_from_stat("denied", NULL) ==
+           FILE_FLOOR(2u * 1024 * 1024));
   TH_CHECK(chmod(p, 0600) == 0);
 }
 
@@ -747,6 +784,39 @@ static void test_component_upper_bound_source_emits_both_ends_apart(void) {
   clear_boot();
 }
 
+/* A riscv Image header alone: the upper bound and nothing else. The file's own
+ * length is counted from _start as well, so no lower-bound reader may stand in
+ * for the one the header does not give. */
+static void test_component_riscv_header_emits_max_only(void) {
+  uint8_t b[64];
+  stage_capture_identity();
+  clear_boot();
+  riscv_header(b, 24u * 1024 * 1024);
+  wr("Image-" STAGED_RELEASE, b, sizeof(b));
+  run_capture();
+  TH_CHECK(strstr(cap, "image_size_max conf=parsed value=0x1800000") != NULL);
+  TH_CHECK(strstr(cap, "image_size_min") == NULL);
+  clear_boot();
+}
+
+/* An upper bound does not end the search: a System.map beside the image states
+ * the footprint itself, which is the lower bound the header left open. */
+static void test_component_upper_bound_does_not_hide_an_exact_source(void) {
+  const char *m = "ffffffff80002000 T _text\n"
+                  "ffffffff81800000 B _end\n";
+  uint8_t b[64];
+  stage_capture_identity();
+  clear_boot();
+  riscv_header(b, 24u * 1024 * 1024);
+  wr("vmlinuz-" STAGED_RELEASE, b, sizeof(b));
+  wr("System.map-" STAGED_RELEASE, m, strlen(m));
+  run_capture();
+  TH_CHECK(strstr(cap, "image_size_min conf=parsed value=0x17fe000") != NULL);
+  TH_CHECK(strstr(cap, "image_size_min conf=parsed value=0x1800000") == NULL);
+  TH_CHECK(strstr(cap, "image_size_max conf=parsed value=0x17fe000") != NULL);
+  clear_boot();
+}
+
 /* A System.map with no _text: the span rests on _stext, which sits above it, so
  * the figure is a lower bound and the upper bound must not be emitted. */
 static void test_component_sysmap_partial_pair_emits_min_only(void) {
@@ -807,7 +877,8 @@ static void test_component_lower_bound_emits_min_only(void) {
   put_le(b + 60, 24u * 1024 * 1024, 4); /* ISIZE */
   wr("vmlinuz-" STAGED_RELEASE, b, sizeof(b));
   run_capture();
-  TH_CHECK(strstr(cap, "image_size_min conf=parsed value=0x1800000") != NULL);
+  TH_CHECK((strstr(cap, "image_size_min conf=parsed value=0x1800000") !=
+            NULL) == (BOOT_IMAGE_SIZE_FLOORS_FOOTPRINT != 0));
   TH_CHECK(strstr(cap, "image_size_max") == NULL);
   clear_boot();
 }
@@ -854,6 +925,7 @@ int main(void) {
   TEST_SUITE("test_kernel_image");
   BEGIN_CATEGORY("exact readers");
   RUN(test_image_header);
+  RUN(test_image_header_riscv_is_an_upper_bound);
   RUN(test_bzimage);
   RUN(test_bzimage_old_protocol);
   RUN(test_bzimage_align_and_relocatable);
@@ -876,6 +948,8 @@ int main(void) {
   BEGIN_CATEGORY("component emission");
   RUN(test_component_exact_emits_both);
   RUN(test_component_upper_bound_source_emits_both_ends_apart);
+  RUN(test_component_riscv_header_emits_max_only);
+  RUN(test_component_upper_bound_does_not_hide_an_exact_source);
   RUN(test_component_sysmap_partial_pair_emits_min_only);
   RUN(test_component_elf_partial_pair_emits_min_only);
   RUN(test_component_lower_bound_emits_min_only);

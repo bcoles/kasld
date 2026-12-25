@@ -130,8 +130,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     }
   }
 
-  check_band(kasld_image_extent_from_prefix(data, size, 0));
-  check_band(kasld_image_extent_from_prefix(data, size, 1));
+  check_band(kasld_image_extent_from_prefix(data, size, 0, NULL));
+  check_band(kasld_image_extent_from_prefix(data, size, 1, NULL));
 
   /* File readers and the component, over the same bytes on disk. Writing the
    * input to the staged vmlinuz drives the fseek/fread paths, where an offset
@@ -160,7 +160,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   /* The corroborated zboot reader decompresses a prefix, so it walks a real
    * decompressor over fuzzer bytes as well as the header arithmetic. */
   enum kasld_image_bound zb = KIMG_BOUND_NONE;
-  check_band(zboot_exact_size(FUZZ_RELEASE, &zb));
+  check_band(zboot_declared_size(FUZZ_RELEASE, &zb));
 
   return 0;
 }

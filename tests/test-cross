@@ -247,6 +247,12 @@ run_target() {
   # The "Kernel code" line of /proc/iomem names the image base on every
   # architecture but arm64, so the arm64 half of its test runs only here.
   compile_obj "$ROOT/tests/test_proc_iomem_kernel.c" "$obj/test_proc_iomem_kernel.o" || { echo fail >"$st"; return; }
+  # What a kernel-image size proves differs by architecture: a riscv image
+  # starts below _text, and an ELF file can exceed what it loads. An x86_64 host
+  # runs the case where neither applies.
+  for t in test_kernel_image test_dmesg_mem_sizes; do
+    compile_obj "$ROOT/tests/$t.c" "$obj/$t.o" || { echo fail >"$st"; return; }
+  done
 
   # shellcheck disable=SC2086  # the shared-object glob is a file list, split intentionally
   link_bin "$d/test_engine" "$obj/test_engine.o" $sh_obj/*.o || { echo fail >"$st"; return; }
@@ -259,7 +265,7 @@ run_target() {
   for t in test_addr_parse test_target_model test_proc_kallsyms \
            test_sysfs_devicetree_memory test_arm64_no_seed \
            test_riscv64_no_seed test_kcore test_alsa_seq_ext_ptr \
-           test_proc_iomem_kernel; do
+           test_proc_iomem_kernel test_kernel_image test_dmesg_mem_sizes; do
     link_bin "$d/$t" "$obj/$t.o" || { echo fail >"$st"; return; }
   done
   ok=1
@@ -267,13 +273,13 @@ run_target() {
            test_render test_addr_parse test_target_model test_proc_kallsyms \
            test_sysfs_devicetree_memory test_arm64_no_seed \
            test_riscv64_no_seed test_kcore test_alsa_seq_ext_ptr \
-           test_proc_iomem_kernel; do
+           test_proc_iomem_kernel test_kernel_image test_dmesg_mem_sizes; do
     if ! "$qemu" "$d/$t" >/dev/null 2>"$d/$t.run"; then
       printf 'FAIL  %-30s (%s under qemu)\n' "$triple" "$t"; tail -3 "$d/$t.run" | sed 's/^/      /'; ok=0
     fi
   done
   if [ "$ok" = 1 ]; then
-    printf 'PASS  %-30s engine + integration + estimate + report + kasld + render + addr_parse + target_model + proc_kallsyms + sysfs_devicetree_memory + arm64_no_seed + riscv64_no_seed + kcore + alsa_seq_ext_ptr + proc_iomem_kernel\n' "$triple"; echo pass >"$st"
+    printf 'PASS  %-30s engine + integration + estimate + report + kasld + render + addr_parse + target_model + proc_kallsyms + sysfs_devicetree_memory + arm64_no_seed + riscv64_no_seed + kcore + alsa_seq_ext_ptr + proc_iomem_kernel + kernel_image + dmesg_mem_sizes\n' "$triple"; echo pass >"$st"
   else
     echo fail >"$st"
   fi

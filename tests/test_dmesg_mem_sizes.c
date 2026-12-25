@@ -41,6 +41,14 @@ static char cap[8192];
   "4916K rodata, 4096K init, 379K bss, 58888K reserved, 32768K "               \
   "cma-reserved)\n"
 
+/* The lower bound the line yields. riscv has linked its init sections below
+ * _text, so the 4096K they take there is not known to be in the footprint. */
+#if defined(__riscv)
+#define SECTION_TOTAL "image_size_min conf=parsed value=0x1163c00"
+#else
+#define SECTION_TOTAL "image_size_min conf=parsed value=0x1563c00"
+#endif
+
 static void stage_dmesg(const char *text) {
   th_sysroot_write("/var/log/dmesg", text);
 }
@@ -83,7 +91,7 @@ static void run_capture(void) {
 static void test_real_line_both_bounds(void) {
   stage_dmesg(REAL_LINE);
   run_capture();
-  TH_CHECK(strstr(cap, "image_size_min conf=parsed value=0x1563c00") != NULL);
+  TH_CHECK(strstr(cap, SECTION_TOTAL) != NULL);
   TH_CHECK(strstr(cap, "image_size_max conf=parsed value=0x3982000") != NULL);
 }
 
@@ -94,7 +102,7 @@ static void test_unknown_field_is_ignored(void) {
               "4916K rodata, 4096K init, 379K bss, 58888K reserved, "
               "0K cma-reserved, 4096K highmem)\n");
   run_capture();
-  TH_CHECK(strstr(cap, "image_size_min conf=parsed value=0x1563c00") != NULL);
+  TH_CHECK(strstr(cap, SECTION_TOTAL) != NULL);
   TH_CHECK(strstr(cap, "image_size_max conf=parsed value=0x3982000") != NULL);
 }
 
@@ -114,7 +122,7 @@ static void test_cma_reserved_is_not_reserved(void) {
   stage_dmesg("Memory: 1K/2K available (11132K kernel code, 1380K rwdata, "
               "4916K rodata, 4096K init, 379K bss, 32768K cma-reserved)\n");
   run_capture();
-  TH_CHECK(strstr(cap, "image_size_min conf=parsed value=0x1563c00") != NULL);
+  TH_CHECK(strstr(cap, SECTION_TOTAL) != NULL);
   TH_CHECK(strstr(cap, "image_size_max") == NULL);
 }
 

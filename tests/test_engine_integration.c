@@ -2490,6 +2490,10 @@ static void test_full_engine_property_riscv64(void) {
     if (prop_coin(&r))
       add_scalar(&e, SF_PHYS_ADDR_BITS, 48);
 
+    /* What the boot image's header states: the size counted from _start. */
+    if (prop_coin(&r))
+      add_scalar(&e, SF_IMAGE_SIZE_MAX, image + head);
+
     /* Text-anchored: the region sits below the image, within a fixed span of
      * it, so the window slides with the drawn text base. */
     unsigned long mod_lo = virt - (unsigned long)MODULES_END_TO_TEXT_OFFSET;

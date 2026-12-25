@@ -852,23 +852,24 @@ __extension__ _Static_assert(!TEXT_TRACKS_DIRECTMAP ||
 #ifndef MODULES_BAND_STRENGTH
 #define MODULES_BAND_STRENGTH MOD_BAND_ADMISSION
 #endif
-/* BOOT_IMAGE_SIZE_FLOORS_FOOTPRINT -- does the size of the /boot kernel
- * artefact lower-bound the image's in-memory footprint?
+/* BOOT_IMAGE_SIZE_FLOORS_FOOTPRINT -- does a size measured on the /boot kernel
+ * artefact lower-bound the image's in-memory footprint, _end - _text?
  *
- * 1 where the artefact is a boot blob: a compressed or raw image the loader
- * expands, so it never occupies fewer bytes in memory than it does on disk.
- * 0 where it is an ELF, whose file carries symbol and section data that is
- * never loaded -- there the file can be LARGER than the footprint and its size
- * bounds nothing. That is the case on the architectures whose bootloader
- * consumes an ELF directly (mips, ppc); every other supported architecture
- * ships a blob (an EFI/PE Image, a self-decompressing zImage, or an arch boot
- * header).
+ * 1 where the artefact is a boot blob holding a flat image that starts at
+ * _text: a compressed or raw image the loader expands, so it never occupies
+ * fewer bytes in memory than it does on disk.
  *
- * This licenses one thing only: reading the size with stat() where the content
- * cannot be read at all, which is the ordinary unprivileged posture on
- * distributions that ship /boot/vmlinuz-* mode 0600 inside a world-listable
- * /boot. Where the content IS readable the magic decides and this axis is not
- * consulted, so a stray vmlinux at a vmlinuz path is still rejected.
+ * 0 where either half fails. An ELF (mips, ppc, whose bootloaders consume one
+ * directly) carries symbol and section data that is never loaded, so the file
+ * can be LARGER than the footprint. A riscv image is flat but starts at _start,
+ * below _text, so the file also holds sections the footprint does not count.
+ *
+ * It governs every size taken from the file as a whole: its length, read from
+ * the open file or with stat() where the content is withheld (the ordinary
+ * unprivileged posture on distributions that ship /boot/vmlinuz-* mode 0600
+ * inside a world-listable /boot), and the decompressed length a gzip stream
+ * records. A size stated by a field or a symbol table is not measured on the
+ * file and does not consult it.
  *
  * Conservative default: 0. An architecture that omits it loses a lower bound
  * and keeps every guarantee, so this needs no #error -- unlike the axes whose
@@ -2203,13 +2204,13 @@ enum kasld_scalar_fact {
   SF_IMAGE_SIZE_MIN, /* proven LOWER bound on the image footprint, bytes. The */
                      /* ceiling/exclusion/match rules subtract it from a      */
                      /* window edge, so it must be <= the true footprint.     */
-                     /* Emitted by EVERY size source (exact and compressed/   */
-                     /* lower-bound alike). Read via evidence_image_size_min. */
+                     /* Emitted by exact sources and by those at or below it. */
+                     /* Read via evidence_image_size_min.                     */
   SF_VIRT_ADDR_BITS, /* virtual-address width / paging level             */
   SF_IMAGE_SIZE_MAX, /* proven UPPER bound on the in-image extent (>= _end -  */
                      /* _text), bytes. The image-base floor rule needs a      */
-                     /* value no in-image leak can exceed. Emitted only by    */
-                     /* EXACT sources (which also emit SF_IMAGE_SIZE_MIN).    */
+                     /* value no in-image leak can exceed. Emitted by exact   */
+                     /* sources and by those at or above it.                  */
                      /* Read via evidence_image_size_max.                     */
   SF_PHYS_LOWMEM,    /* 32-bit lowmem bytes (/proc/meminfo LowTotal)     */
   SF_PHYS_FW_RESERVED_BASE, /* ppc64 firmware reserved region base (OPAL/RTAS)

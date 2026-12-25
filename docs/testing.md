@@ -964,11 +964,12 @@ elsewhere, such as a self-built qemu in a non-standard prefix.
 make test-cross        # or: tests/test-cross
 ```
 
-Compiles fourteen suites — `test_engine`, `test_engine_integration`,
+Compiles seventeen suites — `test_engine`, `test_engine_integration`,
 `test_estimate`, `test_report`, `test_kasld`, `test_render`, `test_addr_parse`,
-`test_target_model`, `test_proc_kallsyms`, `test_arm64_no_seed`,
-`test_riscv64_no_seed`, `test_kcore`, `test_alsa_seq_ext_ptr` and
-`test_proc_iomem_kernel` — with each cross toolchain and runs them under
+`test_target_model`, `test_proc_kallsyms`, `test_sysfs_devicetree_memory`,
+`test_arm64_no_seed`, `test_riscv64_no_seed`, `test_kcore`,
+`test_alsa_seq_ext_ptr`, `test_proc_iomem_kernel`, `test_kernel_image` and
+`test_dmesg_mem_sizes` — with each cross toolchain and runs them under
 qemu-user, so arch-gated rule bodies (`#if defined(__aarch64__)` …) execute on
 their own architecture instead of compiling to no-ops on the host. The engine
 tests are pure, syscall-free C, so this is sound under emulation.
