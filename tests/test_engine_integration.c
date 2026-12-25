@@ -97,12 +97,13 @@ __attribute__((unused)) static void add_addr_top(struct engine *e,
 }
 
 /* An interior-position sample: a leaked pointer inside a region, not its base.
- * Models the several kernel-text function-pointer leaks a real run gathers
- * alongside the _stext base. Used only by the x86_64 curation test. */
-__attribute__((unused)) static void add_interior(struct engine *e,
-                                                 enum kasld_addr_type type,
-                                                 enum kasld_region region,
-                                                 unsigned long addr) {
+ * `origin` names the component it came from, which is what ties a virtual
+ * address and a physical one to the same page. */
+__attribute__((unused)) static void add_interior_from(struct engine *e,
+                                                      enum kasld_addr_type type,
+                                                      enum kasld_region region,
+                                                      unsigned long addr,
+                                                      const char *origin) {
   struct observation o;
   memset(&o, 0, sizeof(o));
   o.value_kind = OBS_ADDRESS;
@@ -112,7 +113,17 @@ __attribute__((unused)) static void add_interior(struct engine *e,
   o.set_mask = SAMPLE_SET;
   o.pos = POS_INTERIOR;
   o.conf = CONF_PARSED;
+  snprintf(o.origin, ORIGIN_LEN, "%s", origin);
   evidence_add(&e->ev, &o);
+}
+
+/* The same with no origin. Models the several kernel-text function-pointer
+ * leaks a real run gathers alongside the _stext base. */
+__attribute__((unused)) static void add_interior(struct engine *e,
+                                                 enum kasld_addr_type type,
+                                                 enum kasld_region region,
+                                                 unsigned long addr) {
+  add_interior_from(e, type, region, addr, "");
 }
 
 static void add_scalar(struct engine *e, enum kasld_scalar_fact f,
@@ -2444,6 +2455,153 @@ static void test_full_engine_property_riscv64(void) {
 #endif
 }
 
+/* The bases riscv64 has given its linear map, and the physical address each
+ * kernel maps there. Up to v6.3 that is the address the image was loaded at,
+ * and from v6.4 the base of DRAM. Stated from the kernel source rather than
+ * read from the arch header, so that the header is tested. */
+#if (defined(__riscv) || defined(__riscv__)) && __riscv_xlen == 64
+static const struct {
+  unsigned long base;
+  int from_dram;
+} riscv64_linear_maps[] = {
+    {0xffffffff80000000ul, 0}, {0xffffffe000000000ul, 0},
+    {0xffffffd800000000ul, 0}, {0xffffaf8000000000ul, 0},
+    {0xff60000000000000ul, 0}, {0xffffffd800000000ul, 1},
+    {0xffffffd600000000ul, 1}, {0xffffaf8000000000ul, 1},
+    {0xff60000000000000ul, 1},
+};
+#define RISCV64_N_LINEAR_MAPS                                                  \
+  (sizeof(riscv64_linear_maps) / sizeof(riscv64_linear_maps[0]))
+#endif
+
+/* REGRESSION (riscv64): two components that each leak one page's direct-map and
+ * physical addresses. The base of DRAM turns those into PAGE_OFFSET only on a
+ * kernel that maps it there. On one that maps the load address, 2 MiB higher,
+ * the result is 2 MiB low, and no window may be built on it. */
+static void test_full_engine_riscv64_linear_map_anchor_sound(void) {
+#if (defined(__riscv) || defined(__riscv__)) && __riscv_xlen == 64
+  const unsigned long dram = 0x80000000ul, load = 0x80200000ul;
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+
+  for (unsigned i = 0; i < RISCV64_N_LINEAR_MAPS; i++) {
+    const unsigned long base = riscv64_linear_maps[i].base;
+    const unsigned long anchor = riscv64_linear_maps[i].from_dram ? dram : load;
+    static const unsigned long pages[] = {0x90000000ul, 0x91234000ul};
+    static const char *const origins[] = {"a", "b"};
+    struct engine e;
+    engine_init(&e);
+    add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, dram, 0, NULL);
+    for (int j = 0; j < 2; j++) {
+      add_interior_from(&e, KASLD_TYPE_VIRT, REGION_DIRECTMAP,
+                        base + (pages[j] - anchor), origins[j]);
+      add_interior_from(&e, KASLD_TYPE_PHYS, REGION_RAM, pages[j], origins[j]);
+    }
+    engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
+    TH_CHECK(contains(&e.est[Q_PAGE_OFFSET], base));
+    if (riscv64_linear_maps[i].from_dram) {
+      unsigned long got = 0;
+      TH_CHECK(quantity_pinned(Q_PAGE_OFFSET, &e.est[Q_PAGE_OFFSET], &got));
+      TH_CHECK(got == base);
+    }
+  }
+#endif
+}
+
+/* REGRESSION (riscv64): boards put RAM at 0 and at 0x40000000 as well as at
+ * 0x80000000. One leak from near the end of RAM, with the end known, bounds
+ * PAGE_OFFSET from below, and the bound must hold wherever RAM starts. */
+static void test_full_engine_riscv64_low_dram_page_offset_sound(void) {
+#if (defined(__riscv) || defined(__riscv__)) && __riscv_xlen == 64
+  static const unsigned long drams[] = {0ul, 0x40000000ul, 0x80000000ul};
+  const unsigned long base = 0xffffffd600000000ul, size = 0x200000000ul;
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+
+  for (int i = 0; i < 3; i++) {
+    struct engine e;
+    engine_init(&e);
+    add_interior(&e, KASLD_TYPE_VIRT, REGION_DIRECTMAP,
+                 base + size - 0x1000000ul);
+    add_scalar(&e, SF_PHYS_MAX_PFN, (drams[i] + size) >> 12);
+    engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
+    TH_CHECK(contains(&e.est[Q_PAGE_OFFSET], base));
+    /* The bound is still there: the leak is not left to range over the VAS. */
+    unsigned long lo = 0;
+    TH_CHECK(quantity_window(Q_PAGE_OFFSET, &e.est[Q_PAGE_OFFSET], &lo, NULL));
+    TH_CHECK(lo >= base - drams[i] - 0x1000000ul);
+  }
+#endif
+}
+
+/* Property test: riscv64 linear map. Separate from the text property below,
+ * which holds the map still and moves the image; this one moves the map. Draws
+ * a base with the anchor its kernels use, a place for DRAM and a load address
+ * in it, then leaks pages from up to three components. */
+static void test_full_engine_property_riscv64_linear_map(void) {
+#if (defined(__riscv) || defined(__riscv__)) && __riscv_xlen == 64
+  static const unsigned long drams[] = {0ul, 0x40000000ul, 0x80000000ul,
+                                        0x100000000ul, 0x1000000000ul};
+  static const char *const origins[] = {"a", "b", "c"};
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+  const unsigned long ITERS = 2000;
+
+  for (unsigned long seed = 0; seed < ITERS; seed++) {
+    struct prop_rng r = {seed * 0x100000001B3ull + 0x5C71A9ull};
+
+    const unsigned k = (unsigned)(prop_rand(&r) % RISCV64_N_LINEAR_MAPS);
+    const unsigned long base = riscv64_linear_maps[k].base;
+    const unsigned long dram =
+        drams[prop_rand(&r) % (sizeof(drams) / sizeof(drams[0]))];
+    /* Firmware sits below the image: 2 MiB on most boards, or more. */
+    const unsigned long load =
+        dram + (prop_coin(&r)
+                    ? 0x200000ul
+                    : (unsigned long)(prop_rand(&r) % 64ull) * 0x200000ul);
+    const unsigned long anchor = riscv64_linear_maps[k].from_dram ? dram : load;
+    /* 256 MiB to 1 GiB, which the 2 GiB layout can map, or 16 times that. */
+    unsigned long size =
+        (16ul + (unsigned long)(prop_rand(&r) % 49ull)) * 0x1000000ul;
+    if (base != 0xffffffff80000000ul && prop_coin(&r))
+      size *= 16ul;
+    const unsigned long end = dram + size;
+
+    struct engine e;
+    engine_init(&e);
+    for (int j = 0; j < 3; j++) {
+      if (!prop_coin(&r))
+        continue;
+      const unsigned long p =
+          load + ((unsigned long)(prop_rand(&r) % (end - load)) & ~7ul);
+      add_interior_from(&e, KASLD_TYPE_VIRT, REGION_DIRECTMAP,
+                        base + (p - anchor), origins[j]);
+      if (prop_coin(&r))
+        add_interior_from(&e, KASLD_TYPE_PHYS, REGION_RAM, p, origins[j]);
+    }
+    /* Where RAM is seen to begin: as the device tree gives it, or as
+     * /proc/iomem does, which lists the firmware's part as reserved. */
+    if (prop_coin(&r))
+      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, dram, end - 1, NULL);
+    else if (prop_coin(&r))
+      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM,
+               dram + (prop_coin(&r) ? 0x40000ul : 0x200000ul), end - 1, NULL);
+    if (prop_coin(&r))
+      add_scalar(&e, SF_PHYS_MAX_PFN, end >> 12);
+
+    struct prop_check chk[] = {
+        {Q_PAGE_OFFSET, base},
+    };
+    prop_check_containment(&e, rules, nr, vrules, nv, chk,
+                           (int)(sizeof(chk) / sizeof(chk[0])),
+                           "riscv64-linear-map", seed);
+  }
+#endif
+}
+
 /* Draw one s390 placement the way arch/s390/boot/startup.c makes it. The
  * virtual base is rounded to THREAD_SIZE. The physical base is a _SEGMENT_SIZE
  * slot that takes the low 20 bits of the virtual one, so that the image can be
@@ -3574,6 +3732,17 @@ static void test_full_engine_property_arm64_va(void) {
     if (va >= (unsigned long)ARM64_VA_BITS_VALIDATE_MIN && prop_coin(&r))
       add_interior(&e, KASLD_TYPE_VIRT, REGION_DIRECTMAP,
                    po + (unsigned long)(prop_rand(&r) % (page_end - po)));
+    /* The end of physical memory, up to 16 GiB. The leak above can lie much
+     * further into the map than that: kernels before v6.16 move physical memory
+     * to a random place in it. */
+    if (prop_coin(&r)) {
+      const unsigned long page = (va == 36 || va == 47) ? 0x4000ul
+                                 : va == 42             ? 0x10000ul
+                                                        : 0x1000ul;
+      add_scalar(&e, SF_PAGE_SIZE, page);
+      add_scalar(&e, SF_PHYS_MAX_PFN,
+                 ((1ul + (unsigned long)(prop_rand(&r) % 64ull)) << 28) / page);
+    }
 
     struct prop_check chk[] = {
         {Q_PAGE_OFFSET, po},
@@ -4113,6 +4282,9 @@ int main(void) {
   RUN(test_full_engine_property_arm64);
   RUN(test_full_engine_riscv64_top_slot_sound);
   RUN(test_full_engine_mips_link_address_off_step_sound);
+  RUN(test_full_engine_riscv64_linear_map_anchor_sound);
+  RUN(test_full_engine_riscv64_low_dram_page_offset_sound);
+  RUN(test_full_engine_property_riscv64_linear_map);
   RUN(test_full_engine_property_riscv64);
   RUN(test_full_engine_property_s390);
   RUN(test_full_engine_image_ends_at_ram_top_sound);

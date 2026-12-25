@@ -8396,6 +8396,27 @@ static void test_efi_loader_kernel_pick_lowerbound_below_floor(void) {
   } while (0)
 #endif
 
+/* The lower bound a direct-map leak at `vd` supports when physical memory ends
+ * at `span`, or the untouched floor where it supports none. The leaked page is
+ * below `span`, and the map puts its anchor at PAGE_OFFSET, so the bound is
+ * vd - (span - anchor). An anchor known only at runtime is at least 0, and one
+ * displaced in either direction leaves nothing to subtract. */
+__attribute__((unused)) static unsigned long
+dpo_expected_floor(const struct estimate *top, unsigned long vd,
+                   unsigned long span) {
+#if LINEAR_MAP_ANCHOR == LM_ANCHOR_UNKNOWABLE
+  (void)vd;
+  (void)span;
+  return po_lo(top);
+#elif LINEAR_MAP_ANCHOR == LM_ANCHOR_PHYS_OFFSET
+  (void)top;
+  return vd - (span - (unsigned long)PHYS_OFFSET);
+#else
+  (void)top;
+  return vd - span;
+#endif
+}
+
 static void test_image_size_text_data_gap(void) {
   struct engine e;
   engine_init(&e);
@@ -8415,6 +8436,120 @@ static void test_image_size_text_data_gap(void) {
       (unsigned long)VIRT_TEXT_MAX_ANY_CONFIG - gap, KASLR_VIRT_ALIGN);
   if (expect < top.hi)
     TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == expect);
+}
+
+/* A leak and an extent for the page-size tests, which fit either word size.
+ * ppc32 needs them: it admits several page sizes and several bases. */
+#if __SIZEOF_LONG__ >= 8
+#define DPO_SPAN_PFNS 0x340000ul
+#define DPO_SPAN_LEAK 0x11000000000ul
+#else
+#define DPO_SPAN_PFNS 0x2000ul
+#define DPO_SPAN_LEAK 0x40000000ul
+#endif
+
+/* The page size the span is computed with is the TARGET kernel's, not this
+ * build's. Converting a page-frame number with a smaller size understates the
+ * direct-mapped extent, which shortens `reach` and lifts the lower bound —
+ * past the true base, out of the guaranteed window. That is the failure the
+ * PAGE_SIZE_KNOWN_AT_BUILD gate exists to prevent, so assert it directly:
+ * place the truth where a 4 KiB multiply would exclude it, and require the
+ * resolved window to contain it anyway.
+ *
+ * On an architecture that admits several page sizes the rule takes the size
+ * from SF_PAGE_SIZE; withholding it must yield no lower bound at all rather
+ * than one computed from a guess. */
+static void test_directmap_page_offset_span_uses_target_page_size(void) {
+  if (PAGE_OFFSET_IS_FINITE)
+    return; /* the bound picks among fixed values there, not an address */
+
+  struct estimate top;
+  quantities[Q_PAGE_OFFSET].init_top(&top);
+  const unsigned long max_pfn = DPO_SPAN_PFNS; /* frames, in TARGET pages */
+  const unsigned long vd = po_lo(&top) + DPO_SPAN_LEAK;
+  const rule_fn rules[] = {rule_directmap_page_offset_bounds};
+
+  /* Truth sits below where a 4 KiB multiply would put the bound, and inside
+   * the extent the real page size gives. Only correct conversion contains it.
+   */
+  const unsigned long truth =
+      dpo_expected_floor(&top, vd, max_pfn * DPO_TEST_PAGE_SIZE) + 1;
+
+  struct engine e;
+  engine_init(&e);
+  struct observation o = mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, vd,
+                                LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
+  struct observation mp = mk_scalar(SF_PHYS_MAX_PFN, max_pfn, CONF_PARSED);
+  evidence_add(&e.ev, &o);
+  evidence_add(&e.ev, &mp);
+  DPO_ADD_PAGE_SIZE(e);
+  engine_run_full_floored(&e, CONF_INFERRED, rules, 1, NULL, 0);
+  TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) <= truth);
+  TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) >= truth);
+
+#ifndef pfn_to_phys
+  /* No page size observed: the span is unknown, so no lower bound may be
+   * emitted. The window keeps its honest top rather than a guessed floor. */
+  struct engine e2;
+  engine_init(&e2);
+  struct observation o2 = mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, vd,
+                                 LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
+  struct observation mp2 = mk_scalar(SF_PHYS_MAX_PFN, max_pfn, CONF_PARSED);
+  evidence_add(&e2.ev, &o2);
+  evidence_add(&e2.ev, &mp2);
+  engine_run_full_floored(&e2, CONF_INFERRED, rules, 1, NULL, 0);
+  TH_CHECK(po_lo(&e2.est[Q_PAGE_OFFSET]) == po_lo(&top));
+  TH_CHECK(po_lo(&e2.est[Q_PAGE_OFFSET]) <= truth);
+#endif
+}
+
+/* The span rests on three facts — the directmap witness, max_pfn, and (where
+ * the architecture admits several page sizes) the observed page size. The
+ * emitted bound may therefore be no stronger than the weakest of them: a page
+ * size seen below the sound floor must not carry a bound into the guaranteed
+ * window. Inert where the page size is an architectural constant, since then
+ * there is no third fact to be weak. */
+static void test_directmap_page_offset_span_conf_follows_page_size(void) {
+#ifndef pfn_to_phys
+  if (PAGE_OFFSET_IS_FINITE)
+    return; /* the bound picks among fixed values there, not an address */
+  struct estimate top;
+  quantities[Q_PAGE_OFFSET].init_top(&top);
+  const unsigned long max_pfn = DPO_SPAN_PFNS;
+  const unsigned long vd = po_lo(&top) + DPO_SPAN_LEAK;
+  const rule_fn rules[] = {rule_directmap_page_offset_bounds};
+
+  struct engine e;
+  engine_init(&e);
+  struct observation o = mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, vd,
+                                LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
+  struct observation mp = mk_scalar(SF_PHYS_MAX_PFN, max_pfn, CONF_PARSED);
+  struct observation ps =
+      mk_scalar(SF_PAGE_SIZE, DPO_TEST_PAGE_SIZE, CONF_HEURISTIC);
+  evidence_add(&e.ev, &o);
+  evidence_add(&e.ev, &mp);
+  evidence_add(&e.ev, &ps);
+  engine_run_full_floored(&e, CONF_INFERRED, rules, 1, NULL, 0);
+  /* Floored at CONF_INFERRED, a heuristic page size cannot contribute, so the
+   * lower edge stays at the quantity's honest top. */
+  TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == po_lo(&top));
+
+  /* The same page size at CONF_PARSED does reach the guaranteed window, where
+   * the anchor allows a bound at all. */
+  struct engine e2;
+  engine_init(&e2);
+  struct observation o2 = mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, vd,
+                                 LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
+  struct observation mp2 = mk_scalar(SF_PHYS_MAX_PFN, max_pfn, CONF_PARSED);
+  struct observation ps2 =
+      mk_scalar(SF_PAGE_SIZE, DPO_TEST_PAGE_SIZE, CONF_PARSED);
+  evidence_add(&e2.ev, &o2);
+  evidence_add(&e2.ev, &mp2);
+  evidence_add(&e2.ev, &ps2);
+  engine_run_full_floored(&e2, CONF_INFERRED, rules, 1, NULL, 0);
+  TH_CHECK(po_lo(&e2.est[Q_PAGE_OFFSET]) ==
+           dpo_expected_floor(&top, vd, max_pfn * DPO_TEST_PAGE_SIZE));
+#endif
 }
 
 /* 64-bit-only: these model a randomized direct map with TiB-scale offsets and
@@ -8504,7 +8639,7 @@ static void test_directmap_page_offset_band_does_not_displace(void) {
 }
 
 /* With SF_PHYS_MAX_PFN the directmap leak also yields a sound lower bound:
- * virt_page_offset >= V - (max_pfn*PAGE_SIZE - PHYS_OFFSET). This is what
+ * virt_page_offset >= V - (max_pfn*PAGE_SIZE - anchor). This is what
  * narrows the randomized direct-map base to ~RAM/1GiB candidates from a single
  * leak. Checked in the GUARANTEED window (floored at the sound floor) — the
  * quantity this bound belongs to; the speculative base edge lives below the
@@ -8531,15 +8666,11 @@ static void test_directmap_page_offset_lower_bound_from_max_pfn(void) {
   const rule_fn rules[] = {rule_directmap_page_offset_bounds};
   DPO_ADD_PAGE_SIZE(e);
   engine_run_full_floored(&e, CONF_INFERRED, rules, 1, NULL, 0);
-  unsigned long reach =
-      max_pfn * DPO_TEST_PAGE_SIZE - (unsigned long)PHYS_OFFSET;
-  unsigned long expect_lo = vd - reach;
-  TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == vd); /* base <= leak */
+  /* base <= leak, and base >= leak - directmap span where the map's anchor is
+   * known from one side: no wider, no narrower. */
+  TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == vd);
   TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) ==
-           expect_lo); /* base >= leak - directmap span */
-  /* The window must be exactly the direct-map span — no wider, no narrower. */
-  TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) - po_lo(&e.est[Q_PAGE_OFFSET]) ==
-           reach);
+           dpo_expected_floor(&top, vd, max_pfn * DPO_TEST_PAGE_SIZE));
 }
 
 /* A POS_BASE directmap observation (prefetch_directmap's located left edge)
@@ -8560,8 +8691,8 @@ static void test_directmap_page_offset_base_likely_edge(void) {
   unsigned long vd =
       po_lo(&top) + 0x11000000000ul;  /* PUD-aligned base in-window */
   unsigned long max_pfn = 0x340000ul; /* ~13 GiB direct-mapped RAM */
-  unsigned long reach =
-      max_pfn * DPO_TEST_PAGE_SIZE - (unsigned long)PHYS_OFFSET;
+  const unsigned long floor =
+      dpo_expected_floor(&top, vd, max_pfn * DPO_TEST_PAGE_SIZE);
   const unsigned long align = (unsigned long)RANDOMIZE_MEMORY_ALIGN;
   const rule_fn rules[] = {rule_directmap_page_offset_bounds};
   struct observation o = mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, vd,
@@ -8581,7 +8712,7 @@ static void test_directmap_page_offset_base_likely_edge(void) {
   if (align >= 2ul * 1024 * 1024)
     TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == vd - align);
   else
-    TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == vd - reach);
+    TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == floor);
 
   /* GUARANTEED (floored at the sound floor): the below-floor edge is excluded,
    * so the window is the full max_pfn span regardless of arch — the edge can
@@ -8592,111 +8723,7 @@ static void test_directmap_page_offset_base_likely_edge(void) {
   DPO_ADD_PAGE_SIZE(e);
   engine_run_full_floored(&e, CONF_INFERRED, rules, 1, NULL, 0);
   TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == vd);
-  TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) ==
-           vd - reach); /* unchanged by the edge */
-}
-
-/* The page size the span is computed with is the TARGET kernel's, not this
- * build's. Converting a page-frame number with a smaller size understates the
- * direct-mapped extent, which shortens `reach` and lifts the lower bound —
- * past the true base, out of the guaranteed window. That is the failure the
- * PAGE_SIZE_KNOWN_AT_BUILD gate exists to prevent, so assert it directly:
- * place the truth where a 4 KiB multiply would exclude it, and require the
- * resolved window to contain it anyway.
- *
- * On an architecture that admits several page sizes the rule takes the size
- * from SF_PAGE_SIZE; withholding it must yield no lower bound at all rather
- * than one computed from a guess. */
-static void test_directmap_page_offset_span_uses_target_page_size(void) {
-  if (po_is_fixed())
-    return;
-
-  struct estimate top;
-  quantities[Q_PAGE_OFFSET].init_top(&top);
-  const unsigned long max_pfn = 0x340000ul; /* frames, in TARGET pages */
-  const unsigned long vd = po_lo(&top) + 0x11000000000ul;
-  const rule_fn rules[] = {rule_directmap_page_offset_bounds};
-
-  /* Truth sits below where a 4 KiB multiply would put the bound, and inside
-   * the extent the real page size gives. Only correct conversion contains it.
-   */
-  const unsigned long reach_true =
-      max_pfn * DPO_TEST_PAGE_SIZE - (unsigned long)PHYS_OFFSET;
-  const unsigned long truth = vd - reach_true + 1;
-
-  struct engine e;
-  engine_init(&e);
-  struct observation o = mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, vd,
-                                LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
-  struct observation mp = mk_scalar(SF_PHYS_MAX_PFN, max_pfn, CONF_PARSED);
-  evidence_add(&e.ev, &o);
-  evidence_add(&e.ev, &mp);
-  DPO_ADD_PAGE_SIZE(e);
-  engine_run_full_floored(&e, CONF_INFERRED, rules, 1, NULL, 0);
-  TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) <= truth);
-  TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) >= truth);
-
-#ifndef pfn_to_phys
-  /* No page size observed: the span is unknown, so no lower bound may be
-   * emitted. The window keeps its honest top rather than a guessed floor. */
-  struct engine e2;
-  engine_init(&e2);
-  struct observation o2 = mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, vd,
-                                 LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
-  struct observation mp2 = mk_scalar(SF_PHYS_MAX_PFN, max_pfn, CONF_PARSED);
-  evidence_add(&e2.ev, &o2);
-  evidence_add(&e2.ev, &mp2);
-  engine_run_full_floored(&e2, CONF_INFERRED, rules, 1, NULL, 0);
-  TH_CHECK(po_lo(&e2.est[Q_PAGE_OFFSET]) == po_lo(&top));
-  TH_CHECK(po_lo(&e2.est[Q_PAGE_OFFSET]) <= truth);
-#endif
-}
-
-/* The span rests on three facts — the directmap witness, max_pfn, and (where
- * the architecture admits several page sizes) the observed page size. The
- * emitted bound may therefore be no stronger than the weakest of them: a page
- * size seen below the sound floor must not carry a bound into the guaranteed
- * window. Inert where the page size is an architectural constant, since then
- * there is no third fact to be weak. */
-static void test_directmap_page_offset_span_conf_follows_page_size(void) {
-#ifndef pfn_to_phys
-  if (po_is_fixed())
-    return;
-  struct estimate top;
-  quantities[Q_PAGE_OFFSET].init_top(&top);
-  const unsigned long max_pfn = 0x340000ul;
-  const unsigned long vd = po_lo(&top) + 0x11000000000ul;
-  const rule_fn rules[] = {rule_directmap_page_offset_bounds};
-
-  struct engine e;
-  engine_init(&e);
-  struct observation o = mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, vd,
-                                LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
-  struct observation mp = mk_scalar(SF_PHYS_MAX_PFN, max_pfn, CONF_PARSED);
-  struct observation ps =
-      mk_scalar(SF_PAGE_SIZE, DPO_TEST_PAGE_SIZE, CONF_HEURISTIC);
-  evidence_add(&e.ev, &o);
-  evidence_add(&e.ev, &mp);
-  evidence_add(&e.ev, &ps);
-  engine_run_full_floored(&e, CONF_INFERRED, rules, 1, NULL, 0);
-  /* Floored at CONF_INFERRED, a heuristic page size cannot contribute, so the
-   * lower edge stays at the quantity's honest top. */
-  TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == po_lo(&top));
-
-  /* The same page size at CONF_PARSED does reach the guaranteed window. */
-  struct engine e2;
-  engine_init(&e2);
-  struct observation o2 = mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, vd,
-                                 LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
-  struct observation mp2 = mk_scalar(SF_PHYS_MAX_PFN, max_pfn, CONF_PARSED);
-  struct observation ps2 =
-      mk_scalar(SF_PAGE_SIZE, DPO_TEST_PAGE_SIZE, CONF_PARSED);
-  evidence_add(&e2.ev, &o2);
-  evidence_add(&e2.ev, &mp2);
-  evidence_add(&e2.ev, &ps2);
-  engine_run_full_floored(&e2, CONF_INFERRED, rules, 1, NULL, 0);
-  TH_CHECK(po_lo(&e2.est[Q_PAGE_OFFSET]) > po_lo(&top));
-#endif
+  TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == floor); /* unchanged by the edge */
 }
 
 /* virt_page_offset_base on x86_64 RANDOMIZE_MEMORY is PUD-aligned (1 GiB) by
@@ -9311,7 +9338,11 @@ static void test_phys_virt_synth_spread_within_align(void) {
    * 1 rather than 0 so po_alt has room below the window ceiling where the arch
    * offers a second value; where it does not, po_alt is simply inadmissible and
    * the rule sees one candidate, which is the branch asserted below. */
+#ifdef DRAM_ANCHORED_PAGE_OFFSETS
+  unsigned long po_true = 0xffffffd600000000ul; /* one the rule accepts */
+#else
   unsigned long po_true = po_admissible(1);
+#endif
   unsigned long po_alt = po_true + pmd; /* +2 MiB: less aligned */
   if (po_true == 0 || (po_true & ((2 * pmd) - 1)) != 0)
     return; /* no 2*PMD-aligned base here: nothing to rank */
@@ -9361,6 +9392,9 @@ static void test_phys_virt_synth_spread_within_align(void) {
     TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) ==
              po_true); /* pinned to cleanest/lowest */
     TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == po_true);
+#elif defined(DRAM_ANCHORED_PAGE_OFFSETS)
+    TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == po_true); /* po_alt is no base */
+    TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == po_true);
 #else
     TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == po_true); /* proven window */
     TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == po_alt);
@@ -9380,10 +9414,11 @@ static void test_phys_virt_synth_spread_within_align(void) {
  * aligned. The old "fixed everything but x86_64" pin snapped to the cleaner
  * (higher) candidate and EXCLUDED the true lower base; the window branch must
  * contain it. Inert (no assertion) on a static-direct-map arch, where the
- * cleaner candidate is provably the constant base and pinning is sound. */
+ * cleaner candidate is provably the constant base and pinning is sound, and on
+ * riscv64, where the rule accepts only the bases a kernel uses. */
 static void test_phys_virt_synth_decoupled_window_contains_lower_truth(void) {
 #if PVS_HAS_ANCHOR
-#if !PAGE_OFFSET_FIXED
+#if !PAGE_OFFSET_FIXED && !defined(DRAM_ANCHORED_PAGE_OFFSETS)
   struct engine e;
   engine_init(&e);
   struct estimate top;
@@ -10852,14 +10887,14 @@ int main(void) {
   RUN(test_page_offset_from_leak);
   RUN(test_page_offset_from_leak_inert);
   RUN(test_page_offset_from_landmark_window);
+  RUN(test_directmap_page_offset_span_uses_target_page_size);
+  RUN(test_directmap_page_offset_span_conf_follows_page_size);
 #if __SIZEOF_LONG__ >= 8
   RUN(test_directmap_page_offset_bounds);
   RUN(test_directmap_page_offset_band_capped);
   RUN(test_directmap_page_offset_band_does_not_displace);
   RUN(test_directmap_page_offset_lower_bound_from_max_pfn);
   RUN(test_directmap_page_offset_base_likely_edge);
-  RUN(test_directmap_page_offset_span_uses_target_page_size);
-  RUN(test_directmap_page_offset_span_conf_follows_page_size);
   RUN(test_directmap_page_offset_bounds_pud_aligned);
   RUN(test_randomize_memory_page_offset);
   RUN(test_randomize_memory_page_offset_path2);

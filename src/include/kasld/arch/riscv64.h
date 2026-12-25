@@ -15,8 +15,8 @@
 //   - SV39/SV48/SV57 with runtime detection (set_satp_mode)
 //   - KERNEL_LINK_ADDR = ADDRESS_SPACE_END - SZ_2G + 1 = 0xffffffff80000000
 //   - PAGE_OFFSET varies by mode (runtime):
-//       SV39: 0xffffffd600000000 (PAGE_OFFSET_L3, v6.12+)
-//             0xffffffd800000000 (PAGE_OFFSET_L3, v5.10 - v6.10)
+//       SV39: 0xffffffd600000000 (PAGE_OFFSET_L3, v6.11+)
+//             0xffffffd800000000 (PAGE_OFFSET_L3, v5.17 - v6.10)
 //       SV48: 0xffffaf8000000000 (PAGE_OFFSET_L4)
 //       SV57: 0xff60000000000000 (PAGE_OFFSET_L5)
 //   - Kernel text and linear map have separate VA-PA mappings (decoupled)
@@ -76,13 +76,31 @@
 //
 // On legacy kernels (pre-v5.10) text WAS in the linear map, but those
 // kernels had no KASLR so the lost coupled-derivation is acceptable.
-// LINEAR_MAP_ANCHOR: kernel_map.va_pa_offset = PAGE_OFFSET - phys_ram_base
-// with phys_ram_base = memblock_start_of_DRAM() & PMD_MASK, so the anchor
-// IS the base of DRAM (PMD-rounded; see riscv32.h). The paging mode moves
-// the VIRTUAL base, which Q_VA_BITS carries and this axis says nothing
-// about — the physical anchor tracks DRAM under every mode.
+// LINEAR_MAP_ANCHOR: from v6.4, kernel_map.va_pa_offset = PAGE_OFFSET -
+// phys_ram_base, with phys_ram_base = memblock_start_of_DRAM() (& PMD_MASK
+// from v6.6), so the anchor is the base of DRAM. The paging mode moves the
+// VIRTUAL base, which Q_VA_BITS carries and this axis says nothing about; the
+// physical anchor tracks DRAM under every mode.
 // arch/riscv/mm/init.c setup_bootmem()
+//
+// Up to v6.3 the offset was PAGE_OFFSET - load address, and the image is loaded
+// above the base of DRAM (2 MiB on most boards), so a base reconstructed from
+// DRAM lands that far below the true one. Nothing in a pair of addresses tells
+// the two kinds of kernel apart, but the result does:
+// DRAM_ANCHORED_PAGE_OFFSETS lists every base used by the kernels that anchor
+// at DRAM (PAGE_OFFSET_L5, PAGE_OFFSET_L4, and PAGE_OFFSET_L3 before and after
+// v6.11). Neighbouring values are at least 8 GiB apart, so a result displaced
+// by a load offset matches none of them.
+//
+// This checks a reconstructed base. It is not the set of bases a kernel may
+// have, and must not narrow Q_PAGE_OFFSET: older kernels use others, and SV39
+// has already moved once. A base missing from it costs an answer, never a
+// wrong one.
+// arch/riscv/include/asm/page.h
 #define LINEAR_MAP_ANCHOR LM_ANCHOR_DRAM_BASE
+#define DRAM_ANCHORED_PAGE_OFFSETS                                             \
+  {0xff60000000000000ul, 0xffffaf8000000000ul, 0xffffffd800000000ul,           \
+   0xffffffd600000000ul}
 #define DIRECTMAP_STATIC 0
 #define TEXT_TRACKS_DIRECTMAP 0
 

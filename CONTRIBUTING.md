@@ -911,11 +911,16 @@ understated span moves a bound past the truth it is supposed to contain.
 
 **`LINEAR_MAP_ANCHOR`** — where the physical address the kernel maps at
 `PAGE_OFFSET` comes from, since a rule pairing a direct-map virtual with a
-physical reconstructs the base as `virt - phys + anchor`. `LM_ANCHOR_PHYS_OFFSET`
-where the kernel maps physical 0 at the linear-map base, so the compile-time
-constant is right by construction. `LM_ANCHOR_DRAM_BASE` where the kernel takes
-the anchor from the base of DRAM at boot, so only evidence supplies it.
-`LM_ANCHOR_UNKNOWABLE` where it is displaced by an amount no unprivileged
+physical reconstructs the base as `virt - phys + anchor`.
+`LM_ANCHOR_PHYS_OFFSET` where the kernel maps physical 0 at the linear-map base,
+so the compile-time constant is right by construction. `LM_ANCHOR_DRAM_BASE`
+where the kernel takes the anchor from the base of DRAM at boot, so only
+evidence supplies it. Where an architecture's older kernels took it from
+somewhere else, as on riscv64, the header also defines
+`DRAM_ANCHORED_PAGE_OFFSETS`, and a reconstructed base counts only if it is in
+that list. `LM_ANCHOR_LOAD_ADDR` where the kernel maps the address its image was
+loaded at; rules decline, since the anchor is then the quantity being solved
+for. `LM_ANCHOR_UNKNOWABLE` where it is displaced by an amount no unprivileged
 observation recovers — rules then decline, and there is no one-sided fallback
 because the displacement has no fixed direction. This axis has no default
 precisely because a missing answer would become `PHYS_OFFSET` and reintroduce
@@ -1071,7 +1076,7 @@ separate question: a permissive answer to one does not license the others.
 |---|---|---|
 | `PAGE_OFFSET_MIN` / `PAGE_OFFSET_MAX` | literal addresses | Which linear-map bases the architecture admits — equal values mean this build knows the target's base |
 | `PAGE_SIZE_MIN` / `PAGE_SIZE_MAX` | literal sizes | Which page sizes the architecture admits — equal values mean this build knows the target's page size, and only then may a page-frame number be converted with a constant |
-| `LINEAR_MAP_ANCHOR` | `LM_ANCHOR_PHYS_OFFSET` / `LM_ANCHOR_DRAM_BASE` / `LM_ANCHOR_UNKNOWABLE` | Where the physical address that maps to `PAGE_OFFSET` comes from |
+| `LINEAR_MAP_ANCHOR` | `LM_ANCHOR_PHYS_OFFSET` / `LM_ANCHOR_DRAM_BASE` / `LM_ANCHOR_LOAD_ADDR` / `LM_ANCHOR_UNKNOWABLE` | Where the physical address that maps to `PAGE_OFFSET` comes from |
 | `MODULES_ANCHOR` | `MOD_ANCHOR_FIXED` / `MOD_ANCHOR_PAGE_OFFSET` / `MOD_ANCHOR_TEXT` / `MOD_ANCHOR_BRACKETS_TEXT` | What the module band's position is fixed to |
 | `TEXT_TRACKS_DIRECTMAP` | 0 / 1 | Whether kernel text slides with the linear map |
 | `DIRECTMAP_STATIC` | 0 / 1 | Whether the compile-time direct-map projection holds at runtime |

@@ -208,7 +208,12 @@ static inline int kasld_mul_ovf(unsigned long a, unsigned long b,
  *     constant is right by construction rather than by luck.
  *   LM_ANCHOR_DRAM_BASE — the kernel sets the anchor FROM the base of DRAM
  *     while booting, so the lowest observed physical RAM base names it. The
- *     value is a runtime discovery; only evidence supplies it.
+ *     value is a runtime discovery; only evidence supplies it. An observation
+ *     can sit above the true base, since firmware memory at the bottom of DRAM
+ *     is not always reported as RAM. An arch whose older kernels anchored
+ *     elsewhere also defines DRAM_ANCHORED_PAGE_OFFSETS, the bases used by the
+ *     kernels this answer describes, and a reconstructed base must be one of
+ *     them. riscv64 is the only such arch.
  *   LM_ANCHOR_LOAD_ADDR — the kernel maps the address its own image was loaded
  *     at, less a fixed head offset. The image then has one virtual address
  *     wherever it was loaded, so its physical base cannot be derived from its

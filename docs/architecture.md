@@ -552,14 +552,17 @@ Key rules for cross-region derivation:
 - **`phys_virt_synth`** — pairs a `VIRT/REGION_DIRECTMAP` leak with a matching
   `PHYS` DRAM leak from the same `origin` to compute `PAGE_OFFSET = V - P`. The
   same-`origin` pairing is the tightest signal: it identifies the same kernel
-  object across both address spaces.
+  object across both address spaces. On riscv64 the result must also be a base
+  that kernels anchoring the map at DRAM use, since older ones anchor it at the
+  load address and would come out 2 MiB low.
 - **`randomize_memory_page_offset`** (x86_64 only) — derives
   `virt_page_offset` (the randomized direct-map start under
   `CONFIG_RANDOMIZE_MEMORY`) from a `VIRT/REGION_DIRECTMAP` leak and a
   `PHYS/REGION_RAM` base record, with a 1 GiB alignment check.
 - **`directmap_page_offset_bounds`** — bounds `PAGE_OFFSET` from a
   `VIRT/REGION_DIRECTMAP` leak: `PAGE_OFFSET <= V_min`, and
-  `PAGE_OFFSET >= V_min - phys_span`.
+  `PAGE_OFFSET >= V_min - phys_span`. The lower bound is not derived on arm64,
+  where the kernel can displace the map in either direction.
 - **`kernel_image_phys_bound`** — uses `PHYS/REGION_KERNEL_BSS` witnesses (which
   sit past `_sdata`) to tighten the upper bound on `Q_PHYS_IMAGE_BASE`.
 - **`dram_floor_bound`** / **`dram_ceiling`** — use the minimum and maximum

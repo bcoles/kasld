@@ -23,9 +23,12 @@
 // LM_ANCHOR_PHYS_OFFSET arches supply it as the compile-time constant; on
 // LM_ANCHOR_DRAM_BASE arches the kernel sets it from the base of DRAM at boot,
 // so it is read from evidence as the lowest phys RAM POS_BASE and the rule
-// declines when none was observed. The other two answers get no derivation at
-// all. On LM_ANCHOR_LOAD_ADDR arches (arm32, riscv32) the anchor follows the
-// image's own physical load address, which RAM does not name. On
+// declines when none was observed. Where older kernels anchored elsewhere
+// (riscv64), a candidate must also be one of DRAM_ANCHORED_PAGE_OFFSETS: the
+// wrong anchor displaces it by the image's load offset, which is large-page
+// aligned and so passes the alignment check. The other two answers get no
+// derivation at all. On LM_ANCHOR_LOAD_ADDR arches (arm32, riscv32) the anchor
+// follows the image's own physical load address, which RAM does not name. On
 // LM_ANCHOR_UNKNOWABLE arches (arm64) it is displaced from DRAM by an amount
 // nothing unprivileged recovers, so a candidate built from the DRAM base is not
 // merely imprecise but wrong by up to gigabytes, in either direction.
@@ -68,6 +71,22 @@ static int trailing_zeros_ul(unsigned long v) {
     n++;
   }
   return n;
+}
+
+/* Whether a kernel that takes its anchor from the base of DRAM can have `cand`
+ * as its direct-map base. Always true where every kernel of the architecture
+ * takes it from the same place. */
+static int base_fits_anchor(unsigned long cand) {
+#ifdef DRAM_ANCHORED_PAGE_OFFSETS
+  static const unsigned long bases[] = DRAM_ANCHORED_PAGE_OFFSETS;
+  for (size_t i = 0; i < sizeof(bases) / sizeof(bases[0]); i++)
+    if (cand == bases[i])
+      return 1;
+  return 0;
+#else
+  (void)cand;
+  return 1;
+#endif
 }
 
 int rule_phys_virt_synth(const struct evidence_set *ev,
@@ -146,6 +165,8 @@ int rule_phys_virt_synth(const struct evidence_set *ev,
      * register value vs. a CR3/BSS leak). Discard it. Same soundness invariant
      * randomize_memory_page_offset enforces (PMD on Path 1, PUD on Path 2). */
     if (cand & ((2ul * 1024 * 1024) - 1))
+      continue;
+    if (!base_fits_anchor(cand))
       continue;
     if (!quantity_admits(Q_PAGE_OFFSET, po, cand))
       continue;

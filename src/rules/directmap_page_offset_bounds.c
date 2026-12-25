@@ -21,10 +21,16 @@
 // claim states where the region begins, which a range verdict cannot do.
 //
 // Lower bound: the leaked directmap pointer maps SOME physical page P, with
-//   virt_page_offset = V - (P - PHYS_OFFSET).
-// P lies within the direct-mapped physical range [PHYS_OFFSET, max_pfn*PAGE),
-// so P is maximised at the top of the direct map and the base is minimised:
-//   virt_page_offset >= V - (max_pfn pages - PHYS_OFFSET).
+//   virt_page_offset = V - (P - anchor),
+// where the anchor is the physical address the kernel maps at PAGE_OFFSET. P is
+// below max_pfn pages, and the anchor is no lower than some address A, so the
+// base is smallest with P at the top and the anchor at A:
+//   virt_page_offset >= V - (max_pfn pages - A).
+// A is the architecture's LINEAR_MAP_ANCHOR answer: PHYS_OFFSET where that
+// constant is the anchor, and 0 where the kernel takes it from DRAM or from its
+// load address at boot. An observed RAM base does not raise A, because it can
+// sit above the true one. Where the kernel can displace the anchor below 0
+// (LM_ANCHOR_UNKNOWABLE, arm64) there is no A and no lower bound.
 // A page here is the TARGET kernel's page, never this build's: four of the
 // eight architecture families admit several sizes, and converting max_pfn at
 // 4 KiB on a 64 KiB-page kernel understates the span 16x, which lifts the bound
@@ -79,6 +85,16 @@
 #define DPO_ALIGN ((unsigned long)RANDOMIZE_MEMORY_ALIGN)
 #define DPO_MASK (DPO_ALIGN ? (DPO_ALIGN - 1) : 0ul)
 
+/* The lowest physical address the kernel can map at PAGE_OFFSET. Undefined
+ * where the anchor has no lower limit, which leaves no lower bound to derive.
+ */
+#if LINEAR_MAP_ANCHOR == LM_ANCHOR_PHYS_OFFSET
+#define DPO_ANCHOR_MIN ((unsigned long)PHYS_OFFSET)
+#elif LINEAR_MAP_ANCHOR == LM_ANCHOR_DRAM_BASE ||                              \
+    LINEAR_MAP_ANCHOR == LM_ANCHOR_LOAD_ADDR
+#define DPO_ANCHOR_MIN 0ul
+#endif
+
 /* Derive the two bounds from the lowest directmap witness of ONE provenance
  * class, emitting at `conf`.
  *
@@ -129,7 +145,8 @@ static int dpo_emit_bounds(const struct evidence_set *ev,
   c->lineage_count = 1;
   snprintf(c->origin, ORIGIN_LEN, "directmap_page_offset_bounds");
 
-  /* Lower bound: virt_page_offset >= V - (max_pfn pages - PHYS_OFFSET),
+#ifdef DPO_ANCHOR_MIN
+  /* Lower bound: virt_page_offset >= V - (max_pfn pages - DPO_ANCHOR_MIN),
    * aligned UP to PUD.
    *
    * The span is sound only while it is at least the true top of physical
@@ -166,41 +183,39 @@ static int dpo_emit_bounds(const struct evidence_set *ev,
   }
 #endif
 
-  if (max_pfn && span && slot + n < out_max) {
-    if (1
-#if PHYS_OFFSET
-        && span >= (unsigned long)PHYS_OFFSET
-#endif
-    ) {
-      unsigned long reach = span - (unsigned long)PHYS_OFFSET;
-      if (vdmap_min > reach) { /* keep the bound below the leak */
-        unsigned long raw_lower = vdmap_min - reach;
-        /* Align UP: smallest aligned value >= raw_lower. Guard against
-         * overflow when raw_lower is near ULONG_MAX. */
-        unsigned long lower = mask ? ((raw_lower + mask) & ~mask) : raw_lower;
-        if (lower < raw_lower)
-          lower = raw_lower; /* overflow → keep raw, don't relax bound */
-        if (lower <= upper) {
-          struct constraint *lc = &out[slot + n++];
-          memset(lc, 0, sizeof(*lc));
-          lc->q = Q_PAGE_OFFSET;
-          lc->op = C_LOWER_BOUND;
-          lc->value = lower;
-          lc->conf = span_conf;
-          lc->derived_from[0] = src;
-          lc->derived_from[1] = pfn_src;
-          lc->lineage_count = 2;
-          /* The observed page size is the third input wherever the span was
-           * computed from one, so the bound names it too. */
-          if (span_src) {
-            lc->derived_from[2] = span_src;
-            lc->lineage_count = 3;
-          }
-          snprintf(lc->origin, ORIGIN_LEN, "directmap_page_offset_bounds");
+  if (max_pfn && span > DPO_ANCHOR_MIN && slot + n < out_max) {
+    unsigned long reach = span - DPO_ANCHOR_MIN;
+    if (vdmap_min > reach) { /* keep the bound below the leak */
+      unsigned long raw_lower = vdmap_min - reach;
+      /* Align UP: smallest aligned value >= raw_lower. Guard against
+       * overflow when raw_lower is near ULONG_MAX. */
+      unsigned long lower = mask ? ((raw_lower + mask) & ~mask) : raw_lower;
+      if (lower < raw_lower)
+        lower = raw_lower; /* overflow → keep raw, don't relax bound */
+      if (lower <= upper) {
+        struct constraint *lc = &out[slot + n++];
+        memset(lc, 0, sizeof(*lc));
+        lc->q = Q_PAGE_OFFSET;
+        lc->op = C_LOWER_BOUND;
+        lc->value = lower;
+        lc->conf = span_conf;
+        lc->derived_from[0] = src;
+        lc->derived_from[1] = pfn_src;
+        lc->lineage_count = 2;
+        /* The observed page size is the third input wherever the span was
+         * computed from one, so the bound names it too. */
+        if (span_src) {
+          lc->derived_from[2] = span_src;
+          lc->lineage_count = 3;
         }
+        snprintf(lc->origin, ORIGIN_LEN, "directmap_page_offset_bounds");
       }
     }
   }
+#else
+  (void)max_pfn;
+  (void)pfn_src;
+#endif
   return n;
 }
 
