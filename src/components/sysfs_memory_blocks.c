@@ -76,7 +76,7 @@ int main(void) {
   unsigned long lo = ~0ul, hi = 0;
   int count = 0;
   static unsigned long idxs[SMB_MAX_INDICES]; /* online block indices, merged */
-  int n_idx = 0, idx_overflow = 0;
+  int n_idx = 0, idx_overflow = 0, unrepresentable = 0;
 
   kasld_info("searching %s for memory block info ...", base);
 
@@ -126,9 +126,27 @@ int main(void) {
       continue;
 
     unsigned long idx;
-    if (!kasld_addr_parse(buf, 16, &idx, NULL))
+    const char *idx_end;
+    if (!kasld_addr_parse(buf, 16, &idx, &idx_end)) {
+      /* A malformed phys_index says nothing about the map, while one too wide
+       * for the word names a block above every representable one — the same
+       * refusal as the product below, reached before the multiply. */
+      unrepresentable |= kasld_addr_refused_wide(buf, idx_end);
       continue;
-    unsigned long addr = idx * block_size;
+    }
+    /* idx and block_size each fit the word; their product need not. A block
+     * this build's word cannot address is refused rather than recorded
+     * wrapped, since the low half of a wider address is itself a plausible
+     * physical one. Every representable block lies below it, so the lowest
+     * start stays exact while the highest end and the gap covering would both
+     * understate. block_size is non-zero above, so block_size - 1 cannot
+     * wrap. */
+    unsigned long addr, end;
+    if (kasld_mul_ovf(idx, block_size, &addr) ||
+        kasld_add_ovf(addr, block_size - 1, &end)) {
+      unrepresentable = 1;
+      continue;
+    }
     /* No `if (!addr) continue;` — block 0 at idx 0 is a legitimate value
      * (phys 0). lo = ~0ul above is the "no blocks seen" sentinel; the
      * comparison below handles addr == 0 cleanly. */
@@ -136,7 +154,6 @@ int main(void) {
     if (addr < lo)
       lo = addr;
 
-    unsigned long end = addr + block_size - 1;
     if (end > hi)
       hi = end;
 
@@ -166,13 +183,17 @@ int main(void) {
    * a sound RAM witness, but not a floor pin. Authoritative phys floors
    * come from sysfs_devicetree_memory, sysfs_firmware_memmap,
    * boot_params_e820 and peers that read the full memory map. The
-   * highest block end IS sound as a TOP bound. */
+   * highest block end IS sound as a TOP bound, over the complete online
+   * set. */
   kasld_found("lowest memory block start:  0x%016lx", lo);
   kasld_result_sample(KASLD_TYPE_PHYS, REGION_RAM, lo, NULL, CONF_PARSED);
 
-  if (hi) {
+  if (hi && !unrepresentable) {
     kasld_found("highest memory block end:   0x%016lx", hi);
     kasld_result_top(KASLD_TYPE_PHYS, REGION_RAM, hi, NULL, CONF_PARSED);
+  } else if (unrepresentable) {
+    kasld_info("a memory block lies above this build's address word; "
+               "withholding the highest end and the block runs");
   }
 
   /* Per-region extents for ram_map_phys_exclude. Merge contiguous online blocks
@@ -183,10 +204,11 @@ int main(void) {
    * SAMPLE/TOP above (which feed the floor/ceiling rules).
    *
    * Sound only over the COMPLETE online set: if a block could not be collected
-   * (overflow) or the runs exceed what the exclude rule reads, emit nothing — a
-   * partial set would synthesize a false gap. A single contiguous run has no
-   * gap to carve, so >= 2 runs are required. */
-  if (!idx_overflow && n_idx > 0) {
+   * (overflow), one could not be addressed (unrepresentable), or the runs
+   * exceed what the exclude rule reads, emit nothing — a partial set would
+   * synthesize a false gap. A single contiguous run has no gap to carve, so
+   * >= 2 runs are required. */
+  if (!idx_overflow && !unrepresentable && n_idx > 0) {
     for (int i = 1; i < n_idx; i++) { /* insertion-sort ascending */
       unsigned long key = idxs[i];
       int j = i - 1;
@@ -205,8 +227,10 @@ int main(void) {
       unsigned long rlo_idx = idxs[0], rhi_idx = idxs[0];
       for (int i = 1; i <= n_idx; i++) {
         if (i == n_idx || idxs[i] > rhi_idx + 1) {
+          /* Every collected index cleared the product and end checks above,
+           * so both edges are quantities already proven to fit the word. */
           kasld_result_extent(KASLD_TYPE_PHYS, REGION_RAM, rlo_idx * block_size,
-                              (rhi_idx + 1) * block_size - 1, NULL,
+                              rhi_idx * block_size + block_size - 1, NULL,
                               CONF_PARSED);
           if (i < n_idx)
             rlo_idx = rhi_idx = idxs[i];

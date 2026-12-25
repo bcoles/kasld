@@ -21,6 +21,13 @@
 //
 // Only "online" blocks count at all — an offline block is not present RAM.
 //
+// A block whose address this build's word cannot hold is refused rather than
+// recorded wrapped. Every representable block lies below it, so the lowest
+// start stays exact while the highest end and the gap covering would both
+// understate the map: the sample goes out and those two are withheld. The
+// refusal is reached at the parse on a narrow word and at the index multiply
+// on a wide one, so the two widths exercise different gates.
+//
 // Block addresses are index * block_size, both read from the tree, so this file
 // carries no architecture assumption and means the same thing on every target.
 // ---
@@ -61,6 +68,17 @@ static void stage_block(unsigned long idx, const char *state) {
            idx);
   snprintf(v, sizeof(v), "%lx", idx);
   th_sysroot_write(p, v);
+}
+
+/* Stage a block whose phys_index text can be wider than this build's word,
+ * which stage_block's unsigned long parameter cannot express. */
+static void stage_block_hex(const char *dir, const char *hex_index,
+                            const char *state) {
+  char p[256];
+  snprintf(p, sizeof(p), "/sys/devices/system/memory/%s/state", dir);
+  th_sysroot_write(p, state);
+  snprintf(p, sizeof(p), "/sys/devices/system/memory/%s/phys_index", dir);
+  th_sysroot_write(p, hex_index);
 }
 
 /* The hull: lowest start as a sample, highest end as a top. */
@@ -183,6 +201,48 @@ static void test_absent_tree_is_unavailable(void) {
   TH_CHECK(th_cap[0] == '\0');
 }
 
+/* A block above everything the word can address. Refused at the parse on a
+ * 32-bit word (52 bits of index do not fit) and at the multiply on a 64-bit one
+ * (the product does not), so neither width runs this test inert. The two
+ * representable blocks would otherwise publish a top and, with the gap, a run
+ * set; both are withheld because the refused block lies above them. */
+static void test_unrepresentable_block_withholds_top_and_runs(void) {
+  clear_tree();
+  stage_block(0, "online");
+  stage_block(1, "online");
+  stage_block(3, "online"); /* a gap, so a run set is what is being withheld */
+  stage_block_hex("memory9", "fffffffffffff", "online");
+  int rc;
+  TH_RUN_COMPONENT(rc, sysfs_memory_blocks_main());
+  TH_CHECK(rc == 0);
+  /* The lowest start survives: a refused block is never the lowest. */
+  TH_CHECK(th_cap_field_is("sample", 0));
+  TH_CHECK(th_cap_count("pos=top") == 0);
+  TH_CHECK(th_cap_count("pos=extent") == 0);
+}
+
+/* The same map seen at both widths. Block 64 scaled by a 128 MiB block size
+ * lands at 8 GiB: ordinary on a 64-bit word, past the end of a 32-bit one. The
+ * narrow build must withhold rather than publish a wrapped low ceiling, and the
+ * wide build must still publish everything. */
+static void test_high_block_withheld_only_on_a_narrow_word(void) {
+  clear_tree();
+  stage_block(0, "online");
+  stage_block(1, "online");
+  stage_block(64, "online");
+  int rc;
+  TH_RUN_COMPONENT(rc, sysfs_memory_blocks_main());
+  TH_CHECK(rc == 0);
+  TH_CHECK(th_cap_field_is("sample", 0));
+  if (sizeof(unsigned long) == 4) {
+    TH_CHECK(th_cap_count("pos=top") == 0);
+    TH_CHECK(th_cap_count("pos=extent") == 0);
+  } else {
+    TH_CHECK(th_cap_field_is("hi", 65UL * BLK - 1));
+    TH_CHECK(th_cap_count("pos=extent") == 2);
+  }
+}
+
 int main(void) {
   th_sysroot_init("sysfs_memory_blocks");
   TEST_SUITE("sysfs_memory_blocks");
@@ -195,6 +255,10 @@ int main(void) {
   RUN(test_two_runs_emit_two_extents);
   RUN(test_single_run_emits_no_extent);
   RUN(test_overflow_publishes_no_extents);
+
+  BEGIN_CATEGORY("Address width");
+  RUN(test_unrepresentable_block_withholds_top_and_runs);
+  RUN(test_high_block_withheld_only_on_a_narrow_word);
 
   BEGIN_CATEGORY("Absence");
   RUN(test_all_offline_emits_nothing);
