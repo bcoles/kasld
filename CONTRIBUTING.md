@@ -1059,6 +1059,7 @@ All return `1` on emit, `0` on rejection (stderr warning is written).
 | `KERNEL_VIRT_VAS_START`, `KERNEL_VIRT_VAS_END` | Kernel virtual address space bounds |
 | `VIRT_TEXT_PLAUSIBLE_MIN`, `VIRT_TEXT_PLAUSIBLE_MAX` | Validation range: is this address absurd for the arch? A heuristic, deliberately tighter than the architecture allows, and never an architectural limit |
 | `VIRT_TEXT_MIN_ANY_CONFIG`, `VIRT_TEXT_MAX_ANY_CONFIG` | The widest placement ANY build admits — the only family a bound may be derived from |
+| `PHYS_MIN_ANY_CONFIG` | The lowest physical address ANY build or board loads the image at. Defaults to `KERNEL_PHYS_DEFAULT`, so an architecture whose image can load lower must define it |
 | `VIRT_TEXT_MIN_DEFAULT_CONFIG`, `VIRT_TEXT_MAX_DEFAULT_CONFIG` | Where a DEFAULT build puts the image; bakes a Kconfig value, so compare against it and never derive a bound from it |
 | `PAGE_OFFSET` | Direct-map base (compile-time default) |
 | `PHYS_OFFSET` | Physical RAM base address |

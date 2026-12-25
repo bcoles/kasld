@@ -78,8 +78,8 @@ int rule_riscv64_non_efi_phys_base(const struct evidence_set *ev,
   /* phys _stext = DRAM base + firmware placement + image head. */
   unsigned long phys_exact =
       pdram_lo + RISCV_PHYS_LOAD_OFFSET + IMAGE_BASE_OFFSET;
-  if (phys_exact < (unsigned long)KERNEL_PHYS_DEFAULT)
-    return 0;
+  if (phys_exact < pdram_lo)
+    return 0; /* wrapped past the top of the address space */
 
   struct constraint *c = &out[0];
   memset(c, 0, sizeof(*c));

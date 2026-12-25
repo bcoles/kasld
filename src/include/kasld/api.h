@@ -1198,8 +1198,12 @@ static inline unsigned long kasld_page_offset_if_known(void) {
  * is evaluated eagerly, so placing it earlier would silently skip on every arch
  * that acquires KERNEL_PHYS_DEFAULT from the chain just above, leaving the
  * macro undefined. Arches needing a wider floor (x86_64 CONFIG_PHYSICAL_START,
- * s390 identity map) define PHYS_MIN_ANY_CONFIG themselves; the rest default to
- * the default build's load address. */
+ * s390 identity map, riscv64 DRAM placement) define PHYS_MIN_ANY_CONFIG
+ * themselves; the rest default to the default build's load address.
+ *
+ * A rule that skips a physical bound for being no better than the window's own
+ * floor compares it with this constant. KERNEL_PHYS_DEFAULT can sit above the
+ * floor, and comparing with that discards bounds that would have narrowed. */
 #if defined(KERNEL_PHYS_DEFAULT) && !defined(PHYS_MIN_ANY_CONFIG)
 #define PHYS_MIN_ANY_CONFIG KERNEL_PHYS_DEFAULT
 #endif

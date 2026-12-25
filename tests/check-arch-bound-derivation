@@ -22,8 +22,8 @@
 # default-build constants bake in a Kconfig value (CONFIG_PHYSICAL_START,
 # CONFIG_KERNEL_IMAGE_BASE, VA_BITS_MIN = 48, the post-v5.13 riscv64 layout) and
 # are wrong on any build that chose otherwise. Both diverge from ANY_CONFIG on
-# real architectures: x86_64 and s390x on the physical floor, x86_64, aarch64,
-# s390x and riscv64 on the virtual one, aarch64 on the virtual ceiling.
+# real architectures: x86_64, s390x and riscv64 on the physical floor, x86_64,
+# aarch64, s390x and riscv64 on the virtual one, aarch64 on the virtual ceiling.
 #
 # The physical axis has a floor constant and no ceiling one, which is not an
 # omission: the physical base is set by where the board puts DRAM rather than by
@@ -116,14 +116,6 @@ RULES=$ROOT/src/rules
 #                              bracket the addresses this rule will act on at
 #                              all. Reads as a derivation only because the
 #                              comparison is split over two lines
-#   ceiling_from_image_size    both ceilings come off the honest top --
-#                              VIRT_TEXT_MAX_ANY_CONFIG and PHYS_ADDR_TOP. The
-#                              only non-invariant read left is
-#                              KERNEL_PHYS_DEFAULT as emit_ceiling's window_min,
-#                              which that function uses for two redundancy tests
-#                              (an empty window, and a ceiling no better than the
-#                              floor) and never for the emitted value. A wrong
-#                              value there suppresses the constraint
 #   coupling_validate          filter, as arm64_coupling_validate
 #   loongarch64_coupling_validate  filter, as arm64_coupling_validate
 #   min_offset_from_image_size floor derived from VIRT_TEXT_MIN_DEFAULT_CONFIG,
@@ -174,7 +166,6 @@ RULES=$ROOT/src/rules
 #                              floor. The pin itself is reviewed by
 #                              check-confidence-floor
 ALLOW="arm64_coupling_validate
-ceiling_from_image_size
 coupling_validate
 loongarch64_coupling_validate
 min_offset_from_image_size

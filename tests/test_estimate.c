@@ -797,21 +797,14 @@ static void test_honest_tops_admit_known_values(void) {
   TH_CHECK(!interval_admits(Q_PHYS_IMAGE_BASE, PHYS_ADDR_TOP + 1ul));
 #endif
 #if (defined(__riscv) || defined(__riscv__)) && __riscv_xlen == 64
-  /* Physical image base: OpenSBI loads the kernel at DRAM base +
-   * RISCV_PHYS_LOAD_OFFSET (2 MiB), so the honest top floors at that convention
-   * (PHYS_MIN_ANY_CONFIG == KERNEL_PHYS_DEFAULT) and spans to PHYS_ADDR_TOP.
-   * Admit the firmware base and a mid-range load; reject below the floor (the
-   * OpenSBI-reserved head of DRAM). A high load above the PHYS_PLAUSIBLE_MAX
-   * RAM heuristic is now admitted (architectural top); reject only above that.
-   */
-  TH_CHECK(
-      interval_admits(Q_PHYS_IMAGE_BASE, (unsigned long)PHYS_MIN_ANY_CONFIG));
-  TH_CHECK(interval_admits(Q_PHYS_IMAGE_BASE,
-                           (unsigned long)PHYS_PLAUSIBLE_MIN + 0x40000000ul));
-  TH_CHECK(!interval_admits(Q_PHYS_IMAGE_BASE,
-                            (unsigned long)PHYS_MIN_ANY_CONFIG - 1ul));
-  TH_CHECK(interval_admits(Q_PHYS_IMAGE_BASE,
-                           (unsigned long)PHYS_PLAUSIBLE_MAX + 1ul));
+  /* Physical image base: the image is loaded on a 2 MiB boundary in DRAM, and
+   * boards put DRAM at 0 and 0x40000000 as well as at 0x80000000 and far
+   * above. The honest top admits the usual load address on each, up to
+   * PHYS_ADDR_TOP. */
+  TH_CHECK(interval_admits(Q_PHYS_IMAGE_BASE, 0x202000ul));
+  TH_CHECK(interval_admits(Q_PHYS_IMAGE_BASE, 0x40202000ul));
+  TH_CHECK(interval_admits(Q_PHYS_IMAGE_BASE, 0x80202000ul));
+  TH_CHECK(interval_admits(Q_PHYS_IMAGE_BASE, 0x400030202000ul));
   TH_CHECK(!interval_admits(Q_PHYS_IMAGE_BASE, PHYS_ADDR_TOP + 1ul));
 #endif
 #if defined(__s390__) || defined(__s390x__)

@@ -2113,9 +2113,15 @@ static void test_full_engine_property_x86_64(void) {
         prop_aligned(&r, (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
                      (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image,
                      (unsigned long)KASLR_VIRT_ALIGN);
-    unsigned long phys = prop_aligned(&r, (unsigned long)KERNEL_PHYS_DEFAULT,
-                                      (unsigned long)PHYS_PLAUSIBLE_MAX - image,
-                                      (unsigned long)KASLR_PHYS_ALIGN);
+    /* A build may set CONFIG_PHYSICAL_START below the default, down to 2 MiB.
+     * A quarter of the runs load there, where no default build does. */
+    const int low = prop_rand(&r) % 4ull == 0;
+    unsigned long phys =
+        low ? prop_aligned(&r, 0x200000ul, (unsigned long)KERNEL_PHYS_DEFAULT,
+                           (unsigned long)KASLR_PHYS_ALIGN)
+            : prop_aligned(&r, (unsigned long)KERNEL_PHYS_DEFAULT,
+                           (unsigned long)PHYS_PLAUSIBLE_MAX - image,
+                           (unsigned long)KASLR_PHYS_ALIGN);
     /* L4 direct-map base: 1 GiB-aligned, a bounded random offset above it. */
     unsigned long po = (unsigned long)PAGE_OFFSET_BASE_L4 +
                        (unsigned long)(prop_rand(&r) % 0x1000ull) *
@@ -2362,6 +2368,51 @@ static void test_full_engine_riscv64_top_slot_sound(void) {
 #endif
 }
 
+/* Where riscv64 boards put DRAM, from the memory nodes of the device trees in
+ * the kernel source. */
+#if (defined(__riscv) || defined(__riscv__)) && __riscv_xlen == 64
+static const unsigned long riscv64_dram_bases[] = {
+    0ul,           0x40000000ul,   0x80000000ul,   0x100000000ul,
+    0x400000000ul, 0x1000000000ul, 0x1040000000ul, 0x400030000000ul};
+#define RISCV64_N_DRAM_BASES                                                   \
+  (sizeof(riscv64_dram_bases) / sizeof(riscv64_dram_bases[0]))
+#endif
+
+/* REGRESSION (riscv64): the image is loaded above the base of DRAM, wherever
+ * the board puts that. The guaranteed physical window must contain it on every
+ * one, both with nothing observed and with the kernel's own address read from
+ * /proc/iomem, and the observed edges of RAM must narrow it on every one. */
+static void test_full_engine_riscv64_dram_base_phys_sound(void) {
+#if (defined(__riscv) || defined(__riscv__)) && __riscv_xlen == 64
+  const unsigned long size = 0x40000000ul;
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+
+  for (unsigned i = 0; i < RISCV64_N_DRAM_BASES; i++) {
+    const unsigned long dram = riscv64_dram_bases[i];
+    const unsigned long phys = dram + 0x202000ul;
+    for (int seen = 0; seen < 3; seen++) {
+      struct engine e;
+      engine_init(&e);
+      if (seen >= 1)
+        add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, dram, dram + size - 1, NULL);
+      if (seen == 2)
+        add_addr(&e, KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, phys, 0, "_text");
+      engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
+      const struct estimate *pt = &e.est[Q_PHYS_IMAGE_BASE];
+      TH_CHECK(contains(pt, phys));
+      if (seen >= 1) {
+        TH_CHECK(pt->lo >= dram);
+        TH_CHECK(pt->hi < dram + size);
+      }
+      if (seen == 2)
+        TH_CHECK(pt->lo == phys && pt->hi == phys);
+    }
+  }
+#endif
+}
+
 /* Property test: riscv64 whole-engine containment. Decoupled KASLR, 2 MiB
  * granule, STEXT_OFFSET 0 (the KASLD image base is the _stext value here). Same
  * faithful-leak set as the other decoupled arches. */
@@ -2401,16 +2452,20 @@ static void test_full_engine_property_riscv64(void) {
       start = ((unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image - head) &
               ~0x1ffffful;
     unsigned long virt = start + head;
-    unsigned long phys =
-        prop_aligned(&r, (unsigned long)KERNEL_PHYS_DEFAULT,
-                     (unsigned long)PHYS_PLAUSIBLE_MAX - image - head,
-                     0x200000ul) +
-        head;
+    /* DRAM begins where a board puts it, with firmware below the image: 2 MiB
+     * of it on most, or the image anywhere in the first 4 GiB. */
+    const unsigned long dram =
+        riscv64_dram_bases[prop_rand(&r) % RISCV64_N_DRAM_BASES];
+    const unsigned long load =
+        dram + (prop_coin(&r)
+                    ? 0x200000ul
+                    : prop_aligned(&r, 0ul, 0x100000000ul - image, 0x200000ul));
+    unsigned long phys = load + head;
     /* Half the runs end RAM where the image ends, so that a ceiling rounded to
      * a whole slot has the topmost one to lose. */
-    unsigned long memtotal = phys + image;
+    unsigned long ram_end = phys + image;
     if (prop_coin(&r))
-      memtotal += (unsigned long)(prop_rand(&r) % 0x40000000ull) + 0x10000000ul;
+      ram_end += (unsigned long)(prop_rand(&r) % 0x40000000ull) + 0x10000000ul;
 
     struct engine e;
     engine_init(&e);
@@ -2424,11 +2479,14 @@ static void test_full_engine_property_riscv64(void) {
       add_addr(&e, KASLD_TYPE_PHYS, REGION_KERNEL_TEXT,
                phys + (unsigned long)STEXT_OFFSET, 0, "_stext");
     if (prop_coin(&r))
-      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, 0, memtotal - 1, NULL);
+      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, dram, ram_end - 1, NULL);
+    /* The image as /proc/iomem gives it. */
+    if (prop_rand(&r) % 4ull == 0)
+      add_addr(&e, KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, phys, 0, "_text");
     if (prop_coin(&r))
       add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
     if (prop_coin(&r))
-      add_scalar(&e, SF_PHYS_MEMTOTAL, memtotal);
+      add_scalar(&e, SF_PHYS_MEMTOTAL, ram_end - dram);
     if (prop_coin(&r))
       add_scalar(&e, SF_PHYS_ADDR_BITS, 48);
 
@@ -2542,8 +2600,6 @@ static void test_full_engine_riscv64_low_dram_page_offset_sound(void) {
  * in it, then leaks pages from up to three components. */
 static void test_full_engine_property_riscv64_linear_map(void) {
 #if (defined(__riscv) || defined(__riscv__)) && __riscv_xlen == 64
-  static const unsigned long drams[] = {0ul, 0x40000000ul, 0x80000000ul,
-                                        0x100000000ul, 0x1000000000ul};
   static const char *const origins[] = {"a", "b", "c"};
   int nr = 0, nv = 0;
   const rule_fn *rules = engine_rules(&nr);
@@ -2556,7 +2612,7 @@ static void test_full_engine_property_riscv64_linear_map(void) {
     const unsigned k = (unsigned)(prop_rand(&r) % RISCV64_N_LINEAR_MAPS);
     const unsigned long base = riscv64_linear_maps[k].base;
     const unsigned long dram =
-        drams[prop_rand(&r) % (sizeof(drams) / sizeof(drams[0]))];
+        riscv64_dram_bases[prop_rand(&r) % RISCV64_N_DRAM_BASES];
     /* Firmware sits below the image: 2 MiB on most boards, or more. */
     const unsigned long load =
         dram + (prop_coin(&r)
@@ -3896,9 +3952,9 @@ static void test_full_engine_property_riscv64_floor(void) {
         prop_aligned(&r, (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
                      (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image,
                      (unsigned long)KASLR_VIRT_ALIGN);
-    unsigned long phys = prop_aligned(&r, (unsigned long)KERNEL_PHYS_DEFAULT,
-                                      (unsigned long)PHYS_PLAUSIBLE_MAX - image,
-                                      (unsigned long)KASLR_PHYS_ALIGN);
+    unsigned long phys =
+        prop_aligned(&r, 0x200000ul, (unsigned long)PHYS_PLAUSIBLE_MAX - image,
+                     (unsigned long)KASLR_PHYS_ALIGN);
     unsigned long memtotal = phys + image +
                              (unsigned long)(prop_rand(&r) % 0x40000000ull) +
                              0x10000000ul;
@@ -3908,7 +3964,7 @@ static void test_full_engine_property_riscv64_floor(void) {
          (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
          (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG},
         {KASLD_TYPE_PHYS, Q_PHYS_IMAGE_BASE, phys,
-         (unsigned long)KASLR_PHYS_ALIGN, (unsigned long)KERNEL_PHYS_DEFAULT,
+         (unsigned long)KASLR_PHYS_ALIGN, 0x200000ul,
          (unsigned long)PHYS_PLAUSIBLE_MAX},
     };
     prop_check_floor(rules, nr, vrules, nv, memtotal, image, axes, 2, &r,
@@ -4282,6 +4338,7 @@ int main(void) {
   RUN(test_full_engine_property_arm64);
   RUN(test_full_engine_riscv64_top_slot_sound);
   RUN(test_full_engine_mips_link_address_off_step_sound);
+  RUN(test_full_engine_riscv64_dram_base_phys_sound);
   RUN(test_full_engine_riscv64_linear_map_anchor_sound);
   RUN(test_full_engine_riscv64_low_dram_page_offset_sound);
   RUN(test_full_engine_property_riscv64_linear_map);

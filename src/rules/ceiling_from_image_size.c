@@ -105,7 +105,7 @@ int rule_ceiling_from_image_size(const struct evidence_set *ev,
    *
    * api.h requires PHYS_ADDR_TOP of every arch reaching this branch, so there
    * is nothing to fall back to. */
-  n += emit_ceiling(Q_PHYS_IMAGE_BASE, PHYS_ADDR_TOP, KERNEL_PHYS_DEFAULT,
+  n += emit_ceiling(Q_PHYS_IMAGE_BASE, PHYS_ADDR_TOP, PHYS_MIN_ANY_CONFIG,
                     palign, ksize, conf, src, out, n, out_max);
 #endif
   return n;

@@ -208,11 +208,19 @@
 // rules.
 #define RISCV_PHYS_LOAD_OFFSET (2 * MB)
 
-// Plausible physical address range for kernel image. PHYS_PLAUSIBLE_MAX is a
-// RAM heuristic (a defeasible ceiling), NOT an architectural limit. The honest
-// top is PHYS_ADDR_TOP below.
+// Plausible physical address range for the kernel image, on the platforms that
+// put DRAM at 0x80000000. Both edges are heuristics: other boards place DRAM
+// below it and far above. The honest edges are PHYS_MIN_ANY_CONFIG and
+// PHYS_ADDR_TOP below.
 #define PHYS_PLAUSIBLE_MIN PHYS_OFFSET
 #define PHYS_PLAUSIBLE_MAX (PHYS_OFFSET + 4ul * GB)
+
+// Honest physical floor. The image is loaded somewhere in DRAM, and the
+// architecture does not say where DRAM begins: the device trees in the kernel
+// source put it at 0 and 0x40000000 as well as at 0x80000000 and above. An
+// observed RAM base raises the floor again (dram_floor_bound).
+// arch/riscv/boot/dts/
+#define PHYS_MIN_ANY_CONFIG 0ul
 
 // Honest architectural phys top: 2^MAX_PHYSMEM_BITS. riscv64 caps the physical
 // address at 56 bits (Sv57) — the widest realisable physical address. The
@@ -269,8 +277,8 @@
 // placement. This preserves the prior value exactly (PHYS_PLAUSIBLE_MIN + 2
 // MiB). NOTE: this is the phys image base, not phys _stext (no
 // +IMAGE_BASE_OFFSET head) — a pre-existing asymmetry vs
-// KERNEL_VIRT_TEXT_DEFAULT, left as-is here; it is sound as a phys lower bound.
-// Revisit when the phys side is reviewed.
+// KERNEL_VIRT_TEXT_DEFAULT. It is where the usual board loads the image and NOT
+// a lower bound; PHYS_MIN_ANY_CONFIG is.
 #define KERNEL_PHYS_DEFAULT (PHYS_PLAUSIBLE_MIN + RISCV_PHYS_LOAD_OFFSET)
 
 /* Build-time check: KERNEL_VIRT_TEXT_DEFAULT must include the .head.text

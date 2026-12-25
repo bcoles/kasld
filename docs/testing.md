@@ -480,10 +480,11 @@ which declines to emit a bound no better than the architecture already implies,
 so a wrong constant suppresses a constraint rather than excluding the truth.
 Deriving is the opposite: the constant becomes the *value* of an emitted bound,
 and a bound inside the true window removes the base from the guaranteed answer.
-The two families diverge from `_ANY_CONFIG` on real architectures — x86_64 and
-s390x on the physical floor, x86_64, aarch64, s390x and riscv64 on the virtual
-one, aarch64 on the virtual ceiling — so a rule that reads one and is later
-extended to a diverging architecture becomes unsound with no signal in the code.
+The two families diverge from `_ANY_CONFIG` on real architectures — x86_64,
+s390x and riscv64 on the physical floor, x86_64, aarch64, s390x and riscv64 on
+the virtual one, aarch64 on the virtual ceiling — so a rule that reads one and is
+later extended to a diverging architecture becomes unsound with no signal in the
+code.
 
 Classification is mechanical and fails closed: a line counts as a comparison
 only where every occurrence sits directly against a relational operator and is

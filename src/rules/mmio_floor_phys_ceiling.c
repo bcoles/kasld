@@ -89,7 +89,7 @@ int rule_mmio_floor_phys_ceiling(const struct evidence_set *ev,
   if (min_image >= mmio_floor)
     return 0;
   unsigned long ceiling = mmio_floor - min_image;
-  if (ceiling <= KERNEL_PHYS_DEFAULT)
+  if (ceiling <= PHYS_MIN_ANY_CONFIG)
     return 0;
 
   struct constraint *c = &out[0];

@@ -1293,12 +1293,12 @@ static void test_phys_ceiling_from_memtotal(void) {
   quantities[Q_PHYS_IMAGE_BASE].init_top(&top);
   unsigned long ceiling = kasld_floor_phys_text_bound(
       floor + mem - KASLD_MIN_IMAGE_SIZE, (unsigned long)KASLR_PHYS_ALIGN);
-  if (ceiling > (unsigned long)KERNEL_PHYS_DEFAULT)
+  if (ceiling > (unsigned long)PHYS_MIN_ANY_CONFIG)
     TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi ==
              min_ul(ceiling, top.hi)); /* fired */
   else
     TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi ==
-             top.hi); /* below KERNEL_PHYS_DEFAULT: inert */
+             top.hi); /* no better than the floor: inert */
 #endif
 }
 
@@ -1377,7 +1377,7 @@ static void test_phys_ceiling_memtotal_fallback_likely_only(void) {
   quantities[Q_PHYS_IMAGE_BASE].init_top(&top);
   unsigned long ceiling = kasld_floor_phys_text_bound(
       floor + mem - KASLD_MIN_IMAGE_SIZE, (unsigned long)KASLR_PHYS_ALIGN);
-  if (ceiling > (unsigned long)KERNEL_PHYS_DEFAULT && ceiling < top.hi) {
+  if (ceiling > (unsigned long)PHYS_MIN_ANY_CONFIG && ceiling < top.hi) {
     /* LIKELY: the convention fallback caps the ceiling. */
     engine_run(&e, rules, 1);
     TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == ceiling);
@@ -1417,7 +1417,7 @@ static void test_phys_ceiling_dram_top_stays_guaranteed(void) {
   unsigned long ceiling = kasld_floor_phys_text_bound(
       top_dram - KASLD_MIN_IMAGE_SIZE + 1ul, (unsigned long)KASLR_PHYS_ALIGN);
   engine_run_full_floored(&e, CONF_INFERRED, rules, 1, NULL, 0);
-  if (ceiling > (unsigned long)KERNEL_PHYS_DEFAULT && ceiling < top.hi)
+  if (ceiling > (unsigned long)PHYS_MIN_ANY_CONFIG && ceiling < top.hi)
     TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi ==
              ceiling); /* sound: reaches guaranteed */
 #endif
@@ -1439,7 +1439,7 @@ static void test_phys_ceiling_no_dram_floor(void) {
   unsigned long expect =
       kasld_floor_phys_text_bound(PHYS_OFFSET + mem - KASLD_MIN_IMAGE_SIZE,
                                   (unsigned long)KASLR_PHYS_ALIGN);
-  if (expect > KERNEL_PHYS_DEFAULT)
+  if (expect > PHYS_MIN_ANY_CONFIG)
     TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == expect);
 #endif
 }
@@ -1541,6 +1541,54 @@ static void test_ceiling_oversized_image(void) {
 /* dram_floor_bound rule: min phys DRAM -> a lower bound on the
  * kernel base (phys on decoupled arches, virt on coupled). */
 
+/* A physical bound below the address a default build loads at still narrows the
+ * window wherever the window starts lower than that: x86_64 admits a smaller
+ * CONFIG_PHYSICAL_START, s390 loads near 0, and riscv64 loads into DRAM, which
+ * some boards place below 0x80000000. */
+static void test_phys_bounds_below_default_load_apply(void) {
+#if !TEXT_TRACKS_DIRECTMAP
+  struct estimate top;
+  quantities[Q_PHYS_IMAGE_BASE].init_top(&top);
+  const unsigned long grid = (unsigned long)KASLR_PHYS_ALIGN;
+  const unsigned long mid =
+      ((top.lo + (unsigned long)KERNEL_PHYS_DEFAULT) / 2) & ~(grid - 1);
+  if (mid <= top.lo || mid >= (unsigned long)KERNEL_PHYS_DEFAULT)
+    return; /* the window starts at the default load address */
+
+  /* RAM that begins at mid. */
+  struct engine e;
+  engine_init(&e);
+  struct observation lo =
+      mk_obs(KASLD_TYPE_PHYS, REGION_RAM, mid, LO_SET, POS_BASE, CONF_PARSED);
+  evidence_add(&e.ev, &lo);
+  const rule_fn floor_rule[] = {rule_dram_floor_bound};
+  engine_run(&e, floor_rule, 1);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == mid);
+
+  /* RAM that ends where an image of the smallest size, loaded at mid, does. */
+  engine_init(&e);
+  struct observation hi =
+      mk_obs(KASLD_TYPE_PHYS, REGION_RAM, 0, HI_SET, POS_TOP, CONF_PARSED);
+  hi.hi = mid + KASLD_MIN_IMAGE_SIZE - 1;
+  evidence_add(&e.ev, &hi);
+  const rule_fn top_rule[] = {rule_phys_ceiling_from_memtotal};
+  engine_run(&e, top_rule, 1);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == mid);
+
+  /* An address inside the image. Those below 1 MiB are not taken for one. */
+  if (mid >= 0x100000ul) {
+    engine_init(&e);
+    struct observation w = mk_obs(KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, mid,
+                                  SAMPLE_SET, POS_INTERIOR, CONF_PARSED);
+    w.sample = mid;
+    evidence_add(&e.ev, &w);
+    const rule_fn image_rule[] = {rule_kernel_image_phys_bound};
+    engine_run(&e, image_rule, 1);
+    TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == mid);
+  }
+#endif
+}
+
 static void test_dram_floor_bound(void) {
   struct engine e;
   engine_init(&e);
@@ -1556,7 +1604,7 @@ static void test_dram_floor_bound(void) {
   /* Physical floor: min DRAM rounded UP to a slot. */
   unsigned long expect =
       (floor + KASLR_PHYS_ALIGN - 1) & ~(KASLR_PHYS_ALIGN - 1);
-  if (expect > KERNEL_PHYS_DEFAULT) {
+  if (expect > PHYS_MIN_ANY_CONFIG) {
     TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == expect);
     struct estimate top;
     quantities[Q_PHYS_IMAGE_BASE].init_top(&top);
@@ -1853,7 +1901,7 @@ static void test_phys_bits_ceiling(void) {
       (1UL << bits) - KASLD_MIN_IMAGE_SIZE, (unsigned long)KASLR_PHYS_ALIGN);
   struct estimate top;
   quantities[Q_PHYS_IMAGE_BASE].init_top(&top);
-  if (expect > KERNEL_PHYS_DEFAULT && expect < top.hi)
+  if (expect > PHYS_MIN_ANY_CONFIG && expect < top.hi)
     TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == expect);
 #else
   unsigned long expect = kasld_floor_virt_text_bound(
@@ -2522,7 +2570,7 @@ static void test_cmdline_mem_phys_ceiling(void) {
       kasld_floor_phys_text_bound(mem - ksize, (unsigned long)KASLR_PHYS_ALIGN);
   struct estimate top;
   quantities[Q_PHYS_IMAGE_BASE].init_top(&top);
-  if (expect > (unsigned long)KERNEL_PHYS_DEFAULT)
+  if (expect > (unsigned long)PHYS_MIN_ANY_CONFIG)
     TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == min_ul(expect, top.hi));
   else
     TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == top.hi); /* below floor: inert */
@@ -10543,24 +10591,22 @@ static void test_arm64_va_bits_constants_agree(void) {
  * the pin at phys `_stext`. Omitting IMAGE_BASE_OFFSET would land it 0x2000
  * below the iomem "Kernel code" entry, excluding the true phys text base. */
 __attribute__((unused)) static void test_riscv64_non_efi_phys_base(void) {
-  struct engine e;
-  engine_init(&e);
 #if defined(KERNEL_PHYS_DEFAULT)
-  struct estimate top;
-  quantities[Q_PHYS_IMAGE_BASE].init_top(&top);
-  unsigned long pdram = (unsigned long)KERNEL_PHYS_DEFAULT;
-  struct observation efi = mk_scalar(SF_EFI_PRESENT, 0ul, CONF_PARSED);
-  struct observation ram =
-      mk_obs(KASLD_TYPE_PHYS, REGION_RAM, pdram, LO_SET, POS_BASE, CONF_PARSED);
-  evidence_add(&e.ev, &efi);
-  evidence_add(&e.ev, &ram);
-  const rule_fn rules[] = {rule_riscv64_non_efi_phys_base};
-  engine_run(&e, rules, 1);
+  static const unsigned long drams[] = {0ul, 0x40000000ul, 0x80000000ul};
+  for (int i = 0; i < 3; i++) {
+    struct engine e;
+    engine_init(&e);
+    struct estimate top;
+    quantities[Q_PHYS_IMAGE_BASE].init_top(&top);
+    struct observation efi = mk_scalar(SF_EFI_PRESENT, 0ul, CONF_PARSED);
+    struct observation ram = mk_obs(KASLD_TYPE_PHYS, REGION_RAM, drams[i],
+                                    LO_SET, POS_BASE, CONF_PARSED);
+    evidence_add(&e.ev, &efi);
+    evidence_add(&e.ev, &ram);
+    const rule_fn rules[] = {rule_riscv64_non_efi_phys_base};
+    engine_run(&e, rules, 1);
 #if (defined(__riscv) || defined(__riscv__)) && __riscv_xlen == 64
-  unsigned long expect = pdram + (unsigned long)RISCV_PHYS_LOAD_OFFSET +
-                         (unsigned long)IMAGE_BASE_OFFSET;
-  if (expect >= (unsigned long)KERNEL_PHYS_DEFAULT && expect >= top.lo &&
-      expect <= top.hi) {
+    unsigned long expect = drams[i] + 0x202000ul;
     /* LIKELY (all signals): the OpenSBI-default convention pins the base. */
     TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == expect);
     TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == expect);
@@ -10569,15 +10615,10 @@ __attribute__((unused)) static void test_riscv64_non_efi_phys_base(void) {
      * floor, so it does NOT pin — the quantity stays at its honest top (a
      * non-default firmware placement is not excluded). */
     engine_run_full_floored(&e, CONF_INFERRED, rules, 1, NULL, 0);
-    TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == top.lo);
-    TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == top.hi);
-  }
-#else
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == top.lo &&
-           e.est[Q_PHYS_IMAGE_BASE].hi == top.hi); /* inert */
 #endif
-#else
-  (void)e; /* arch has no physical KASLR quantity */
+    TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == top.lo);
+    TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == top.hi); /* inert elsewhere */
+  }
 #endif
 }
 
@@ -10861,6 +10902,7 @@ int main(void) {
 
   BEGIN_CATEGORY("DRAM bounds");
   RUN(test_dram_floor_bound);
+  RUN(test_phys_bounds_below_default_load_apply);
   RUN(test_page_offset_text_floor);
   RUN(test_dram_floor_ignores_non_ram_dram_regions);
   RUN(test_dram_floor_no_dram);

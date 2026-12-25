@@ -3553,6 +3553,37 @@ static void test_render_map_phys_buckets_partition(void) {
   TH_CHECK(seen == 1); /* drawn, and drawn once */
 }
 
+/* A physical window is drawn where the engine puts it, including below the
+ * address a default build loads at. With no RAM edge observed the column begins
+ * at 0, because no architecture fixes a higher address for the start of RAM. */
+static void test_render_map_draws_low_phys_window(void) {
+  struct summary s;
+  reset_results();
+  reset_comp_logs();
+  stage_likely_reset();
+  num_scalar_facts = 0;
+  memset(&s, 0, sizeof(s));
+  memset(&t_stage, 0, sizeof(t_stage));
+  t_stage.vslots = 60;
+  verbose = 0;
+  map_mode = 1;
+
+  unsigned long sv_pmin = layout.phys_kaslr_text_min;
+  unsigned long sv_pmax = layout.phys_kaslr_text_max;
+  layout.phys_kaslr_text_min = 0x1230000ul;
+  layout.phys_kaslr_text_max = 0x4560000ul;
+
+  set_render_mode(OUT_TEXT);
+  capture_stdout(wrap_render_summary, &s);
+  map_mode = 0;
+  layout.phys_kaslr_text_min = sv_pmin;
+  layout.phys_kaslr_text_max = sv_pmax;
+
+  const char *phys = strstr(render_cap, "Physical address space");
+  TH_CHECK(phys != NULL);
+  TH_CHECK(strstr(phys, "0x1230000 ") != NULL);
+}
+
 /* Kernel text is mapped THROUGH the direct map on coupled arches, and the map
  * has to say so. It previously could not: the direct-map region was only added
  * when its base differed from the text floor, which on the default
@@ -7845,6 +7876,7 @@ int main(void) {
   RUN(test_render_map_band_contains_its_leaks);
   RUN(test_render_map_ceiling_covers_high_mmio);
   RUN(test_render_map_phys_buckets_partition);
+  RUN(test_render_map_draws_low_phys_window);
   RUN(test_render_phys_ceiling_covers_bucket_footers);
   RUN(test_render_map_draws_topmost_band_ceiling);
   RUN(test_render_map_directmap_contains_text);

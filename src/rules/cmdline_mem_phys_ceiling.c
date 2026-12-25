@@ -62,7 +62,7 @@ int rule_cmdline_mem_phys_ceiling(const struct evidence_set *ev,
   if (palign < (unsigned long)KASLR_PHYS_ALIGN)
     palign = (unsigned long)KASLR_PHYS_ALIGN;
   ceiling = kasld_floor_phys_text_bound(ceiling, palign);
-  if (ceiling <= KERNEL_PHYS_DEFAULT)
+  if (ceiling <= PHYS_MIN_ANY_CONFIG)
     return 0;
 
   struct constraint *c = &out[0];

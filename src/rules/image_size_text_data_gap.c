@@ -96,11 +96,11 @@ int rule_image_size_text_data_gap(const struct evidence_set *ev,
    * sound floor, and the plausibility constant is a heuristic about where
    * kernels are usually loaded rather than a limit on where they can be. See
    * ceiling_from_image_size, which bounds this same quantity the same way. */
-  if (gap < (unsigned long)PHYS_ADDR_TOP - (unsigned long)KERNEL_PHYS_DEFAULT &&
+  if (gap < (unsigned long)PHYS_ADDR_TOP - (unsigned long)PHYS_MIN_ANY_CONFIG &&
       n < out_max) {
     unsigned long pmax = (unsigned long)PHYS_ADDR_TOP - gap;
     pmax = kasld_floor_phys_text_bound(pmax, palign);
-    if (pmax > (unsigned long)KERNEL_PHYS_DEFAULT) {
+    if (pmax > (unsigned long)PHYS_MIN_ANY_CONFIG) {
       struct constraint *c = &out[n++];
       memset(c, 0, sizeof(*c));
       c->q = Q_PHYS_IMAGE_BASE;

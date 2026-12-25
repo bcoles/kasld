@@ -688,15 +688,15 @@ static void collect_phys_points(struct kasld_phys_map *out) {
       }
 }
 
-/* Where DRAM lies: its observed edges, and the architecture's floor or an
- * unbounded ceiling in place of one nothing reported. */
+/* Where DRAM lies: its observed edges, and 0 or an unbounded ceiling in place
+ * of one nothing reported. No architecture fixes a higher start for DRAM. */
 struct dram_span {
   unsigned long lo, hi;
   int lo_seen, hi_seen;
 };
 
 static struct dram_span dram_edges(void) {
-  struct dram_span d = {.lo = (unsigned long)PHYS_OFFSET, .hi = ULONG_MAX};
+  struct dram_span d = {.lo = 0ul, .hi = ULONG_MAX};
   d.lo_seen = boundary_addr(&boundary_markers[BM_RAM_BASE], &d.lo);
   d.hi_seen = boundary_addr(&boundary_markers[BM_RAM_TOP], &d.hi);
   return d;
@@ -758,11 +758,9 @@ static void add_band(struct kasld_phys_map *out, enum kasld_pband_kind kind,
  * own there. */
 static void place_dram_bands(const struct dram_span *d,
                              struct kasld_phys_map *out) {
-  /* Whether DRAM's placement rests on a leak rather than on the architecture's
-   * own floor and an unbounded ceiling. Without one, the edges are
-   * PHYS_OFFSET and ULONG_MAX -- a partition of the column, not a region
-   * something reported -- and the band must not be drawn as though RAM had
-   * been observed there. */
+  /* Whether DRAM's placement rests on a leak. Without one, the edges are 0 and
+   * ULONG_MAX -- a partition of the column, not a region something reported --
+   * and the band must not be drawn as though RAM had been observed there. */
   int seen = d->lo_seen || d->hi_seen;
 
   /* On !TEXT_TRACKS_DIRECTMAP arches the phys text base is independently
@@ -807,7 +805,6 @@ static void place_dram_bands(const struct dram_span *d,
 }
 
 static void build_phys(struct kasld_phys_map *out) {
-  const unsigned long floor = (unsigned long)PHYS_OFFSET;
   struct dram_span d = dram_edges();
 
   collect_phys_points(out);
@@ -819,8 +816,8 @@ static void build_phys(struct kasld_phys_map *out) {
       any_interior_point(out, d.hi + 1, ULONG_MAX))
     add_band(out, PB_ABOVE_DRAM, d.hi + 1, ULONG_MAX, d.hi, 0);
   place_dram_bands(&d, out);
-  if (d.lo_seen && d.lo > floor && any_interior_point(out, 0, d.lo - 1))
-    add_band(out, PB_BELOW_DRAM, floor, d.lo - 1, floor, 0);
+  if (d.lo_seen && d.lo > 0 && any_interior_point(out, 0, d.lo - 1))
+    add_band(out, PB_BELOW_DRAM, 0, d.lo - 1, 0, 0);
 
   /* A footer is an edge the column draws too. The image window's proven ceiling
    * routinely sits above both an observed RAM top and the estimate. */
