@@ -83,6 +83,7 @@
 #include "include/kasld/kernel_floor.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -412,15 +413,26 @@ int main(int argc, char **argv) {
    * stream; a one-off coincidental in-window value does not. This is a property
    * of the tracepoint model, independent of the packet format, so it holds on
    * every kbase version without a parser. Emit only values seen >= min_count.
-   * Default 1 (emit every candidate); set MALI_MIN_COUNT higher to keep only
-   * recurring values. NOTE: the object summary lists each object ONCE, so
+   * Default 1 (emit every candidate); set KASLD_MALI_MIN_COUNT higher to keep
+   * only recurring values. NOTE: the object summary lists each object ONCE, so
    * counts >= 2 require live GPU activity (captured by the read window above) —
    * on a purely idle summary every count is 1 and a threshold of 2 emits
    * nothing. */
   int min_count = 1;
-  const char *mc = getenv("MALI_MIN_COUNT");
-  if (mc && atoi(mc) > 0)
-    min_count = atoi(mc);
+  const char *mc = getenv("KASLD_MALI_MIN_COUNT");
+  if (mc) {
+    /* strtol with end-pointer + errno check — atoi accepts trailing garbage
+     * silently and answers 0 for a string that is no number at all, either of
+     * which would land the default without saying so. */
+    errno = 0;
+    char *end;
+    long v = strtol(mc, &end, 10);
+    if (errno || end == mc || *end != '\0' || v <= 0 || v > INT_MAX)
+      kasld_err("KASLD_MALI_MIN_COUNT must be a positive integer; using %d",
+                min_count);
+    else
+      min_count = (int)v;
+  }
 
   int repeated = 0;
   for (int i = 0; i < g_nhits; i++)
