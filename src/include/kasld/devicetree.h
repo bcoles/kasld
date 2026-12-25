@@ -16,6 +16,7 @@
 #ifndef KASLD_DEVICETREE_H
 #define KASLD_DEVICETREE_H
 
+#include "api.h"
 #include "sysroot.h"
 
 #include <errno.h>
@@ -66,19 +67,27 @@ __attribute__((unused)) static uint32_t kasld_dt_be32(const unsigned char *p) {
 }
 
 /* Decode a 1- or 2-cell big-endian value (per #address-cells / #size-cells)
- * from a property blob at p into a host ulong. */
-__attribute__((unused)) static unsigned long
-kasld_dt_cells(const unsigned char *p, int ncells) {
+ * from a property blob at p into *out. Returns 1, or 0 for a two-cell value
+ * wider than this build's address word. Such a value is refused rather than
+ * narrowed, and reports through a status rather than a sentinel: zero is a
+ * legitimate cell value — a bank based at physical 0 is ordinary — so no
+ * returned number could be told from a real one. */
+__attribute__((unused)) static int
+kasld_dt_cells(const unsigned char *p, int ncells, unsigned long *out) {
   if (ncells == 2) {
-    uint64_t hi = kasld_dt_be32(p);
-    uint64_t lo = kasld_dt_be32(p + 4);
-    return (unsigned long)((hi << 32) | lo);
+    uint64_t v = ((uint64_t)kasld_dt_be32(p) << 32) | kasld_dt_be32(p + 4);
+    if (!kasld_addr_fits(v))
+      return 0;
+    *out = (unsigned long)v;
+    return 1;
   }
-  return (unsigned long)kasld_dt_be32(p);
+  *out = kasld_dt_be32(p);
+  return 1;
 }
 
 /* Read a big-endian device-tree integer (4 or 8 bytes) into a host ulong.
- * Returns 0 on failure. width must be 4 or 8. */
+ * Returns 0 on failure, a value wider than this build's address word included.
+ * width must be 4 or 8. */
 __attribute__((unused)) static unsigned long kasld_dt_read_be(const char *path,
                                                               int width) {
   uint8_t buf[8];
@@ -91,10 +100,12 @@ __attribute__((unused)) static unsigned long kasld_dt_read_be(const char *path,
   close(fd);
   if (n != width)
     return 0;
-  unsigned long v = 0;
+  uint64_t v = 0;
   for (int i = 0; i < width; i++)
     v = (v << 8) | buf[i];
-  return v;
+  if (!kasld_addr_fits(v))
+    return 0;
+  return (unsigned long)v;
 }
 
 /* Read a big-endian DT scalar whose width is whatever the file holds.
@@ -103,7 +114,8 @@ __attribute__((unused)) static unsigned long kasld_dt_read_be(const char *path,
  * helper accepts either by reading whatever the file contains and
  * inspecting the actual read length. Stores the value in *out and
  * returns 1 on success; returns 0 if the path is missing, unreadable,
- * or holds an unsupported size. */
+ * holds an unsupported size, or holds a value wider than this build's
+ * address word. */
 __attribute__((unused)) static int kasld_dt_read_be_auto(const char *path,
                                                          unsigned long *out) {
   uint8_t buf[8];
@@ -114,10 +126,12 @@ __attribute__((unused)) static int kasld_dt_read_be_auto(const char *path,
   close(fd);
   if (n != 4 && n != 8)
     return 0;
-  unsigned long v = 0;
+  uint64_t v = 0;
   for (ssize_t i = 0; i < n; i++)
     v = (v << 8) | buf[i];
-  *out = v;
+  if (!kasld_addr_fits(v))
+    return 0;
+  *out = (unsigned long)v;
   return 1;
 }
 

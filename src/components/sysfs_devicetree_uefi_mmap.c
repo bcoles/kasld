@@ -129,6 +129,12 @@ int main(void) {
     kasld_err("linux,uefi-mmap-start is zero");
     return 0;
   }
+  if (!kasld_addr_fits(mmap_phys)) {
+    kasld_err("linux,uefi-mmap-start is wider than this build's word "
+              "(0x%016llx); nothing emitted",
+              (unsigned long long)mmap_phys);
+    return 0;
+  }
 
   /* Optionally read size for display context */
   uint32_t mmap_size = 0;

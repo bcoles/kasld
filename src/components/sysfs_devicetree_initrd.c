@@ -70,12 +70,13 @@ KASLD_META("method:parsed\n"
            "config:CONFIG_OF\n"
            "config:CONFIG_BLK_DEV_INITRD\n");
 
-/* Read a big-endian value of 4 or 8 bytes into unsigned long. */
+/* Read a big-endian value of 4 or 8 bytes into unsigned long. Returns 0 for an
+ * unsupported length, and for a value wider than this build's address word: a
+ * refused start declines the read, a refused end leaves the base alone. */
 static unsigned long read_addr(const unsigned char *buf, int len) {
   if (len == 8) {
-    uint64_t hi = kasld_dt_be32(buf);
-    uint64_t lo = kasld_dt_be32(buf + 4);
-    return (unsigned long)((hi << 32) | lo);
+    uint64_t v = ((uint64_t)kasld_dt_be32(buf) << 32) | kasld_dt_be32(buf + 4);
+    return kasld_addr_fits(v) ? (unsigned long)v : 0;
   }
   if (len == 4) {
     return (unsigned long)kasld_dt_be32(buf);

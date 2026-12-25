@@ -173,6 +173,29 @@ static void test_overflow_emits_hull_only(void) {
   TH_CHECK(strstr(cap, "ram pos=extent") == NULL);
 }
 
+/* A bank based above every address this build's word holds. The representable
+ * banks all lie below it, so the hull base stays exact while its top and the
+ * gap covering would both understate, and the base is published alone. A build
+ * whose word does hold the value has nothing to refuse and emits the complete
+ * map, which is what the other half asserts -- the refusal itself only ever
+ * executes on a 32-bit target. */
+static void test_unrepresentable_bank_publishes_base_only(void) {
+  write_memory_node("memory@0", 1, 0x40000000ull, 0, 0x20000000ull);
+  write_memory_node("memory@1", 1, 0x120000000ull, 0, 0x10000000ull);
+  run_capture();
+  rm_memory_node("memory@0");
+  rm_memory_node("memory@1");
+
+  if (sizeof(unsigned long) == 4) {
+    TH_CHECK(strstr(cap, "ram pos=base conf=parsed lo=0x40000000") != NULL);
+    TH_CHECK(strstr(cap, "lo=0x40000000 hi=") == NULL);
+    TH_CHECK(strstr(cap, "ram pos=extent") == NULL);
+  } else {
+    TH_CHECK(strstr(cap, "lo=0x40000000 hi=0x12fffffff") != NULL);
+    TH_CHECK(strstr(cap, "ram pos=extent") != NULL);
+  }
+}
+
 int main(void) {
   th_sysroot_init("sysfs_devicetree_memory");
   /* stage_path makes the parents; the base node itself is a directory. */
@@ -189,5 +212,6 @@ int main(void) {
   RUN(test_complete_map_emits_hull_and_extents);
   RUN(test_truncated_reg_withholds_map);
   RUN(test_overflow_emits_hull_only);
+  RUN(test_unrepresentable_bank_publishes_base_only);
   return TEST_DONE();
 }

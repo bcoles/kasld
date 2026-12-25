@@ -86,7 +86,7 @@ int main(void) {
   enum { MAX_BANKS = 64 };
   unsigned long ext_lo[MAX_BANKS], ext_hi[MAX_BANKS];
   int n_ext = 0;
-  int truncated = 0, overflow = 0;
+  int truncated = 0, overflow = 0, unrepresentable = 0;
 
   /* Try sysfs first, then /proc/device-tree symlink. A tree that exists but is
    * hidden is a different fact from one that is absent; keep that across both
@@ -178,9 +178,16 @@ int main(void) {
      * There may be multiple entries for multi-bank systems. */
     int offset = 0;
     while (offset + entry_bytes <= n) {
-      unsigned long base_addr = kasld_dt_cells(buf + offset, addr_cells);
-      unsigned long size =
-          kasld_dt_cells(buf + offset + addr_cells * 4, size_cells);
+      unsigned long base_addr, size;
+      if (!kasld_dt_cells(buf + offset, addr_cells, &base_addr) ||
+          !kasld_dt_cells(buf + offset + addr_cells * 4, size_cells, &size)) {
+        /* A bank this build's word cannot hold. Every representable bank lies
+         * below it, so the hull base stays exact while its top and the gap
+         * covering would both understate. */
+        unrepresentable = 1;
+        offset += entry_bytes;
+        continue;
+      }
 
       if (!size) {
         offset += entry_bytes;
@@ -237,20 +244,23 @@ int main(void) {
    * the authoritative floor/ceiling stay with the hull base/top below. Emit
    * only when the full set fit in the buffer — an overflowed (partial) set
    * would carve false gaps, so fall back to the hull bounds alone. */
-  if (!overflow) {
-    for (int i = 0; i < n_ext; i++)
-      kasld_result_extent(KASLD_TYPE_PHYS, REGION_RAM, ext_lo[i], ext_hi[i],
-                          NULL, CONF_PARSED);
-  } else {
+  if (overflow) {
     kasld_info("device tree: more than %d memory regions; emitting hull bounds "
                "only (no gap covering)",
                (int)MAX_BANKS);
+  } else if (unrepresentable) {
+    kasld_info("device tree: a memory region is wider than this build's word; "
+               "publishing the base only");
+  } else {
+    for (int i = 0; i < n_ext; i++)
+      kasld_result_extent(KASLD_TYPE_PHYS, REGION_RAM, ext_lo[i], ext_hi[i],
+                          NULL, CONF_PARSED);
   }
 
   kasld_info("device tree: %d memory region(s)", count);
 
   kasld_found("lowest DRAM start:  0x%016lx", lo);
-  if (hi && hi != lo) {
+  if (hi && hi != lo && !unrepresentable) {
     kasld_found("highest DRAM end:   0x%016lx", hi);
     /* Both edges known: one bounded range (validated lo <= hi at the source).
      */

@@ -181,11 +181,10 @@ int main(void) {
     /* Parse all (address, size) pairs in the reg property */
     int offset = 0;
     while (offset + entry_bytes <= n) {
-      unsigned long base_addr = kasld_dt_cells(buf + offset, addr_cells);
-      unsigned long size =
-          kasld_dt_cells(buf + offset + addr_cells * 4, size_cells);
-
-      if (!base_addr || !size) {
+      unsigned long base_addr, size;
+      if (!kasld_dt_cells(buf + offset, addr_cells, &base_addr) ||
+          !kasld_dt_cells(buf + offset + addr_cells * 4, size_cells, &size) ||
+          !base_addr || !size) {
         offset += entry_bytes;
         continue;
       }

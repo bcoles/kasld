@@ -121,8 +121,10 @@ static void emit_node_reg(const char *node, const char *name, int addr_cells,
   if (n <= 0 || size_cells < 1 || entry <= 0)
     return;
   for (int off = 0; off + entry <= n && g_count < MAX_EMIT; off += entry) {
-    unsigned long addr = kasld_dt_cells(reg + off, addr_cells);
-    unsigned long size = kasld_dt_cells(reg + off + addr_cells * 4, size_cells);
+    unsigned long addr, size;
+    if (!kasld_dt_cells(reg + off, addr_cells, &addr) ||
+        !kasld_dt_cells(reg + off + addr_cells * 4, size_cells, &size))
+      continue; /* wider than this build's word */
     if (addr == 0 || size == 0)
       continue;
     unsigned long hi = addr + size - 1;
@@ -206,8 +208,10 @@ static void find_dram(const char *root) {
     int n = read_prop(node, "reg", reg, sizeof(reg));
     int entry = (ac + sc) * 4;
     for (int off = 0; off + entry <= n; off += entry) {
-      unsigned long base = kasld_dt_cells(reg + off, ac);
-      unsigned long size = kasld_dt_cells(reg + off + ac * 4, sc);
+      unsigned long base, size;
+      if (!kasld_dt_cells(reg + off, ac, &base) ||
+          !kasld_dt_cells(reg + off + ac * 4, sc, &size))
+        continue; /* wider than this build's word */
       if (!size)
         continue;
       unsigned long end = base + size - 1;

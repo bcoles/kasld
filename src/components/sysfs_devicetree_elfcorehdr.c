@@ -150,7 +150,11 @@ int main(void) {
   if (n >= 16) {
     uint64_t ehdr_addr = read_be64(buf);
     uint64_t ehdr_size = read_be64(buf + 8);
-    if (ehdr_addr) {
+    if (ehdr_addr && !kasld_addr_fits(ehdr_addr)) {
+      kasld_err("linux,elfcorehdr is wider than this build's word (0x%016llx); "
+                "not emitted",
+                (unsigned long long)ehdr_addr);
+    } else if (ehdr_addr) {
       kasld_found("linux,elfcorehdr address: 0x%016llx  size: 0x%llx",
                   (unsigned long long)ehdr_addr, (unsigned long long)ehdr_size);
       /* REGION_DRAM_CARVEOUT, not REGION_CRASHKERNEL. The address is a fixed
@@ -162,7 +166,7 @@ int main(void) {
        * establishes nothing about where the image is not. (CMA's equivalent
        * guard is distinguishable because a printed dmesg line proves the
        * reservation succeeded; nothing here does.) */
-      if (ehdr_size) {
+      if (ehdr_size && kasld_addr_fits(ehdr_size)) {
         kasld_result_sized(KASLD_TYPE_PHYS, REGION_DRAM_CARVEOUT,
                            (unsigned long)ehdr_addr, (unsigned long)ehdr_size,
                            "elfcorehdr", CONF_PARSED);
@@ -187,6 +191,12 @@ int main(void) {
       uint64_t size = read_be64(buf + i * 16 + 8);
       if (!base)
         continue;
+      if (!kasld_addr_fits(base) || (size && !kasld_addr_fits(size))) {
+        kasld_err("linux,usable-memory-range[%d] is wider than this build's "
+                  "word; not emitted",
+                  i);
+        continue;
+      }
       kasld_found("linux,usable-memory-range[%d]: base=0x%016llx  size=0x%llx",
                   i, (unsigned long long)base, (unsigned long long)size);
       /* usable-memory-range is the DRAM the crash kernel is capped to
