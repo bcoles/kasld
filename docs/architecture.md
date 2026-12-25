@@ -696,7 +696,7 @@ they have different implications for the inference engine:
 | **Disabled** (user/build opt-out) | `SF_VIRT_KASLR_DISABLED` + `SF_PHYS_KASLR_DISABLED` | Compile-time default on each axis, except where `SF_BOOT_HEADER_SYNTHESIZED` shows the physical placement was the loader's | `virt_kaslr_disabled_pin` pins `Q_VIRT_IMAGE_BASE` on arches that set `KASLR_DISABLED_PINS_VIRT_TEXT`; `phys_kaslr_disabled_pin` pins `Q_PHYS_IMAGE_BASE` on arches that set `KASLR_DISABLED_PINS_PHYS` — each at `CONF_INFERRED` where `CONFIG_PHYSICAL_START` and `CONFIG_PHYSICAL_ALIGN` are both parsed, and at `CONF_HEURISTIC` (likely window only) where the compile-time default has to stand in; on x86_64 `directmap_kaslr_disabled_pin` also pins the direct-map bases. `SF_BOOT_HEADER_SYNTHESIZED` holds the physical pin below the sound floor, leaving the guaranteed physical window to the rest of the evidence |
 | **Direct map unrandomized** (x86_64 `CONFIG_KASAN`) | `SF_KASAN_ENABLED` | TEXT still randomized; `page_offset` / `vmalloc` / `vmemmap` at their L4/L5 defaults | `directmap_kaslr_disabled_pin` bounds the three direct-map quantities, exactly at L5 and to a two-address span at L4 — `kaslr_memory_enabled() = kaslr_enabled() && !CONFIG_KASAN`, so KASAN suppresses `RANDOMIZE_MEMORY` even when it is configured |
 | **Unsupported** (arch never had KASLR) | both `SF_*_KASLR_DISABLED` synthesized with origin `arch-no-kaslr` | Bootloader-determined | Inert for inference (these arches set neither pin flag); lights the renderer's "KASLR not supported" banner |
-| **Randomization failed** (boot stub tried, no entropy) | `SF_VIRT_KASLR_RANDOMIZATION_FAILED` + `SF_PHYS_KASLR_RANDOMIZATION_FAILED` | Firmware-/boot-stub-deterministic, NOT the link-time default | Does not pin. Drives the hardening-report entropy downgrade, `efi_loader_kernel_pick` lowest-survivor disambiguation, and the `s390_text_no_random` upper bound |
+| **Randomization failed** (boot stub tried, no entropy) | `SF_VIRT_KASLR_RANDOMIZATION_FAILED` + `SF_PHYS_KASLR_RANDOMIZATION_FAILED` | Firmware-/boot-stub-deterministic, NOT the link-time default | Does not pin. Drives the hardening-report entropy downgrade and the `s390_text_no_random` upper bound |
 
 **Disabled.** KASLD treats the virtual and physical disable signals as
 independent scalar facts because real kernels can disable one axis without the
@@ -758,10 +758,9 @@ remapping failure", s390 "CPU has no PRNG"). The kernel was still relocated to a
 firmware-/boot-stub-deterministic position — *not* the link-time default — so
 this signal MUST NOT be fed to the `_kaslr_disabled_pin` rules. The summary flag
 `kaslr.disabled` stays *false*: the engine has not pinned the kernel to a known
-address, even though no random offset was applied. The three engine consumers are
-the hardening-report entropy downgrade (`-H` mode), `efi_loader_kernel_pick`
-(prefer the lowest-addressed EFI survivor at `CONF_HEURISTIC`), and
-`s390_text_no_random` (a conservative `C_UPPER_BOUND` on `Q_PHYS_IMAGE_BASE`).
+address, even though no random offset was applied. The two consumers are the
+hardening-report entropy downgrade (`-H` mode) and `s390_text_no_random` (a
+conservative `C_UPPER_BOUND` on `Q_PHYS_IMAGE_BASE`).
 
 ---
 

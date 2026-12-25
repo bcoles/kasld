@@ -2980,8 +2980,8 @@ static void test_cmdline_memmap_no_image_size(void) {
 
 /* x86_64_efi_phys_seed_zero: when EFI is present AND the cmdline
  * carries a memory-rewriting trigger (mem= / memmap= / hugepages=) AND a PHYS
- * kernel_image observation is in evidence (single-Loader-Code-entry path),
- * pin Q_PHYS_IMAGE_BASE to the kernel_image lo. x86_64-only. */
+ * kernel_image observation is in evidence, pin Q_PHYS_IMAGE_BASE to the
+ * kernel_image lo. x86_64-only. */
 
 #if defined(__x86_64__)
 /* Helper: build evidence with EFI present + a kernel_image at `base` +
@@ -2991,7 +2991,7 @@ static void seed_zero_setup(struct engine *e, unsigned long base, int with_mem,
   engine_init(e);
   struct observation efi = mk_scalar(SF_EFI_PRESENT, 1, CONF_PARSED);
   evidence_add(&e->ev, &efi);
-  /* kernel_image at the EFI Loader Code lo (aligned to KASLR_PHYS_ALIGN). */
+  /* kernel_image at the image base (aligned to KASLR_PHYS_ALIGN). */
   struct observation img = mk_obs(KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, base,
                                   LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
   evidence_add(&e->ev, &img);
@@ -8156,270 +8156,6 @@ static void test_kernel_image_phys_bound_lower_conf(void) {
   TH_CHECK(seen_inferred_raw);
 }
 
-/* Build a PHYS REGION_EFI_LOADER_IMAGE observation with both LO and HI set
- * (the shape dmesg_efi_memmap emits via kasld_result_sized). mk_obs() only
- * fills lo from the address argument, so patch hi explicitly. */
-__attribute__((unused)) static struct observation
-mk_efi_loader_entry(unsigned long lo, unsigned long hi) {
-  struct observation o = mk_obs(KASLD_TYPE_PHYS, REGION_EFI_LOADER_IMAGE, lo,
-                                LO_SET | HI_SET, POS_BASE, CONF_PARSED);
-  o.hi = hi;
-  return o;
-}
-
-/* Single Loader Code entry, aligned at EFI_KIMG_ALIGN, size exactly
- * SF_IMAGE_SIZE_MIN → unique survivor → Q_PHYS_IMAGE_BASE pinned to entry.lo.
- */
-static void test_efi_loader_kernel_pick_single_aligned(void) {
-#if defined(EFI_KIMG_ALIGN)
-  const unsigned long P = (unsigned long)PHYS_OFFSET;
-  const unsigned long ksize = 0x800000ul; /* 8 MiB */
-  /* +1 GiB above PHYS_OFFSET is a multiple of every plausible
-   * EFI_KIMG_ALIGN (64 KiB / 128 KiB / 2 MiB / …), keeps the candidate
-   * inside every arch's Q_PHYS_IMAGE_BASE honest top. */
-  const unsigned long entry_lo = P + 0x40000000ul;
-  const unsigned long entry_hi = entry_lo + ksize - 1;
-  struct engine e;
-  engine_init(&e);
-  struct observation is = mk_scalar(SF_IMAGE_SIZE_MIN, ksize, CONF_PARSED);
-  evidence_add(&e.ev, &is);
-  struct observation o = mk_efi_loader_entry(entry_lo, entry_hi);
-  evidence_add(&e.ev, &o);
-
-  const rule_fn rules[] = {rule_efi_loader_kernel_pick};
-  engine_run(&e, rules, 1);
-  /* Window collapsed to the pin. */
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == entry_lo);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == entry_lo);
-#endif
-}
-
-/* Two Loader Code entries: one passes both filters, the other fails the
- * alignment filter. Exactly one survivor → C_EQUALS to the aligned entry. */
-static void test_efi_loader_kernel_pick_multi_one_survives(void) {
-#if defined(EFI_KIMG_ALIGN)
-  const unsigned long P = (unsigned long)PHYS_OFFSET;
-  const unsigned long ksize = 0x800000ul;
-  const unsigned long kernel_lo = P + 0x40000000ul; /* aligned */
-  const unsigned long bootldr_lo =
-      P + 0x10000000ul + 0x1000ul; /* +4K → unaligned */
-  struct engine e;
-  engine_init(&e);
-  struct observation is = mk_scalar(SF_IMAGE_SIZE_MIN, ksize, CONF_PARSED);
-  evidence_add(&e.ev, &is);
-  struct observation k = mk_efi_loader_entry(kernel_lo, kernel_lo + ksize - 1);
-  struct observation b =
-      mk_efi_loader_entry(bootldr_lo, bootldr_lo + ksize - 1);
-  evidence_add(&e.ev, &k);
-  evidence_add(&e.ev, &b);
-
-  const rule_fn rules[] = {rule_efi_loader_kernel_pick};
-  engine_run(&e, rules, 1);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == kernel_lo);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == kernel_lo);
-#endif
-}
-
-/* Two Loader Code entries, both aligned, both within the size tolerance →
- * the rule cannot disambiguate → emit nothing (estimate untouched). The
- * conservative behaviour matches the old single-emit-on-loader_n==1 path. */
-static void test_efi_loader_kernel_pick_multi_ambiguous_inert(void) {
-#if defined(EFI_KIMG_ALIGN)
-  const unsigned long P = (unsigned long)PHYS_OFFSET;
-  const unsigned long ksize = 0x800000ul;
-  /* Two entries widely separated, both aligned, both size==ksize. */
-  const unsigned long a_lo = P + 0x40000000ul;
-  const unsigned long b_lo = P + 0x80000000ul;
-  struct engine e;
-  engine_init(&e);
-  struct observation is = mk_scalar(SF_IMAGE_SIZE_MIN, ksize, CONF_PARSED);
-  evidence_add(&e.ev, &is);
-  struct observation a = mk_efi_loader_entry(a_lo, a_lo + ksize - 1);
-  struct observation b = mk_efi_loader_entry(b_lo, b_lo + ksize - 1);
-  evidence_add(&e.ev, &a);
-  evidence_add(&e.ev, &b);
-
-  /* Capture honest top so we can confirm the rule was inert. */
-  struct estimate top;
-  quantities[Q_PHYS_IMAGE_BASE].init_top(&top);
-
-  const rule_fn rules[] = {rule_efi_loader_kernel_pick};
-  engine_run(&e, rules, 1);
-  /* Estimate stays at the honest top — no pin emitted. */
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == top.lo);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == top.hi);
-#endif
-}
-
-/* With SF_PHYS_KASLR_RANDOMIZATION_FAILED present, two surviving entries are
- * disambiguated by "firmware picks the lowest aligned slot" — the EFI stub
- * fell back from efi_random_alloc to a deterministic allocation that orders
- * memmap entries by physical address. Pin Q_PHYS_IMAGE_BASE to the LOWER
- * survivor's lo at CONF_HEURISTIC (deferred to by any CONF_PARSED leak). */
-static void test_efi_loader_kernel_pick_multi_rand_failed_picks_lowest(void) {
-#if defined(EFI_KIMG_ALIGN)
-  const unsigned long P = (unsigned long)PHYS_OFFSET;
-  const unsigned long ksize = 0x800000ul;
-  const unsigned long a_lo = P + 0x40000000ul; /* lower entry */
-  const unsigned long b_lo = P + 0x80000000ul; /* higher entry */
-  struct engine e;
-  engine_init(&e);
-  struct observation is = mk_scalar(SF_IMAGE_SIZE_MIN, ksize, CONF_PARSED);
-  evidence_add(&e.ev, &is);
-  struct observation rf =
-      mk_scalar(SF_PHYS_KASLR_RANDOMIZATION_FAILED, 1, CONF_PARSED);
-  evidence_add(&e.ev, &rf);
-  /* Insert higher entry first so the rule cannot rely on iteration order. */
-  struct observation b = mk_efi_loader_entry(b_lo, b_lo + ksize - 1);
-  struct observation a = mk_efi_loader_entry(a_lo, a_lo + ksize - 1);
-  evidence_add(&e.ev, &b);
-  evidence_add(&e.ev, &a);
-
-  const rule_fn rules[] = {rule_efi_loader_kernel_pick};
-  engine_run(&e, rules, 1);
-  /* Pinned to lower survivor, regardless of insertion order. */
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == a_lo);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == a_lo);
-#endif
-}
-
-/* Without the signal, the existing inert-on-ambiguity behaviour must be
- * preserved. Regression guard: a future change that picks the lowest
- * unconditionally would silently weaken soundness. */
-static void test_efi_loader_kernel_pick_multi_without_signal_still_inert(void) {
-#if defined(EFI_KIMG_ALIGN)
-  const unsigned long P = (unsigned long)PHYS_OFFSET;
-  const unsigned long ksize = 0x800000ul;
-  const unsigned long a_lo = P + 0x40000000ul;
-  const unsigned long b_lo = P + 0x80000000ul;
-  struct engine e;
-  engine_init(&e);
-  struct observation is = mk_scalar(SF_IMAGE_SIZE_MIN, ksize, CONF_PARSED);
-  evidence_add(&e.ev, &is);
-  /* No SF_PHYS_KASLR_RANDOMIZATION_FAILED. */
-  struct observation a = mk_efi_loader_entry(a_lo, a_lo + ksize - 1);
-  struct observation b = mk_efi_loader_entry(b_lo, b_lo + ksize - 1);
-  evidence_add(&e.ev, &a);
-  evidence_add(&e.ev, &b);
-
-  struct estimate top;
-  quantities[Q_PHYS_IMAGE_BASE].init_top(&top);
-
-  const rule_fn rules[] = {rule_efi_loader_kernel_pick};
-  engine_run(&e, rules, 1);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == top.lo);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == top.hi);
-#endif
-}
-
-/* No SF_IMAGE_SIZE_MIN evidence → the size filter cannot apply → rule emits
- * nothing (sound by construction; we never want to pin on alignment alone
- * when the rule's contract requires both filters to succeed). */
-static void test_efi_loader_kernel_pick_no_image_size_inert(void) {
-#if defined(EFI_KIMG_ALIGN)
-  const unsigned long P = (unsigned long)PHYS_OFFSET;
-  const unsigned long ksize = 0x800000ul;
-  const unsigned long entry_lo = P + 0x40000000ul;
-  struct engine e;
-  engine_init(&e);
-  struct observation o = mk_efi_loader_entry(entry_lo, entry_lo + ksize - 1);
-  evidence_add(&e.ev, &o);
-
-  struct estimate top;
-  quantities[Q_PHYS_IMAGE_BASE].init_top(&top);
-
-  const rule_fn rules[] = {rule_efi_loader_kernel_pick};
-  engine_run(&e, rules, 1);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == top.lo);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == top.hi);
-#endif
-}
-
-/* Entry size exceeds 2× SF_IMAGE_SIZE_MIN → size filter rejects → no survivor →
- * rule inert. */
-static void test_efi_loader_kernel_pick_size_above_tolerance_inert(void) {
-#if defined(EFI_KIMG_ALIGN)
-  const unsigned long P = (unsigned long)PHYS_OFFSET;
-  const unsigned long ksize = 0x800000ul;
-  const unsigned long entry_lo = P + 0x40000000ul;
-  const unsigned long entry_size = 3 * ksize; /* > 2× tolerance */
-  struct engine e;
-  engine_init(&e);
-  struct observation is = mk_scalar(SF_IMAGE_SIZE_MIN, ksize, CONF_PARSED);
-  evidence_add(&e.ev, &is);
-  struct observation o =
-      mk_efi_loader_entry(entry_lo, entry_lo + entry_size - 1);
-  evidence_add(&e.ev, &o);
-
-  struct estimate top;
-  quantities[Q_PHYS_IMAGE_BASE].init_top(&top);
-
-  const rule_fn rules[] = {rule_efi_loader_kernel_pick};
-  engine_run(&e, rules, 1);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == top.lo);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == top.hi);
-#endif
-}
-
-/* Exact image size (SF_IMAGE_SIZE_MIN == SF_IMAGE_SIZE_MAX) bounds the true
- * kernel entry from above, so the size ceiling cannot have filtered it out: a
- * unique aligned survivor is a sound pin that holds in the guaranteed (floored)
- * window, not just the all-signals one. */
-static void test_efi_loader_kernel_pick_exact_size_sound(void) {
-#if defined(EFI_KIMG_ALIGN)
-  const unsigned long P = (unsigned long)PHYS_OFFSET;
-  const unsigned long ksize = 0x800000ul; /* 8 MiB */
-  const unsigned long entry_lo = P + 0x40000000ul;
-  const unsigned long entry_hi = entry_lo + ksize - 1;
-  static struct engine e;
-  engine_init(&e);
-  struct observation smin = mk_scalar(SF_IMAGE_SIZE_MIN, ksize, CONF_PARSED);
-  struct observation smax = mk_scalar(SF_IMAGE_SIZE_MAX, ksize, CONF_PARSED);
-  evidence_add(&e.ev, &smin);
-  evidence_add(&e.ev, &smax);
-  struct observation o = mk_efi_loader_entry(entry_lo, entry_hi);
-  evidence_add(&e.ev, &o);
-
-  const rule_fn rules[] = {rule_efi_loader_kernel_pick};
-  engine_run_full_floored(&e, CONF_INFERRED, rules, 1, NULL, 0);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == entry_lo);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == entry_lo);
-#endif
-}
-
-/* Only a lower-bound size (no SF_IMAGE_SIZE_MAX): the ceiling could have
- * filtered out the true kernel entry, so a unique survivor is only speculative.
- * It applies in the all-signals (likely) window but is held below the sound
- * floor, so the guaranteed window keeps its honest top. */
-static void test_efi_loader_kernel_pick_lowerbound_below_floor(void) {
-#if defined(EFI_KIMG_ALIGN)
-  const unsigned long P = (unsigned long)PHYS_OFFSET;
-  const unsigned long ksize = 0x800000ul;
-  const unsigned long entry_lo = P + 0x40000000ul;
-  const unsigned long entry_hi = entry_lo + ksize - 1;
-  static struct engine e;
-  engine_init(&e);
-  struct observation smin = mk_scalar(SF_IMAGE_SIZE_MIN, ksize, CONF_PARSED);
-  evidence_add(&e.ev, &smin); /* no SF_IMAGE_SIZE_MAX */
-  struct observation o = mk_efi_loader_entry(entry_lo, entry_hi);
-  evidence_add(&e.ev, &o);
-  const rule_fn rules[] = {rule_efi_loader_kernel_pick};
-
-  struct estimate top;
-  quantities[Q_PHYS_IMAGE_BASE].init_top(&top);
-
-  /* Likely (all signals): the speculative pin applies. */
-  engine_run(&e, rules, 1);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == entry_lo);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == entry_lo);
-
-  /* Guaranteed (sound floor): CONF_HEURISTIC is below the floor → no pin. */
-  engine_run_full_floored(&e, CONF_INFERRED, rules, 1, NULL, 0);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == top.lo);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == top.hi);
-#endif
-}
-
 /* The page size the directmap bound will convert a PFN with, and whether the
  * test must supply it as evidence.
  *
@@ -11042,17 +10778,6 @@ int main(void) {
   RUN(test_module_base_from_text);
   RUN(test_loongarch64_module_base);
   RUN(test_module_base_ppc64_vmalloc);
-
-  BEGIN_CATEGORY("EFI Loader Code disambiguation");
-  RUN(test_efi_loader_kernel_pick_single_aligned);
-  RUN(test_efi_loader_kernel_pick_multi_one_survives);
-  RUN(test_efi_loader_kernel_pick_multi_ambiguous_inert);
-  RUN(test_efi_loader_kernel_pick_multi_rand_failed_picks_lowest);
-  RUN(test_efi_loader_kernel_pick_multi_without_signal_still_inert);
-  RUN(test_efi_loader_kernel_pick_no_image_size_inert);
-  RUN(test_efi_loader_kernel_pick_size_above_tolerance_inert);
-  RUN(test_efi_loader_kernel_pick_exact_size_sound);
-  RUN(test_efi_loader_kernel_pick_lowerbound_below_floor);
 
   BEGIN_CATEGORY("Text-base pin from observation");
   RUN(test_text_pin_from_observation_virt);

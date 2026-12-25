@@ -233,15 +233,6 @@ __extension__ _Static_assert(PAGE_OFFSET_MAX == VIRT_TEXT_PLAUSIBLE_MIN,
 // https://elixir.bootlin.com/linux/v6.1.1/source/arch/x86/Kconfig#L2182
 #define IMAGE_ALIGN (2 * MB)
 
-// EFI_KIMG_ALIGN: the alignment the EFI stub uses when allocating pages
-// for the kernel image. On x86_64 this is CONFIG_PHYSICAL_ALIGN, whose
-// distro default is 2 MiB (the practical minimum enforced by
-// _SEGMENT_SIZE alignment — see PHYSICAL_START_MIN_PRACTICAL below).
-// Used by efi_loader_kernel_pick to filter multi-entry EFI_LOADER_CODE
-// memmaps. A non-default CONFIG_PHYSICAL_ALIGN > 2 MiB stays a multiple
-// of this value, so the filter remains sound.
-#define EFI_KIMG_ALIGN (2 * MB)
-
 // https://elixir.bootlin.com/linux/v6.1.1/source/arch/x86/Kconfig#L2084
 // https://elixir.bootlin.com/linux/v6.1.1/source/arch/x86/boot/compressed/kaslr.c#L869
 //

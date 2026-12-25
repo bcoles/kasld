@@ -185,7 +185,6 @@ RULES=$ROOT/src/rules
 #                                 returns before writing any base, and the L5
 #                                 promotion runs earlier and keys on the active
 #                                 level; all six constants tracked to the kernel
-#   efi_loader_kernel_pick        read: a surviving candidate's own value
 #   initrd_phys_exclude           computed: bases whose image would overlap the
 #                                 initrd; same size dependency and cap
 #   kaslr_align_arch_default      the arch's minimum KASLR granularity. Sound
@@ -308,7 +307,6 @@ cmdline_memmap_phys_exclude
 cmdline_memmap_too_large_phys_pin
 cmdline_phys_exclude
 directmap_kaslr_disabled_pin
-efi_loader_kernel_pick
 initrd_phys_exclude
 kaslr_align_arch_default
 loongarch64_module_base

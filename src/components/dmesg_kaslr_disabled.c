@@ -56,8 +56,7 @@
 //     seed (or arch RNG: riscv64 Zkr, arm64 RNDR) feeds the virt
 //     offset separately and may have succeeded.
 //     Wire fact: SF_PHYS_KASLR_RANDOMIZATION_FAILED alone.
-//     Engine effect: efi_loader_kernel_pick disambiguates the phys
-//     placement to the lowest EFI_LOADER_CODE entry. The hardening
+//     Engine effect: none on these architectures. The hardening
 //     posture does NOT downgrade (virt KASLR still has full entropy).
 //
 //   EFI stub (drivers/firmware/efi/libstub/kaslr.c):
@@ -217,9 +216,7 @@ int main(void) {
     /* Phys-only randomization failure: emit SF_PHYS_KASLR_RANDOMIZATION_FAILED
      * alone. virt-side facts are NOT emitted — virt KASLR on EFI arm64 /
      * riscv64 / loongarch64 is independent of EFI_RNG_PROTOCOL and may have
-     * succeeded via the DTB seed. Consumed by efi_loader_kernel_pick (which
-     * disambiguates phys placement via the lowest EFI_LOADER_CODE entry
-     * when the stub fell back to deterministic allocation). */
+     * succeeded via the DTB seed. */
     kasld_emit_scalar(SF_PHYS_KASLR_RANDOMIZATION_FAILED, 1, CONF_PARSED);
   }
 

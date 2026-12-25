@@ -284,16 +284,6 @@ static inline int arm64_modern_layout_proven(unsigned long witness,
 // (128KiB actual) but still a multiple of 64 KiB, so the alignment stays sound.
 #define IMAGE_ALIGN 0x10000ul
 
-// EFI_KIMG_ALIGN is the alignment the EFI stub uses when calling
-// AllocatePages() for the kernel image (see arch/arm64/include/asm/efi.h).
-// The arm64 stub allocates the image at this granularity, so the running
-// kernel's EFI_LOADER_CODE memmap entry always starts at a multiple of
-// this value — used by efi_loader_kernel_pick to filter multi-entry
-// memmaps. Conservative 64 KiB matches 4K/16K-page builds (the common
-// case); 64K-page builds use 128 KiB but ARE a multiple of 64 KiB, so
-// the filter stays sound (just slightly less selective).
-#define EFI_KIMG_ALIGN 0x10000ul
-
 // IMAGE_BASE_OFFSET is the alignment residue (where _text sits within the KASLR
 // granule = KASLR_VIRT_ALIGN = EFI_KIMG_ALIGN, 64 KiB). _text is placed on the
 // EFI_KIMG_ALIGN grid (both the seed slot and the phys-grafted low bits are

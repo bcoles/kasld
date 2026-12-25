@@ -12,9 +12,9 @@
 // Crucially: this path triggers on both legacy BIOS and EFI boots, so it
 // complements the EFI-only seed-zero rule.
 //
-// When a PHYS REGION_KERNEL_IMAGE observation is present (dmesg_efi_memmap's
-// single-Loader-Code-entry path), pin Q_PHYS_IMAGE_BASE to that address.
-// Alignment + min-bound sanity checks are the same as the seed-zero rule.
+// When a PHYS REGION_KERNEL_IMAGE observation is present, pin Q_PHYS_IMAGE_BASE
+// to that address. Alignment + min-bound sanity checks are the same as the
+// seed-zero rule.
 //
 // x86_64 only (x86_32 has no phys KASLR window to collapse — its
 // Q_PHYS_IMAGE_BASE quantity is inert). Dormant until a cmdline carries 5+

@@ -1606,9 +1606,6 @@ static void test_is_phys_dram_region_includes_kernel_image(void) {
   TH_CHECK(is_phys_dram_region(REGION_KERNEL_DATA));
   TH_CHECK(is_phys_dram_region(REGION_KERNEL_BSS));
   TH_CHECK(is_phys_dram_region(REGION_KERNEL_IMAGE));
-  /* The EFI loader's resident kernel image is DRAM-resident — distinct from
-   * EFI_MEMMAP (a descriptor) which is excluded below. */
-  TH_CHECK(is_phys_dram_region(REGION_EFI_LOADER_IMAGE));
 }
 
 static void test_is_phys_dram_region_excludes_non_dram(void) {

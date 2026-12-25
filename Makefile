@@ -1024,6 +1024,15 @@ $(TEST_MEMSIZES_BIN): $(TEST_DIR)/test_dmesg_mem_sizes.c $(SRC_DIR)/components/d
 	$(call ccv,CCLD,$@)
 	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_dmesg_mem_sizes.c -o $@
 
+# dmesg_efi_memmap parser: #includes the component (main renamed), driven over a
+# staged KASLD_SYSROOT /var/log/dmesg to assert that an entry's type is read in
+# every layout the kernel has printed, and that a map which does not show the
+# top of RAM yields none.
+TEST_EFIMAP_BIN := $(TEST_OBJ_DIR)/test_dmesg_efi_memmap
+$(TEST_EFIMAP_BIN): $(TEST_DIR)/test_dmesg_efi_memmap.c $(SRC_DIR)/components/dmesg_efi_memmap.c $(HDRS) | $(TEST_OBJ_DIR)
+	$(call ccv,CCLD,$@)
+	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_dmesg_efi_memmap.c -o $@
+
 # sysfs_devicetree_memory covering completeness: #includes the component (main
 # renamed), driven over a staged KASLD_SYSROOT binary device tree to assert a
 # complete map emits hull+extents, a buffer-filling reg withholds the map, and
@@ -1323,6 +1332,7 @@ TEST_ALL_BINS := $(TEST_BIN) \
   $(TEST_BOOTCFG_BIN) \
   $(TEST_KASLRDIS_BIN) \
   $(TEST_MEMSIZES_BIN) \
+  $(TEST_EFIMAP_BIN) \
   $(TEST_DTMEM_BIN) \
   $(TEST_DTINITRD_BIN) \
   $(TEST_DTKEND_BIN) \

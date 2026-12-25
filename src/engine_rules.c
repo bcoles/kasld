@@ -90,9 +90,6 @@ static const rule_fn k_rules[] = {
     rule_loongarch64_module_base,
     rule_module_base_ppc64_vmalloc,
 
-    /* Multi-entry EFI_LOADER_CODE → Q_PHYS_IMAGE_BASE pin */
-    rule_efi_loader_kernel_pick,
-
     /* Text-base pin from POS_BASE kernel-image observation */
     rule_text_pin_from_observation,
 

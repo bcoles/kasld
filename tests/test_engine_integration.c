@@ -1391,6 +1391,34 @@ static void test_full_engine_ppc_kernel_end_tightens(void) {
 #endif
 }
 
+/* The EFI stub takes whatever memory the firmware has free when its preferred
+ * address is not, so the kernel can load well past the range KASLR draws an
+ * offset from. With no evidence at all, a load 1 GiB above the start of RAM has
+ * to stay possible, and on LoongArch the virtual base that follows from it. The
+ * addresses are literals: taken from the arch headers they would move with a
+ * window that had been narrowed too far. */
+static void test_full_engine_high_efi_load_is_admitted(void) {
+#if defined(__x86_64__) || defined(__aarch64__) || defined(__loongarch64) ||   \
+    (defined(__riscv) && __riscv_xlen == 64)
+#if defined(__riscv)
+  const unsigned long phys = 0xc0000000ul;
+#else
+  const unsigned long phys = 0x40000000ul;
+#endif
+  struct engine e;
+  engine_init(&e);
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+  engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
+  TH_CHECK(quantity_admits(Q_PHYS_IMAGE_BASE, &e.est[Q_PHYS_IMAGE_BASE], phys));
+#if defined(__loongarch64)
+  TH_CHECK(quantity_admits(Q_VIRT_IMAGE_BASE, &e.est[Q_VIRT_IMAGE_BASE],
+                           0x9000000000000000ul + phys));
+#endif
+#endif
+}
+
 /* PowerPC firmware writes linux,memory-limit (the RAM ceiling honoured by the
  * kernel, set by mem= cmdline cap or firmware override). The
  * sysfs_devicetree_memory_limit component emits it as
@@ -4353,6 +4381,7 @@ int main(void) {
   RUN(test_full_engine_property_mips64);
   RUN(test_full_engine_property_arm64_va);
   RUN(test_full_engine_property_x86_64_randmem);
+  RUN(test_full_engine_high_efi_load_is_admitted);
   RUN(test_full_engine_property_loongarch64);
   RUN(test_full_engine_property_mips32);
   RUN(test_full_engine_property_ppc32);

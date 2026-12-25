@@ -184,9 +184,8 @@ int wire_text_ok(const char *s, int allow_space) {
 /* Split a "region[:name]" wire token into a resolved region + name_buf (sized
  * NAME_LEN). The split is on the FIRST `:` only — names may contain subsequent
  * colons (e.g. PCI BDF "0000:00:14.0"); region wire names are short
- * identifiers without ':' (the longest, "virt_page_offset" and
- * "efi_loader_image", are 16). Returns REGION_UNKNOWN on a malformed,
- * over-length, or unrecognized token. */
+ * identifiers without ':' (the longest, "virt_page_offset", is 16). Returns
+ * REGION_UNKNOWN on a malformed, over-length, or unrecognized token. */
 static enum kasld_region parse_region_field(const char *region_field,
                                             char *name_buf) {
   char region_str[32];

@@ -149,14 +149,6 @@
 // knowing if the expression ever changes.
 #define KASLR_ALIGN_FIXED 1
 
-// EFI_KIMG_ALIGN is the alignment the EFI stub uses when calling
-// AllocatePages() for the kernel image — SZ_2M on LoongArch per the
-// kernel header linked above. Distinct from IMAGE_ALIGN (the KASLR
-// offset granularity, 64 KiB) which is used by KASLR_PHYS_ALIGN paths
-// elsewhere. Used by efi_loader_kernel_pick to filter multi-entry
-// EFI_LOADER_CODE memmaps.
-#define EFI_KIMG_ALIGN (2 * MB)
-
 // IMAGE_BASE_OFFSET here is the load offset of _text from the DMW1 base (the
 // kernel's VMLINUX_LOAD_ADDRESS offset), i.e. the alignment residue.
 // https://elixir.bootlin.com/linux/v6.8.5/source/arch/loongarch/Makefile#L99

@@ -13,19 +13,14 @@
 //
 // Two cases handled here:
 //
-//   1. STRONG (PHYS REGION_KERNEL_IMAGE observation present): dmesg_efi_memmap
-//      emits a kernel_image bound when EFI_LOADER_CODE has exactly one entry
-//      — that entry IS the kernel's physical extent. With the seed-zero
-//      trigger confirmed, the placement is no longer "≤ loader.lo" (an upper
-//      bound) but exactly loader.lo (a bilateral pin): emit C_EQUALS on
+//   1. STRONG (PHYS REGION_KERNEL_IMAGE observation present): emit C_EQUALS on
 //      Q_PHYS_IMAGE_BASE at the lowest PHYS kernel_image lo.
 //
-//   2. FALLBACK (no kernel_image observation): the EFI memory map is not
-//      readable from userspace (dmesg restricted or memmap not emitted). The
-//      kernel lands "near" LOAD_PHYSICAL_ADDR, but the exact slot depends on
-//      individual EFI descriptor sizes. Skip: a heuristic ceiling here would
-//      be unsound (an earlier non-RAM descriptor could push the actual slot
-//      arbitrarily higher). Live-host validation may revisit.
+//   2. FALLBACK (no kernel_image observation): the kernel lands "near"
+//      LOAD_PHYSICAL_ADDR, but the exact slot depends on individual EFI
+//      descriptor sizes. Skip: a heuristic ceiling here would be unsound (an
+//      earlier non-RAM descriptor could push the actual slot arbitrarily
+//      higher). Live-host validation may revisit.
 //
 // Only the *physical* placement seed is zeroed; `virt_addr` uses seed[1],
 // unaffected. The constraint is strictly on Q_PHYS_IMAGE_BASE.
@@ -100,8 +95,7 @@ int rule_x86_64_efi_phys_seed_zero(const struct evidence_set *ev,
   if (!efi_present || !(has_mem || has_memmap || has_hugepages))
     return 0;
 
-  /* Strong case: find the lowest PHYS REGION_KERNEL_IMAGE anchor. The
-   * dmesg_efi_memmap single-Loader-Code path emits this as samples, read
+  /* Strong case: find the lowest PHYS REGION_KERNEL_IMAGE anchor, read from
    * either an extent lo or the lowest sample, whichever is present. */
   unsigned long pin = ULONG_MAX;
   uint32_t pin_src = 0;

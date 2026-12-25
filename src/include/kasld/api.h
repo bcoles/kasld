@@ -1934,13 +1934,6 @@ enum kasld_confidence {
   X(REGION_ACPI_TABLE, "acpi_table", "dram", K_OPEN)                             \
   X(REGION_ACPI_NVS, "acpi_nvs", "dram", K_OPEN)                                 \
   X(REGION_EFI_MEMMAP, "efi_memmap", "dram", K_OPEN)                             \
-  /* One PHYS extent per EFI_LOADER_CODE memmap entry — the EFI stub's */        \
-  /* PE/COFF image regions resident at ExitBootServices(). The running */        \
-  /* kernel is exactly one of these on an EFI stub boot; bootloader / driver     \
-   */                                                                            \
-  /* images claim the others. efi_loader_kernel_pick filters by alignment + */   \
-  /* SF_IMAGE_SIZE_MIN size match to identify the running-kernel entry. */       \
-  X(REGION_EFI_LOADER_IMAGE, "efi_loader_image", "dram", K_OPEN)                 \
   X(REGION_NUMA_NODE, "numa_node", "dram", K_OPEN)                               \
   X(REGION_MMIO, "mmio", "mmio", K_OPEN)                                         \
   X(REGION_PCI_MMIO, "pci_mmio", "mmio", K_OPEN)                                 \
@@ -2314,11 +2307,9 @@ enum kasld_scalar_fact {
   /* riscv64 emits this alone — virt KASLR there is independent via      */
   /* the DTB seed and may have succeeded). Kernel was relocated by the   */
   /* EFI stub or boot-stub fallback to a deterministic phys position.    */
-  /* Consumed by: efi_loader_kernel_pick (lowest-survivor pick from      */
-  /* multiple EFI_LOADER_CODE entries when the stub fell back to         */
-  /* deterministic allocation); s390_text_no_random (low-memory upper    */
-  /* bound on s390 phys text from the boot stub's nokaslr_text_lma       */
-  /* path).                                                              */
+  /* Consumed by: s390_text_no_random (low-memory upper bound on s390    */
+  /* phys text from the boot stub's nokaslr_text_lma path) and the       */
+  /* hardening report.                                                   */
   SF_PHYS_CMDLINE_MEM,  /* `mem=N` cmdline cap on usable RAM (bytes; x86)   */
   SF_CMDLINE_HUGEPAGES, /* 1 if `hugepages=` on cmdline (x86 EFI)      */
   SF_CMDLINE_MEMMAP_COUNT, /* count of `memmap=size{@,$,!,#}start` with offset

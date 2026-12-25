@@ -59,7 +59,6 @@ static inline int is_phys_dram_region(enum kasld_region r) {
   case REGION_PMEM:
   case REGION_ACPI_TABLE:
   case REGION_ACPI_NVS:
-  case REGION_EFI_LOADER_IMAGE: /* the kernel image at EFI boot */
   case REGION_NUMA_NODE:
   case REGION_KERNEL_TEXT:
   case REGION_KERNEL_DATA:
@@ -212,12 +211,12 @@ static inline int is_kernel_locating_region(enum kasld_region r) {
  * meant to be measured against, which overstates one.
  *
  * Deliberately NOT here, though each is physical and none is a kernel section:
- * INITRD, CMDLINE, VMCOREINFO, CRASHKERNEL, RESERVED_MEM, SWIOTLB and
- * EFI_LOADER_IMAGE. Every one is placed during boot by the loader or the
- * kernel, so its address moves with the kernel's -- initrd_above_kernel derives
- * a kernel bound from the first of them precisely because it does. MMIO, PCI,
- * PMEM and the ACPI regions stay in: they are hardware, and the holes they
- * carve are slots the kernel never had. */
+ * INITRD, CMDLINE, VMCOREINFO, CRASHKERNEL, RESERVED_MEM and SWIOTLB. Every one
+ * is placed during boot by the loader or the kernel, so its address moves with
+ * the kernel's -- initrd_above_kernel derives a kernel bound from the first of
+ * them precisely because it does. MMIO, PCI, PMEM and the ACPI regions stay in:
+ * they are hardware, and the holes they carve are slots the kernel never had.
+ */
 static inline int is_machine_describing_region(enum kasld_region r) {
   switch (r) {
   case REGION_RAM:

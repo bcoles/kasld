@@ -464,9 +464,6 @@ R(module_base_from_text_bracket);
 R(loongarch64_module_base);
 R(module_base_ppc64_vmalloc);
 
-/* Multi-entry EFI_LOADER_CODE → Q_PHYS_IMAGE_BASE pin (arm64/riscv64/x86_64) */
-R(efi_loader_kernel_pick);
-
 /* Text-base pin from POS_BASE kernel-image observation */
 R(text_pin_from_observation);
 R(constraint_passthrough);

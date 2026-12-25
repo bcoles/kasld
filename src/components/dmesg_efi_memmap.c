@@ -2,14 +2,19 @@
 //
 // Parses EFI memory map entries from dmesg. Requires the `efi=debug`
 // boot parameter (gates `efi_enabled(EFI_DBG)` in the kernel); not set
-// by default on most distributions. Format differs by architecture:
+// by default on most distributions. Before v4.1 x86 printed the map on every
+// EFI boot. Format differs by architecture:
 //
-// ARM / ARM64 / RISC-V (drivers/firmware/efi/efi-init.c):
-//   efi:   0x000000000000-0x00000009ffff [Conventional Memory|  ...]
+// ARM / ARM64 / RISC-V / LoongArch (drivers/firmware/efi/efi-init.c):
+//   efi:   0x000000000000-0x00000009ffff [Conventional|  ...]
 //
 // x86 (arch/x86/platform/efi/efi.c):
-//   efi: mem00: [Conventional Memory|  ...]
+//   efi: mem00: [Conventional|  ...]
 //   range=[0x0000000000000000-0x000000000009ffff] (0MB)
+//
+// x86 before v3.18:
+//   efi: mem00: type=7, attr=0xf,
+//   range=[0x0000000000000000-0x00000000000a0000) (0MB)
 //
 // Leak primitive:
 //   Data leaked:      physical memory map (EFI memory map entries)
@@ -48,18 +53,14 @@
 #include <string.h>
 #include <unistd.h>
 
-#define range_ctx addr_range
-
 KASLD_EXPLAIN(
     "Parses EFI memory map entries from dmesg (requires efi=debug boot "
     "parameter). Each entry lists a physical address range and its type "
     "(conventional memory, MMIO, runtime services, loader code, etc.). "
-    "Extracts physical DRAM, MMIO and EFI_LOADER_CODE ranges. Each "
-    "EFI_LOADER_CODE entry is emitted as a separate REGION_EFI_LOADER_IMAGE "
-    "observation with its full [start, end] extent - the running kernel is "
-    "one of these entries on an EFI stub boot, with bootloader/driver "
-    "images claiming the others. efi_loader_kernel_pick filters by EFI stub "
-    "alignment + SF_IMAGE_SIZE_MIN match to identify the running-kernel entry. "
+    "Reports the lowest address known to be RAM, the top of RAM and the "
+    "extent of MMIO. An entry of type Loader Code may hold a copy of the "
+    "kernel, but the map can list several and does not say which is running, "
+    "so none is reported as the kernel image. "
     "Access is gated by dmesg_restrict.");
 
 KASLD_META("method:parsed\n"
@@ -70,134 +71,110 @@ KASLD_META("method:parsed\n"
            "bypass:CAP_SYSLOG\n"
            "fallback:/var/log/dmesg\n");
 
-/* Per-entry storage for EFI_LOADER_CODE ranges. The kernel + bootloader +
- * driver images each get one entry on an EFI stub boot; efi_loader_kernel_pick
- * narrows to the running kernel via alignment / size filters. A small cap
- * keeps the worst case bounded — EFI memmaps in the wild rarely exceed a
- * handful of Loader Code entries; beyond the cap the rule produces no pin
- * (matches its conservative behaviour when multiple entries pass the filters
- * without a disambiguator). */
-#define EFI_LOADER_MAX 16
-
-struct efi_ctx {
-  struct range_ctx dram;
-  struct range_ctx mmio;
-  struct {
-    unsigned long lo, hi;
-  } loader[EFI_LOADER_MAX];
-  int loader_n; /* count of Loader Code entries seen (may exceed EFI_LOADER_MAX)
-                 */
+/* What an entry's type says about the memory it covers. */
+enum efi_kind {
+  EFI_OTHER,        /* reserved, unusable or unknown: may be RAM or a device */
+  EFI_RAM,          /* RAM */
+  EFI_CONVENTIONAL, /* RAM the firmware left free */
+  EFI_IO,           /* device registers */
 };
 
-static void update_range(struct range_ctx *r, unsigned long start,
-                         unsigned long end) {
-  if (start && (!r->lo || start < r->lo))
-    r->lo = start;
-  if (end > r->hi)
-    r->hi = end;
+/* memory_type_name[] with the UEFI type numbers. Names are matched as prefixes:
+ * the kernel pads them, and before v5.10 some were longer ("Conventional
+ * Memory", "ACPI Memory NVS"). A type missing here is EFI_OTHER. */
+static const struct {
+  unsigned long type;
+  const char *name;
+  enum efi_kind kind;
+} efi_types[] = {
+    {1, "Loader Code", EFI_RAM},
+    {2, "Loader Data", EFI_RAM},
+    {3, "Boot Code", EFI_RAM},
+    {4, "Boot Data", EFI_RAM},
+    {5, "Runtime Code", EFI_RAM},
+    {6, "Runtime Data", EFI_RAM},
+    {7, "Conventional", EFI_CONVENTIONAL},
+    {9, "ACPI Reclaim", EFI_RAM},
+    {10, "ACPI Mem", EFI_RAM},
+    {11, "MMIO", EFI_IO},
+    {11, "Memory Mapped I/O", EFI_IO},
+    {12, "MMIO Port", EFI_IO},
+    {15, "Unaccepted", EFI_RAM},
+};
+
+struct efi_ctx {
+  struct addr_range
+      ram; /* lo: lowest RAM entry. hi: highest that is not MMIO */
+  struct addr_range mmio;
+  int conventional; /* a Conventional entry was read */
+};
+
+/* `entry` starts at "efi:", past any timestamp or caller id: those are
+ * bracketed too, and come before the type. */
+static enum efi_kind entry_kind(const char *entry) {
+  const char *name = strchr(entry, '[');
+  const char *number = strstr(entry, "type=");
+  unsigned long type = 0;
+  if (number)
+    kasld_addr_parse(number + 5, 10, &type, NULL);
+
+  for (size_t i = 0; i < sizeof(efi_types) / sizeof(efi_types[0]); i++) {
+    if (number ? type == efi_types[i].type
+               : name && strncmp(name + 1, efi_types[i].name,
+                                 strlen(efi_types[i].name)) == 0)
+      return efi_types[i].kind;
+  }
+  return EFI_OTHER;
 }
 
-/* Skip EFI MMIO entries — only RAM-type entries belong in DRAM results.
- * MMIO types: "MMIO" and "MMIO Port" (indices 11-12 in memory_type_name[]).
- * The type appears in brackets: "[MMIO ..." or "[MMIO Port...]". */
-static int is_efi_mmio(const char *line) {
-  const char *p = strchr(line, '[');
-  if (!p)
-    return 0;
-  p++;
-  return (strncmp(p, "MMIO", 4) == 0);
-}
-
-/* Detect EFI_LOADER_CODE (type 1) entries: "[Loader Code..."
- * These are physical ranges where EFI loaded PE/COFF images (the kernel
- * stub, the bootloader, or other EFI applications). On a direct EFI stub
- * boot the running kernel's PE image is one of these entries; additional
- * entries belong to the bootloader or firmware drivers. All are DRAM. */
-static int is_efi_loader_code(const char *line) {
-  const char *p = strchr(line, '[');
-  if (!p)
-    return 0;
-  p++;
-  return (strncmp(p, "Loader Code", 11) == 0);
-}
-
-/* ARM/ARM64/RISC-V format: "  0x000000000000-0x00000009ffff [..." */
-static int on_efi_init(const char *line, void *ctx) {
-  struct efi_ctx *e = ctx;
-
-  const char *p = strstr(line, "0x");
-  if (!p)
-    return 1;
+/* Record one entry, whose "0x...-0x..." is at `range`. */
+static void add_entry(struct efi_ctx *e, const char *entry, const char *range) {
+  enum efi_kind kind = entry_kind(entry);
+  struct addr_range *r = kind == EFI_IO ? &e->mmio : &e->ram;
 
   /* A descriptor can exceed a 32-bit build's word on a PAE/LPAE kernel. Refuse
    * the line and, where the value was too wide rather than absent, mark the
    * accumulator: its high edge is published as a DRAM ceiling, which an unread
    * descriptor above it would understate. */
-  const char *endptr;
-  unsigned long start;
-  if (!kasld_addr_parse(p, 16, &start, &endptr)) {
-    if (kasld_addr_refused_wide(p, endptr))
-      (is_efi_mmio(line) ? &e->mmio : &e->dram)->incomplete = 1;
-    return 1;
+  const char *end;
+  unsigned long lo, hi;
+  if (!kasld_addr_parse(range, 16, &lo, &end)) {
+    r->incomplete |= kasld_addr_refused_wide(range, end);
+    return;
   }
-  if (*endptr != '-')
-    return 1;
+  if (*end != '-')
+    return;
+  range = end + 1;
+  if (!kasld_addr_parse(range, 16, &hi, &end)) {
+    r->incomplete |= kasld_addr_refused_wide(range, end);
+    return;
+  }
 
-  unsigned long end;
-  const char *ep = endptr + 1;
-  if (!kasld_addr_parse(ep, 16, &end, &endptr)) {
-    if (kasld_addr_refused_wide(ep, endptr))
-      (is_efi_mmio(line) ? &e->mmio : &e->dram)->incomplete = 1;
-    return 1;
-  }
-  if (!end)
-    return 1;
+  /* An entry that may be a device is no evidence of RAM, but it may be RAM all
+   * the same, so it counts towards the top. */
+  if (kind != EFI_OTHER && lo && (!r->lo || lo < r->lo))
+    r->lo = lo;
+  if (hi > r->hi)
+    r->hi = hi;
+  if (kind == EFI_CONVENTIONAL)
+    e->conventional = 1;
+}
 
-  if (is_efi_mmio(line))
-    update_range(&e->mmio, start, end);
-  else {
-    update_range(&e->dram, start, end);
-    if (is_efi_loader_code(line)) {
-      if (e->loader_n < EFI_LOADER_MAX) {
-        e->loader[e->loader_n].lo = start;
-        e->loader[e->loader_n].hi = end;
-      }
-      e->loader_n++;
-    }
-  }
+/* "efi:   0x000000000000-0x00000009ffff [..." */
+static int on_efi_init(const char *line, void *ctx) {
+  const char *entry = strstr(line, "efi:   0x");
+  if (entry)
+    add_entry(ctx, entry, entry + strlen("efi:   "));
   return 1; /* continue — multiple entries */
 }
 
-/* x86 format: "mem00: ... range=[0x...-0x...] (...MB)" */
+/* "efi: mem00: ... range=[0x...-0x...] (...MB)". The kernel drops an entry it
+ * prints as "(invalid)" from its map. */
 static int on_efi_x86(const char *line, void *ctx) {
-  struct efi_ctx *e = ctx;
-
-  const char *p = strstr(line, "range=[");
-  if (!p)
-    return 1;
-
-  p += 7; /* skip "range=[" */
-  const char *endptr;
-  unsigned long start;
-  if (!kasld_addr_parse(p, 16, &start, &endptr) || *endptr != '-')
-    return 1;
-
-  unsigned long end;
-  if (!kasld_addr_parse(endptr + 1, 16, &end, &endptr) || !end)
-    return 1;
-
-  if (is_efi_mmio(line))
-    update_range(&e->mmio, start, end);
-  else {
-    update_range(&e->dram, start, end);
-    if (is_efi_loader_code(line)) {
-      if (e->loader_n < EFI_LOADER_MAX) {
-        e->loader[e->loader_n].lo = start;
-        e->loader[e->loader_n].hi = end;
-      }
-      e->loader_n++;
-    }
-  }
+  const char *entry = strstr(line, "efi: mem");
+  const char *range = entry ? strstr(entry, "range=[") : NULL;
+  if (range && !strstr(range, "(invalid)"))
+    add_entry(ctx, entry, range + strlen("range=["));
   return 1; /* continue — multiple entries */
 }
 
@@ -207,51 +184,36 @@ int main(void) {
 
   kasld_info("searching dmesg for EFI memory map (requires efi=debug) ...");
 
-  /* ARM/ARM64/RISC-V format: lines start with "efi:   0x" */
   int ds = dmesg_search("efi:   0x", on_efi_init, &e);
   if (ds < 0)
     return KASLD_EXIT_NOPERM;
 
-  /* x86 format: "efi: mem00: ... range=[0x...-0x...]" */
-  if (!e.dram.lo && !e.mmio.lo)
+  if (!e.ram.hi && !e.mmio.hi)
     dmesg_search("efi: mem", on_efi_x86, &e);
 
-  if (!e.dram.lo && !e.mmio.lo) {
+  if (!e.ram.hi && !e.mmio.hi) {
     kasld_err("EFI memory map not found in dmesg");
     kasld_info("    (requires efi=debug kernel boot parameter)");
     return 0;
   }
 
-  if (e.dram.lo) {
-    kasld_found("lowest EFI RAM address:  0x%016lx", e.dram.lo);
-    kasld_found("highest EFI RAM address: 0x%016lx", e.dram.hi);
-
-    /* Soundness: EFI memmap entries are typed — Conventional Memory
-     * (user-allocatable RAM), Loader Code (the running kernel image),
-     * Boot Services Code/Data, Reserved, etc. on_efi_init aggregates
-     * only the non-MMIO entries into e.dram, which in practice
-     * skews toward Conventional Memory ranges. The kernel image
-     * itself lives in Loader Code (a separate type), and on every EFI
-     * system the Loader Code phys range sits BELOW the lowest
-     * Conventional Memory entry — same shape as the ppc32 PowerMac
-     * "kernel reserved below the lowest zone" case
-     * (see dmesg_free_area_init_node / proc_zoneinfo /
-     * sysfs_memory_blocks). Treating e.dram.lo as POS_BASE would feed
-     * dram_floor_bound a bogus high floor and exclude the actual
-     * phys text base. Emit as an interior SAMPLE — a sound RAM
-     * witness, but not a floor pin. Authoritative phys floors come
-     * from sysfs_devicetree_memory, sysfs_firmware_memmap and
-     * boot_params_e820 (E820 Type 1 RAM ranges DO include the kernel
-     * image area). e.dram.hi IS sound as a TOP bound. */
-    kasld_result_sample(KASLD_TYPE_PHYS, REGION_RAM, e.dram.lo, NULL,
+  /* A sample, not the base of RAM: RAM can begin in an entry below this one
+   * whose type does not show it, such as the firmware's own reservation. */
+  if (e.ram.lo) {
+    kasld_found("lowest EFI RAM address:  0x%016lx", e.ram.lo);
+    kasld_result_sample(KASLD_TYPE_PHYS, REGION_RAM, e.ram.lo, NULL,
                         CONF_PARSED);
+  }
 
-    if (e.dram.hi && e.dram.hi != e.dram.lo && !e.dram.incomplete)
-      kasld_result_top(KASLD_TYPE_PHYS, REGION_RAM, e.dram.hi, NULL,
-                       CONF_PARSED);
-    else if (e.dram.incomplete)
-      kasld_err("an EFI memory descriptor is wider than this build's word; "
-                "DRAM ceiling suppressed");
+  /* The top of RAM needs the whole map. A kernel started by kexec on x86 is
+   * given only the entries the firmware needs at run time, which can all lie
+   * below the kernel; conventional memory is what those leave out. */
+  if (e.ram.incomplete) {
+    kasld_err("an EFI memory descriptor is wider than this build's word; "
+              "DRAM ceiling suppressed");
+  } else if (e.conventional) {
+    kasld_found("highest EFI RAM address: 0x%016lx", e.ram.hi);
+    kasld_result_top(KASLD_TYPE_PHYS, REGION_RAM, e.ram.hi, NULL, CONF_PARSED);
   }
 
   if (e.mmio.lo) {
@@ -261,40 +223,9 @@ int main(void) {
     kasld_result_sample(KASLD_TYPE_PHYS, REGION_MMIO, e.mmio.lo, NULL,
                         CONF_PARSED);
 
-    if (e.mmio.hi && e.mmio.hi != e.mmio.lo)
+    if (e.mmio.hi != e.mmio.lo)
       kasld_result_sample(KASLD_TYPE_PHYS, REGION_MMIO, e.mmio.hi, NULL,
                           CONF_PARSED);
-  }
-
-  if (e.loader_n > 0) {
-    /* Emit each EFI_LOADER_CODE entry as a separate REGION_EFI_LOADER_IMAGE
-     * observation with its full [lo, hi] extent. On an EFI stub boot the
-     * running kernel's PE image is one of these entries; bootloader and
-     * driver images claim the others. The component cannot tell which
-     * entry is the kernel from address/size alone — that's the
-     * efi_loader_kernel_pick rule's job, which applies the per-arch
-     * EFI_KIMG_ALIGN start-alignment filter and the SF_IMAGE_SIZE_MIN size-
-     * tolerance filter. Separation of concerns: this component surfaces
-     * raw EFI memmap entries; the rule performs the alignment/size
-     * arithmetic that depends on arch constants and SF_IMAGE_SIZE_MIN.
-     *
-     * Cap at EFI_LOADER_MAX — beyond that the rule's per-entry scan would
-     * not find more candidates anyway; the extra entries are noted but
-     * not emitted. */
-    int emit_n = e.loader_n < EFI_LOADER_MAX ? e.loader_n : EFI_LOADER_MAX;
-    if (e.loader_n > EFI_LOADER_MAX)
-      kasld_info("note: %d EFI Loader Code entries (cap %d); emitting first %d",
-                 e.loader_n, EFI_LOADER_MAX, emit_n);
-    for (int i = 0; i < emit_n; i++) {
-      unsigned long lo = e.loader[i].lo;
-      unsigned long hi = e.loader[i].hi;
-      kasld_found("EFI Loader Code image #%d: 0x%016lx-0x%016lx", i, lo, hi);
-      /* The EFI memmap end is an inclusive last-byte address (matches
-       * dmesg's `[lo-hi]` rendering), so size = hi - lo + 1. */
-      if (hi >= lo)
-        kasld_result_sized(KASLD_TYPE_PHYS, REGION_EFI_LOADER_IMAGE, lo,
-                           hi - lo + 1, NULL, CONF_PARSED);
-    }
   }
 
   return 0;

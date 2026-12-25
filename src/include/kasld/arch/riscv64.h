@@ -194,12 +194,6 @@
 // https://elixir.bootlin.com/linux/latest/source/Documentation/arch/riscv/boot.rst
 #define KASLR_ALIGN_FIXED 1
 
-// EFI_KIMG_ALIGN is the alignment the EFI stub uses when calling
-// AllocatePages() for the kernel image. On riscv64 this is PMD_SIZE
-// (2 MiB) — see arch/riscv/include/asm/efi.h. Used by efi_loader_kernel_pick
-// to filter multi-entry EFI_LOADER_CODE memmaps.
-#define EFI_KIMG_ALIGN (2 * MB)
-
 // OpenSBI loads the kernel at DRAM_BASE + 2MiB by default (PMD-aligned).
 // This is a PHYSICAL FIRMWARE-PLACEMENT offset (DRAM base -> phys image base),
 // NOT the image->_stext head (that is IMAGE_BASE_OFFSET, below). riscv64-only:
