@@ -2,8 +2,9 @@
 //
 // The address-space model: which regions the virtual and physical address
 // spaces hold, where each may lie, what contains what, and which observations
-// fall where. Built once from the resolved layout and the collected results;
-// the map renderer draws it and works out nothing about the target itself.
+// fall where. Built once from the report's resolved windows and the collected
+// results; the map renderer draws it and works out nothing about the target
+// itself.
 //
 // ---
 // <bcoles@gmail.com>
@@ -149,8 +150,10 @@ struct kasld_memmap {
   struct kasld_phys_map phys;
 };
 
-/* Build the model from the resolved layout, the collected results and scalar
- * facts, and the report's resolved windows. */
+/* Build the model from the report's resolved windows and the collected results
+ * and scalar facts. `rep` is required, as kasld_report_build() leaves it: it
+ * carries both image bases, the direct map and the module region on every
+ * architecture. */
 void kasld_memmap_build(const struct kasld_report *rep,
                         struct kasld_memmap *out);
 

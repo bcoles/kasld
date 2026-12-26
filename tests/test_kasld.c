@@ -2229,9 +2229,9 @@ static void test_compute_kaslr_info_counts_reach_the_model(void) {
 #endif
 }
 
-/* engine_sync_authoritative selects the un-randomized direct-map base from the
- * paging level the engine resolved, so the rendered RANDOMIZE_MEMORY offset is
- * measured from the base the target kernel actually slid away from.
+/* The model's un-randomized direct-map base is selected by the paging level the
+ * engine resolved, so the rendered RANDOMIZE_MEMORY offset is measured from the
+ * base the target kernel actually slid away from.
  *
  * The two bases are 59.6 PiB apart, and the level is knowable at run time but
  * never at build time, so naming either one in the source is wrong on the
@@ -2242,9 +2242,12 @@ static void test_compute_kaslr_info_counts_reach_the_model(void) {
  *
  * The unresolved case is the one that decides what an unknown level costs: no
  * base, so downstream states no offset rather than measuring from a default. */
-static void test_engine_sync_selects_directmap_base_by_level(void) {
+static void test_compute_kaslr_info_directmap_base_by_level(void) {
 #if RANDOMIZE_MEMORY_ALIGN > 0
   const struct quantity_def *qd = &quantities[Q_VA_BITS];
+  const struct kasld_report_quantity *it;
+  struct summary s = {0};
+  struct kasld_report rep;
   const struct {
     unsigned long bits;
     unsigned long base;
@@ -2265,9 +2268,10 @@ static void test_engine_sync_selects_directmap_base_by_level(void) {
     c.id = 1;
     estimate_meet(&e.est[Q_VA_BITS], qd, &c);
 
-    layout.virt_page_offset_unrandomized = 0;
-    engine_sync_authoritative(&e);
-    TH_CHECK(layout.virt_page_offset_unrandomized == want[i].base);
+    compute_kaslr_info(&s, &e, NULL, NULL, &rep);
+    it = kasld_report_find(&rep, Q_PAGE_OFFSET);
+    TH_CHECK(it != NULL && it->has_unrandomized);
+    TH_CHECK(it->unrandomized == want[i].base);
   }
 
   /* Every candidate still live: the level is not resolved, so no base. */
@@ -2276,11 +2280,38 @@ static void test_engine_sync_selects_directmap_base_by_level(void) {
     memset(&e, 0, sizeof(e));
     qd->init_top(&e.est[Q_VA_BITS]);
 
-    layout.virt_page_offset_unrandomized = 0;
-    engine_sync_authoritative(&e);
-    TH_CHECK(layout.virt_page_offset_unrandomized == 0);
+    compute_kaslr_info(&s, &e, NULL, NULL, &rep);
+    it = kasld_report_find(&rep, Q_PAGE_OFFSET);
+    TH_CHECK(it != NULL && !it->has_unrandomized);
   }
 #endif
+}
+
+/* The band the model states for modules is the engine's, whole, and no other
+ * quantity states one. Where text tracks the direct map, module addresses are
+ * checked against the same band: were the two to part, the map could leave out
+ * part of the span an address was accepted from. */
+static void test_compute_kaslr_info_module_band_reaches_the_model(void) {
+  struct kasld_layout sv = layout;
+  struct summary s = {0};
+  struct kasld_report rep;
+  struct engine e;
+  memset(&e, 0, sizeof(e));
+
+  layout.modules_start = (unsigned long)MODULES_START + 0x1000ul;
+  layout.modules_end = (unsigned long)MODULES_START + 0x9000ul;
+  reset_results();
+  compute_kaslr_info(&s, &e, NULL, NULL, &rep);
+  for (int i = 0; i < rep.n_quantities; i++) {
+    const struct kasld_report_quantity *it = &rep.quantities[i];
+    TH_CHECK(it->has_band == (it->q == Q_MODULE_BASE));
+    if (it->has_band) {
+      TH_CHECK(it->band_lo == layout.modules_start);
+      TH_CHECK(it->band_hi == layout.modules_end);
+    }
+  }
+  TH_CHECK(kasld_report_find(&rep, Q_MODULE_BASE) != NULL);
+  layout = sv;
 }
 
 /* discard_project_engine(): the engine records what it discarded in its own
@@ -4116,6 +4147,7 @@ int main(void) {
   RUN(test_compute_kaslr_info_engine_pin_overrides_raw_anchor);
   RUN(test_compute_kaslr_info_page_size_reaches_the_model);
   RUN(test_compute_kaslr_info_counts_reach_the_model);
+  RUN(test_compute_kaslr_info_module_band_reaches_the_model);
   RUN(test_compute_kaslr_info_likely_window_reaches_the_model);
   RUN(test_compute_kaslr_info_falls_back_to_kernel_text);
   RUN(test_compute_kaslr_info_no_anchors_yields_zero_vtext);
@@ -4159,7 +4191,7 @@ int main(void) {
   RUN(test_discard_ledger_aggregates_and_reports_truncation);
   RUN(test_discard_project_engine_classifies_correctly);
   RUN(test_discard_project_engine_conflict_without_constraint);
-  RUN(test_engine_sync_selects_directmap_base_by_level);
+  RUN(test_compute_kaslr_info_directmap_base_by_level);
   RUN(test_engine_sync_module_band_keeps_its_range);
   RUN(test_engine_sync_module_band_rejects_out_of_union);
   RUN(test_engine_sync_module_band_never_degenerate);

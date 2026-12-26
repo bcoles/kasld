@@ -1789,6 +1789,36 @@ void compute_kaslr_info(struct summary *s, const struct engine *auth,
      * estimates alone. */
     pts[Q_PAGE_OFFSET].entropy_top = s->kaslr.virt_page_offset_top_slots;
     pts[Q_VMALLOC_BASE].entropy_top = s->kaslr.virt_vmalloc_top_slots;
+#if RANDOMIZE_MEMORY_ALIGN > 0
+    /* The base the direct map slid away from, selected by the paging level the
+     * engine resolved. Q_VA_BITS is read here rather than the budget model's
+     * b.lo, which is the same address: the budget also declines when
+     * SF_PHYS_MAX_PFN is missing or below the floor, and neither says anything
+     * about which level is in force. Taking the level directly gives the
+     * sharper gate -- this base whenever the level is known, the budget's
+     * denominator only when the whole model holds.
+     *
+     * `auth` is the guaranteed resolution, so the level arrives at the sound
+     * floor without asking, which is the right bar for a fact about the
+     * machine. Left unstated where the level is unresolved; nothing downstream
+     * measures from a default. */
+    {
+      unsigned long va_bits;
+      struct kasld_rm_level level;
+      if (estimate_finset_value(&quantities[Q_VA_BITS], &auth->est[Q_VA_BITS],
+                                &va_bits) &&
+          kasld_rm_level_for(va_bits, &level)) {
+        pts[Q_PAGE_OFFSET].has_unrandomized = 1;
+        pts[Q_PAGE_OFFSET].unrandomized = level.vaddr_start;
+      }
+    }
+#endif
+    /* Every address a module may occupy. Where text tracks the direct map,
+     * module addresses are checked against this same band, so the map never
+     * draws one narrower than the addresses it lists. */
+    pts[Q_MODULE_BASE].has_band = 1;
+    pts[Q_MODULE_BASE].band_lo = layout.modules_start;
+    pts[Q_MODULE_BASE].band_hi = layout.modules_end;
     if (s->kaslr.vtext) {
       pts[Q_VIRT_IMAGE_BASE].present = 1;
       pts[Q_VIRT_IMAGE_BASE].value = s->kaslr.vtext;
@@ -2679,8 +2709,8 @@ void kasld_project_posture(const char *const *exclude, int n_exclude,
  *   Q_VMALLOC_BASE     -> virt_vmalloc_base_* (when constrained)
  *   Q_VMEMMAP_BASE     -> virt_vmemmap_base_* (when constrained)
  *   Q_MODULE_BASE      -> virt_module_base_*  (when constrained)
- *   Q_VA_BITS          -> virt_page_offset_unrandomized (via the paging level
- *                         it names; also bounds Q_VIRT_IMAGE_BASE)
+ *   Q_VA_BITS          -> none: it bounds Q_VIRT_IMAGE_BASE, and
+ *                         compute_kaslr_info() reads the paging level it names
  * The compile-time check below trips when Q__COUNT changes — forcing whoever
  * adds a quantity to decide its sink (or document it as intermediate) and bump
  * the count, rather than silently leaving it unprojected. */
@@ -2718,29 +2748,6 @@ static void engine_sync_authoritative(const struct engine *e) {
    * for a band, which must not appear narrower than the evidence supports. */
   quantity_window(Q_PAGE_OFFSET, &e->est[Q_PAGE_OFFSET],
                   &layout.virt_page_offset_min, &layout.virt_page_offset_max);
-
-#if RANDOMIZE_MEMORY_ALIGN > 0
-  /* The base the direct map slid away from, selected by the paging level the
-   * engine resolved. Q_VA_BITS is read here rather than the budget model's
-   * b.lo, which is the same address: the budget also declines when
-   * SF_PHYS_MAX_PFN is missing or below the floor, and neither says anything
-   * about which level is in force. Taking the level directly gives the sharper
-   * gate -- this base whenever the level is known, the budget's denominator
-   * only when the whole model holds.
-   *
-   * e is the guaranteed resolution, so the level arrives at the sound floor
-   * without asking, which is the right bar for a fact about the machine. Left
-   * at 0 where the level is unresolved; nothing downstream measures from a
-   * default. */
-  {
-    unsigned long va_bits;
-    struct kasld_rm_level lv;
-    if (estimate_finset_value(&quantities[Q_VA_BITS], &e->est[Q_VA_BITS],
-                              &va_bits) &&
-        kasld_rm_level_for(va_bits, &lv))
-      layout.virt_page_offset_unrandomized = lv.vaddr_start;
-  }
-#endif
 
   /* The physical window, on every architecture. api.h supplies a default
    * KERNEL_PHYS_DEFAULT/MAX for any arch that declares none, so these fields

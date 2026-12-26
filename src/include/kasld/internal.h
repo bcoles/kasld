@@ -139,7 +139,7 @@ struct kasld_layout {
   unsigned long phys_kaslr_text_max;
   unsigned long phys_kaslr_align;
   /* Engine-resolved direct-map / RANDOMIZE_MEMORY region bounds: the
-   * [min, max] window the engine proved, read by the address-space map. */
+   * [min, max] window the engine proved. */
   unsigned long virt_page_offset_min;
   unsigned long virt_page_offset_max;
   unsigned long virt_vmalloc_base_min;
@@ -151,21 +151,6 @@ struct kasld_layout {
    * occupy: the base is also bounded above by the lowest module seen. */
   unsigned long virt_module_base_min;
   unsigned long virt_module_base_max;
-
-  /* The direct map's un-randomized base -- __PAGE_OFFSET_BASE for the paging
-   * level in force, 0xffff888000000000 at 4 levels and 0xff11000000000000 at
-   * 5. The reference a rendered RANDOMIZE_MEMORY offset is measured from: the
-   * address the kernel would have used had it not slid the region.
-   *
-   * Selected from the resolved Q_VA_BITS rather than named by a compile-time
-   * constant, because a build cannot know which level its target runs and the
-   * two bases sit 59.6 PiB apart -- far enough that measuring from the wrong
-   * one yields a large negative number that still reads as a measurement.
-   *
-   * Zero where the level is unresolved, or where the architecture randomizes
-   * no memory regions at all. Renderers omit the annotation at zero, and JSON
-   * states null, rather than measure from a guess. */
-  unsigned long virt_page_offset_unrandomized;
 };
 
 /* The discard ledger: what left the pipeline, and why. Its own translation

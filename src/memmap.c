@@ -45,32 +45,28 @@ static struct kasld_vregion observed_span(enum kasld_vregion_id id,
   return r;
 }
 
-/* The engine's resolution of a region's base, or NULL where there is none. */
-static const struct kasld_report_quantity *
-base_quantity(const struct kasld_report *rep, enum kasld_quantity q) {
-  return rep ? kasld_report_find(rep, q) : NULL;
-}
-
 /* Whether the engine proved a quantity to be one address. */
 static int base_resolved(const struct kasld_report_quantity *it) {
-  const struct kasld_report_window *w = it ? &it->guaranteed : NULL;
-  return w && w->present && w->has_lo && w->has_hi && w->lo == w->hi;
+  const struct kasld_report_window *w = kasld_report_proven(it);
+  return w->present && w->has_lo && w->has_hi && w->lo == w->hi;
 }
 
 /* One member of the shared span: the window on its base, and what was seen. */
 static struct kasld_vregion
 memory_member(enum kasld_vregion_id id,
-              const struct kasld_report_quantity *base, unsigned long lo,
-              unsigned long hi, unsigned long leak_lo, unsigned long leak_hi) {
+              const struct kasld_report_quantity *base, unsigned long leak_lo,
+              unsigned long leak_hi) {
+  const struct kasld_report_window *w = kasld_report_proven(base);
+  int known = base_resolved(base);
   return (struct kasld_vregion){.id = id,
                                 .parent = VR_MEMORY,
                                 .base = base,
-                                .base_known = base_resolved(base),
-                                .start = lo,
-                                .end = hi,
+                                .base_known = known,
+                                .start = w->lo,
+                                .end = w->hi,
                                 .leak_lo = leak_lo,
                                 .leak_hi = leak_hi,
-                                .occupied = leak_lo != 0 || lo == hi};
+                                .occupied = leak_lo != 0 || known};
 }
 
 static void add_region(struct kasld_virt_map *out, struct kasld_vregion r) {
@@ -93,8 +89,7 @@ static void virt_bounds(const struct kasld_report *rep, unsigned long *floor,
   *top = layout.virt_kernel_vas_end;
 #ifdef VA_BITS_CANDIDATES
   static const unsigned long levels[] = VA_BITS_CANDIDATES;
-  const struct kasld_report_quantity *it =
-      rep ? kasld_report_find(rep, Q_VA_BITS) : NULL;
+  const struct kasld_report_quantity *it = kasld_report_find(rep, Q_VA_BITS);
   unsigned long widest = levels[sizeof(levels) / sizeof(levels[0]) - 1];
 
   if (!it || !it->guaranteed.present || it->guaranteed.shape != RSHAPE_SET ||
@@ -161,13 +156,15 @@ static int locate_image_parts(const struct kasld_report *rep,
                               unsigned long *image_end) {
   static const enum kasld_region wanted[] = {REGION_KERNEL_DATA,
                                              REGION_KERNEL_BSS};
-  unsigned long vbase = layout.virt_image_base_min;
+  const struct kasld_report_quantity *image =
+      kasld_report_find(rep, Q_VIRT_IMAGE_BASE);
   const struct kasld_report_quantity *pbase =
-      base_quantity(rep, Q_PHYS_IMAGE_BASE);
+      kasld_report_find(rep, Q_PHYS_IMAGE_BASE);
+  unsigned long vbase = kasld_report_proven(image)->lo;
   int n = 0;
 
   *image_end = 0;
-  if (!vbase || vbase != layout.virt_image_base_max)
+  if (!vbase || !base_resolved(image))
     return 0;
   parts[n++] = (struct kasld_image_part){REGION_KERNEL_TEXT, vbase, 0, 0};
 
@@ -284,24 +281,19 @@ static struct kasld_vregion directmap_region(const struct kasld_report *rep) {
    * takes the records whose source named the direct map. */
   section_range(KASLD_TYPE_VIRT, "directmap", REGION_DIRECTMAP, &r.leak_lo,
                 &r.leak_hi);
-  r.base = base_quantity(rep, Q_PAGE_OFFSET);
+  r.base = kasld_report_find(rep, Q_PAGE_OFFSET);
 
   /* The floor is the low edge of the engine's window, which is the base itself
    * once the quantity is pinned.
    *
-   * The window is always populated -- seeded from the quantity's own bracket
-   * before any component runs, then overwritten by the engine -- so there is no
-   * "unset" state to test for, and testing for one is worse than redundant
-   * here: zero is a LEGITIMATE linear-map base. s390 built without
+   * Zero is a LEGITIMATE linear-map base: s390 built without
    * CONFIG_RANDOMIZE_IDENTITY_BASE has __identity_base == 0, so a proven pin at
-   * 0 is a real result, and a truthiness guard reads it as absent and labels
-   * the band a mere lower bound. Compare the edges, never their truthiness. */
-  unsigned long lo = layout.virt_page_offset_min;
-  unsigned long hi = layout.virt_page_offset_max;
-  r.start = lo;
+   * 0 is a real result, and reading the address as a truth value would label
+   * the band a mere lower bound. */
+  r.start = kasld_report_proven(r.base)->lo;
   /* Whether that floor is a proven single value or the low end of a window the
    * engine could not close. The band's label says which. */
-  r.base_known = lo == hi;
+  r.base_known = base_resolved(r.base);
 
   /* Short of a derived reach, the base is both start and end: the mapping
    * begins there and its extent is unknown. A base of 0 is drawn like any
@@ -323,33 +315,35 @@ static struct kasld_vregion module_region(const struct kasld_report *rep) {
 
   section_range(KASLD_TYPE_VIRT, "module", REGION_UNKNOWN, &r.leak_lo,
                 &r.leak_hi);
-  r.base = base_quantity(rep, Q_MODULE_BASE);
+  r.base = kasld_report_find(rep, Q_MODULE_BASE);
   r.base_known = base_resolved(r.base);
   r.occupied = r.leak_lo != 0;
+  if (!r.base || !r.base->has_band)
+    return r;
 
   /* The band covers every address a module may occupy, wherever one has been
    * seen. None lies below the region's base, so the base's proven floor bounds
-   * the band as well: the layout's own floor is the lowest any admitted
+   * the band as well: the band's own floor is the lowest any admitted
    * configuration uses. */
-  r.start = layout.modules_start;
-  r.end = layout.modules_end;
-  if (layout.virt_module_base_min > r.start &&
-      layout.virt_module_base_min <= r.end)
-    r.start = layout.virt_module_base_min;
+  unsigned long base_floor = kasld_report_proven(r.base)->lo;
+  r.start = r.base->band_lo;
+  r.end = r.base->band_hi;
+  if (base_floor > r.start && base_floor <= r.end)
+    r.start = base_floor;
   return r;
 }
 
 static struct kasld_vregion image_region(const struct kasld_report *rep) {
   struct kasld_vregion r = {.id = VR_KERNEL_IMAGE, .parent = VR_NONE};
 
+  r.base = kasld_report_find(rep, Q_VIRT_IMAGE_BASE);
+  r.start = kasld_report_proven(r.base)->lo;
+  r.end = kasld_report_proven(r.base)->hi;
+  r.base_known = base_resolved(r.base);
   /* Nothing in the image lies below its base, so a text record under the base's
    * proven floor is wrong about where it is and must not stretch the band. */
-  section_range_above(KASLD_TYPE_VIRT, "text", REGION_UNKNOWN,
-                      layout.virt_image_base_min, &r.leak_lo, &r.leak_hi);
-  r.base = base_quantity(rep, Q_VIRT_IMAGE_BASE);
-  r.start = layout.virt_image_base_min;
-  r.end = layout.virt_image_base_max;
-  r.base_known = r.start == r.end;
+  section_range_above(KASLD_TYPE_VIRT, "text", REGION_UNKNOWN, r.start,
+                      &r.leak_lo, &r.leak_hi);
   r.occupied = r.leak_lo != 0 || r.base_known;
   return r;
 }
@@ -370,17 +364,16 @@ static int place_memory_regions(const struct kasld_report *rep,
   section_range(KASLD_TYPE_VIRT, "directmap", REGION_DIRECTMAP_BAND, &any_lo,
                 &any_hi);
 
-  if (RANDOMIZE_MEMORY_ALIGN > 0 && layout.virt_vmalloc_base_max &&
-      layout.virt_vmemmap_base_max) {
+  /* The report carries these two only where the architecture randomizes them,
+   * which is where the three share a span. */
+  const struct kasld_report_quantity *vm =
+      kasld_report_find(rep, Q_VMALLOC_BASE);
+  const struct kasld_report_quantity *vmm =
+      kasld_report_find(rep, Q_VMEMMAP_BASE);
+  if (kasld_report_proven(vm)->present && kasld_report_proven(vmm)->present) {
     /* Members top to bottom. */
-    add_region(out,
-               memory_member(VR_VMEMMAP, base_quantity(rep, Q_VMEMMAP_BASE),
-                             layout.virt_vmemmap_base_min,
-                             layout.virt_vmemmap_base_max, vmm_lo, vmm_hi));
-    add_region(out,
-               memory_member(VR_VMALLOC, base_quantity(rep, Q_VMALLOC_BASE),
-                             layout.virt_vmalloc_base_min,
-                             layout.virt_vmalloc_base_max, vm_lo, vm_hi));
+    add_region(out, memory_member(VR_VMEMMAP, vmm, vmm_lo, vmm_hi));
+    add_region(out, memory_member(VR_VMALLOC, vm, vm_lo, vm_hi));
     /* PAGE_OFFSET_MAX is where the image mapping begins. All three regions
      * end below it on every kernel, which their own base windows do not say:
      * those bound where a region starts and not how far it reaches. */
@@ -749,21 +742,21 @@ static void add_band(struct kasld_phys_map *out, enum kasld_pband_kind kind,
 
 /* The bands inside DRAM: one, or three where the image base has a window of its
  * own there. */
-static void place_dram_bands(const struct dram_span *d,
+static void place_dram_bands(const struct kasld_report *rep,
+                             const struct dram_span *d,
                              struct kasld_phys_map *out) {
   /* Whether DRAM's placement rests on a leak. Without one, the edges are 0 and
    * ULONG_MAX -- a partition of the column, not a region something reported --
    * and the band must not be drawn as though RAM had been observed there. */
   int seen = d->lo_seen || d->hi_seen;
 
-  /* On !TEXT_TRACKS_DIRECTMAP arches the phys text base is independently
-   * randomized inside [phys_kaslr_text_min, phys_kaslr_text_max]. Inference
-   * tightens both ends so this window can be much narrower than the arch
-   * default. Given a non-trivial window, split the in-DRAM portion
-   * into above-window / inside-window / below-window. Coupled arches and
-   * arches without phys KASLR leave both bounds at 0 — single DRAM box. */
-  unsigned long pmin = layout.phys_kaslr_text_min;
-  unsigned long pmax = layout.phys_kaslr_text_max;
+  /* The proven window on the physical image base. Where it is a range with a
+   * floor above 0, the in-DRAM portion splits into above-window / inside-window
+   * / below-window; otherwise DRAM is a single box. */
+  const struct kasld_report_window *image =
+      kasld_report_proven(kasld_report_find(rep, Q_PHYS_IMAGE_BASE));
+  unsigned long pmin = image->lo;
+  unsigned long pmax = image->hi;
 
   /* The window as DRAWN is its intersection with DRAM. The bands PARTITION the
    * address space, and those outside DRAM own everything outside [lo, hi], so
@@ -797,7 +790,8 @@ static void place_dram_bands(const struct dram_span *d,
     add_band(out, PB_DRAM_BELOW_IMAGE, lo, wlo - 1, lo, seen);
 }
 
-static void build_phys(struct kasld_phys_map *out) {
+static void build_phys(const struct kasld_report *rep,
+                       struct kasld_phys_map *out) {
   struct dram_span d = dram_edges();
 
   collect_phys_points(out);
@@ -808,7 +802,7 @@ static void build_phys(struct kasld_phys_map *out) {
   if (d.hi_seen && d.hi < ULONG_MAX &&
       any_interior_point(out, d.hi + 1, ULONG_MAX))
     add_band(out, PB_ABOVE_DRAM, d.hi + 1, ULONG_MAX, d.hi, 0);
-  place_dram_bands(&d, out);
+  place_dram_bands(rep, &d, out);
   if (d.lo_seen && d.lo > 0 && any_interior_point(out, 0, d.lo - 1))
     add_band(out, PB_BELOW_DRAM, 0, d.lo - 1, 0, 0);
 
@@ -822,5 +816,5 @@ void kasld_memmap_build(const struct kasld_report *rep,
                         struct kasld_memmap *out) {
   memset(out, 0, sizeof(*out));
   build_virt(rep, &out->virt);
-  build_phys(&out->phys);
+  build_phys(rep, &out->phys);
 }

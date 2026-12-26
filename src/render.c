@@ -777,9 +777,8 @@ void layout_build(void) {
        * base. Measured against the base for the paging level actually in force:
        * the two are 59.6 PiB apart, so the wrong one renders as a large
        * negative number that still reads as a measurement. */
-      if (l->candidates == 1 && l->has_hi && it->q == Q_PAGE_OFFSET &&
-          layout.virt_page_offset_unrandomized) {
-        long d = (long)(l->hi - layout.virt_page_offset_unrandomized);
+      if (l->candidates == 1 && l->has_hi && it->has_unrandomized) {
+        long d = (long)(l->hi - it->unrandomized);
         snprintf(note, sizeof(note), "off %s0x%lx", d < 0 ? "-" : "+",
                  (unsigned long)(d < 0 ? -d : d));
         n = note;

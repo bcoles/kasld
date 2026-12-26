@@ -760,6 +760,14 @@ void kasld_report_build(struct kasld_resolution_view guaranteed,
     it->top_bits = report_bits(
         it->guaranteed.shape == RSHAPE_SET ? it->search_top : it->entropy_top);
 
+    if (points) {
+      it->has_unrandomized = points[q].has_unrandomized;
+      it->unrandomized = points[q].unrandomized;
+      it->has_band = points[q].has_band;
+      it->band_lo = points[q].band_lo;
+      it->band_hi = points[q].band_hi;
+    }
+
     /* The concrete base, reconciled against what was resolved.
      *
      * The caller picks it by scanning the observations, so it arrives as a bare
@@ -796,6 +804,12 @@ void kasld_report_build(struct kasld_resolution_view guaranteed,
 
   if (points)
     measure_slides(points, out);
+}
+
+const struct kasld_report_window *
+kasld_report_proven(const struct kasld_report_quantity *it) {
+  static const struct kasld_report_window none;
+  return it ? &it->guaranteed : &none;
 }
 
 int kasld_report_likely_is_tighter(const struct kasld_report_quantity *it) {

@@ -179,11 +179,10 @@ static void test_md_print_cell_escaping(void) {
  * the global mode flags. Verifies the dispatch + minimal banner output. */
 /* Stage a report model equivalent to the state a test set up.
  *
- * The tests stage a RESOLVED run by filling `layout` and `s.kaslr` directly --
- * they have no engine to resolve one for them -- and layout_build now projects
- * the model rather than those globals. This turns that staging into the model
- * it stands for, so a test keeps expressing itself in the values it already
- * used, and what is under test stays the projection rather than this mapping.
+ * The tests stage a RESOLVED run by filling `t_stage`, `t_base` and `s.kaslr`
+ * directly, having no engine to resolve one for them. This turns that staging
+ * into the model it stands for, so what is under test stays the drawing of a
+ * model rather than this mapping.
  *
  * Deliberately mechanical: it asserts nothing and decides nothing. Anything it
  * had to be clever about would be a sign the model cannot express what a test
@@ -253,6 +252,7 @@ struct test_staging {
   unsigned long virt_page_offset_likely_slots, virt_vmalloc_likely_slots,
       virt_vmemmap_likely_slots;
   unsigned long virt_page_offset_bits_top;
+  unsigned long virt_page_offset_unrandomized; /* 0 = the level is unresolved */
   int virt_page_offset_bits, virt_vmalloc_bits, virt_vmemmap_bits;
   /* The image bases' slides. A slide is known or it is not, so staging one
    * says which; the `_likely` flags are the model's. */
@@ -261,6 +261,26 @@ struct test_staging {
   int vslide_likely, pslide_likely, vlink_likely;
 };
 static struct test_staging t_stage;
+
+/* The two image bases' proven windows, and the grid each is counted on. Apart
+ * from the rest because they open at a default build's range rather than at
+ * nothing, and so are put back rather than cleared. */
+struct test_bases {
+  unsigned long virt_min, virt_max, virt_align;
+  unsigned long phys_min, phys_max, phys_align;
+};
+static struct test_bases t_base;
+
+static void stage_bases_init(void) {
+  struct estimate top;
+  t_base.virt_min = (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG;
+  t_base.virt_max = (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG;
+  t_base.virt_align = (unsigned long)KASLR_VIRT_ALIGN;
+  quantities[Q_PHYS_IMAGE_BASE].init_top(&top);
+  t_base.phys_min = top.lo;
+  t_base.phys_max = top.hi;
+  t_base.phys_align = (unsigned long)KASLR_PHYS_ALIGN;
+}
 
 static struct kasld_report_quantity *
 stage_item(struct kasld_report *r, enum kasld_quantity q, const char *label,
@@ -305,9 +325,9 @@ static void test_build_report(const struct summary *s, struct kasld_report *r) {
                : s->kaslr.randomization_failed ? RPOSTURE_FAILED
                                                : RPOSTURE_RANDOMIZED;
 
-  it = stage_item(r, Q_VIRT_IMAGE_BASE, "Virtual Image Base",
-                  layout.virt_kaslr_text_min, layout.virt_kaslr_text_max,
-                  t_stage.vslots, t_stage.vtop_slots, layout.virt_kaslr_align);
+  it = stage_item(r, Q_VIRT_IMAGE_BASE, "Virtual Image Base", t_base.virt_min,
+                  t_base.virt_max, t_stage.vslots, t_stage.vtop_slots,
+                  t_base.virt_align);
   if (s->kaslr.vtext) {
     it->has_point = 1;
     it->point = s->kaslr.vtext;
@@ -325,9 +345,8 @@ static void test_build_report(const struct summary *s, struct kasld_report *r) {
   if (t_vlikely_hi)
     stage_window(&it->likely, t_vlikely_lo, t_vlikely_hi, t_vlikely_slots);
 
-  it = stage_item(r, Q_PHYS_IMAGE_BASE, "Physical Image Base",
-                  layout.phys_kaslr_text_min, layout.phys_kaslr_text_max,
-                  t_stage.pslots, 0, layout.phys_kaslr_align);
+  it = stage_item(r, Q_PHYS_IMAGE_BASE, "Physical Image Base", t_base.phys_min,
+                  t_base.phys_max, t_stage.pslots, 0, t_base.phys_align);
   if (s->kaslr.ptext) {
     it->has_point = 1;
     it->point = s->kaslr.ptext;
@@ -345,6 +364,8 @@ static void test_build_report(const struct summary *s, struct kasld_report *r) {
                   t_stage.virt_page_offset_slots,
                   s->kaslr.virt_page_offset_top_slots,
                   (unsigned long)RANDOMIZE_MEMORY_ALIGN);
+  it->has_unrandomized = t_stage.virt_page_offset_unrandomized != 0;
+  it->unrandomized = t_stage.virt_page_offset_unrandomized;
   if (t_stage.virt_page_offset_likely_max)
     stage_window(&it->likely, t_stage.virt_page_offset_likely_min,
                  t_stage.virt_page_offset_likely_max,
@@ -379,8 +400,13 @@ static void test_build_report(const struct summary *s, struct kasld_report *r) {
     sv->guaranteed.candidates = 1;
   }
 
-  stage_item(r, Q_MODULE_BASE, "Module Region Base", t_stage.virt_module_min,
-             t_stage.virt_module_max, t_stage.virt_module_slots, 0, 0);
+  it = stage_item(r, Q_MODULE_BASE, "Module Region Base",
+                  t_stage.virt_module_min, t_stage.virt_module_max,
+                  t_stage.virt_module_slots, 0, 0);
+  /* From `layout`, as the orchestrator states it. */
+  it->has_band = 1;
+  it->band_lo = layout.modules_start;
+  it->band_hi = layout.modules_end;
 }
 
 /* The Sources count on the evidence row naming `label`, and `pos` where given
@@ -757,9 +783,7 @@ static void test_render_vtext_speculative(void) {
   num_scalar_facts = 0;
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
-  unsigned long sv_lo = layout.virt_kaslr_text_min,
-                sv_hi = layout.virt_kaslr_text_max,
-                sv_al = layout.virt_kaslr_align;
+  struct test_bases sb = t_base;
 
   s.kaslr.vtext = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT + 0x10000000ul;
   t_stage.has_vslide = 1;
@@ -774,10 +798,9 @@ static void test_render_vtext_speculative(void) {
   t_vlikely_lo = s.kaslr.vtext;
   t_vlikely_hi = s.kaslr.vtext;
   t_vlikely_slots = 1;
-  layout.virt_kaslr_text_min = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
-  layout.virt_kaslr_text_max =
-      (unsigned long)KERNEL_VIRT_TEXT_DEFAULT + 0x3c000000ul;
-  layout.virt_kaslr_align = 0x1000000ul;
+  t_base.virt_min = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
+  t_base.virt_max = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT + 0x3c000000ul;
+  t_base.virt_align = 0x1000000ul;
 
   verbose = 1;
   set_render_mode(OUT_TEXT); /* text */
@@ -816,9 +839,7 @@ static void test_render_vtext_speculative(void) {
   TH_CHECK(strstr(render_cap, GRADE_LIKELY) != NULL);
   set_render_mode(OUT_TEXT);
 
-  layout.virt_kaslr_text_min = sv_lo;
-  layout.virt_kaslr_text_max = sv_hi;
-  layout.virt_kaslr_align = sv_al;
+  t_base = sb;
 }
 
 /* A windowed image base (no concrete text pinned) with a tighter likely window
@@ -834,8 +855,7 @@ static void test_render_vtext_speculative(void) {
  * it summarises is the ordering this exists to fix. */
 static void test_render_verdict_guaranteed(void) {
   struct summary s;
-  unsigned long sv_lo = layout.virt_kaslr_text_min,
-                sv_hi = layout.virt_kaslr_text_max;
+  struct test_bases sb = t_base;
   char want[64];
 
   reset_results();
@@ -846,8 +866,8 @@ static void test_render_verdict_guaranteed(void) {
   memset(&t_stage, 0, sizeof(t_stage));
 
   /* A guaranteed window naming one address: the proven case. */
-  layout.virt_kaslr_text_min = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
-  layout.virt_kaslr_text_max = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
+  t_base.virt_min = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
+  t_base.virt_max = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
   t_stage.vslots = 1;
 
   set_render_mode(OUT_TEXT);
@@ -858,14 +878,12 @@ static void test_render_verdict_guaranteed(void) {
   TH_CHECK(strstr(render_cap, "Kernel image base:") <
            strstr(render_cap, "Quantity"));
 
-  layout.virt_kaslr_text_min = sv_lo;
-  layout.virt_kaslr_text_max = sv_hi;
+  t_base = sb;
 }
 
 static void test_render_verdict_likely(void) {
   struct summary s;
-  unsigned long sv_lo = layout.virt_kaslr_text_min,
-                sv_hi = layout.virt_kaslr_text_max;
+  struct test_bases sb = t_base;
   char want[64];
 
   reset_results();
@@ -878,9 +896,8 @@ static void test_render_verdict_likely(void) {
   /* A guaranteed range with a likely window naming one address inside it: the
    * state the finding measured, where the answer sits beneath a row still
    * holding every candidate. */
-  layout.virt_kaslr_text_min = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
-  layout.virt_kaslr_text_max =
-      (unsigned long)KERNEL_VIRT_TEXT_DEFAULT + 0x3b800000ul;
+  t_base.virt_min = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
+  t_base.virt_max = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT + 0x3b800000ul;
   t_stage.vslots = 477;
   t_vlikely_lo = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT + 0x27c00000ul;
   t_vlikely_hi = t_vlikely_lo;
@@ -902,14 +919,12 @@ static void test_render_verdict_likely(void) {
     TH_CHECK(strstr(render_cap, kasld_decimal(477, n, sizeof(n))) > line_end);
   }
 
-  layout.virt_kaslr_text_min = sv_lo;
-  layout.virt_kaslr_text_max = sv_hi;
+  t_base = sb;
 }
 
 static void test_render_verdict_unresolved(void) {
   struct summary s;
-  unsigned long sv_lo = layout.virt_kaslr_text_min,
-                sv_hi = layout.virt_kaslr_text_max;
+  struct test_bases sb = t_base;
 
   reset_results();
   reset_comp_logs();
@@ -921,16 +936,15 @@ static void test_render_verdict_unresolved(void) {
   /* No resolution admits a single address. The line says so rather than being
    * omitted: an absent verdict leaves the reader inferring one from the
    * widest row, which is the inference this line exists to replace. */
-  layout.virt_kaslr_text_min = 0;
-  layout.virt_kaslr_text_max = 0;
+  t_base.virt_min = 0;
+  t_base.virt_max = 0;
 
   set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "Kernel image base: not resolved") != NULL);
   TH_CHECK(strstr(render_cap, "Kernel image base: 0x") == NULL);
 
-  layout.virt_kaslr_text_min = sv_lo;
-  layout.virt_kaslr_text_max = sv_hi;
+  t_base = sb;
 }
 
 static void test_render_windowed_base_likely_order(void) {
@@ -941,22 +955,18 @@ static void test_render_windowed_base_likely_order(void) {
   num_scalar_facts = 0;
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
-  unsigned long sv_vlo = layout.virt_kaslr_text_min,
-                sv_vhi = layout.virt_kaslr_text_max,
-                sv_plo = layout.phys_kaslr_text_min,
-                sv_phi = layout.phys_kaslr_text_max,
-                sv_pal = layout.phys_kaslr_align;
+  struct test_bases sb = t_base;
 
   /* Isolate the physical row: no virtual window to render. */
-  layout.virt_kaslr_text_min = 0;
-  layout.virt_kaslr_text_max = 0;
+  t_base.virt_min = 0;
+  t_base.virt_max = 0;
 
   /* Guaranteed phys window is a range (no concrete ptext) with a tighter likely
    * window (same low edge, lower top) and a slot grain. */
   t_stage.pslots = 1391;
-  layout.phys_kaslr_text_min = 0x01000000ul;
-  layout.phys_kaslr_text_max = 0xbffffffful;
-  layout.phys_kaslr_align = 0x200000ul; /* 2 MiB */
+  t_base.phys_min = 0x01000000ul;
+  t_base.phys_max = 0xbffffffful;
+  t_base.phys_align = 0x200000ul; /* 2 MiB */
   t_plikely_lo = 0x01000000ul;
   t_plikely_hi = 0x2a447000ul;
 
@@ -984,11 +994,7 @@ static void test_render_windowed_base_likely_order(void) {
     TH_CHECK(gt < lk);
   }
 
-  layout.virt_kaslr_text_min = sv_vlo;
-  layout.virt_kaslr_text_max = sv_vhi;
-  layout.phys_kaslr_text_min = sv_plo;
-  layout.phys_kaslr_text_max = sv_phi;
-  layout.phys_kaslr_align = sv_pal;
+  t_base = sb;
 }
 
 /* Memory-KASLR regions (directmap/vmalloc/vmemmap) carry their own speculative
@@ -1136,8 +1142,7 @@ static void test_render_directmap_base_promoted(void) {
    * (page_offset_base >= the level's __PAGE_OFFSET_BASE). Which base that is
    * comes from the engine; a 4-level target is seeded here.
    * test_render_directmap_offset_follows_paging_level covers the selection. */
-  unsigned long sv_ref = layout.virt_page_offset_unrandomized;
-  layout.virt_page_offset_unrandomized = (unsigned long)PAGE_OFFSET_BASE_L4;
+  t_stage.virt_page_offset_unrandomized = (unsigned long)PAGE_OFFSET_BASE_L4;
   unsigned long align = (unsigned long)RANDOMIZE_MEMORY_ALIGN;
   unsigned long base = (unsigned long)PAGE_OFFSET_BASE_L4 + 20ul * align;
   t_stage.virt_page_offset_min = (unsigned long)PAGE_OFFSET_BASE_L4;
@@ -1162,7 +1167,6 @@ static void test_render_directmap_base_promoted(void) {
   TH_CHECK(strstr(render_cap, GRADE_LIKELY) != NULL);     /* graded */
   TH_CHECK(strstr(render_cap, GRADE_GUARANTEED) != NULL); /* window beneath */
   set_render_mode(OUT_TEXT);
-  layout.virt_page_offset_unrandomized = sv_ref;
 #endif
 }
 
@@ -1184,8 +1188,7 @@ static void test_render_directmap_base_promoted_unbounded(void) {
   memset(&t_stage, 0, sizeof(t_stage));
 
   t_stage.vslots = 60;
-  unsigned long sv_ref = layout.virt_page_offset_unrandomized;
-  layout.virt_page_offset_unrandomized = (unsigned long)PAGE_OFFSET_BASE_L4;
+  t_stage.virt_page_offset_unrandomized = (unsigned long)PAGE_OFFSET_BASE_L4;
   unsigned long align = (unsigned long)RANDOMIZE_MEMORY_ALIGN;
   unsigned long base = (unsigned long)PAGE_OFFSET_BASE_L4 + 20ul * align;
   t_stage.virt_page_offset_min = (unsigned long)PAGE_OFFSET_BASE_L4; /* floor */
@@ -1210,7 +1213,6 @@ static void test_render_directmap_base_promoted_unbounded(void) {
   TH_CHECK(strstr(render_cap, GRADE_GUARANTEED) !=
            NULL); /* floor beneath, labelled */
   set_render_mode(OUT_TEXT);
-  layout.virt_page_offset_unrandomized = sv_ref;
 #endif
 }
 
@@ -1229,7 +1231,6 @@ static void test_render_directmap_base_promoted_unbounded(void) {
 static void test_render_directmap_offset_follows_paging_level(void) {
 #if RANDOMIZE_MEMORY_ALIGN > 0
   unsigned long align = (unsigned long)RANDOMIZE_MEMORY_ALIGN;
-  unsigned long sv_ref = layout.virt_page_offset_unrandomized;
   const unsigned long refs[2] = {(unsigned long)PAGE_OFFSET_BASE_L4,
                                  (unsigned long)PAGE_OFFSET_BASE_L5};
 
@@ -1243,7 +1244,7 @@ static void test_render_directmap_offset_follows_paging_level(void) {
     memset(&t_stage, 0, sizeof(t_stage));
 
     unsigned long base = refs[i] + 20ul * align;
-    layout.virt_page_offset_unrandomized = refs[i];
+    t_stage.virt_page_offset_unrandomized = refs[i];
     t_stage.vslots = 60;
     t_stage.virt_page_offset_min = refs[i];
     t_stage.virt_page_offset_max = base;
@@ -1280,7 +1281,7 @@ static void test_render_directmap_offset_follows_paging_level(void) {
     memset(&t_stage, 0, sizeof(t_stage));
 
     unsigned long base = (unsigned long)PAGE_OFFSET_BASE_L4 + 20ul * align;
-    layout.virt_page_offset_unrandomized = 0;
+    t_stage.virt_page_offset_unrandomized = 0;
     t_stage.vslots = 60;
     t_stage.virt_page_offset_min = (unsigned long)PAGE_OFFSET_BASE_L4;
     t_stage.virt_page_offset_max = base;
@@ -1301,7 +1302,6 @@ static void test_render_directmap_offset_follows_paging_level(void) {
     set_render_mode(OUT_TEXT);
   }
 
-  layout.virt_page_offset_unrandomized = sv_ref;
 #endif
 }
 
@@ -1318,7 +1318,6 @@ static void test_render_directmap_offset_follows_paging_level(void) {
  * itself as the slide — and the pairing is asserted alongside it, the two
  * fields being useless apart. */
 static void test_render_json_publishes_unrandomized_directmap_base(void) {
-  unsigned long sv_ref = layout.virt_page_offset_unrandomized;
   const unsigned long refs[] = {
 #if RANDOMIZE_MEMORY_ALIGN > 0
       (unsigned long)PAGE_OFFSET_BASE_L4, (unsigned long)PAGE_OFFSET_BASE_L5,
@@ -1334,7 +1333,7 @@ static void test_render_json_publishes_unrandomized_directmap_base(void) {
     memset(&s, 0, sizeof(s));
     memset(&t_stage, 0, sizeof(t_stage));
 
-    layout.virt_page_offset_unrandomized = refs[i];
+    t_stage.virt_page_offset_unrandomized = refs[i];
     set_render_mode(OUT_JSON);
     capture_stdout(wrap_render_summary, &s);
 
@@ -1349,22 +1348,21 @@ static void test_render_json_publishes_unrandomized_directmap_base(void) {
     TH_CHECK(strstr(render_cap, "\"virt_page_offset\":") != NULL);
     set_render_mode(OUT_TEXT);
   }
-
-  layout.virt_page_offset_unrandomized = sv_ref;
 }
 
-/* The direct-map windows the next render states, in place of the staged ones:
- * the staging reads a zero edge as unstated, and a base of zero is a case under
- * test. */
-static struct kasld_report_window t_po_proven, t_po_likely;
+/* The windows the next render states for one quantity, in place of the staged
+ * ones: the staging reads a zero edge as unstated, and a base of zero is a case
+ * under test. */
+static enum kasld_quantity t_exact_q;
+static struct kasld_report_window t_exact_proven, t_exact_likely;
 
-static void wrap_render_directmap_windows(void *arg) {
+static void wrap_render_exact_windows(void *arg) {
   memset(&wrap_render_rep, 0, sizeof(wrap_render_rep));
   test_build_report((const struct summary *)arg, &wrap_render_rep);
   for (int i = 0; i < wrap_render_rep.n_quantities; i++)
-    if (wrap_render_rep.quantities[i].q == Q_PAGE_OFFSET) {
-      wrap_render_rep.quantities[i].guaranteed = t_po_proven;
-      wrap_render_rep.quantities[i].likely = t_po_likely;
+    if (wrap_render_rep.quantities[i].q == t_exact_q) {
+      wrap_render_rep.quantities[i].guaranteed = t_exact_proven;
+      wrap_render_rep.quantities[i].likely = t_exact_likely;
     }
   kasld_memmap_build(&wrap_render_rep, &wrap_render_map);
   wrap_render_rep.map = &wrap_render_map;
@@ -1400,15 +1398,22 @@ static void test_render_json_directmap_base_only_where_proven(void) {
     memset(&s, 0, sizeof(s));
     memset(&t_stage, 0, sizeof(t_stage));
 
-    stage_window(&t_po_proven, cases[i].lo, cases[i].hi,
+    stage_window(&t_exact_proven, cases[i].lo, cases[i].hi,
                  cases[i].proven ? 1 : 64);
-    t_po_proven.present = t_po_proven.has_lo = 1;
-    t_po_proven.has_hi = cases[i].has_hi;
-    stage_window(&t_po_likely, cases[i].likely, cases[i].likely, 1);
+    t_exact_proven.present = t_exact_proven.has_lo = 1;
+    t_exact_proven.has_hi = cases[i].has_hi;
+    stage_window(&t_exact_likely, cases[i].likely, cases[i].likely, 1);
+
+    t_exact_q = Q_PAGE_OFFSET;
 
     set_render_mode(OUT_JSON);
-    capture_stdout(wrap_render_directmap_windows, &s);
+    capture_stdout(wrap_render_exact_windows, &s);
     set_render_mode(OUT_TEXT);
+
+    /* The map calls the base known in the same cases, zero included. */
+    for (int k = 0; k < wrap_render_map.virt.n_regions; k++)
+      if (wrap_render_map.virt.regions[k].id == VR_DIRECTMAP)
+        TH_CHECK(wrap_render_map.virt.regions[k].base_known == cases[i].proven);
 
     if (cases[i].proven)
       snprintf(want, sizeof(want), "\"virt_page_offset\": \"0x%016lx\"",
@@ -1422,6 +1427,66 @@ static void test_render_json_directmap_base_only_where_proven(void) {
       TH_CHECK(strstr(render_cap, want) != NULL);
     }
   }
+}
+
+/* JSON's layout object states the image bases' proven windows and the physical
+ * grid, all from the model. A physical edge at 0 is an edge: a kernel can run
+ * at the bottom of RAM. Only a window that is absent reads null. */
+static void test_render_json_layout_states_the_image_windows(void) {
+  struct test_bases sb = t_base;
+  const unsigned long lo = t_base.virt_min + 0x1000000ul;
+  const struct {
+    unsigned long lo, hi;
+    int present;
+  } cases[] = {
+      {0x1000000ul, 0x3000000ul, 1}, /* open window */
+      {0, 0x3000000ul, 1},           /* open from the bottom of RAM */
+      {0, 0, 1},                     /* pinned there */
+      {0, 0, 0},                     /* nothing stated */
+  };
+
+  t_base.virt_min = lo;
+  t_base.virt_max = lo + 0x800000ul;
+  t_base.phys_align = 0x40000ul;
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    struct summary s;
+    char want[96];
+    reset_results();
+    reset_comp_logs();
+    stage_likely_reset();
+    num_scalar_facts = 0;
+    memset(&s, 0, sizeof(s));
+    memset(&t_stage, 0, sizeof(t_stage));
+
+    stage_window(&t_exact_proven, cases[i].lo, cases[i].hi,
+                 cases[i].lo == cases[i].hi ? 1 : 64);
+    t_exact_proven.present = cases[i].present;
+    t_exact_proven.has_lo = t_exact_proven.has_hi = cases[i].present;
+    memset(&t_exact_likely, 0, sizeof(t_exact_likely));
+    t_exact_q = Q_PHYS_IMAGE_BASE;
+
+    set_render_mode(OUT_JSON);
+    capture_stdout(wrap_render_exact_windows, &s);
+    set_render_mode(OUT_TEXT);
+
+    snprintf(want, sizeof(want), "\"virt_image_base_min\": \"0x%016lx\"", lo);
+    TH_CHECK(strstr(render_cap, want) != NULL);
+    snprintf(want, sizeof(want), "\"virt_image_base_max\": \"0x%016lx\"",
+             lo + 0x800000ul);
+    TH_CHECK(strstr(render_cap, want) != NULL);
+    TH_CHECK(strstr(render_cap, "\"phys_kaslr_align\": \"0x40000\"") != NULL);
+    if (cases[i].present)
+      snprintf(want, sizeof(want),
+               "\"phys_kaslr_text_min\": \"0x%016lx\",\n"
+               "    \"phys_kaslr_text_max\": \"0x%016lx\"",
+               cases[i].lo, cases[i].hi);
+    else
+      snprintf(want, sizeof(want),
+               "\"phys_kaslr_text_min\": null,\n"
+               "    \"phys_kaslr_text_max\": null");
+    TH_CHECK(strstr(render_cap, want) != NULL);
+  }
+  t_base = sb;
 }
 
 /* The residual search space is stated against the space the KASLR window
@@ -1932,9 +1997,7 @@ static void test_render_memory_kaslr_slots_reach_machine_formats(void) {
  * least of all, since zero is what an un-randomized kernel has. */
 static void test_render_slide_states(void) {
   struct summary s;
-  const unsigned long sv[3] = {layout.virt_kaslr_text_min,
-                               layout.virt_kaslr_text_max,
-                               layout.virt_kaslr_align};
+  struct test_bases sb = t_base;
   const unsigned long align = (unsigned long)KASLR_VIRT_ALIGN;
   const long D = (long)(4 * align);
   const unsigned long base =
@@ -1953,8 +2016,8 @@ static void test_render_slide_states(void) {
       s.kaslr.vtext = base;
       s.kaslr.default_addr = base;
       s.kaslr.disabled = off;
-      layout.virt_kaslr_text_min = layout.virt_kaslr_text_max = base;
-      layout.virt_kaslr_align = align;
+      t_base.virt_min = t_base.virt_max = base;
+      t_base.virt_align = align;
       t_stage.vslots = 1;
       t_stage.has_vslide = state != UNKNOWN;
       t_stage.vslide = state != UNKNOWN ? D : 0;
@@ -2004,9 +2067,7 @@ static void test_render_slide_states(void) {
       set_render_mode(OUT_TEXT);
     }
 
-  layout.virt_kaslr_text_min = sv[0];
-  layout.virt_kaslr_text_max = sv[1];
-  layout.virt_kaslr_align = sv[2];
+  t_base = sb;
   memset(&t_stage, 0, sizeof(t_stage));
 }
 
@@ -2041,10 +2102,9 @@ static void check_static_base_case(int posture_disabled, unsigned long lo,
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
 
-  unsigned long sv_lo = layout.virt_kaslr_text_min;
-  unsigned long sv_hi = layout.virt_kaslr_text_max;
-  layout.virt_kaslr_text_min = lo;
-  layout.virt_kaslr_text_max = hi;
+  struct test_bases sb = t_base;
+  t_base.virt_min = lo;
+  t_base.virt_max = hi;
   if (posture_disabled)
     s.kaslr.disabled = 1;
   else
@@ -2057,8 +2117,7 @@ static void check_static_base_case(int posture_disabled, unsigned long lo,
   set_render_mode(OUT_TEXT);
   verbose = 0;
 
-  layout.virt_kaslr_text_min = sv_lo;
-  layout.virt_kaslr_text_max = sv_hi;
+  t_base = sb;
 
   /* Every format renders the resolved window through the shared Layout table,
    * which right-aligns addresses without zero-filling, so one expected string
@@ -2096,10 +2155,10 @@ static void check_static_base_case(int posture_disabled, unsigned long lo,
 }
 
 static void test_render_static_base_prefers_engine_window(void) {
-  unsigned long al = layout.virt_kaslr_align ? layout.virt_kaslr_align : 0x1000;
+  unsigned long al = t_base.virt_align ? t_base.virt_align : 0x1000;
   /* Grid-aligned so the readout's own edge snapping is a no-op and the printed
    * edges are the ones set here. */
-  unsigned long b = (layout.virt_image_base_min + al - 1) & ~(al - 1);
+  unsigned long b = (t_base.virt_min + al - 1) & ~(al - 1);
   /* The "below" case uses b itself as the compile-time default, and a default
      of 0 is the renderer's "no default known" sentinel. Where the arch floors
      text at 0 (s390), start a grid step up so the case still carries an
@@ -2166,10 +2225,7 @@ static void test_render_static_base_prefers_engine_window(void) {
  * real addresses on the arch under test and cannot overflow a 32-bit word. */
 static void test_render_map_directmap_extent_derived(void) {
   struct summary s;
-  unsigned long sv_min = layout.virt_page_offset_min;
-  unsigned long sv_max = layout.virt_page_offset_max;
-  unsigned long sv_bmin = layout.virt_image_base_min;
-  unsigned long sv_bmax = layout.virt_image_base_max;
+  struct test_bases sb = t_base;
 
   unsigned long step = 0x100000ul;
   unsigned long base = layout.virt_kernel_vas_start + step;
@@ -2216,10 +2272,10 @@ static void test_render_map_directmap_extent_derived(void) {
   scalar_facts[num_scalar_facts++].conf = CONF_PARSED;
 #endif
 
-  layout.virt_page_offset_min = base;
-  layout.virt_page_offset_max = base; /* pinned */
-  layout.virt_image_base_min = layout.virt_kernel_vas_start + step * 10;
-  layout.virt_image_base_max = layout.virt_image_base_min;
+  t_stage.virt_page_offset_min = base;
+  t_stage.virt_page_offset_max = base; /* pinned */
+  t_base.virt_min = layout.virt_kernel_vas_start + step * 10;
+  t_base.virt_max = t_base.virt_min;
   t_stage.vslots = 60;
   verbose = 1;
   set_render_mode(OUT_TEXT);
@@ -2228,11 +2284,11 @@ static void test_render_map_directmap_extent_derived(void) {
   TH_CHECK(strstr(render_cap, abuf) != NULL);
 
   /* --- same facts, base only a lower bound: no derivation. --- */
-  layout.virt_page_offset_max = base + step;
+  t_stage.virt_page_offset_max = base + step;
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "extent derived") == NULL);
   TH_CHECK(strstr(render_cap, abuf) == NULL);
-  layout.virt_page_offset_max = base;
+  t_stage.virt_page_offset_max = base;
 
 #if ULONG_MAX <= 0xFFFFFFFFul
   /* --- highmem present: max_pfn is not the linear map's reach. --- */
@@ -2254,10 +2310,7 @@ static void test_render_map_directmap_extent_derived(void) {
   verbose = 0;
   set_render_mode(OUT_TEXT);
   num_scalar_facts = 0;
-  layout.virt_page_offset_min = sv_min;
-  layout.virt_page_offset_max = sv_max;
-  layout.virt_image_base_min = sv_bmin;
-  layout.virt_image_base_max = sv_bmax;
+  t_base = sb;
 }
 
 /* The map's direct-map band is floored on the low edge of the engine's window,
@@ -2271,10 +2324,7 @@ static void test_render_map_directmap_base_from_engine(void) {
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
 
-  unsigned long sv_min = layout.virt_page_offset_min;
-  unsigned long sv_max = layout.virt_page_offset_max;
-  unsigned long sv_bmin = layout.virt_image_base_min;
-  unsigned long sv_bmax = layout.virt_image_base_max;
+  struct test_bases sb = t_base;
 
   /* Offsets from this arch's own VAS floor, so every value is a real address
    * on the arch under test and none can overflow a 32-bit unsigned long. */
@@ -2282,14 +2332,14 @@ static void test_render_map_directmap_base_from_engine(void) {
   unsigned long po_min = layout.virt_kernel_vas_start + step;
   unsigned long po_max = layout.virt_kernel_vas_start + step * 2;
 
-  layout.virt_page_offset_min = po_min;
-  layout.virt_page_offset_max = po_max;
+  t_stage.virt_page_offset_min = po_min;
+  t_stage.virt_page_offset_max = po_max;
   /* Put the text band clear of the direct-map floor. A decoupled arch draws no
    * direct-map band at all when the two coincide (there the region proves
    * nothing the text band does not already say) -- and on s390 the VAS floor
    * plus one step lands exactly on VIRT_TEXT_PLAUSIBLE_MIN. */
-  layout.virt_image_base_min = layout.virt_kernel_vas_start + step * 10;
-  layout.virt_image_base_max = layout.virt_image_base_min;
+  t_base.virt_min = layout.virt_kernel_vas_start + step * 10;
+  t_base.virt_max = t_base.virt_min;
 
   t_stage.vslots = 60;
   verbose = 1;
@@ -2298,10 +2348,7 @@ static void test_render_map_directmap_base_from_engine(void) {
   verbose = 0;
   set_render_mode(OUT_TEXT);
 
-  layout.virt_page_offset_min = sv_min;
-  layout.virt_page_offset_max = sv_max;
-  layout.virt_image_base_min = sv_bmin;
-  layout.virt_image_base_max = sv_bmax;
+  t_base = sb;
 
   const char *map = strstr(render_cap, "Virtual address space");
   TH_CHECK(map != NULL);
@@ -2357,10 +2404,7 @@ static void test_render_map_overlapped_band_states_its_ceiling(void) {
 
   unsigned long sv_ms = layout.modules_start;
   unsigned long sv_me = layout.modules_end;
-  unsigned long sv_pmin = layout.virt_page_offset_min;
-  unsigned long sv_pmax = layout.virt_page_offset_max;
-  unsigned long sv_bmin = layout.virt_image_base_min;
-  unsigned long sv_bmax = layout.virt_image_base_max;
+  struct test_bases sb = t_base;
 
   unsigned long step = 0x100000ul;
   unsigned long base = layout.virt_kernel_vas_start;
@@ -2368,10 +2412,10 @@ static void test_render_map_overlapped_band_states_its_ceiling(void) {
    * neither can print the other's ceiling as a shared bookend. */
   layout.modules_start = base + step;
   layout.modules_end = base + step * 3;
-  layout.virt_page_offset_min = base + step * 2;
-  layout.virt_page_offset_max = base + step * 2;
-  layout.virt_image_base_min = base + step * 10;
-  layout.virt_image_base_max = base + step * 10;
+  t_stage.virt_page_offset_min = base + step * 2;
+  t_stage.virt_page_offset_max = base + step * 2;
+  t_base.virt_min = base + step * 10;
+  t_base.virt_max = base + step * 10;
 
   t_stage.vslots = 60;
   verbose = 1;
@@ -2383,10 +2427,7 @@ static void test_render_map_overlapped_band_states_its_ceiling(void) {
   unsigned long mod_end = layout.modules_end;
   layout.modules_start = sv_ms;
   layout.modules_end = sv_me;
-  layout.virt_page_offset_min = sv_pmin;
-  layout.virt_page_offset_max = sv_pmax;
-  layout.virt_image_base_min = sv_bmin;
-  layout.virt_image_base_max = sv_bmax;
+  t_base = sb;
 
   const char *map = strstr(render_cap, "Virtual address space");
   TH_CHECK(map != NULL);
@@ -2509,16 +2550,14 @@ static void test_render_phys_map_descends_strictly(void) {
    * the proven ceiling outruns anything observed, no RAM top is known, and the
    * band above the window is left bounded by the ULONG_MAX placeholder.
    * Derived from ULONG_MAX so it holds on 32-bit as well as 64-bit. */
-  unsigned long sv_pmin = layout.phys_kaslr_text_min;
-  unsigned long sv_pmax = layout.phys_kaslr_text_max;
-  layout.phys_kaslr_text_min = 0x200000ul;
-  layout.phys_kaslr_text_max = ULONG_MAX / 2;
+  struct test_bases sb = t_base;
+  t_base.phys_min = 0x200000ul;
+  t_base.phys_max = ULONG_MAX / 2;
 
   set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   map_mode = 0;
-  layout.phys_kaslr_text_min = sv_pmin;
-  layout.phys_kaslr_text_max = sv_pmax;
+  t_base = sb;
 
   const char *phys = strstr(render_cap, "Physical address space");
   TH_CHECK(phys != NULL);
@@ -2590,8 +2629,8 @@ static void test_render_map_bar_cell_never_overflows(void) {
  * so a bar that never draws a hole at all cannot pass the first half alone. */
 static void test_render_map_bar_rounds_holes_inward(void) {
   struct summary s;
-  unsigned long lo = layout.virt_kaslr_text_min;
-  unsigned long hi = layout.virt_kaslr_text_max;
+  unsigned long lo = t_base.virt_min;
+  unsigned long hi = t_base.virt_max;
   unsigned long span, cell;
   const char *carved = kasld_glyph("\xe2\x96\x91", ".");
 
@@ -2638,8 +2677,8 @@ static void test_render_map_bar_rounds_holes_inward(void) {
  * column budget on a 64-bit target. */
 static void test_render_map_bar_likely_is_a_span(void) {
   struct summary s;
-  unsigned long lo = layout.virt_kaslr_text_min;
-  unsigned long hi = layout.virt_kaslr_text_max;
+  unsigned long lo = t_base.virt_min;
+  unsigned long hi = t_base.virt_max;
   unsigned long span;
 
   if (hi <= lo)
@@ -2697,9 +2736,9 @@ static void test_render_map_unobserved_band_is_not_solid(void) {
   struct summary s;
   const char *solid = RAIL_SOLID;
   const char *light = RAIL_BAND;
-  unsigned long base = layout.virt_kaslr_text_min;
+  unsigned long base = t_base.virt_min;
 
-  if (!base || layout.virt_kaslr_text_min == layout.virt_kaslr_text_max)
+  if (!base || t_base.virt_min == t_base.virt_max)
     return; /* the architecture pins the image base; no window to draw */
 
   reset_results();
@@ -2734,7 +2773,7 @@ static void test_render_map_unobserved_band_is_not_solid(void) {
   struct result *r = push_result();
   r->type = KASLD_TYPE_VIRT;
   r->region = REGION_KERNEL_TEXT;
-  r->lo = base + (layout.virt_kaslr_text_max - base) / 2;
+  r->lo = base + (t_base.virt_max - base) / 2;
   r->set_mask = LO_SET;
   r->pos = POS_BASE;
   r->conf = CONF_PARSED;
@@ -2819,18 +2858,19 @@ static void map_test_push(enum kasld_region region, unsigned long addr) {
 static void test_render_map_module_floor_from_engine(void) {
   struct summary s;
   struct kasld_layout sv = layout;
+  struct test_bases sb = t_base;
   char hex[32], key[64];
   const char *map;
   unsigned long base = layout.virt_kernel_vas_start, step = 0x100000ul;
   unsigned long mods;
 
   map_test_begin(&s);
-  layout.virt_page_offset_min = layout.virt_page_offset_max = base;
-  layout.virt_image_base_min = layout.virt_image_base_max = base + step * 2;
+  t_stage.virt_page_offset_min = t_stage.virt_page_offset_max = base;
+  t_base.virt_min = t_base.virt_max = base + step * 2;
   layout.modules_start = base + step * 5;
   layout.modules_end = base + step * 9;
-  layout.virt_module_base_min = base + step * 7;
-  layout.virt_module_base_max = base + step * 8;
+  t_stage.virt_module_min = base + step * 7;
+  t_stage.virt_module_max = base + step * 8;
 
   capture_stdout(wrap_render_summary, &s);
   map = strstr(render_cap, "Virtual address space");
@@ -2851,7 +2891,7 @@ static void test_render_map_module_floor_from_engine(void) {
   TH_CHECK(strstr(render_cap, key) != NULL);
 
   /* A floor above the band's own end would invert it, and is not adopted. */
-  layout.virt_module_base_min = base + step * 10;
+  t_stage.virt_module_min = base + step * 10;
   capture_stdout(wrap_render_summary, &s);
   map = strstr(render_cap, "Virtual address space");
   TH_CHECK(map != NULL);
@@ -2862,7 +2902,7 @@ static void test_render_map_module_floor_from_engine(void) {
   mods = (unsigned long)MODULES_START + step;
   layout.modules_start = mods;
   layout.modules_end = mods + step * 4;
-  layout.virt_module_base_min = mods + step * 2;
+  t_stage.virt_module_min = mods + step * 2;
   map_test_push(REGION_MODULE, mods + step);
   capture_stdout(wrap_render_summary, &s);
   map = strstr(render_cap, "Virtual address space");
@@ -2873,6 +2913,7 @@ static void test_render_map_module_floor_from_engine(void) {
   reset_results();
   map_mode = 0;
   layout = sv;
+  t_base = sb;
 }
 
 /* Push one section of the image, as the range a memory map states for it. */
@@ -2891,13 +2932,17 @@ static void push_image_section(enum kasld_addr_type type,
   r->method_set = 1u << KM_PARSED;
 }
 
-/* A report proving the physical image base to lie in [lo, hi]. */
-static void report_phys_base(struct kasld_report *rep, unsigned long lo,
-                             unsigned long hi) {
+/* A report proving the virtual image base to lie in [vlo, vhi] and the physical
+ * one in [plo, phi], and nothing else. */
+static void report_image_bases(struct kasld_report *rep, unsigned long vlo,
+                               unsigned long vhi, unsigned long plo,
+                               unsigned long phi) {
   memset(rep, 0, sizeof(*rep));
-  rep->n_quantities = 1;
-  rep->quantities[0].q = Q_PHYS_IMAGE_BASE;
-  stage_window(&rep->quantities[0].guaranteed, lo, hi, lo == hi ? 1 : 16);
+  rep->n_quantities = 2;
+  rep->quantities[0].q = Q_VIRT_IMAGE_BASE;
+  stage_window(&rep->quantities[0].guaranteed, vlo, vhi, vlo == vhi ? 1 : 16);
+  rep->quantities[1].q = Q_PHYS_IMAGE_BASE;
+  stage_window(&rep->quantities[1].guaranteed, plo, phi, plo == phi ? 1 : 16);
 }
 
 /* The model places data and bss from their physical addresses, and only where
@@ -2905,15 +2950,13 @@ static void report_phys_base(struct kasld_report *rep, unsigned long lo,
 static void test_memmap_places_image_sections(void) {
   static struct kasld_memmap mm;
   static struct kasld_report rep;
-  struct kasld_layout sv = layout;
-  unsigned long vb = layout.virt_image_base_min + 0x1000000ul;
+  unsigned long vb = t_base.virt_min + 0x1000000ul;
   unsigned long pb = 0x1000000ul;
   const struct kasld_virt_map *vm = &mm.virt;
 
   reset_results();
   num_scalar_facts = 0;
-  layout.virt_image_base_min = layout.virt_image_base_max = vb;
-  report_phys_base(&rep, pb, pb);
+  report_image_bases(&rep, vb, vb, pb, pb);
   push_image_section(KASLD_TYPE_PHYS, REGION_KERNEL_BSS, pb + 0x300000ul,
                      pb + 0x3ffffful);
   push_image_section(KASLD_TYPE_PHYS, REGION_KERNEL_DATA, pb + 0x200000ul,
@@ -2931,14 +2974,13 @@ static void test_memmap_places_image_sections(void) {
   TH_CHECK(vm->regions[1].extent_derived && !vm->regions[1].pinned);
 
   /* An unproven base on either side places nothing. */
-  report_phys_base(&rep, pb, pb + 0x1000000ul);
+  report_image_bases(&rep, vb, vb, pb, pb + 0x1000000ul);
   kasld_memmap_build(&rep, &mm);
   TH_CHECK(vm->n_parts == 0);
-  report_phys_base(&rep, pb, pb);
-  layout.virt_image_base_max = vb + 0x1000000ul;
+  report_image_bases(&rep, vb, vb + 0x1000000ul, pb, pb);
   kasld_memmap_build(&rep, &mm);
   TH_CHECK(vm->n_parts == 0);
-  layout.virt_image_base_max = vb;
+  report_image_bases(&rep, vb, vb, pb, pb);
 
   /* Two sources disagreeing about data leave bss alone placed. */
   push_image_section(KASLD_TYPE_PHYS, REGION_KERNEL_DATA, pb + 0x210000ul,
@@ -2955,24 +2997,61 @@ static void test_memmap_places_image_sections(void) {
   TH_CHECK(vm->n_parts == 0);
 
   reset_results();
-  layout = sv;
+}
+
+/* Each region is drawn at the window of its own quantity, both edges. */
+static void test_memmap_regions_take_their_own_windows(void) {
+  static struct kasld_memmap mm;
+  static struct kasld_report rep;
+  struct summary s;
+  struct test_bases sb = t_base;
+  unsigned long step = 0x100000ul;
+  unsigned long base = layout.virt_kernel_vas_start + step;
+  int members = 0;
+
+  map_test_begin(&s);
+  t_stage.virt_page_offset_min = base;
+  t_stage.virt_page_offset_max = base + step;
+  t_stage.virt_vmalloc_min = base + step * 2;
+  t_stage.virt_vmalloc_max = base + step * 3;
+  t_stage.virt_vmemmap_min = base + step * 4;
+  t_stage.virt_vmemmap_max = base + step * 6;
+  t_base.virt_min = base + step * 7;
+  t_base.virt_max = base + step * 9;
+  memset(&rep, 0, sizeof(rep));
+  test_build_report(&s, &rep);
+  kasld_memmap_build(&rep, &mm);
+
+  for (int i = 0; i < mm.virt.n_regions; i++) {
+    const struct kasld_vregion *r = &mm.virt.regions[i];
+    if (r->id == VR_KERNEL_IMAGE)
+      TH_CHECK(r->start == base + step * 7 && r->end == base + step * 9);
+    else if (r->id == VR_DIRECTMAP)
+      TH_CHECK(r->start == base);
+    else if (r->id == VR_VMALLOC && ++members)
+      TH_CHECK(r->start == base + step * 2 && r->end == base + step * 3);
+    else if (r->id == VR_VMEMMAP && ++members)
+      TH_CHECK(r->start == base + step * 4 && r->end == base + step * 6);
+  }
+  TH_CHECK(members == (RANDOMIZE_MEMORY_ALIGN > 0 ? 2 : 0));
+  map_mode = 0;
+  t_base = sb;
 }
 
 /* A text record below the base's proven floor is wrong about where it is. It
  * must not stretch the image band down over whatever lies beneath. */
 static void test_memmap_drops_text_below_the_base_floor(void) {
   static struct kasld_memmap mm;
-  struct kasld_layout sv = layout;
+  static struct kasld_report rep;
   unsigned long step = 0x100000ul;
-  unsigned long vb = layout.virt_image_base_min + step * 16;
+  unsigned long vb = t_base.virt_min + step * 16;
 
   reset_results();
   num_scalar_facts = 0;
-  layout.virt_image_base_min = vb;
-  layout.virt_image_base_max = vb + step * 2;
+  report_image_bases(&rep, vb, vb + step * 2, 0, 0);
   map_test_push(REGION_KERNEL_IMAGE, vb - step * 8);
   map_test_push(REGION_KERNEL_TEXT, vb + step * 3);
-  kasld_memmap_build(NULL, &mm);
+  kasld_memmap_build(&rep, &mm);
   TH_CHECK(mm.virt.regions[1].id == VR_KERNEL_IMAGE);
   TH_CHECK(mm.virt.regions[1].start == vb);
   TH_CHECK(mm.virt.regions[1].leak_lo == vb + step * 3);
@@ -2984,17 +3063,16 @@ static void test_memmap_drops_text_below_the_base_floor(void) {
   map_test_push(REGION_KERNEL_TEXT, vb - step * 8);
   results[0].hi = vb + step;
   results[0].set_mask |= HI_SET;
-  kasld_memmap_build(NULL, &mm);
+  kasld_memmap_build(&rep, &mm);
   TH_CHECK(mm.virt.regions[1].leak_lo == vb + step);
 
   /* With nothing else seen, the band states no leak at all. */
   reset_results();
   map_test_push(REGION_KERNEL_IMAGE, vb - step * 8);
-  kasld_memmap_build(NULL, &mm);
+  kasld_memmap_build(&rep, &mm);
   TH_CHECK(mm.virt.regions[1].leak_lo == 0 && !mm.virt.regions[1].occupied);
 
   reset_results();
-  layout = sv;
 }
 
 /* A size takes the largest unit its printed figure fills, including where
@@ -3135,7 +3213,7 @@ static void test_render_map_single_module_is_not_pinned(void) {
 
   map_test_begin(&s);
   layout.modules_start = layout.modules_end = addr;
-  layout.virt_module_base_min = 0;
+  t_stage.virt_module_min = 0;
   map_test_push(REGION_MODULE, addr);
   t_stage.virt_module_min = addr - 0x100000ul;
   t_stage.virt_module_max = addr;
@@ -3161,16 +3239,16 @@ static void test_render_map_single_module_is_not_pinned(void) {
  * addresses seen in it. */
 static void test_render_map_directmap_at_text_floor(void) {
   struct summary s;
-  struct kasld_layout sv = layout;
+  struct test_bases sb = t_base;
   char hex[32];
   const char *map;
   unsigned long base = (unsigned long)PAGE_OFFSET, step = 0x100000ul;
 
   map_test_begin(&s);
-  layout.virt_page_offset_min = base;
-  layout.virt_page_offset_max = base + step;
-  layout.virt_image_base_min = base;
-  layout.virt_image_base_max = base + step * 2;
+  t_stage.virt_page_offset_min = base;
+  t_stage.virt_page_offset_max = base + step;
+  t_base.virt_min = base;
+  t_base.virt_max = base + step * 2;
   map_test_push(REGION_DIRECTMAP, base + step * 4);
   capture_stdout(wrap_render_summary, &s);
   map = strstr(render_cap, "Virtual address space");
@@ -3180,7 +3258,7 @@ static void test_render_map_directmap_at_text_floor(void) {
 
   reset_results();
   map_mode = 0;
-  layout = sv;
+  t_base = sb;
 }
 
 /* A direct map whose floor is 0 is drawn, and bands starting at one address
@@ -3188,20 +3266,21 @@ static void test_render_map_directmap_at_text_floor(void) {
 static void test_render_map_zero_floor_directmap(void) {
   struct summary s;
   struct kasld_layout sv = layout;
+  struct test_bases sb = t_base;
   const char *map, *hit;
   unsigned long step = 0x1000000ul;
   int n = 0;
 
   map_test_begin(&s);
   layout.virt_kernel_vas_start = 0;
-  layout.virt_page_offset_min = 0;
-  layout.virt_page_offset_max = step;
-  layout.virt_image_base_min = step * 2;
-  layout.virt_image_base_max = step * 3;
+  t_stage.virt_page_offset_min = 0;
+  t_stage.virt_page_offset_max = step;
+  t_base.virt_min = step * 2;
+  t_base.virt_max = step * 3;
   layout.modules_start = 0;
   layout.modules_end = step;
-  layout.virt_module_base_min = 0;
-  layout.virt_module_base_max = step;
+  t_stage.virt_module_min = 0;
+  t_stage.virt_module_max = step;
 
   capture_stdout(wrap_render_summary, &s);
   map = strstr(render_cap, "Virtual address space");
@@ -3213,6 +3292,7 @@ static void test_render_map_zero_floor_directmap(void) {
 
   map_mode = 0;
   layout = sv;
+  t_base = sb;
 }
 
 #if RANDOMIZE_MEMORY_ALIGN == 0
@@ -3221,7 +3301,7 @@ static void test_render_map_zero_floor_directmap(void) {
  * direct map. */
 static void test_render_vmalloc_is_not_directmap(void) {
   struct summary s;
-  struct kasld_layout sv = layout;
+  struct test_bases sb = t_base;
   char line[256], hex[32];
   const char *map;
   unsigned long base = layout.virt_kernel_vas_start, step = 0x100000ul;
@@ -3241,9 +3321,9 @@ static void test_render_vmalloc_is_not_directmap(void) {
 
   for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
     map_test_begin(&s);
-    layout.virt_page_offset_min = base;
-    layout.virt_page_offset_max = base + step;
-    layout.virt_image_base_min = layout.virt_image_base_max = base + step * 2;
+    t_stage.virt_page_offset_min = base;
+    t_stage.virt_page_offset_max = base + step;
+    t_base.virt_min = t_base.virt_max = base + step * 2;
     map_test_push(cases[i].region, base + step * 20);
 
     capture_stdout(wrap_render_summary, &s);
@@ -3279,7 +3359,7 @@ static void test_render_vmalloc_is_not_directmap(void) {
   }
 
   reset_results();
-  layout = sv;
+  t_base = sb;
 }
 #endif
 
@@ -3288,18 +3368,18 @@ static void test_render_vmalloc_is_not_directmap(void) {
  * kernel text is drawn inside, whether or not a module has been seen. */
 static void test_render_map_module_bracket_encloses_text(void) {
   struct summary s;
-  struct kasld_layout sv = layout;
+  struct test_bases sb = t_base;
   char line[256];
   const char *map;
-  unsigned long base = layout.virt_image_base_min, step = 0x100000ul;
+  unsigned long base = t_base.virt_min, step = 0x100000ul;
 
   map_test_begin(&s);
-  layout.virt_page_offset_min = layout.virt_kernel_vas_start;
-  layout.virt_page_offset_max = layout.virt_kernel_vas_end;
-  layout.virt_module_base_min = 0;
-  layout.virt_image_base_min = base + step * 8;
-  layout.virt_image_base_max = base + step * 9;
-  TH_CHECK(layout.modules_start < layout.virt_image_base_min);
+  t_stage.virt_page_offset_min = layout.virt_kernel_vas_start;
+  t_stage.virt_page_offset_max = layout.virt_kernel_vas_end;
+  t_stage.virt_module_min = 0;
+  t_base.virt_min = base + step * 8;
+  t_base.virt_max = base + step * 9;
+  TH_CHECK(layout.modules_start < t_base.virt_min);
 
   capture_stdout(wrap_render_summary, &s);
   map = strstr(render_cap, "Virtual address space");
@@ -3315,7 +3395,7 @@ static void test_render_map_module_bracket_encloses_text(void) {
 
   reset_results();
   map_mode = 0;
-  layout = sv;
+  t_base = sb;
 }
 #endif
 
@@ -3325,7 +3405,6 @@ static void test_render_map_module_bracket_encloses_text(void) {
  * an address classified only by falling below the image belongs to none. */
 static void test_render_map_memory_regions_are_ordered(void) {
   struct summary s;
-  struct kasld_layout sv = layout;
   char line[256], hex[32];
   const char *map, *vmm, *vm, *dm, *phys;
   unsigned long floor = 0xffff888000000000ul;
@@ -3333,12 +3412,12 @@ static void test_render_map_memory_regions_are_ordered(void) {
   unsigned long in_band = 0xffffc90000001000ul;
 
   map_test_begin(&s);
-  layout.virt_page_offset_min = floor;
-  layout.virt_page_offset_max = floor + (1ul << 40);
-  layout.virt_vmalloc_base_min = floor + (1ul << 40);
-  layout.virt_vmalloc_base_max = floor + (1ul << 45);
-  layout.virt_vmemmap_base_min = floor + (1ul << 41);
-  layout.virt_vmemmap_base_max = floor + (1ul << 46);
+  t_stage.virt_page_offset_min = floor;
+  t_stage.virt_page_offset_max = floor + (1ul << 40);
+  t_stage.virt_vmalloc_min = floor + (1ul << 40);
+  t_stage.virt_vmalloc_max = floor + (1ul << 45);
+  t_stage.virt_vmemmap_min = floor + (1ul << 41);
+  t_stage.virt_vmemmap_max = floor + (1ul << 46);
 
   capture_stdout(wrap_render_summary, &s);
   map = strstr(render_cap, "Virtual address space");
@@ -3351,7 +3430,7 @@ static void test_render_map_memory_regions_are_ordered(void) {
   TH_CHECK(vmm < vm && vm < dm && dm < phys);
   /* The band starts at the direct map's floor. A sibling's window that admits
    * less than the order does cannot lower it. */
-  layout.virt_vmalloc_base_min = 0;
+  t_stage.virt_vmalloc_min = 0;
   capture_stdout(wrap_render_summary, &s);
   map = strstr(render_cap, "Virtual address space");
   snprintf(hex, sizeof(hex), "0x%lx %s", floor, RAIL_ARM);
@@ -3367,8 +3446,7 @@ static void test_render_map_memory_regions_are_ordered(void) {
 
   /* A pinned direct map states its base, and one known base is enough for the
    * band not to call its boundaries unknown. */
-  layout.virt_page_offset_max = floor;
-  t_stage.virt_page_offset_min = t_stage.virt_page_offset_max = floor;
+  t_stage.virt_page_offset_max = floor;
   t_stage.virt_page_offset_slots = 1;
   scalar_facts[0].fact = SF_PHYS_MAX_PFN;
   scalar_facts[0].value = 0x100000ul;
@@ -3385,9 +3463,8 @@ static void test_render_map_memory_regions_are_ordered(void) {
   snprintf(hex, sizeof(hex), "ends 0x%lx", floor + 0x100000000ul - 1);
   TH_CHECK(strstr(map, hex) != NULL);
   num_scalar_facts = 0;
-  layout.virt_page_offset_max = floor + (1ul << 40);
-  memset(&s, 0, sizeof(s));
-  memset(&t_stage, 0, sizeof(t_stage));
+  t_stage.virt_page_offset_max = floor + (1ul << 40);
+  t_stage.virt_page_offset_slots = 0;
 
   /* A vmemmap address: its row alone turns solid, and carries it. */
   map_test_push(REGION_VMEMMAP, in_vmm);
@@ -3417,7 +3494,6 @@ static void test_render_map_memory_regions_are_ordered(void) {
 
   reset_results();
   map_mode = 0;
-  layout = sv;
 }
 #endif
 
@@ -3474,13 +3550,13 @@ static void test_render_map_band_contains_its_leaks(void) {
   num_scalar_facts = 0;
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
-  unsigned long sv_max = layout.virt_image_base_max;
+  struct test_bases sb = t_base;
 
   /* Narrow the base window so there is room between its ceiling and the next
    * region: at the honest top it abuts modules_start, leaving nowhere for an
    * interior sample to sit. */
-  unsigned long win_lo = layout.virt_image_base_min;
-  unsigned long win_hi = layout.virt_image_base_max;
+  unsigned long win_lo = t_base.virt_min;
+  unsigned long win_hi = t_base.virt_max;
   /* The map stacks disjoint bands, so a band widened past the next region's
    * floor is clamped back to it and the widened edge is never drawn. On some
    * layouts a neighbouring region starts *inside* the base window rather than
@@ -3495,11 +3571,11 @@ static void test_render_map_band_contains_its_leaks(void) {
       (unsigned long)PAGE_OFFSET < win_hi)
     win_hi = (unsigned long)PAGE_OFFSET;
   unsigned long win_span = win_hi - win_lo;
-  layout.virt_image_base_max = win_lo + win_span / 4;
+  t_base.virt_max = win_lo + win_span / 4;
   /* One byte above the narrowed ceiling: the widening must still fire, while
    * the sample stays well inside the unclaimed stretch on every arch layout --
    * and it is derived, so nothing overflows on 32-bit. */
-  unsigned long interior = layout.virt_image_base_max + 1;
+  unsigned long interior = t_base.virt_max + 1;
 
   struct result *r = push_result();
   r->type = KASLD_TYPE_VIRT;
@@ -3517,7 +3593,7 @@ static void test_render_map_band_contains_its_leaks(void) {
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
   set_render_mode(OUT_TEXT);
-  layout.virt_image_base_max = sv_max;
+  t_base = sb;
 
   /* Assert the property directly: the ceiling the map gives kernel text must
    * cover the address proven to be inside it. An occurrence count will not do
@@ -3646,8 +3722,7 @@ static void test_render_map_phys_buckets_partition(void) {
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
 
-  unsigned long sv_min = layout.phys_kaslr_text_min;
-  unsigned long sv_max = layout.phys_kaslr_text_max;
+  struct test_bases sb = t_base;
 
   /* Small offsets from PHYS_OFFSET so every value fits a 32-bit unsigned
    * long. The property under test is only the ordering
@@ -3655,8 +3730,8 @@ static void test_render_map_phys_buckets_partition(void) {
   unsigned long ram_top = (unsigned long)PHYS_OFFSET + 0x1000000ul;
   unsigned long ktext = ram_top + 0x400000ul;
 
-  layout.phys_kaslr_text_min = (unsigned long)PHYS_OFFSET + 0x100000ul;
-  layout.phys_kaslr_text_max = ram_top + 0x1000000ul;
+  t_base.phys_min = (unsigned long)PHYS_OFFSET + 0x100000ul;
+  t_base.phys_max = ram_top + 0x1000000ul;
 
   struct result *r1 = push_result();
   r1->type = KASLD_TYPE_PHYS;
@@ -3687,8 +3762,7 @@ static void test_render_map_phys_buckets_partition(void) {
   verbose = 0;
   set_render_mode(OUT_TEXT);
 
-  layout.phys_kaslr_text_min = sv_min;
-  layout.phys_kaslr_text_max = sv_max;
+  t_base = sb;
 
   const char *blk = strstr(render_cap, "Physical address space");
   TH_CHECK(blk != NULL);
@@ -3718,16 +3792,14 @@ static void test_render_map_draws_low_phys_window(void) {
   verbose = 0;
   map_mode = 1;
 
-  unsigned long sv_pmin = layout.phys_kaslr_text_min;
-  unsigned long sv_pmax = layout.phys_kaslr_text_max;
-  layout.phys_kaslr_text_min = 0x1230000ul;
-  layout.phys_kaslr_text_max = 0x4560000ul;
+  struct test_bases sb = t_base;
+  t_base.phys_min = 0x1230000ul;
+  t_base.phys_max = 0x4560000ul;
 
   set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   map_mode = 0;
-  layout.phys_kaslr_text_min = sv_pmin;
-  layout.phys_kaslr_text_max = sv_pmax;
+  t_base = sb;
 
   const char *phys = strstr(render_cap, "Physical address space");
   TH_CHECK(phys != NULL);
@@ -3755,12 +3827,10 @@ static void test_render_map_directmap_contains_text(void) {
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
 
-  unsigned long sv_pmin = layout.virt_page_offset_min;
-  unsigned long sv_pmax = layout.virt_page_offset_max;
   /* The coupled default: the direct map begins exactly where the kernel image
    * may begin. Derived from layout, so it is that arch's own address. */
-  layout.virt_page_offset_min = layout.virt_image_base_min;
-  layout.virt_page_offset_max = layout.virt_image_base_min;
+  t_stage.virt_page_offset_min = t_base.virt_min;
+  t_stage.virt_page_offset_max = t_base.virt_min;
 
   t_stage.vslots = 60;
   verbose = 1;
@@ -3768,8 +3838,6 @@ static void test_render_map_directmap_contains_text(void) {
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
   set_render_mode(OUT_TEXT);
-  layout.virt_page_offset_min = sv_pmin;
-  layout.virt_page_offset_max = sv_pmax;
 
   const char *map = strstr(render_cap, "Virtual address space");
   TH_CHECK(map != NULL);
@@ -3826,8 +3894,7 @@ static void test_render_map_draws_topmost_band_ceiling(void) {
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
 
-  unsigned long sv_tmin = layout.virt_image_base_min;
-  unsigned long sv_tmax = layout.virt_image_base_max;
+  struct test_bases sb = t_base;
   unsigned long sv_mstart = layout.modules_start;
   unsigned long sv_mend = layout.modules_end;
 
@@ -3839,8 +3906,8 @@ static void test_render_map_draws_topmost_band_ceiling(void) {
   test_build_report(&s, &wrap_render_rep);
   virt_bounds(&wrap_render_rep, &vas_lo, &vas_hi);
   unsigned long q = (vas_hi - vas_lo) / 8;
-  layout.virt_image_base_min = vas_lo + 3 * q;
-  layout.virt_image_base_max = vas_lo + 4 * q;
+  t_base.virt_min = vas_lo + 3 * q;
+  t_base.virt_max = vas_lo + 4 * q;
   layout.modules_start = vas_lo + 5 * q;
   layout.modules_end = vas_lo + 6 * q;
 
@@ -3851,8 +3918,7 @@ static void test_render_map_draws_topmost_band_ceiling(void) {
   verbose = 0;
   set_render_mode(OUT_TEXT);
 
-  layout.virt_image_base_min = sv_tmin;
-  layout.virt_image_base_max = sv_tmax;
+  t_base = sb;
   layout.modules_start = sv_mstart;
   layout.modules_end = sv_mend;
 
@@ -3942,16 +4008,15 @@ static void test_render_phys_ceiling_covers_bucket_footers(void) {
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
 
-  unsigned long sv_min = layout.phys_kaslr_text_min;
-  unsigned long sv_max = layout.phys_kaslr_text_max;
+  struct test_bases sb = t_base;
 
   /* No RAM observation at all, so the DRAM ceiling falls back to the sysconf
    * estimate and dram_hi stays ULONG_MAX -- the configuration that emits the
    * `[pmax + 1, dram_hi]` bucket whose footer is pmax. A pmax of ULONG_MAX - 1
    * is above any estimate sysconf can produce on any word size, so the ordering
    * violation is deterministic rather than dependent on the host's RAM. */
-  layout.phys_kaslr_text_min = ULONG_MAX / 2;
-  layout.phys_kaslr_text_max = ULONG_MAX - 1;
+  t_base.phys_min = ULONG_MAX / 2;
+  t_base.phys_max = ULONG_MAX - 1;
 
   t_stage.vslots = 60;
   verbose = 1;
@@ -3960,8 +4025,7 @@ static void test_render_phys_ceiling_covers_bucket_footers(void) {
   verbose = 0;
   set_render_mode(OUT_TEXT);
 
-  layout.phys_kaslr_text_min = sv_min;
-  layout.phys_kaslr_text_max = sv_max;
+  t_base = sb;
 
   const char *blk = strstr(render_cap, "Physical address space");
   TH_CHECK(blk != NULL);
@@ -3991,10 +4055,9 @@ static void test_render_disabled_base_not_labeled_likely(void) {
   unsigned long vt = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
   /* The orchestrator always carries the arch default on the summary. */
   s.kaslr.default_addr = vt;
-  unsigned long smin = layout.virt_kaslr_text_min;
-  unsigned long smax = layout.virt_kaslr_text_max;
-  layout.virt_kaslr_text_min = vt; /* engine pin: min == max != 0 */
-  layout.virt_kaslr_text_max = vt;
+  struct test_bases sb = t_base;
+  t_base.virt_min = vt; /* engine pin: min == max != 0 */
+  t_base.virt_max = vt;
 
   verbose = 1;
   set_render_mode(OUT_TEXT);
@@ -4024,8 +4087,7 @@ static void test_render_disabled_base_not_labeled_likely(void) {
   snprintf(pinhex, sizeof(pinhex), "0x%lx", vt);
   TH_CHECK(strstr(render_cap, pinhex) != NULL);
 
-  layout.virt_kaslr_text_min = smin;
-  layout.virt_kaslr_text_max = smax;
+  t_base = sb;
 }
 
 /* A leaked interior sample must self-disclose "[interior]" in the leak rows so
@@ -4184,7 +4246,7 @@ static void render_map_with_memtotal(struct summary *s,
 static void test_render_map_ceiling_from_target_not_host(void) {
   struct summary s;
   char small[RENDER_CAP_BUF];
-  unsigned long ceiling = layout.phys_kaslr_text_max;
+  unsigned long ceiling = t_base.phys_max;
 
   /* Both figures are taken from the arch's own physical ceiling rather than
    * written as addresses. A derived ceiling only reaches the column when it
@@ -4215,8 +4277,8 @@ static void test_render_excluded_ranges_are_disclosed(void) {
   set_rich_render_state(&s);
   /* One carved range, and a total larger than the number listed, so the
    * truncation is visible too. */
-  t_excl_lo = layout.virt_kaslr_text_min + 0x1000ul;
-  t_excl_hi = layout.virt_kaslr_text_min + 0x2000ul;
+  t_excl_lo = t_base.virt_min + 0x1000ul;
+  t_excl_hi = t_base.virt_min + 0x2000ul;
   t_excl_total = 3;
 
   verbose = 1;
@@ -4597,29 +4659,18 @@ static void test_render_oneline_schema_is_stable(void) {
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
 
-  /* "Nothing resolved" has to be made true, not assumed: `layout` is a global
-   * and holds whatever the previous test left in it, so a window would survive
-   * into this run and the value keys would honestly report it. Clearing the
-   * windows is what makes `na` the correct answer here rather than an accident
-   * of test order. */
-  unsigned long sv[6] = {
-      layout.virt_kaslr_text_min,  layout.virt_kaslr_text_max,
-      layout.phys_kaslr_text_min,  layout.phys_kaslr_text_max,
-      layout.virt_page_offset_min, layout.virt_page_offset_max};
-  layout.virt_kaslr_text_min = layout.virt_kaslr_text_max = 0;
-  layout.phys_kaslr_text_min = layout.phys_kaslr_text_max = 0;
-  layout.virt_page_offset_min = layout.virt_page_offset_max = 0;
+  /* "Nothing resolved" has to be made true, not assumed: the image bases'
+   * windows outlive a test and open at a default build's range, which the value
+   * keys would honestly report. Clearing them is what makes `na` the
+   * correct answer here rather than an accident of test order. */
+  struct test_bases sb = t_base;
+  memset(&t_base, 0, sizeof(t_base));
 
   set_render_mode(OUT_ONELINE);
   capture_stdout(wrap_render_summary, &s);
   set_render_mode(OUT_TEXT);
 
-  layout.virt_kaslr_text_min = sv[0];
-  layout.virt_kaslr_text_max = sv[1];
-  layout.phys_kaslr_text_min = sv[2];
-  layout.phys_kaslr_text_max = sv[3];
-  layout.virt_page_offset_min = sv[4];
-  layout.virt_page_offset_max = sv[5];
+  t_base = sb;
 
   static const char *const keys[] = {
       "arch=",   "kaslr=",  " text=",    " stext=",  " slide=",
@@ -5005,7 +5056,7 @@ static void test_render_text_leaks_count_is_groups_not_contributors(void) {
  *   - REGION_KERNEL_DATA + REGION_KERNEL_BSS results (drives
  *     kernel_region_display_name in render_markdown's kernel-locating
  *     promotion)
- *   - layout.phys_kaslr_text_min/max non-zero (drives render_memory_kaslr_bound
+ *   - t_base.phys_min/max non-zero (drives render_memory_kaslr_bound
  *     and the phys-band rendering)
  *   - t_stage.virt_page_offset_min/max + virt_vmalloc_min/max +
  * virt_vmemmap_min/max populated (drives the memory_kaslr block in render_text
@@ -5040,8 +5091,8 @@ static void set_richer_render_state(struct summary *s) {
 
   /* Phys-side band so render_text's phys map has something to draw and
    * render_memory_kaslr_bound's pinned / one-sided branches fire. */
-  layout.phys_kaslr_text_min = 0x1000000ul;
-  layout.phys_kaslr_text_max = 0x10000000ul;
+  t_base.phys_min = 0x1000000ul;
+  t_base.phys_max = 0x10000000ul;
 
   /* memory_kaslr (RANDOMIZE_MEMORY) — populate all three to hit the
    * pinned branch (min == max), the one-sided branch (min only), and the
@@ -5503,14 +5554,12 @@ static void test_render_readout_disabled_range_no_entropy(void) {
   s.kaslr.disabled = 1;
   t_stage.vslots =
       0; /* KASLR off ⇒ no entropy, as compute_kaslr_info sets it */
-  unsigned long saved_min = layout.virt_kaslr_text_min;
-  unsigned long saved_max = layout.virt_kaslr_text_max;
-  layout.virt_kaslr_text_min = vt;
-  layout.virt_kaslr_text_max = vt + 0x402000ul; /* range, min != max */
-  set_render_mode(OUT_TEXT);                    /* default text (readout) */
+  struct test_bases sb = t_base;
+  t_base.virt_min = vt;
+  t_base.virt_max = vt + 0x402000ul; /* range, min != max */
+  set_render_mode(OUT_TEXT);         /* default text (readout) */
   capture_stdout(wrap_render_summary, &s);
-  layout.virt_kaslr_text_min = saved_min;
-  layout.virt_kaslr_text_max = saved_max;
+  t_base = sb;
   /* Plain range, no fabricated entropy: a hex range but no "bits"/"candidates".
    */
   /* Every posture renders the same table from the shared row model, so the
@@ -7883,7 +7932,7 @@ static void test_disclosure_eq_null_handling(void) {
 int main(void) {
   TEST_SUITE("render — renderer unit suite");
   stage_render_sysroot();
-  test_init_layout_engine_bounds();
+  stage_bases_init();
 
   BEGIN_CATEGORY("Hardening — text-order vocabulary");
   RUN(test_text_order_labels_cover_every_class);
@@ -8005,6 +8054,7 @@ int main(void) {
   RUN(test_render_directmap_offset_follows_paging_level);
   RUN(test_render_json_publishes_unrandomized_directmap_base);
   RUN(test_render_json_directmap_base_only_where_proven);
+  RUN(test_render_json_layout_states_the_image_windows);
   RUN(test_render_entropy_states_its_baseline);
   RUN(test_render_readout_has_no_double_blank);
   RUN(test_render_verbose_states_the_baseline);
@@ -8030,6 +8080,7 @@ int main(void) {
   RUN(test_render_map_flag);
   RUN(test_render_map_module_floor_from_engine);
   RUN(test_memmap_places_image_sections);
+  RUN(test_memmap_regions_take_their_own_windows);
   RUN(test_memmap_drops_text_below_the_base_floor);
   RUN(test_render_map_gap_names_what_reaches_into_it);
   RUN(test_human_size_units);

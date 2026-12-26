@@ -81,7 +81,7 @@ environment orchestrator kasld_env
 memmap orchestrator layout
 section_query orchestrator layout result_in_bounds
 render capture num_results num_scalar_facts results scalar_facts
-render orchestrator layout out_format
+render orchestrator out_format
 render/hardening capture num_scalar_facts scalar_facts
 render/hardening environment kasld_group_name kasld_oracles
 render/hardening environment kasld_vantage_mac_enforcing

@@ -274,6 +274,24 @@ struct kasld_report_quantity {
    * is not there. */
   int has_stext;
   unsigned long stext;
+
+  /* The direct map's base before memory KASLR moved it: __PAGE_OFFSET_BASE for
+   * the paging level in force. The base less this is how far the region slid.
+   *
+   * It follows the resolved level because a build cannot know which one its
+   * target runs, and the two bases are 59.6 PiB apart: measured from the wrong
+   * one, the slide is a large negative number that still reads as a
+   * measurement. Absent where the level is not resolved, and where the
+   * architecture randomizes no region bases. */
+  int has_unrandomized;
+  unsigned long unrandomized;
+
+  /* Every address the region may occupy, inclusive. The windows above say where
+   * the region can START, so a band reaches past them. Stated for the module
+   * region, whose band is a relation to the image or to PAGE_OFFSET rather than
+   * a quantity of its own. */
+  int has_band;
+  unsigned long band_lo, band_hi;
 };
 
 /* What kind of system this is, with respect to randomization.
@@ -318,6 +336,13 @@ struct kasld_report_point {
    * Read whether or not `present` is set: that flag is about the concrete
    * value, and a denominator is known in runs that resolved no base. */
   unsigned long entropy_top;
+
+  /* The region's base un-randomized, and the band it may occupy, carried into
+   * the item as they stand. Read whether or not `present` is set. */
+  int has_unrandomized;
+  unsigned long unrandomized;
+  int has_band;
+  unsigned long band_lo, band_hi;
 };
 
 struct kasld_memmap;
@@ -373,6 +398,11 @@ struct kasld_resolution_view {
  * Membership is per machine, so a format asks rather than assuming. */
 const struct kasld_report_quantity *
 kasld_report_find(const struct kasld_report *r, enum kasld_quantity q);
+
+/* An item's guaranteed window. Never NULL: an item that is absent has an empty
+ * one, whose `present` is clear. */
+const struct kasld_report_window *
+kasld_report_proven(const struct kasld_report_quantity *it);
 
 /* Whether the all-signals window says anything the proven one does not.
  *

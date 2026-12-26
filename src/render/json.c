@@ -592,13 +592,15 @@ void render_json(const struct summary *s) {
    * the 5-level span. null where the level is unresolved, or where the
    * architecture randomizes no region bases at all. */
   printf(",\n    \"virt_page_offset_unrandomized\": ");
-  json_addr_or_null(layout.virt_page_offset_unrandomized != 0,
-                    layout.virt_page_offset_unrandomized);
-  printf(",\n");
-  printf("    \"virt_image_base_min\": \"0x%016lx\",\n",
-         layout.virt_image_base_min);
-  printf("    \"virt_image_base_max\": \"0x%016lx\",\n",
-         layout.virt_image_base_max);
+  json_addr_or_null(po && po->has_unrandomized, po ? po->unrandomized : 0ul);
+  /* The proven windows on the two image bases: what the map draws. */
+  const struct kasld_report_window *vbase =
+      kasld_report_proven(kasld_report_find(rep, Q_VIRT_IMAGE_BASE));
+  const struct kasld_report_quantity *phys =
+      kasld_report_find(rep, Q_PHYS_IMAGE_BASE);
+  const struct kasld_report_window *pbase = kasld_report_proven(phys);
+  printf(",\n    \"virt_image_base_min\": \"0x%016lx\",\n", vbase->lo);
+  printf("    \"virt_image_base_max\": \"0x%016lx\",\n", vbase->hi);
   printf("    \"image_align\": \"0x%lx\",\n", layout.image_align);
   /* The compile-time defaults: where a build of this architecture links the
    * kernel absent any relocation. Build constants, not findings, so they live
@@ -617,22 +619,15 @@ void render_json(const struct summary *s) {
 #else
   printf("    \"phys_image_base_default\": null,\n");
 #endif
-  /* Phys KASLR window. Symmetric with virt_image_base_min/max above (which is
-   * the virt window) — both are the engine-resolved [lo, hi] for the
-   * corresponding text-base quantity. Coupled arches and arches without
-   * phys KASLR leave both at 0; expose as JSON null so consumers can
-   * distinguish "no bound" from "bound at 0". */
-  if (layout.phys_kaslr_text_min || layout.phys_kaslr_text_max)
-    printf("    \"phys_kaslr_text_min\": \"0x%016lx\",\n"
-           "    \"phys_kaslr_text_max\": \"0x%016lx\",\n",
-           layout.phys_kaslr_text_min, layout.phys_kaslr_text_max);
+  /* An edge at 0 is a bound like any other. null says there is no window. */
+  printf("    \"phys_kaslr_text_min\": ");
+  json_addr_or_null(pbase->has_lo, pbase->lo);
+  printf(",\n    \"phys_kaslr_text_max\": ");
+  json_addr_or_null(pbase->has_hi, pbase->hi);
+  if (phys && phys->align_min)
+    printf(",\n    \"phys_kaslr_align\": \"0x%lx\",\n", phys->align_min);
   else
-    printf("    \"phys_kaslr_text_min\": null,\n"
-           "    \"phys_kaslr_text_max\": null,\n");
-  if (layout.phys_kaslr_align)
-    printf("    \"phys_kaslr_align\": \"0x%lx\",\n", layout.phys_kaslr_align);
-  else
-    printf("    \"phys_kaslr_align\": null,\n");
+    printf(",\n    \"phys_kaslr_align\": null,\n");
   /* The band covering every address a module may occupy, from the model the map
    * draws, so the two state one band. */
   const struct kasld_vregion *mods = &rep->map->virt.regions[VR_MODULES];
