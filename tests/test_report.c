@@ -95,9 +95,15 @@ static int check_item(const struct kasld_report_quantity *it) {
   }
 
   /* The likely window is the all-signals view of the same unknown: it may be
-   * absent, but it can never admit more than the sound one. */
-  if (it->guaranteed.present && it->likely.present)
+   * absent, but it can never admit more than the sound one, nor anything the
+   * sound one excludes. */
+  if (it->guaranteed.present && it->likely.present) {
     CHECK(it->likely.candidates <= it->guaranteed.candidates);
+    if (it->likely.shape == RSHAPE_INTERVAL) {
+      CHECK(it->likely.lo >= it->guaranteed.lo);
+      CHECK(it->likely.hi <= it->guaranteed.hi);
+    }
+  }
 
   /* The kernel's own window is never wider than the range the engine searches:
    * the whole reason the engine starts wider is to contain every kernel the
@@ -782,6 +788,128 @@ int main(void) {
       CHECK(b->guaranteed.candidates == 0x100000ul / page + 1);
       CHECK(!b->align_exact);
     }
+  }
+
+  /* 14. The likely window stays inside the guaranteed one whatever the two
+   *     resolutions say. Each is a fixpoint of its own, so a rule that is not
+   *     monotone in what it observes can leave them un-nested, and the part of
+   *     a likely window past the proven edge names bases the evidence rules
+   *     out. Where nothing is left there is no likely window, and no base may
+   *     be taken from one. */
+  {
+    const enum kasld_quantity q = Q_VIRT_IMAGE_BASE;
+    struct kasld_report_point pts[Q__COUNT];
+    const struct kasld_report_quantity *it;
+    unsigned long lo, hi, g, v;
+
+    memset(pts, 0, sizeof(pts));
+    tops(gest);
+    tops(lest);
+    gv.est = gest;
+    gv.cs = NULL;
+    gv.n_cs = 0;
+    gv.floor = CONF_INFERRED;
+    lv.est = lest;
+    lv.cs = NULL;
+    lv.n_cs = 0;
+    lv.floor = CONF_BRUTE;
+    kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
+    it = kasld_report_find(&r, q);
+    CHECK(it != NULL);
+    g = it->align_min;
+    lo = gest[q].lo + 8 * g;
+    hi = lo + 8 * g;
+    gest[q].lo = lo;
+    gest[q].hi = hi;
+
+    const struct {
+      unsigned long lo, hi; /* what the all-signals run resolved */
+      int present, tighter;
+      unsigned long want_lo, want_hi, candidates;
+    } cases[] = {
+        /* inside, and left alone */
+        {lo + 2 * g, lo + 4 * g, 1, 1, lo + 2 * g, lo + 4 * g, 3},
+        /* past one edge */
+        {lo - 4 * g, lo + 2 * g, 1, 1, lo, lo + 2 * g, 3},
+        {hi - 2 * g, hi + 4 * g, 1, 1, hi - 2 * g, hi, 3},
+        /* past both: the proven window again */
+        {lo - 4 * g, hi + 4 * g, 1, 0, lo, hi, 9},
+        /* wholly outside, as a window and as a pin */
+        {lo - 4 * g, lo - 2 * g, 0, 0, 0, 0, 0},
+        {hi + 2 * g, hi + 4 * g, 0, 0, 0, 0, 0},
+        {hi + 2 * g, hi + 2 * g, 0, 0, 0, 0, 0},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+      lest[q].lo = cases[i].lo;
+      lest[q].hi = cases[i].hi;
+      pts[q].present = 1;
+      pts[q].value = cases[i].lo;
+      kasld_report_build(gv, lv, NULL, pts, 0, RPOSTURE_RANDOMIZED, 0, &r);
+      it = kasld_report_find(&r, q);
+      CHECK(it != NULL);
+      if (check_item(it))
+        return 1;
+      CHECK(it->guaranteed.lo == lo && it->guaranteed.hi == hi);
+      CHECK(it->likely.present == cases[i].present);
+      CHECK(kasld_report_likely_is_tighter(it) == cases[i].tighter);
+      CHECK(!it->has_point);
+      CHECK(!kasld_report_value(it, &v));
+      if (!cases[i].present)
+        continue;
+      CHECK(it->likely.lo == cases[i].want_lo);
+      CHECK(it->likely.hi == cases[i].want_hi);
+      CHECK(it->likely.candidates == cases[i].candidates);
+    }
+
+    /* Overlapping edges with no candidate in the overlap: every member of the
+     * residue class lies outside the proven window. */
+    lest[q].lo = lo - 4 * g;
+    lest[q].hi = hi + 4 * g;
+    lest[q].stride = 16 * g;
+    lest[q].stride_offset = (lo - 2 * g) % (16 * g);
+    kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
+    it = kasld_report_find(&r, q);
+    CHECK(it != NULL);
+    CHECK(!it->likely.present);
+  }
+
+  /* 14b. The same for a set, which has no edges to clamp: the likely values are
+   *      those both resolutions admit. */
+  if (quantities[Q_VA_BITS].n_candidates > 1) {
+    const struct quantity_def *qd = &quantities[Q_VA_BITS];
+    const struct kasld_report_quantity *it;
+    struct constraint c;
+
+    tops(gest);
+    tops(lest);
+    gv.est = gest;
+    lv.est = lest;
+    memset(&c, 0, sizeof(c));
+    c.q = Q_VA_BITS;
+    c.op = C_EXCLUDE;
+    c.conf = CONF_PARSED;
+
+    /* The first size is disproved, and the all-signals run still admits it. */
+    c.value = c.value2 = qd->candidates[0];
+    estimate_meet(&gest[Q_VA_BITS], qd, &c);
+    kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
+    it = kasld_report_find(&r, Q_VA_BITS);
+    CHECK(it != NULL);
+    CHECK(it->likely.present);
+    CHECK(it->likely.n_values == qd->n_candidates - 1);
+    for (int i = 0; i < it->likely.n_values; i++)
+      CHECK(it->likely.values[i] != qd->candidates[0]);
+    CHECK(!kasld_report_likely_is_tighter(it));
+
+    /* And admits nothing else: no value is left. */
+    for (int i = 1; i < qd->n_candidates; i++) {
+      c.value = c.value2 = qd->candidates[i];
+      estimate_meet(&lest[Q_VA_BITS], qd, &c);
+    }
+    kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
+    it = kasld_report_find(&r, Q_VA_BITS);
+    CHECK(it != NULL);
+    CHECK(!it->likely.present);
   }
 
   printf("test_report: OK (%d checks)\n", checks);

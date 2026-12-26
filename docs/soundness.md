@@ -379,7 +379,8 @@ its hypothesis altogether.
 
 **Likely is contained in guaranteed by construction.** The speculative window is
 clamped into the sound one at the report boundary by
-`kasld_clamp_likely_window()`, rather than being trusted to come out nested.
+`kasld_clamp_likely_window()`, rather than being trusted to come out nested. One
+that shares nothing with the sound window is not reported.
 
 A constraint's own confidence is a separate question with separate
 consequences, and the engine settles it rather than leaving it to each rule. A

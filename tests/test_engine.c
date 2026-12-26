@@ -996,23 +996,30 @@ static void test_resolve_edge_conf_propagation(void) {
 
 /* #2: likely is clamped INTO guaranteed at the report boundary, so the
  * likely ⊆ guaranteed invariant holds structurally — not merely "by
- * construction" assuming every rule is monotone in the observation set. */
+ * construction" assuming every rule is monotone in the observation set.
+ * Whether what is left says more than guaranteed is not asked here. */
 static void test_clamp_likely_window(void) {
   unsigned long lo = 0, hi = 0;
   /* Genuinely tighter on both sides -> reported unchanged. */
   TH_CHECK(kasld_clamp_likely_window(20, 80, 10, 100, &lo, &hi));
   TH_CHECK(lo == 20 && hi == 80);
-  /* lo pokes below guaranteed but hi is tighter -> lo clamped up to the
-   * guaranteed floor (subset holds), still reported because hi is tighter. */
+  /* lo pokes below guaranteed -> clamped up to the guaranteed floor. */
   TH_CHECK(kasld_clamp_likely_window(5, 80, 10, 100, &lo, &hi));
   TH_CHECK(lo == 10 && hi == 80);
-  /* likely straddles guaranteed on both sides -> clamps to exactly guaranteed
-   * -> nothing to add. */
-  TH_CHECK(!kasld_clamp_likely_window(5, 200, 10, 100, &lo, &hi));
-  /* likely disjoint (entirely above guaranteed) -> dropped, never reported. */
+  /* hi pokes above guaranteed -> clamped down to the guaranteed ceiling. */
+  TH_CHECK(kasld_clamp_likely_window(20, 200, 10, 100, &lo, &hi));
+  TH_CHECK(lo == 20 && hi == 100);
+  /* likely straddles guaranteed on both sides -> exactly guaranteed. */
+  TH_CHECK(kasld_clamp_likely_window(5, 200, 10, 100, &lo, &hi));
+  TH_CHECK(lo == 10 && hi == 100);
+  /* Touching at one value is not disjoint: that value is left. */
+  TH_CHECK(kasld_clamp_likely_window(100, 200, 10, 100, &lo, &hi));
+  TH_CHECK(lo == 100 && hi == 100);
+  /* Disjoint on either side -> dropped, and nothing is written. */
+  lo = hi = 7;
   TH_CHECK(!kasld_clamp_likely_window(200, 300, 10, 100, &lo, &hi));
-  /* exactly equal to guaranteed -> nothing to add. */
-  TH_CHECK(!kasld_clamp_likely_window(10, 100, 10, 100, &lo, &hi));
+  TH_CHECK(!kasld_clamp_likely_window(1, 5, 10, 100, &lo, &hi));
+  TH_CHECK(lo == 7 && hi == 7);
 }
 
 /* #3: the displayed concrete base is reconciled with the engine, so it can

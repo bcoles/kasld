@@ -484,14 +484,12 @@ static void collect_holes(struct kasld_report_window *w, enum kasld_quantity q,
  * put opposite it. That is a property of what an alignment IS, so build_window
  * spells it out per lattice below rather than deriving it from an estimate. */
 
-/* Project one resolution's estimate for one quantity into a reported window. */
+/* Project one estimate for one quantity into a reported window. `v` is the
+ * resolution it belongs to, which supplies the holes carved out of it. */
 static void build_window(struct kasld_report_window *w, enum kasld_quantity q,
+                         const struct estimate *e,
                          struct kasld_resolution_view v, unsigned long grain) {
-  const struct estimate *e;
   memset(w, 0, sizeof(*w));
-  if (!v.est)
-    return;
-  e = &v.est[q];
 
   switch (e->kind) {
   case LK_INTERVAL:
@@ -536,6 +534,44 @@ static void build_window(struct kasld_report_window *w, enum kasld_quantity q,
     w->bits = report_bits(w->candidates);
   }
   collect_holes(w, q, v.floor, v.cs, v.n_cs);
+}
+
+/* Project the all-signals estimate, kept inside the guaranteed one.
+ *
+ * Each resolution is a fixpoint of its own over its own evidence, so the two
+ * nest unaided only while every rule is monotone in what it observes. Here the
+ * edges nest whatever the rules do; a hole is carved only where the all-signals
+ * run states it too. The window is left absent where nothing that run admits is
+ * also proven possible: every candidate it names is then one the evidence rules
+ * out. */
+static void build_likely_window(struct kasld_report_window *w,
+                                enum kasld_quantity q, const struct estimate *g,
+                                struct kasld_resolution_view likely,
+                                unsigned long grain) {
+  struct estimate l;
+
+  memset(w, 0, sizeof(*w));
+  if (!likely.est)
+    return;
+  l = likely.est[q];
+  switch (l.kind) {
+  case LK_INTERVAL:
+    if (!kasld_clamp_likely_window(l.lo, l.hi, g->lo, g->hi, &l.lo, &l.hi))
+      return;
+    break;
+  case LK_FINSET:
+    l.lo &= g->lo; /* the live candidates both admit */
+    break;
+  case LK_MAXALIGN:
+    if (l.lo < g->lo)
+      l.lo = g->lo;
+    break;
+  }
+  build_window(w, q, &l, likely, grain);
+  /* The edges can overlap and still hold no candidate, where a residue class
+   * has no member in the part they share. */
+  if (w->shape == RSHAPE_INTERVAL && w->candidates == 0)
+    memset(w, 0, sizeof(*w));
 }
 
 void kasld_report_build(struct kasld_resolution_view guaranteed,
@@ -645,8 +681,8 @@ void kasld_report_build(struct kasld_resolution_view guaranteed,
     if (it->entropy_top == 0 && kind == Q_TOP_DRAWN_WINDOW)
       it->entropy_top = it->search_top;
 
-    build_window(&it->guaranteed, q, guaranteed, grain);
-    build_window(&it->likely, q, likely, grain);
+    build_window(&it->guaranteed, q, &guaranteed.est[q], guaranteed, grain);
+    build_likely_window(&it->likely, q, &guaranteed.est[q], likely, grain);
 
     it->top_bits = report_bits(
         it->guaranteed.shape == RSHAPE_SET ? it->search_top : it->entropy_top);

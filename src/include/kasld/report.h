@@ -343,7 +343,8 @@ struct kasld_resolution_view {
 
 /* Build the model from the two resolutions the orchestrator holds: the floored
  * run (guaranteed) and the all-signals run (likely). `likely.est` may be NULL,
- * in which case every item's likely window is absent. */
+ * in which case every item's likely window is absent. Otherwise each is clamped
+ * into the guaranteed one beside it, and is absent where they share nothing. */
 /* `points` is indexed by quantity and may be NULL; entries whose `present` is 0
  * contribute nothing. `posture` is the caller's, for the same reason the floors
  * are: it is policy, not something the estimates state. */

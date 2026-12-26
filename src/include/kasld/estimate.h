@@ -218,28 +218,25 @@ unsigned long quantity_slots(enum kasld_quantity q, const struct estimate *e,
                              unsigned long align);
 
 /* ------------------------------------------------------------------------
- * Two-window reporting helpers (pure; consumed by the orchestrator at the
- * report boundary). They enforce, structurally, the invariants the
- * dual-window contract stamps — independent of rule monotonicity.
+ * Two-window reporting helpers (pure; consumed where a run's report is put
+ * together). They enforce, structurally, the invariants the dual-window
+ * contract stamps — independent of rule monotonicity.
  * ------------------------------------------------------------------------ */
 
 /* Clamp a "likely" window [l_lo, l_hi] into the "guaranteed" window
  * [g_lo, g_hi] so likely ⊆ guaranteed holds by construction at the boundary
  * (a non-monotone verdict could otherwise let the all-signals run report an
  * edge outside the sound window). Writes the clamped window to out_lo / out_hi
- * and returns 1 only when the result is non-empty AND strictly tighter than
- * guaranteed (i.e. there is something worth reporting); returns 0 otherwise
- * (likely disjoint from, or no tighter than, guaranteed). */
+ * and returns 1, or returns 0 and writes nothing where the two are disjoint.
+ * Whether the result says more than guaranteed does is a separate question,
+ * which kasld_report_likely_is_tighter() answers. */
 static inline int
 kasld_clamp_likely_window(unsigned long l_lo, unsigned long l_hi,
                           unsigned long g_lo, unsigned long g_hi,
                           unsigned long *out_lo, unsigned long *out_hi) {
   unsigned long lo = l_lo < g_lo ? g_lo : l_lo;
   unsigned long hi = l_hi > g_hi ? g_hi : l_hi;
-  if (lo > hi) /* likely disjoint from guaranteed: drop */
-    return 0;
-  if (lo == g_lo &&
-      hi == g_hi) /* not tighter than guaranteed: nothing to add */
+  if (lo > hi)
     return 0;
   *out_lo = lo;
   *out_hi = hi;
