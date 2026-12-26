@@ -11,9 +11,10 @@
 // pushes the floor back up via a constraint, at confidence reflecting how
 // well the value is known:
 //
-//   - SF_PHYSICAL_START present (parsed from /boot/config, /proc/config.gz or
-//     the PVH relocation note):
-//       C_LOWER_BOUND at the *learned* value, CONF_PARSED. Tight + correct.
+//   - SF_PHYSICAL_START present (parsed from the x86 setup header, a kernel
+//     config or the PVH relocation note):
+//       C_LOWER_BOUND at the *learned* value, CONF_PARSED. Tight + correct. The
+//       physical floor stops at 512 MiB, where the randomizer's own does.
 //   - SF_PHYSICAL_START absent: C_LOWER_BOUND at the compile-time default
 //       (VIRT_TEXT_MIN_DEFAULT_CONFIG), CONF_HEURISTIC. Same window as the
 //       pre-widening behaviour on default-config kernels — but overridable: a
@@ -43,6 +44,16 @@
 #include "include/kasld/engine_rules.h"
 
 #include <string.h>
+
+#if defined(__x86_64__)
+/* choose_random_location() (arch/x86/boot/compressed/kaslr.c) searches for a
+ * physical address from the SMALLER of 512 MiB and where the image was loaded.
+ * A kernel compiled for an address above that can therefore be randomized
+ * below it, so the compiled address bounds the physical base only up to here.
+ * The virtual search starts from LOAD_PHYSICAL_ADDR itself and has no such cap.
+ */
+#define PHYS_RANDOM_FLOOR_CAP (512ul << 20)
+#endif
 
 int rule_physical_start_lower_bound(const struct evidence_set *ev,
                                     const struct estimate *est,
@@ -77,7 +88,8 @@ int rule_physical_start_lower_bound(const struct evidence_set *ev,
   uint32_t lineage = 0;
   if (learned) {
     virt_floor = (unsigned long)VIRT_TEXT_PLAUSIBLE_MIN + learned;
-    phys_floor = learned;
+    phys_floor =
+        learned < PHYS_RANDOM_FLOOR_CAP ? learned : PHYS_RANDOM_FLOOR_CAP;
     emit_conf = learned_conf;
     lineage = learned_src;
   } else {

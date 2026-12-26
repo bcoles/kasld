@@ -60,6 +60,7 @@ static void hdr_copied(unsigned char *p, unsigned reloc) {
   put_le(p + 0x206, 0x020f, 2); /* protocol 2.15 */
   put_le(p + 0x230, 0x200000, 4);
   p[0x234] = (unsigned char)reloc;
+  put_le(p + 0x258, 0x1200000, 8); /* 18 MiB: not the compile-time default */
   put_le(p + 0x260, 0x4000000, 4);
 }
 
@@ -123,6 +124,7 @@ static void test_synthesized_header_states_nothing_build_time(void) {
   TH_CHECK(strstr(cap, "boot_header_synthesized conf=parsed value=0x1") !=
            NULL);
   TH_CHECK(strstr(cap, "kernel_nonrelocatable") == NULL);
+  TH_CHECK(strstr(cap, "physical_start") == NULL);
 }
 
 /* The same synthesized header, with the image the fields really live in
@@ -153,6 +155,7 @@ static void test_synthesized_header_defers_to_the_image(void) {
   TH_CHECK(strstr(cap, "image_size_max conf=parsed value=0x4000000") != NULL);
   TH_CHECK(strstr(cap, "image_size_min") == NULL);
   TH_CHECK(strstr(cap, "phys_kernel_align conf=parsed value=0x200000") != NULL);
+  TH_CHECK(strstr(cap, "physical_start conf=parsed value=0x1200000") != NULL);
 }
 
 /* A synthesized header whose KASLR flag is CLEAR, which is what a monitor that
@@ -189,6 +192,7 @@ static void test_synthesized_header_flag_clear_states_kaslr_off(void) {
   TH_CHECK(strstr(cap, "boot_header_synthesized conf=parsed value=0x1") !=
            NULL);
   TH_CHECK(strstr(cap, "kernel_nonrelocatable") == NULL);
+  TH_CHECK(strstr(cap, "physical_start") == NULL);
 }
 
 /* A header a boot loader really copied, from a kernel built without
@@ -224,6 +228,8 @@ static void test_copied_header_relocatable_is_silent(void) {
 
   TH_CHECK(!emits_kaslr_off());
   TH_CHECK(strstr(cap, "image_size_max conf=parsed value=0x4000000") != NULL);
+  /* The compiled-for address is a build-time field and stated either way. */
+  TH_CHECK(strstr(cap, "physical_start conf=parsed value=0x1200000") != NULL);
 }
 
 /* The same copied header with the KASLR flag clear, as `nokaslr` leaves it.
@@ -249,6 +255,7 @@ static void test_old_protocol_reads_no_later_field(void) {
   zp[0x211] = KASLD_BOOT_PARAMS_KASLR_FLAG;
   put_le(zp + 0x230, 0x200000, 4);
   zp[0x234] = 0;
+  put_le(zp + 0x258, 0x1200000, 8);
   put_le(zp + 0x260, 0x4000000, 4);
   stage();
   run_capture(bpfacts_main);
@@ -257,6 +264,7 @@ static void test_old_protocol_reads_no_later_field(void) {
   TH_CHECK(strstr(cap, "phys_kernel_align") == NULL);
   TH_CHECK(strstr(cap, "image_size_min") == NULL);
   TH_CHECK(strstr(cap, "kernel_nonrelocatable") == NULL);
+  TH_CHECK(strstr(cap, "physical_start") == NULL);
 }
 
 int main(void) {

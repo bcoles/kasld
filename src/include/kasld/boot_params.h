@@ -21,6 +21,7 @@
 #include "kernel_image.h"
 
 #include <fcntl.h>
+#include <limits.h>
 #include <stdint.h>
 #include <unistd.h>
 
@@ -31,6 +32,8 @@
 /* kernel_alignment (CONFIG_PHYSICAL_ALIGN) is hdr+0x3f => boot_params+0x230. */
 #define KASLD_BOOT_PARAMS_KERNEL_ALIGN 0x230ul
 #define KASLD_BOOT_PARAMS_RELOCATABLE 0x234ul
+/* pref_address (LOAD_PHYSICAL_ADDR) is hdr+0x67 => boot_params+0x258, __u64. */
+#define KASLD_BOOT_PARAMS_PREF_ADDRESS 0x258ul
 #define KASLD_BOOT_PARAMS_LOADFLAGS 0x211ul
 #define KASLD_BOOT_PARAMS_KASLR_FLAG (1u << 1) /* bootparam.h KASLR_FLAG */
 /* The header's own "HdrS" magic is hdr+0x11 => boot_params+0x202, and the boot
@@ -140,6 +143,27 @@ kasld_read_boot_kernel_align(void) {
   ssize_t n = pread(fd, &align, 4, KASLD_BOOT_PARAMS_KERNEL_ALIGN);
   close(fd);
   return (n == 4) ? (unsigned long)align : 0;
+#else
+  return 0;
+#endif
+}
+
+/* LOAD_PHYSICAL_ADDR, the physical address the kernel was compiled for, from
+ * x86 boot_params, or 0 if unavailable. arch/x86/boot/header.S writes it into
+ * the image and nothing rewrites it, so it names the build's address and not
+ * the one this boot used. */
+__attribute__((unused)) static unsigned long
+kasld_read_boot_pref_address(void) {
+#if defined(__x86_64__) || defined(__i386__)
+  if (kasld_boot_params_hdr_version() < KASLD_BZ_VER_PREF_ADDRESS)
+    return 0;
+  int fd = kasld_open(KASLD_BOOT_PARAMS_PATH, O_RDONLY);
+  if (fd < 0)
+    return 0;
+  uint64_t v = 0;
+  ssize_t n = pread(fd, &v, 8, KASLD_BOOT_PARAMS_PREF_ADDRESS);
+  close(fd);
+  return (n == 8 && v <= ULONG_MAX) ? (unsigned long)v : 0;
 #else
   return 0;
 #endif

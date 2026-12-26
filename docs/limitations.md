@@ -51,21 +51,23 @@ source supplying that pair narrows the guaranteed window to a single address (an
 the physical one with it, where the setup header also states that the kernel is
 not relocatable):
 
-- `CONFIG_PHYSICAL_START` is read only from a kernel configuration —
+- `CONFIG_PHYSICAL_START` is read from a kernel configuration —
   `/boot/config-<release>`, `/lib/modules/<release>/{build/.config,config}`, or
-  `/proc/config.gz`.
-- The alignment may come from one of those or, on x86, from the real
-  `boot_params` header — so a substituted configuration setting only
-  `CONFIG_PHYSICAL_START` can still complete the pair.
+  `/proc/config.gz` — or, already rounded up to the alignment, from the setup
+  header in `/sys/kernel/boot_params/data` or `/boot/vmlinuz-<release>` and from
+  the PVH note in `/sys/kernel/notes`.
+- The alignment may come from any of the same places, so a substituted
+  configuration setting only `CONFIG_PHYSICAL_START` can still complete the pair.
 
 With no alignment from anywhere the value raises a floor instead of pinning,
 because the kernel rounds an unaligned `CONFIG_PHYSICAL_START` up.
 
 `/proc/cmdline` carrying `nokaslr` does not reach that far on its own. A kernel
 booted that way did not randomise, but its virtual base is known only when the
-pair above is readable; otherwise the compile-time default stands in as a
-guess and shapes the speculative window alone, so a build with a non-default
-`CONFIG_PHYSICAL_START` never has its true base excluded from the guarantee.
+pair above is readable, which the setup header alone satisfies. Otherwise the
+compile-time default stands in as a guess and shapes the speculative window
+alone, so a build with a non-default `CONFIG_PHYSICAL_START` never has its true
+base excluded from the guarantee.
 
 Each inference is correct from a truthful source. What differs is how much reach
 substituting one takes. `/proc/config.gz` is not namespaced, so a container

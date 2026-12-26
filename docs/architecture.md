@@ -734,9 +734,11 @@ reaches, depends on whether the base was read or assumed. With both
 `CONFIG_PHYSICAL_START` and `CONFIG_PHYSICAL_ALIGN` parsed, the base follows
 exactly from `ALIGN(CONFIG_PHYSICAL_START, CONFIG_PHYSICAL_ALIGN)` and the pin
 lands at `CONF_INFERRED` — inside the guaranteed window, and correct for a
-non-default build as well. Without that pair the compile-time default is an
-assumed standard-config value, pinned at `CONF_HEURISTIC` so that a build which
-chose otherwise never has its true base excluded from the guaranteed window.
+non-default build as well. The x86 setup header carries both, so this does not
+depend on a readable configuration. Without that pair the compile-time default
+is an assumed standard-config value, pinned at `CONF_HEURISTIC` so that a build
+which chose otherwise never has its true base excluded from the guaranteed
+window.
 
 The other randomized arches set `KASLR_DISABLED_PINS_VIRT_TEXT`
 to 0 and own their no-KASLR base in a bespoke rule, because it is layout-dependent

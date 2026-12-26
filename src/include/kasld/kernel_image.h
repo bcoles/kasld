@@ -274,6 +274,10 @@ kasld_image_size_from_header(const char *release,
  *     footprint the boot loader reserves.
  *   kernel_alignment (0x230, u32 LE) -- CONFIG_PHYSICAL_ALIGN, the KASLR slot
  *     granularity itself.
+ *   pref_address (0x258, u64 LE, boot protocol 2.10) -- LOAD_PHYSICAL_ADDR,
+ *     the physical address the kernel was compiled for: CONFIG_PHYSICAL_START
+ *     already rounded up to CONFIG_PHYSICAL_ALIGN. Reported as unknown where it
+ *     does not fit an unsigned long, never truncated.
  *   relocatable_kernel (0x234, u8) -- 0 for a kernel built without
  *     CONFIG_RELOCATABLE, which decompresses to the address it was compiled
  *     for whatever the boot loader chose, and therefore cannot be randomized.
@@ -294,10 +298,24 @@ kasld_image_size_from_header(const char *release,
  * column beside each offset. */
 #define KASLD_BZ_VER_KERNEL_ALIGN 0x0205u /* 0230/4 */
 #define KASLD_BZ_VER_RELOCATABLE 0x0205u  /* 0234/1 */
+#define KASLD_BZ_VER_PREF_ADDRESS 0x020au /* 0258/8 */
 #define KASLD_BZ_VER_INIT_SIZE 0x020au    /* 0260/4 */
+
+/* Read an n-byte (n <= 8) unsigned integer from b, little- or big-endian.
+ * Accumulates in 64 bits so an ELF64 field is read correctly even by a 32-bit
+ * build; callers that keep only a difference stay exact after truncation. */
+__attribute__((unused)) static uint64_t kasld_rd_uint(const uint8_t *b, int n,
+                                                      int be) {
+  uint64_t v = 0;
+  for (int i = 0; i < n; i++)
+    v |= (uint64_t)b[be ? (n - 1 - i) : i] << (8 * i);
+  return v;
+}
+
 __attribute__((unused)) static int
 kasld_read_bzimage_hdr(const char *release, unsigned long *init_size,
-                       unsigned long *kernel_align, int *relocatable) {
+                       unsigned long *kernel_align, unsigned long *pref_address,
+                       int *relocatable) {
   char path[256];
   uint8_t b[0x264];
   snprintf(path, sizeof(path), "/boot/vmlinuz-%s", release);
@@ -327,6 +345,12 @@ kasld_read_bzimage_hdr(const char *release, unsigned long *init_size,
             : ((unsigned long)b[0x230] | ((unsigned long)b[0x231] << 8) |
                ((unsigned long)b[0x232] << 16) |
                ((unsigned long)b[0x233] << 24));
+  if (pref_address) {
+    uint64_t v = version < KASLD_BZ_VER_PREF_ADDRESS
+                     ? 0
+                     : kasld_rd_uint(b + 0x258, 8, 0);
+    *pref_address = v <= ULONG_MAX ? (unsigned long)v : 0;
+  }
   if (relocatable)
     *relocatable = version < KASLD_BZ_VER_RELOCATABLE ? -1 : (b[0x234] ? 1 : 0);
   return 1;
@@ -354,21 +378,10 @@ kasld_image_size_from_bzimage(const char *release,
     *bound = KIMG_BOUND_NONE;
 
   unsigned long init_size = 0;
-  if (!kasld_read_bzimage_hdr(release, &init_size, NULL, NULL))
+  if (!kasld_read_bzimage_hdr(release, &init_size, NULL, NULL, NULL))
     return 0;
   return kasld_image_bounded(kasld_image_size_plausible(init_size),
                              KIMG_BOUND_UPPER, bound);
-}
-
-/* Read an n-byte (n <= 8) unsigned integer from b, little- or big-endian.
- * Accumulates in 64 bits so an ELF64 field is read correctly even by a 32-bit
- * build; callers that keep only a difference stay exact after truncation. */
-__attribute__((unused)) static uint64_t kasld_rd_uint(const uint8_t *b, int n,
-                                                      int be) {
-  uint64_t v = 0;
-  for (int i = 0; i < n; i++)
-    v |= (uint64_t)b[be ? (n - 1 - i) : i] << (8 * i);
-  return v;
 }
 
 /* The image footprint spanned by the outermost boundary symbols in hand, and

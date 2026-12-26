@@ -163,9 +163,10 @@ static void test_bzimage(void) {
   TH_CHECK(bnd == KIMG_BOUND_UPPER);
 }
 
-/* The other two setup-header fields the same read yields.
+/* The other setup-header fields the same read yields.
  *
- * kernel_alignment (0x230) and relocatable_kernel (0x234) sit at the offsets
+ * kernel_alignment (0x230), relocatable_kernel (0x234) and pref_address (0x258)
+ * sit at the offsets
  * boot_params uses, because boot_params IS this header -- so the image answers
  * where the sysfs copy is unreadable. Staged with values no default carries, so
  * a pass cannot come from a zeroed buffer or from the sysfs path being taken
@@ -173,7 +174,7 @@ static void test_bzimage(void) {
  * "not relocatable" rather than as "could not tell". */
 static void test_bzimage_align_and_relocatable(void) {
   uint8_t b[0x264] = {0};
-  unsigned long size = 0, align = 0;
+  unsigned long size = 0, align = 0, pref = 0;
   int reloc = -1;
   b[0x202] = 'H';
   b[0x203] = 'd';
@@ -182,25 +183,42 @@ static void test_bzimage_align_and_relocatable(void) {
   put_le(b + 0x206, 0x020f, 2);
   put_le(b + 0x230, 0x400000, 4); /* 4 MiB: neither arch default */
   b[0x234] = 1;
+  put_le(b + 0x258, 0x2400000, 8); /* 36 MiB: not the x86 default */
   put_le(b + 0x260, 60u * 1024 * 1024, 4);
   wr("vmlinuz-hdrfields", b, sizeof(b));
-  TH_CHECK(kasld_read_bzimage_hdr("hdrfields", &size, &align, &reloc) == 1);
+  TH_CHECK(kasld_read_bzimage_hdr("hdrfields", &size, &align, &pref, &reloc) ==
+           1);
   TH_CHECK(size == 60u * 1024 * 1024);
   TH_CHECK(align == 0x400000);
+  TH_CHECK(pref == 0x2400000);
   TH_CHECK(reloc == 1);
 
   b[0x234] = 0;
   wr("vmlinuz-hdrnoreloc", b, sizeof(b));
   reloc = -1;
-  TH_CHECK(kasld_read_bzimage_hdr("hdrnoreloc", NULL, NULL, &reloc) == 1);
+  TH_CHECK(kasld_read_bzimage_hdr("hdrnoreloc", NULL, NULL, NULL, &reloc) == 1);
   TH_CHECK(reloc == 0);
 
   /* Absent image: nothing is claimed, and the caller's tri-state is untouched
    * so an unreadable header cannot read as a non-relocatable kernel. */
   reloc = -1;
   align = 0;
-  TH_CHECK(kasld_read_bzimage_hdr("hdrmissing", NULL, &align, &reloc) == 0);
-  TH_CHECK(reloc == -1 && align == 0);
+  pref = 0;
+  TH_CHECK(kasld_read_bzimage_hdr("hdrmissing", NULL, &align, &pref, &reloc) ==
+           0);
+  TH_CHECK(reloc == -1 && align == 0 && pref == 0);
+
+  /* An address wider than this build's unsigned long is unknown, not its low
+   * half, which would be a different and plausible address. */
+  put_le(b + 0x258, 0x102400000ull, 8);
+  wr("vmlinuz-hdrwide", b, sizeof(b));
+  pref = 1;
+  TH_CHECK(kasld_read_bzimage_hdr("hdrwide", NULL, NULL, &pref, NULL) == 1);
+#if ULONG_MAX > 0xffffffffUL
+  TH_CHECK(pref == 0x102400000ul);
+#else
+  TH_CHECK(pref == 0);
+#endif
 }
 
 /* Each field answers for its own protocol version, and for no other.
@@ -213,7 +231,7 @@ static void test_bzimage_align_and_relocatable(void) {
  * guaranteed window. Unknown must stay -1 there, never 0. */
 static void test_bzimage_fields_gate_on_their_own_version(void) {
   uint8_t b[0x264] = {0};
-  unsigned long size = 1, align = 1;
+  unsigned long size = 1, align = 1, pref = 1;
   int reloc = 1;
   b[0x202] = 'H';
   b[0x203] = 'd';
@@ -221,25 +239,30 @@ static void test_bzimage_fields_gate_on_their_own_version(void) {
   b[0x205] = 'S';
   put_le(b + 0x230, 0x200000, 4);
   b[0x234] = 0; /* a zero byte where the field would be */
+  put_le(b + 0x258, 0x1000000, 8);
   put_le(b + 0x260, 60u * 1024 * 1024, 4);
 
-  /* 2.09: alignment and relocatable are carried, init_size is not. */
+  /* 2.09: alignment and relocatable are carried, init_size and pref_address
+   * are not. */
   put_le(b + 0x206, 0x0209, 2);
   wr("vmlinuz-hdr209", b, sizeof(b));
-  TH_CHECK(kasld_read_bzimage_hdr("hdr209", &size, &align, &reloc) == 1);
+  TH_CHECK(kasld_read_bzimage_hdr("hdr209", &size, &align, &pref, &reloc) == 1);
   TH_CHECK(size == 0);
+  TH_CHECK(pref == 0);
   TH_CHECK(align == 0x200000);
   TH_CHECK(reloc == 0);
 
-  /* 2.04: none of the three exists yet. The zero at 0x234 is setup code, and
+  /* 2.04: none of them exists yet. The zero at 0x234 is setup code, and
    * must read as "cannot tell" rather than "not relocatable". */
   size = 1;
   align = 1;
+  pref = 1;
   reloc = 1;
   put_le(b + 0x206, 0x0204, 2);
   wr("vmlinuz-hdr204", b, sizeof(b));
-  TH_CHECK(kasld_read_bzimage_hdr("hdr204", &size, &align, &reloc) == 1);
+  TH_CHECK(kasld_read_bzimage_hdr("hdr204", &size, &align, &pref, &reloc) == 1);
   TH_CHECK(size == 0);
+  TH_CHECK(pref == 0);
   TH_CHECK(align == 0);
   TH_CHECK(reloc == -1);
 }

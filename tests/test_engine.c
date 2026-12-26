@@ -5039,6 +5039,26 @@ test_physical_start_lower_bound_learned(void) {
 #endif
 }
 
+/* The randomizer looks for a physical address from the smaller of 512 MiB and
+ * the load address, so a kernel compiled for a higher one may still land at
+ * 512 MiB. The physical floor stops there; the virtual one does not, because
+ * the virtual search starts from the compiled address itself. */
+__attribute__((unused)) static void
+test_physical_start_lower_bound_caps_the_physical_floor(void) {
+#if defined(__x86_64__)
+  struct engine e;
+  engine_init(&e);
+  unsigned long learned = 0x28000000ul; /* 640 MiB */
+  struct observation o = mk_scalar(SF_PHYSICAL_START, learned, CONF_PARSED);
+  evidence_add(&e.ev, &o);
+  const rule_fn rules[] = {rule_physical_start_lower_bound};
+  engine_run(&e, rules, 1);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == 0x20000000ul);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo ==
+           (unsigned long)VIRT_TEXT_PLAUSIBLE_MIN + learned);
+#endif
+}
+
 /* No SF_PHYSICAL_START → heuristic falls back to compile-time
  * VIRT_TEXT_MIN_DEFAULT_CONFIG (same value the pre-widening top had).
  * Default-config kernels keep their tight window. */
@@ -10822,6 +10842,7 @@ int main(void) {
   RUN(test_phys_kaslr_disabled_pin_inert_on_decoupled);
 #if defined(__x86_64__)
   RUN(test_physical_start_lower_bound_learned);
+  RUN(test_physical_start_lower_bound_caps_the_physical_floor);
   RUN(test_physical_start_lower_bound_heuristic);
   RUN(test_physical_start_lower_bound_leak_below_heuristic);
 #endif

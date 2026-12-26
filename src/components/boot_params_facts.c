@@ -4,8 +4,10 @@
 // size (init_size, emitted as SF_IMAGE_SIZE_MAX alone -- it is the greater of
 // the footprint and the decompressor's working space, so it bounds the image
 // from above and not from below), SF_PHYS_KERNEL_ALIGN (CONFIG_PHYSICAL_ALIGN,
-// the KASLR slot granularity), and, for a kernel built without
-// CONFIG_RELOCATABLE, SF_KERNEL_NONRELOCATABLE and the KASLR-off scalars.
+// the KASLR slot granularity), SF_PHYSICAL_START (LOAD_PHYSICAL_ADDR, the
+// physical address the kernel was compiled for), and, for a kernel built
+// without CONFIG_RELOCATABLE, SF_KERNEL_NONRELOCATABLE and the KASLR-off
+// scalars.
 //
 // Two places carry the same header. /sys/kernel/boot_params/data is the
 // structure the kernel copied it into, and /boot/vmlinuz-<release> is the image
@@ -36,37 +38,42 @@
 KASLD_EXPLAIN(
     "Reads the x86 setup header, from /sys/kernel/boot_params/data or "
     "the /boot image it was copied from, for the exact kernel "
-    "init_size, CONFIG_PHYSICAL_ALIGN and whether the kernel is "
-    "relocatable at all. Emitted as scalar facts tightening the "
-    "KASLR ceiling, the slot granularity, and - for a "
-    "non-relocatable kernel, which cannot be randomized - the base "
-    "itself. x86 only.");
+    "init_size, CONFIG_PHYSICAL_ALIGN, the physical address the "
+    "kernel was compiled for and whether the kernel is relocatable "
+    "at all. Emitted as scalar facts tightening the KASLR ceiling "
+    "and floor, the slot granularity, and - for a non-relocatable "
+    "kernel, which cannot be randomized - the base itself. x86 only.");
 KASLD_META("method:parsed\n"
            "phase:inference\n"
            "discloses:facts\n"
            "source:files\n");
 
 int main(void) {
-  unsigned long init_size = 0, align = 0;
+  unsigned long init_size = 0, align = 0, pref = 0;
   int relocatable = -1;
   struct utsname uts;
 
-  kasld_info("reading the boot_params image size, alignment and relocatable "
-             "flag ...");
+  kasld_info("reading the boot_params image size, alignment, preferred address "
+             "and relocatable flag ...");
   init_size = kasld_read_boot_init_size();
   align = kasld_read_boot_kernel_align();
+  pref = kasld_read_boot_pref_address();
   relocatable = kasld_read_boot_relocatable();
 
   /* The image supplies only what sysfs did not: reading it is the fallback
    * path, so a run with boot_params present does not open /boot at all. */
-  if ((!init_size || !align || relocatable < 0) && kasld_uname(&uts) == 0) {
-    unsigned long f_size = 0, f_align = 0;
+  if ((!init_size || !align || !pref || relocatable < 0) &&
+      kasld_uname(&uts) == 0) {
+    unsigned long f_size = 0, f_align = 0, f_pref = 0;
     int f_reloc = -1;
-    if (kasld_read_bzimage_hdr(uts.release, &f_size, &f_align, &f_reloc)) {
+    if (kasld_read_bzimage_hdr(uts.release, &f_size, &f_align, &f_pref,
+                               &f_reloc)) {
       if (!init_size)
         init_size = f_size;
       if (!align)
         align = f_align;
+      if (!pref)
+        pref = f_pref;
       if (relocatable < 0)
         relocatable = f_reloc;
     }
@@ -85,6 +92,11 @@ int main(void) {
   }
   if (align)
     kasld_emit_scalar(SF_PHYS_KERNEL_ALIGN, align, CONF_PARSED);
+  /* The address the build asks for, not the one this boot used: a floor for a
+   * randomized kernel, and for an unrandomized one the value the KASLR-off pin
+   * rules start from. */
+  if (pref)
+    kasld_emit_scalar(SF_PHYSICAL_START, pref, CONF_PARSED);
   /* Whether the stub randomized the kernel this boot. The set case is a fact
    * nothing else can state -- the cmdline, the config and the dmesg string all
    * describe intent, while this is the randomizer's own record of what it did,
