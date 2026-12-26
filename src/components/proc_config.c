@@ -263,12 +263,12 @@ int main(void) {
     kasld_emit_scalar(SF_PHYS_KERNEL_ALIGN, phys_align, CONF_PARSED);
   }
 
-  /* CONFIG_KERNEL_START — the address a powerpc kernel is linked at, which is
-   * what its slide is measured from. */
-  unsigned long kernel_start = get_kconfig_kernel_start(fp);
-  if (kernel_start) {
-    kasld_info("CONFIG_KERNEL_START: %#lx", kernel_start);
-    kasld_emit_scalar(SF_VIRT_LINK_BASE, kernel_start, CONF_PARSED);
+  /* The address a powerpc or mips kernel is linked at, which is what its slide
+   * is measured from. */
+  unsigned long link_base = kconfig_link_base(fp);
+  if (link_base) {
+    kasld_info("kernel linked at: %#lx", link_base);
+    kasld_emit_scalar(SF_VIRT_LINK_BASE, link_base, CONF_PARSED);
   }
 
   /* TEXT_OFFSET — how far above KIMAGE_VADDR an arm64 kernel is linked. */

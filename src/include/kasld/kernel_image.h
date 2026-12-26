@@ -608,6 +608,93 @@ kasld_image_size_from_elf(const char *release, enum kasld_image_bound *bound) {
   return kasld_image_span_from_edges(addr[0], addr[1], addr[2], addr[3], bound);
 }
 
+/* The virtual address an ELF kernel was linked at, read from the open file
+ * `fp`, or 0 where the file does not state one.
+ *
+ * mips and powerpc boot an uncompressed vmlinux whose linker script starts the
+ * first loadable segment at _text (arch/mips/kernel/vmlinux.lds.S,
+ * arch/powerpc/kernel/vmlinux.lds.S). The program headers are read rather than
+ * the symbol table because a distribution strips the table and cannot strip
+ * them. The correspondence belongs to those two scripts, so any other machine
+ * is declined: arm can load a section ahead of _text, and riscv always does.
+ *
+ * A boot wrapper can hold the same name. It is an ELF file for the same
+ * machine, linked where the WRAPPER runs. The powerpc one is linked low,
+ * outside the range a kernel can be at. The mips one is linked inside that
+ * range, just above the kernel it unpacks, and is told apart by having no note
+ * segment: its script declares none (arch/mips/boot/compressed/ld.script), and
+ * the kernel's does. An Octeon kernel has none either and is declined with it.
+ *
+ * A file of the other word size is declined as well. A 64-bit mips kernel can
+ * be written as a 32-bit file, which drops the upper half of every address. */
+#define KIMG_EM_MIPS 8
+#define KIMG_EM_PPC 20
+#define KIMG_EM_PPC64 21
+#define KIMG_PT_LOAD 1
+#define KIMG_PT_NOTE 4
+__attribute__((unused)) static unsigned long kasld_elf_link_base(FILE *fp) {
+  uint8_t e[64], ph[56];
+  size_t n = fread(e, 1, sizeof(e), fp);
+  if (n < 52 || e[0] != 0x7f || e[1] != 'E' || e[2] != 'L' || e[3] != 'F')
+    return 0;
+
+  const int is64 = (e[4] == 2); /* EI_CLASS: 1=32-bit, 2=64-bit */
+  const int be = (e[5] == 2);   /* EI_DATA:  1=LE,     2=BE     */
+  if (is64 != (sizeof(unsigned long) == 8) || (is64 && n < 64))
+    return 0;
+
+  const unsigned machine = (unsigned)kasld_rd_uint(e + 18, 2, be);
+  if (machine != KIMG_EM_MIPS && machine != KIMG_EM_PPC &&
+      machine != KIMG_EM_PPC64)
+    return 0;
+
+  const uint64_t phoff = kasld_rd_uint(e + (is64 ? 32 : 28), is64 ? 8 : 4, be);
+  const unsigned phentsize =
+      (unsigned)kasld_rd_uint(e + (is64 ? 54 : 42), 2, be);
+  const unsigned phnum = (unsigned)kasld_rd_uint(e + (is64 ? 56 : 44), 2, be);
+  const size_t want = is64 ? 56 : 32;
+  /* A kernel has a handful of segments. The bound keeps a corrupt count from
+   * driving a long loop, and the offset has to be one fseek can take. */
+  if (phentsize < want || phnum == 0 || phnum > 64 || phoff > INT32_MAX)
+    return 0;
+
+  uint64_t link = 0;
+  int notes = 0;
+  for (unsigned i = 0; i < phnum; i++) {
+    if (fseek(fp, (long)(phoff + (uint64_t)i * phentsize), SEEK_SET) != 0 ||
+        fread(ph, 1, want, fp) != want)
+      return 0;
+    const unsigned type = (unsigned)kasld_rd_uint(ph, 4, be);
+    if (type == KIMG_PT_LOAD && !link)
+      link = kasld_rd_uint(ph + (is64 ? 16 : 8), is64 ? 8 : 4, be);
+    else if (type == KIMG_PT_NOTE)
+      notes = 1;
+  }
+  if (!notes || !kasld_addr_is_kernel_text((unsigned long)link))
+    return 0;
+  return (unsigned long)link;
+}
+
+/* kasld_elf_link_base() over the two names an ELF kernel is installed under.
+ * vmlinux first: where both exist, vmlinuz is the wrapper. */
+__attribute__((unused)) static unsigned long
+kasld_link_base_from_elf(const char *release) {
+  static const char *const prefix[] = {"/boot/vmlinux-", "/boot/vmlinuz-"};
+  char path[256];
+
+  for (size_t i = 0; i < sizeof(prefix) / sizeof(prefix[0]); i++) {
+    snprintf(path, sizeof(path), "%s%s", prefix[i], release);
+    FILE *fp = kasld_fopen(path, "rb");
+    if (!fp)
+      continue;
+    unsigned long link = kasld_elf_link_base(fp);
+    fclose(fp);
+    if (link)
+      return link;
+  }
+  return 0;
+}
+
 /* The image size from /boot/System.map-<release>, with *bound as
  * kasld_image_span_from_edges describes it: _end - _text is the exact
  * footprint, and a span resting on _stext or _etext instead is a lower bound.

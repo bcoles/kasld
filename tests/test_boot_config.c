@@ -214,6 +214,57 @@ static void test_kernel_start_is_the_link_address(void) {
   rm_file("/boot/config");
   TH_CHECK(strstr(cap, "physical_start") != NULL);
   TH_CHECK(strstr(cap, "virt_link_base") == NULL);
+
+  /* A 64-bit kernel's address read by a 32-bit build fits nothing here. */
+  write_file("/boot/config", "CONFIG_KERNEL_START=0xc000000000000000\n");
+  run_capture();
+  rm_file("/boot/config");
+  TH_CHECK((strstr(cap, "virt_link_base") != NULL) ==
+           (sizeof(unsigned long) == 8));
+}
+
+/* mips: a crash-dump kernel names the address, and otherwise the board does.
+ * Each config is given at both widths, and only the one this build has may
+ * answer. */
+static void test_mips_link_address(void) {
+  static const struct {
+    const char *cfg;
+    unsigned long low; /* the low half of the address, 0 for no answer */
+  } cases[] = {
+      {"CONFIG_MIPS=y\nCONFIG_MIPS_MALTA=y\n", 0x80100000ul},
+      {"CONFIG_MIPS=y\nCONFIG_MIPS_GENERIC_KERNEL=y\n", 0x80100000ul},
+      {"CONFIG_MIPS=y\nCONFIG_MIPS_MALTA=y\n"
+       "CONFIG_PHYSICAL_START=0xffffffff84000000\n",
+       0x84000000ul},
+      /* A board whose address is not known, one another board selects, a guest
+       * kernel linked in user space, and a board that is off. */
+      {"CONFIG_MIPS=y\nCONFIG_EYEQ=y\n", 0},
+      {"CONFIG_MIPS=y\nCONFIG_MIPS_GENERIC=y\n", 0},
+      {"CONFIG_MIPS=y\nCONFIG_MIPS_MALTA=y\nCONFIG_KVM_GUEST=y\n", 0},
+      {"CONFIG_MIPS=y\n# CONFIG_MIPS_MALTA is not set\n", 0},
+      /* The same option on x86 is a physical address. */
+      {"CONFIG_X86=y\nCONFIG_PHYSICAL_START=0x1000000\n", 0},
+  };
+  const int is64 = sizeof(unsigned long) == 8;
+  char cfg[300], want[80];
+
+  stage_identity();
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+    for (int w = 0; w < 2; w++) {
+      snprintf(cfg, sizeof(cfg), "%s%s", cases[i].cfg,
+               w ? "CONFIG_64BIT=y\n" : "CONFIG_32BIT=y\n");
+      write_file("/boot/config", cfg);
+      run_capture();
+      rm_file("/boot/config");
+      if (cases[i].low && w == is64) {
+        snprintf(want, sizeof(want),
+                 "virt_link_base conf=heuristic value=%s%lx",
+                 is64 ? "0xffffffff" : "0x", cases[i].low);
+        TH_CHECK(strstr(cap, want) != NULL);
+      } else {
+        TH_CHECK(strstr(cap, "virt_link_base") == NULL);
+      }
+    }
 }
 
 /* Zero is stated as firmly as the offset is, because a reader that sees neither
@@ -282,6 +333,7 @@ int main(void) {
   RUN(test_keyed_beats_unkeyed);
   RUN(test_partial_config_asserts_nothing);
   RUN(test_kernel_start_is_the_link_address);
+  RUN(test_mips_link_address);
   RUN(test_text_offset_from_the_debug_option);
   RUN(test_enabled_config_states_the_option);
   return TEST_DONE();

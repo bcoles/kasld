@@ -351,8 +351,10 @@ static inline int kasld_mul_ovf(unsigned long a, unsigned long b,
  *                          the layout. Never proven, because the size can be
  *                          faked. No physical link address exists.
  *   LINK_BASE_VARIES       it differs between builds and follows from nothing
- *                          else, so only SF_VIRT_LINK_BASE states it. No
- *                          physical link address is modelled.
+ *                          else, so only SF_VIRT_LINK_BASE states it. The
+ *                          physical link address is its projection where
+ *                          directmap_virt_to_phys exists, and unknown
+ *                          elsewhere.
  *
  * Declared by every arch header, with no default: the obvious one is this
  * build's own constant, which reads as an answer and is wrong wherever the
@@ -2443,9 +2445,9 @@ enum kasld_scalar_fact {
   /* a tight Q_VIRT_IMAGE_BASE window without trusting    */
   /* version numbers.                                    */
   SF_VIRT_LINK_BASE, /* virtual address the running kernel's _text was      */
-  /* linked at, from a source that states that build: on */
-  /* powerpc CONFIG_KERNEL_START in a readable kernel    */
-  /* config. It is the origin a slide is measured from,  */
+  /* linked at, from a source that states that build: an */
+  /* ELF kernel in /boot, or a readable kernel config on */
+  /* powerpc and mips. It is the origin of a slide,      */
   /* and it locates nothing: a randomized kernel runs    */
   /* elsewhere, so no rule may bound a base with it.     */
   /* Read by kasld_image_link_base() where the           */

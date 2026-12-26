@@ -7587,13 +7587,36 @@ static void test_image_link_base(void) {
 #endif
 
 #if IMAGE_LINK_BASE == LINK_BASE_VARIES
-  /* The build is stated, and only the virtual axis follows from it. */
+  /* The build is stated. The physical axis follows where the direct map is the
+   * same in every kernel: the mips segments, and ppc64. */
   unsigned long linked = (unsigned long)PAGE_OFFSET + 0x100000ul;
   struct observation l = mk_scalar(SF_VIRT_LINK_BASE, linked, CONF_HEURISTIC);
   evidence_add(&e.ev, &l);
   hv = kasld_image_link_base(&e.ev, Q_VIRT_IMAGE_BASE, 0, &v, &vc);
   hp = kasld_image_link_base(&e.ev, Q_PHYS_IMAGE_BASE, 0, &p, &pc);
   TH_CHECK(hv && v == linked && vc == CONF_HEURISTIC);
+#if defined(__mips__) || defined(__powerpc64__)
+  TH_CHECK(hp && p == 0x100000ul && pc == CONF_HEURISTIC);
+#else
+  TH_CHECK(!hp && p == 0 && pc == CONF_UNKNOWN);
+#endif
+
+  /* A better source outranks one read before it, and one as good that says the
+   * same changes nothing. One as good that differs leaves no answer, and nor
+   * does the lesser source speak up for either. */
+  struct observation b =
+      mk_scalar(SF_VIRT_LINK_BASE, linked + 0x200000ul, CONF_PARSED);
+  evidence_add(&e.ev, &b);
+  hv = kasld_image_link_base(&e.ev, Q_VIRT_IMAGE_BASE, 0, &v, &vc);
+  TH_CHECK(hv && v == linked + 0x200000ul && vc == CONF_PARSED);
+  evidence_add(&e.ev, &b);
+  hv = kasld_image_link_base(&e.ev, Q_VIRT_IMAGE_BASE, 0, &v, &vc);
+  TH_CHECK(hv && v == linked + 0x200000ul && vc == CONF_PARSED);
+  b = mk_scalar(SF_VIRT_LINK_BASE, linked + 0x400000ul, CONF_PARSED);
+  evidence_add(&e.ev, &b);
+  hv = kasld_image_link_base(&e.ev, Q_VIRT_IMAGE_BASE, 0, &v, &vc);
+  hp = kasld_image_link_base(&e.ev, Q_PHYS_IMAGE_BASE, 0, &p, &pc);
+  TH_CHECK(!hv && v == 0 && vc == CONF_UNKNOWN);
   TH_CHECK(!hp && p == 0 && pc == CONF_UNKNOWN);
 #endif
 }

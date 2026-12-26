@@ -138,22 +138,55 @@ get_kconfig_kernel_image_base(FILE *fp) {
   return 0;
 }
 
-/* Search for CONFIG_KERNEL_START=0x... in the kernel config — the virtual
- * address a powerpc kernel is linked at (KERNELBASE). Returns the value, or 0
- * if not found. */
-static unsigned long __attribute__((unused))
-get_kconfig_kernel_start(FILE *fp) {
-  const char *key = "CONFIG_KERNEL_START=";
-  size_t keylen = strlen(key);
+/* The virtual address a kernel config says the image was linked at, or 0 where
+ * it does not say.
+ *
+ * powerpc names it: CONFIG_KERNEL_START is KERNELBASE.
+ *
+ * mips names it in a crash-dump kernel alone, as CONFIG_PHYSICAL_START, which
+ * holds a virtual address there and overrides the board's. Otherwise the board
+ * decides (load-y in arch/mips/Makefile and arch/mips/<board>/Platform). Two
+ * are known here, both at the same address: Malta and the generic board, and
+ * Malta only without CONFIG_KVM_GUEST, which moved it. Any other board is
+ * declined. CONFIG_MIPS_GENERIC does not name the generic board, because others
+ * select it.
+ *
+ * mips writes these addresses sign-extended to 64 bits whatever the kernel's
+ * width, so the value is narrowed for a 32-bit kernel, and a kernel of the
+ * other width than this build is declined. */
+static unsigned long __attribute__((unused)) kconfig_link_base(FILE *fp) {
+  static const char ppc_start[] = "CONFIG_KERNEL_START=";
+  static const char mips_start[] = "CONFIG_PHYSICAL_START=";
+  unsigned long long ppc = 0, crash = 0;
+  int mips = 0, known_board = 0, kvm_guest = 0, is64 = 0;
   char buf[BUFSIZ];
 
   rewind(fp);
 
   while (fgets(buf, sizeof(buf), fp) != NULL) {
-    if (strncmp(buf, key, keylen) == 0)
-      return strtoul(buf + keylen, NULL, 0);
+    if (strncmp(buf, ppc_start, sizeof(ppc_start) - 1) == 0)
+      ppc = strtoull(buf + sizeof(ppc_start) - 1, NULL, 0);
+    else if (strncmp(buf, mips_start, sizeof(mips_start) - 1) == 0)
+      crash = strtoull(buf + sizeof(mips_start) - 1, NULL, 0);
+    else if (strcmp(buf, "CONFIG_MIPS=y\n") == 0)
+      mips = 1;
+    else if (strcmp(buf, "CONFIG_MIPS_MALTA=y\n") == 0 ||
+             strcmp(buf, "CONFIG_MIPS_GENERIC_KERNEL=y\n") == 0)
+      known_board = 1;
+    else if (strcmp(buf, "CONFIG_KVM_GUEST=y\n") == 0)
+      kvm_guest = 1;
+    else if (strcmp(buf, "CONFIG_64BIT=y\n") == 0)
+      is64 = 1;
   }
-  return 0;
+
+  if (!mips)
+    return ppc == (unsigned long)ppc ? (unsigned long)ppc : 0;
+
+  if (is64 != (sizeof(unsigned long) == 8))
+    return 0;
+  if (!crash && known_board && !kvm_guest)
+    crash = 0xffffffff80100000ull;
+  return (unsigned long)(is64 ? crash : crash & 0xffffffffull);
 }
 
 /* TEXT_OFFSET on arm64, as far as a kernel config settles it. Returns 1 and

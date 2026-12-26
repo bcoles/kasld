@@ -489,6 +489,122 @@ static void test_elf_stripped_declines(void) {
 
 /* System.map: _end - _text from the symbol addresses (64-bit addrs exercise
  * the 32-bit-safe accumulator). */
+/* The ELF and program headers of a kernel, or of something shaped like one, in
+ * the word size asked for. `load2` is a second loadable segment, or 0. Returns
+ * the length: the segments' contents are never read. */
+static size_t elf_headers(uint8_t *b, int is64, int be, unsigned machine,
+                          unsigned long long load, unsigned long long load2,
+                          int note) {
+  void (*put)(uint8_t *, uint64_t, int) = be ? put_be : put_le;
+  const size_t eh = is64 ? 64 : 52, ps = is64 ? 56 : 32;
+  size_t at = eh;
+  unsigned n = 0;
+
+  memset(b, 0, 512);
+  b[0] = 0x7f;
+  b[1] = 'E';
+  b[2] = 'L';
+  b[3] = 'F';
+  b[4] = is64 ? 2 : 1;
+  b[5] = be ? 2 : 1;
+  put(b + 16, 2, 2); /* ET_EXEC */
+  put(b + 18, machine, 2);
+  put(b + (is64 ? 32 : 28), eh, is64 ? 8 : 4);
+  put(b + (is64 ? 54 : 42), ps, 2);
+
+  /* What a toolchain puts ahead of the kernel's own segments on mips. */
+  put(b + at, 0x70000003, 4);
+  put(b + at + (is64 ? 16 : 8), load + 0x2e18, is64 ? 8 : 4);
+  at += ps, n++;
+  put(b + at, 1, 4);
+  put(b + at + (is64 ? 16 : 8), load, is64 ? 8 : 4);
+  at += ps, n++;
+  if (load2) {
+    put(b + at, 1, 4);
+    put(b + at + (is64 ? 16 : 8), load2, is64 ? 8 : 4);
+    at += ps, n++;
+  }
+  if (note) {
+    put(b + at, 4, 4);
+    put(b + at + (is64 ? 16 : 8), load + 0x930be8, is64 ? 8 : 4);
+    at += ps, n++;
+  }
+  put(b + (is64 ? 56 : 44), n, 2);
+  return at;
+}
+
+/* Where an ELF kernel was linked. The address is this architecture's own, so
+ * every target runs the same cases in its own word size. */
+static void test_elf_link_base(void) {
+  enum { MIPS = 8, PPC = 20, PPC64 = 21, ARM = 40, RISCV = 243 };
+  const int is64 = sizeof(unsigned long) == 8;
+  const unsigned long at = (unsigned long)VIRT_TEXT_PLAUSIBLE_MIN + 0x100000ul;
+  const unsigned long above = at + 0xe00000ul;
+  static const unsigned known[] = {MIPS, PPC, PPC64};
+  uint8_t b[512];
+  size_t n;
+
+  for (size_t i = 0; i < sizeof(known) / sizeof(known[0]); i++)
+    for (int be = 0; be < 2; be++) {
+      n = elf_headers(b, is64, be, known[i], at, above, 1);
+      wr("vmlinuz-lb", b, n);
+      TH_CHECK(kasld_link_base_from_elf("lb") == at);
+    }
+
+  /* A linker script that does not start its first segment at _text. */
+  n = elf_headers(b, is64, 0, ARM, at, 0, 1);
+  wr("vmlinuz-lb", b, n);
+  TH_CHECK(kasld_link_base_from_elf("lb") == 0);
+  n = elf_headers(b, is64, 0, RISCV, at, 0, 1);
+  wr("vmlinuz-lb", b, n);
+  TH_CHECK(kasld_link_base_from_elf("lb") == 0);
+
+  /* The two boot wrappers: no note segment, and linked low. */
+  n = elf_headers(b, is64, 0, MIPS, above, 0, 0);
+  wr("vmlinuz-lb", b, n);
+  TH_CHECK(kasld_link_base_from_elf("lb") == 0);
+  if (!kasld_addr_is_kernel_text(0x4000000ul)) {
+    n = elf_headers(b, is64, 1, PPC, 0x4000000ul, 0, 1);
+    wr("vmlinuz-lb", b, n);
+    TH_CHECK(kasld_link_base_from_elf("lb") == 0);
+  }
+
+  /* The kernel is found beside its wrapper, and the wrapper never stands in for
+   * it. A placeholder of zeros under the first name hides nothing. */
+  n = elf_headers(b, is64, 0, MIPS, above, 0, 0);
+  wr("vmlinuz-lb", b, n);
+  n = elf_headers(b, is64, 0, MIPS, at, 0, 1);
+  wr("vmlinux-lb", b, n);
+  TH_CHECK(kasld_link_base_from_elf("lb") == at);
+  wr("vmlinuz-lb", b, n);
+  memset(b, 0, sizeof(b));
+  wr("vmlinux-lb", b, sizeof(b));
+  TH_CHECK(kasld_link_base_from_elf("lb") == at);
+  rm_boot("vmlinux-lb");
+
+  /* The other word size: the address belongs to a kernel this build does not
+   * model, or is the lower half of one it does. */
+  n = elf_headers(b, !is64, 0, MIPS, 0x80100000ul, 0, 1);
+  wr("vmlinuz-lb", b, n);
+  TH_CHECK(kasld_link_base_from_elf("lb") == 0);
+
+  /* Cut short inside the program headers, before the note is reached; with
+   * entries half the size, so that every other one still lines up; and with a
+   * table far past the end. */
+  n = elf_headers(b, is64, 0, MIPS, at, 0, 1);
+  wr("vmlinuz-lb", b, n - 1);
+  TH_CHECK(kasld_link_base_from_elf("lb") == 0);
+  put_le(b + (is64 ? 54 : 42), is64 ? 28 : 16, 2);
+  put_le(b + (is64 ? 56 : 44), 5, 2);
+  wr("vmlinuz-lb", b, n);
+  TH_CHECK(kasld_link_base_from_elf("lb") == 0);
+  n = elf_headers(b, is64, 0, MIPS, at, 0, 1);
+  put_le(b + (is64 ? 32 : 28), 0xfffffff0ul, 4);
+  wr("vmlinuz-lb", b, n);
+  TH_CHECK(kasld_link_base_from_elf("lb") == 0);
+  rm_boot("vmlinuz-lb");
+}
+
 static void test_sysmap(void) {
   const char *m = "ffffffff81000000 T _text\n"
                   "ffffffff81000500 t some_fn\n"
@@ -860,6 +976,31 @@ static void test_component_text_offset(void) {
   clear_boot();
 }
 
+/* An ELF kernel with no symbol table states where it was linked and nothing
+ * about its size, and that is an answer: the artefact is not missing. */
+static void test_component_link_base(void) {
+  const int is64 = sizeof(unsigned long) == 8;
+  const unsigned long at = (unsigned long)VIRT_TEXT_PLAUSIBLE_MIN + 0x100000ul;
+  uint8_t b[512];
+  char want[80];
+  stage_capture_identity();
+  clear_boot();
+  size_t n = elf_headers(b, is64, 0, 8, at, 0, 1);
+  wr("vmlinux-" STAGED_RELEASE, b, n);
+  run_capture();
+  snprintf(want, sizeof(want), "virt_link_base conf=parsed value=%#lx", at);
+  TH_CHECK(strstr(cap, want) != NULL);
+  TH_CHECK(strstr(cap, "image_size") == NULL);
+  TH_CHECK(kernel_image_facts_main() == 0);
+
+  n = elf_headers(b, is64, 0, 8, at, 0, 0);
+  wr("vmlinux-" STAGED_RELEASE, b, n);
+  run_capture();
+  TH_CHECK(strstr(cap, "virt_link_base") == NULL);
+  rm_boot("vmlinux-" STAGED_RELEASE);
+  clear_boot();
+}
+
 /* An x86 bzImage: init_size bounds the footprint from above alone, so it feeds
  * the upper bound, and the lower bound comes from the compressed file's own
  * length instead. Emitting init_size as both is the failure this covers -- the
@@ -1039,6 +1180,7 @@ int main(void) {
   RUN(test_elf32_be);
   RUN(test_elf_partial_pair_is_not_exact);
   RUN(test_elf_stripped_declines);
+  RUN(test_elf_link_base);
   RUN(test_sysmap);
   RUN(test_sysmap_stext_fallback);
   RUN(test_zimage_table);
@@ -1053,6 +1195,7 @@ int main(void) {
   BEGIN_CATEGORY("component emission");
   RUN(test_component_exact_emits_both);
   RUN(test_component_text_offset);
+  RUN(test_component_link_base);
   RUN(test_component_upper_bound_source_emits_both_ends_apart);
   RUN(test_component_riscv_header_emits_max_only);
   RUN(test_component_upper_bound_does_not_hide_an_exact_source);

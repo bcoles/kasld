@@ -14,7 +14,8 @@
 // x86 also supplies both facts from boot_params (boot_params_facts.c).
 //
 // An arm64 Image header also states TEXT_OFFSET, which is where the image was
-// linked and not how large it is. It comes from here because the file does.
+// linked and not how large it is, and an ELF kernel states the link address
+// itself. Both come from here because the file does.
 //
 // An EFI zboot vmlinuz is a container, not a kernel image: the kernel inside it
 // declares its own extent, so reading that needs the payload's first bytes and
@@ -43,7 +44,8 @@ KASLD_EXPLAIN(
     "bzImage setup header, ELF vmlinux, System.map, arm32 zImage table, "
     "EFI zboot payload header, or a gzip ISIZE trailer) and emits it as a "
     "scalar fact bounding the KASLR window. An arm64 Image header also gives "
-    "TEXT_OFFSET. No privileges.");
+    "TEXT_OFFSET, and a mips or powerpc ELF kernel the address it was linked "
+    "at. No privileges.");
 KASLD_META("method:parsed\n"
            "phase:inference\n"
            "discloses:facts\n"
@@ -255,13 +257,23 @@ static void emit_text_offset(const char *release) {
   }
 }
 
+/* State the address the kernel was linked at, where the file is an ELF kernel
+ * whose program headers give it. */
+static void emit_link_base(const char *release) {
+  unsigned long link = kasld_link_base_from_elf(release);
+  if (link) {
+    kasld_info("kernel linked at: %#lx", link);
+    kasld_emit_scalar(SF_VIRT_LINK_BASE, link, CONF_PARSED);
+  }
+}
+
 /* Which of the two failure classes the /boot artefact is in, or 0 when it is
  * readable and simply parsed by nothing. The size readers swallow errno to keep
  * their own contract simple, so the question is asked again here, once, on the
  * path where it matters. */
 static int boot_artefact_class(const char *release) {
   static const char *const prefix[] = {"/boot/vmlinuz-", "/boot/Image-",
-                                       "/boot/System.map-"};
+                                       "/boot/vmlinux-", "/boot/System.map-"};
   char path[512];
   int denied = 0;
   for (size_t i = 0; i < sizeof(prefix) / sizeof(prefix[0]); i++) {
@@ -286,6 +298,7 @@ int main(void) {
   const char *rel = uts.release;
 
   emit_text_offset(rel);
+  emit_link_base(rel);
 
   /* One ordered search for statements about the footprint (_end - _text,
    * includes BSS), ending at the first that gives it exactly. Which END each

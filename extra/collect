@@ -292,12 +292,13 @@ grab_tree() {
 # boot_image PATH MODE:
 #   hdr  : also capture a small (<=HDR_BYTES) real header prefix when readable
 #          — kernel image only, whose leading bytes are the EFI/PE boot stub
-#          (not kernel addresses). The harness lays this prefix down and
+#          or, for an ELF kernel, its ELF and program headers (the addresses
+#          it was linked at, no symbols). The harness lays this prefix down and
 #          truncate-extends it, so the exact-size header estimate (arm64/
 #          riscv64 Image header) replays faithfully. Costs a few KiB, and
 #          nothing on the common root-only case.
-#   size : size only. System.map/vmlinux bytes are kernel symbol addresses we
-#          keep out of the corpus, and only their length is ever read.
+#   size : size only. System.map bytes are kernel symbol addresses, which no
+#          capture carries, and only their length is ever read.
 SIZES="$OUT/sizes.txt"
 : > "$SIZES"
 HDR_BYTES=4096
@@ -396,7 +397,7 @@ grab "/boot/config-$REL"
 grab /proc/config.gz
 boot_image "/boot/vmlinuz-$REL" hdr
 boot_image "/boot/Image-$REL" hdr
-boot_image "/boot/vmlinux-$REL" size
+boot_image "/boot/vmlinux-$REL" hdr
 boot_image "/boot/System.map-$REL" size
 
 if [ "$WANT_KALLSYMS" -eq 1 ]; then

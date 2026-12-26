@@ -94,6 +94,40 @@ kasld_scalar_fact_value(const struct evidence_set *ev,
   return 0;
 }
 
+/* The non-zero value of `fact` that its most trusted observations agree on, or
+ * 0 where there is none or they disagree. *conf is their confidence.
+ *
+ * For a fact that several sources state independently and that must be either
+ * right or absent. Arrival order decides nothing here: a stale file read first
+ * does not displace a better source, and two equal ones that differ describe
+ * different kernels with nothing to choose between them. */
+static inline unsigned long
+kasld_scalar_fact_agreed(const struct evidence_set *ev,
+                         enum kasld_scalar_fact fact,
+                         enum kasld_confidence *conf) {
+  unsigned long value = 0;
+  int found = 0, agreed = 0;
+
+  *conf = CONF_UNKNOWN;
+  for (int i = 0; i < ev->n_obs; i++) {
+    const struct observation *o = &ev->obs[i];
+    if (!o->valid || o->value_kind != OBS_SCALAR || o->scalar_fact != fact ||
+        o->scalar_value == 0)
+      continue;
+    if (!found || o->conf > *conf) {
+      value = o->scalar_value;
+      *conf = o->conf;
+      found = agreed = 1;
+    } else if (o->conf == *conf && o->scalar_value != value) {
+      agreed = 0;
+    }
+  }
+  if (agreed)
+    return value;
+  *conf = CONF_UNKNOWN;
+  return 0;
+}
+
 /* A scalar fact's value together with whether it was present at all.
  *
  * kasld_scalar_fact_value() above skips a zero-valued observation, so it cannot
@@ -377,10 +411,21 @@ static inline int kasld_image_link_base(const struct evidence_set *ev,
   *out = kasld_link_base_from_vmalloc(ev, base, conf);
   return *out != 0;
 #else
-  if (q != Q_VIRT_IMAGE_BASE)
-    return 0;
-  *out = kasld_scalar_fact_value(ev, SF_VIRT_LINK_BASE, conf, NULL);
-  return *out != 0;
+  unsigned long linked = kasld_scalar_fact_agreed(ev, SF_VIRT_LINK_BASE, conf);
+  if (linked && q == Q_VIRT_IMAGE_BASE) {
+    *out = linked;
+    return 1;
+  }
+#ifdef directmap_virt_to_phys
+  /* The direct map is fixed at build time, so the address the image was linked
+   * at names a physical one. */
+  if (linked >= (unsigned long)PAGE_OFFSET && q == Q_PHYS_IMAGE_BASE) {
+    *out = directmap_virt_to_phys(linked);
+    return 1;
+  }
+#endif
+  *conf = CONF_UNKNOWN;
+  return 0;
 #endif
 }
 

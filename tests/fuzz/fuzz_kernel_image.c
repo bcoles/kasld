@@ -157,6 +157,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   check_bound(kasld_image_size_from_zimage, "zimage");
   check_bound(kasld_image_size_from_vmlinuz, "vmlinuz");
 
+  /* The link address is taken from a segment the file's own offsets lead to,
+   * and a slide is measured from it, so it must be where a kernel can be. */
+  unsigned long link = kasld_link_base_from_elf(FUZZ_RELEASE);
+  FUZZ_REQUIRE(link == 0 || kasld_addr_is_kernel_text(link));
+
   /* The corroborated zboot reader decompresses a prefix, so it walks a real
    * decompressor over fuzzer bytes as well as the header arithmetic. */
   enum kasld_image_bound zb = KIMG_BOUND_NONE;
