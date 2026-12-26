@@ -57,6 +57,18 @@ static const char *ENABLED_CFG =
 static const char *KERNEL_START_CFG = "CONFIG_PAGE_OFFSET=0xb0000000\n"
                                       "CONFIG_KERNEL_START=0xc2000000\n";
 
+/* arm64 configs from either side of TEXT_OFFSET going to zero, in the order the
+ * debug menu writes them. The option is named by every config that predates the
+ * change and by none that follows it. */
+#define ARM64_HEAD "CONFIG_ARM64=y\nCONFIG_PHYSICAL_START=0x1000000\n"
+#define ARM64_TAIL "# CONFIG_ARM64_RELOC_TEST is not set\n"
+static const char *TEXT_OFFSET_CFG =
+    ARM64_HEAD "# CONFIG_ARM64_RANDOMIZE_TEXT_OFFSET is not set\n" ARM64_TAIL;
+static const char *TEXT_OFFSET_RANDOM_CFG =
+    ARM64_HEAD "CONFIG_ARM64_RANDOMIZE_TEXT_OFFSET=y\n" ARM64_TAIL;
+static const char *NO_TEXT_OFFSET_CFG = ARM64_HEAD ARM64_TAIL;
+static const char *CUT_ARM64_CFG = ARM64_HEAD;
+
 static void write_file(const char *rel, const char *content) {
   th_sysroot_write(rel, content);
 }
@@ -204,6 +216,37 @@ static void test_kernel_start_is_the_link_address(void) {
   TH_CHECK(strstr(cap, "virt_link_base") == NULL);
 }
 
+/* Zero is stated as firmly as the offset is, because a reader that sees neither
+ * has to treat the kernel as one that might have either. Three configs say
+ * nothing: one whose offset was chosen at build time, one that stops before the
+ * place the option would be, and one for another architecture. */
+static void test_text_offset_from_the_debug_option(void) {
+  char keyed[300];
+  stage_identity();
+  snprintf(keyed, sizeof(keyed), "/boot/config-%s", STAGED_RELEASE);
+  write_file(keyed, TEXT_OFFSET_CFG);
+  run_capture();
+  TH_CHECK(strstr(cap, "text_offset conf=parsed value=0x80000") != NULL);
+  write_file(keyed, NO_TEXT_OFFSET_CFG);
+  run_capture();
+  rm_file(keyed);
+  TH_CHECK(strstr(cap, "text_offset conf=parsed value=0x0") != NULL);
+
+  write_file("/boot/config", TEXT_OFFSET_CFG);
+  run_capture();
+  TH_CHECK(strstr(cap, "text_offset conf=heuristic value=0x80000") != NULL);
+
+  const char *const silent[] = {TEXT_OFFSET_RANDOM_CFG, CUT_ARM64_CFG,
+                                "CONFIG_PHYSICAL_START=0x1000000\n" ARM64_TAIL};
+  for (size_t i = 0; i < sizeof(silent) / sizeof(silent[0]); i++) {
+    write_file("/boot/config", silent[i]);
+    run_capture();
+    TH_CHECK(strstr(cap, "physical_start") != NULL);
+    TH_CHECK(strstr(cap, "text_offset") == NULL);
+  }
+  rm_file("/boot/config");
+}
+
 /* CONFIG_RANDOMIZE_BASE=y is stated in its own right rather than inferred from
  * the absence of the disabled signal, and carries the provenance of the file it
  * came from -- an unkeyed config is not bound to the running kernel, so its
@@ -239,6 +282,7 @@ int main(void) {
   RUN(test_keyed_beats_unkeyed);
   RUN(test_partial_config_asserts_nothing);
   RUN(test_kernel_start_is_the_link_address);
+  RUN(test_text_offset_from_the_debug_option);
   RUN(test_enabled_config_states_the_option);
   return TEST_DONE();
 }

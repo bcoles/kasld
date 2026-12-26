@@ -156,6 +156,41 @@ get_kconfig_kernel_start(FILE *fp) {
   return 0;
 }
 
+/* TEXT_OFFSET on arm64, as far as a kernel config settles it. Returns 1 and
+ * writes the offset, or 0 where the config does not say.
+ *
+ * CONFIG_ARM64_RANDOMIZE_TEXT_OFFSET existed for as long as the constant was
+ * nonzero and had no dependencies, so a config from such a kernel always names
+ * it: "not set" states the default. "=y" gives the image a random offset this
+ * file does not record. A config that never names it belongs to a kernel with
+ * no offset -- if the file is whole. CONFIG_ARM64_RELOC_TEST ends the menu the
+ * option was in, so its line shows the file was read past the place. */
+static int __attribute__((unused))
+kconfig_arm64_text_offset(FILE *fp, unsigned long *offset) {
+  static const char opt[] = "CONFIG_ARM64_RANDOMIZE_TEXT_OFFSET";
+  static const char last[] = "CONFIG_ARM64_RELOC_TEST";
+  char buf[BUFSIZ];
+  int past = 0;
+
+  *offset = 0;
+  if (!is_kconfig_set(fp, "CONFIG_ARM64"))
+    return 0;
+
+  rewind(fp);
+  while (fgets(buf, sizeof(buf), fp) != NULL) {
+    const char *name = strncmp(buf, "# ", 2) == 0 ? buf + 2 : buf;
+    if (strncmp(name, opt, sizeof(opt) - 1) == 0) {
+      if (strncmp(name + sizeof(opt) - 1, " is not set", 11) != 0)
+        return 0;
+      *offset = 0x80000ul;
+      return 1;
+    }
+    if (strncmp(name, last, sizeof(last) - 1) == 0)
+      past = 1;
+  }
+  return past;
+}
+
 /* Check if the kernel was compiled with KASLR support
  * (CONFIG_RANDOMIZE_BASE=y).
  *

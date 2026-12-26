@@ -13,6 +13,9 @@
 //     size) — at or below the footprint, so emits SF_IMAGE_SIZE_MIN only.
 // x86 also supplies both facts from boot_params (boot_params_facts.c).
 //
+// An arm64 Image header also states TEXT_OFFSET, which is where the image was
+// linked and not how large it is. It comes from here because the file does.
+//
 // An EFI zboot vmlinuz is a container, not a kernel image: the kernel inside it
 // declares its own extent, so reading that needs the payload's first bytes and
 // therefore a decompressor. Where none is available the container is sized by
@@ -39,7 +42,8 @@ KASLD_EXPLAIN(
     "Reads the kernel image size from /boot (EFI/PE Image header, x86 "
     "bzImage setup header, ELF vmlinux, System.map, arm32 zImage table, "
     "EFI zboot payload header, or a gzip ISIZE trailer) and emits it as a "
-    "scalar fact bounding the KASLR window. No privileges.");
+    "scalar fact bounding the KASLR window. An arm64 Image header also gives "
+    "TEXT_OFFSET. No privileges.");
 KASLD_META("method:parsed\n"
            "phase:inference\n"
            "discloses:facts\n"
@@ -220,6 +224,37 @@ static unsigned long zboot_declared_size(const char *release,
   return 0;
 }
 
+/* State how far above KIMAGE_VADDR an arm64 image is linked, where its header
+ * says. The file is an Image, bare or gzipped; no other architecture's image
+ * carries the magic, and an EFI zboot container is newer than the offset. */
+static void emit_text_offset(const char *release) {
+  static const char *const prefix[] = {"/boot/vmlinuz-", "/boot/Image-"};
+  char path[256];
+
+  for (size_t i = 0; i < sizeof(prefix) / sizeof(prefix[0]); i++) {
+    snprintf(path, sizeof(path), "%s%s", prefix[i], release);
+    int fd = kasld_open(path, O_RDONLY);
+    if (fd < 0)
+      continue;
+
+    uint8_t hdr[64];
+    size_t got = 0;
+    if (read_exactly(fd, hdr, sizeof(hdr)) == 0)
+      got = sizeof(hdr);
+    if (got && hdr[0] == 0x1f && hdr[1] == 0x8b && lseek(fd, 0, SEEK_SET) == 0)
+      got = payload_prefix(fd, hdr, sizeof(hdr)); /* takes the descriptor */
+    else
+      close(fd);
+
+    unsigned long offset;
+    if (kasld_arm64_text_offset_from_prefix(hdr, got, &offset)) {
+      kasld_info("arm64 TEXT_OFFSET: %#lx", offset);
+      kasld_emit_scalar(SF_TEXT_OFFSET, offset, CONF_PARSED);
+      return;
+    }
+  }
+}
+
 /* Which of the two failure classes the /boot artefact is in, or 0 when it is
  * readable and simply parsed by nothing. The size readers swallow errno to keep
  * their own contract simple, so the question is asked again here, once, on the
@@ -249,6 +284,8 @@ int main(void) {
   if (kasld_uname(&uts) != 0)
     return 0;
   const char *rel = uts.release;
+
+  emit_text_offset(rel);
 
   /* One ordered search for statements about the footprint (_end - _text,
    * includes BSS), ending at the first that gives it exactly. Which END each

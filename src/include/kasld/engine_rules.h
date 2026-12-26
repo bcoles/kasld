@@ -14,6 +14,7 @@
 #ifndef KASLD_ENGINE_RULES_H
 #define KASLD_ENGINE_RULES_H
 
+#include "arm64_vmalloc.h"
 #include "engine.h"
 
 #include <stdio.h>
@@ -254,10 +255,72 @@ kasld_load_physical_addr(const struct evidence_set *ev,
   return addr;
 }
 
+#if IMAGE_LINK_BASE == LINK_BASE_VMALLOC_START
+/* The address _text was linked at, from the size of the vmalloc area that
+ * starts there, or 0 where the evidence does not single one out.
+ *
+ * Several layouts can have one size, in different halves of the address space
+ * or with a different region reserved below, and `base` separates them: the
+ * image is mapped inside the vmalloc area, so a layout whose area does not hold
+ * the resolved base is not the target's. Layouts that still disagree are
+ * declined rather than ranked.
+ *
+ * Capped below the sound floor for the reason arm64_va_bits_from_vmalloc is: a
+ * container can state any size. */
+static inline unsigned long
+kasld_link_base_from_vmalloc(const struct evidence_set *ev, unsigned long base,
+                             enum kasld_confidence *conf) {
+  enum kasld_confidence span_conf = CONF_UNKNOWN, off_conf = CONF_UNKNOWN;
+  unsigned long stated = 0, link = 0;
+  const unsigned long span =
+      kasld_scalar_fact_value(ev, SF_VMALLOC_TOTAL, &span_conf, NULL);
+  const int have_stated =
+      kasld_scalar_fact_present(ev, SF_TEXT_OFFSET, &stated, &off_conf, NULL);
+
+  *conf = CONF_UNKNOWN;
+  if (!span || !base)
+    return 0;
+
+  struct arm64_vmalloc_layout fit[ARM64_VMALLOC_LAYOUTS_MAX];
+  const int n = arm64_vmalloc_layouts(
+      span, kasld_page_size_observed(ev, NULL, NULL),
+      kasld_scalar_fact_value(ev, SF_STRUCT_PAGE_BYTES, NULL, NULL), fit,
+      ARM64_VMALLOC_LAYOUTS_MAX);
+  if (n > ARM64_VMALLOC_LAYOUTS_MAX)
+    return 0;
+
+  for (int i = 0; i < n; i++) {
+    unsigned long at = fit[i].start;
+    if (base < at || base - at >= span)
+      continue;
+    if (have_stated)
+      at += stated;
+    else if (fit[i].text_offset == ARM64_TEXT_OFFSET_DEFAULT)
+      at += ARM64_TEXT_OFFSET_DEFAULT_VALUE;
+    else if (fit[i].text_offset == ARM64_TEXT_OFFSET_EITHER)
+      return 0;
+    if (link && link != at)
+      return 0;
+    link = at;
+  }
+  if (!link || base < link)
+    return 0;
+
+  *conf = kasld_conf_min(span_conf, CONF_HEURISTIC);
+  if (have_stated)
+    *conf = kasld_conf_min(*conf, off_conf);
+  return link;
+}
+#endif
+
 /* The address the running kernel's _text was linked at, on the axis `q` names
  * (Q_VIRT_IMAGE_BASE or Q_PHYS_IMAGE_BASE), from wherever this architecture
  * keeps it (IMAGE_LINK_BASE in api.h). Returns 1 and sets *out, and *conf to
  * how well it is known; returns 0 where a caller must decline.
+ *
+ * `base` is the image base this run settled on for the same axis, or 0 where it
+ * has none. It is evidence about which build the target is, on an architecture
+ * where the other evidence fits several.
  *
  * Declining is the ordinary answer on several architectures. This build's own
  * default is never substituted for it: a slide measured from another kernel's
@@ -269,10 +332,11 @@ kasld_load_physical_addr(const struct evidence_set *ev,
  * so the physical axis carries the answer and the report applies it to both. */
 static inline int kasld_image_link_base(const struct evidence_set *ev,
                                         enum kasld_quantity q,
-                                        unsigned long *out,
+                                        unsigned long base, unsigned long *out,
                                         enum kasld_confidence *conf) {
   *out = 0;
   *conf = CONF_UNKNOWN;
+  (void)base;
 #if IMAGE_LINK_BASE == LINK_BASE_CONSTANT
   (void)ev;
   if (q == Q_VIRT_IMAGE_BASE) {
@@ -307,6 +371,11 @@ static inline int kasld_image_link_base(const struct evidence_set *ev,
 #endif
   *conf = CONF_UNKNOWN;
   return 0;
+#elif IMAGE_LINK_BASE == LINK_BASE_VMALLOC_START
+  if (q != Q_VIRT_IMAGE_BASE)
+    return 0;
+  *out = kasld_link_base_from_vmalloc(ev, base, conf);
+  return *out != 0;
 #else
   if (q != Q_VIRT_IMAGE_BASE)
     return 0;

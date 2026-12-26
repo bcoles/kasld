@@ -217,6 +217,29 @@ kasld_image_extent_from_prefix(const uint8_t *p, size_t n, int established,
       magic == KIMG_MAGIC_RISCV ? KIMG_BOUND_UPPER : KIMG_BOUND_EXACT, bound);
 }
 
+/* TEXT_OFFSET from the first 64 bytes of a decompressed arm64 Image: how far
+ * above KIMAGE_VADDR its _text is linked. Returns 1 and writes it, or 0 where
+ * the prefix does not state one.
+ *
+ * The header carries the build's own value at offset 8, zero included
+ * (arch/arm64/kernel/image.h). Documentation/arm64/booting.rst makes the
+ * field meaningful only where image_size is nonzero, and the kernel asserts
+ * that the offset is below 2 MiB and a multiple of 4 KiB. */
+__attribute__((unused)) static int
+kasld_arm64_text_offset_from_prefix(const uint8_t *p, size_t n,
+                                    unsigned long *offset) {
+  *offset = 0;
+  if (n < 60 || kasld_rd_le32(p + 56) != KIMG_MAGIC_ARM64 ||
+      kasld_rd_le64(p + 16) == 0)
+    return 0;
+
+  uint64_t v = kasld_rd_le64(p + 8);
+  if (v >= 0x200000u || (v & 0xfffu) != 0)
+    return 0;
+  *offset = (unsigned long)v;
+  return 1;
+}
+
 /* Read image_size from a Linux EFI/PE Image header (arm64, riscv64).
  * The header (arch/arm64/include/asm/image.h, arch/riscv/include/asm/image.h)
  * places image_size as a u64 LE field at byte offset 16, with "MZ" at offset 0

@@ -7552,8 +7552,8 @@ static void test_image_link_base(void) {
   /* No evidence. Only a constant answers, and a value this build assumes is
    * never one. */
   engine_init(&e);
-  int hv = kasld_image_link_base(&e.ev, Q_VIRT_IMAGE_BASE, &v, &vc);
-  int hp = kasld_image_link_base(&e.ev, Q_PHYS_IMAGE_BASE, &p, &pc);
+  int hv = kasld_image_link_base(&e.ev, Q_VIRT_IMAGE_BASE, 0, &v, &vc);
+  int hp = kasld_image_link_base(&e.ev, Q_PHYS_IMAGE_BASE, 0, &p, &pc);
 #if defined(__s390x__)
   TH_CHECK(hv && v == 0x100000ul && vc == CONF_PARSED);
   TH_CHECK(hp && p == 0x100000ul && pc == CONF_PARSED);
@@ -7575,8 +7575,8 @@ static void test_image_link_base(void) {
       mk_scalar(SF_PHYS_KERNEL_ALIGN, 0x200000ul, CONF_PARSED);
   evidence_add(&e.ev, &s);
   evidence_add(&e.ev, &a);
-  hv = kasld_image_link_base(&e.ev, Q_VIRT_IMAGE_BASE, &v, &vc);
-  hp = kasld_image_link_base(&e.ev, Q_PHYS_IMAGE_BASE, &p, &pc);
+  hv = kasld_image_link_base(&e.ev, Q_VIRT_IMAGE_BASE, 0, &v, &vc);
+  hp = kasld_image_link_base(&e.ev, Q_PHYS_IMAGE_BASE, 0, &p, &pc);
   TH_CHECK(hp && p == 0x2000000ul && pc == CONF_PARSED);
 #if defined(__x86_64__)
   TH_CHECK(hv && v == 0xffffffff82000000ul && vc == CONF_PARSED);
@@ -7591,11 +7591,96 @@ static void test_image_link_base(void) {
   unsigned long linked = (unsigned long)PAGE_OFFSET + 0x100000ul;
   struct observation l = mk_scalar(SF_VIRT_LINK_BASE, linked, CONF_HEURISTIC);
   evidence_add(&e.ev, &l);
-  hv = kasld_image_link_base(&e.ev, Q_VIRT_IMAGE_BASE, &v, &vc);
-  hp = kasld_image_link_base(&e.ev, Q_PHYS_IMAGE_BASE, &p, &pc);
+  hv = kasld_image_link_base(&e.ev, Q_VIRT_IMAGE_BASE, 0, &v, &vc);
+  hp = kasld_image_link_base(&e.ev, Q_PHYS_IMAGE_BASE, 0, &p, &pc);
   TH_CHECK(hv && v == linked && vc == CONF_HEURISTIC);
   TH_CHECK(!hp && p == 0 && pc == CONF_UNKNOWN);
 #endif
+}
+
+/* arm64 links the image where the vmalloc area starts, and the size of that
+ * area says which layout the kernel has. The sizes are what booted kernels
+ * print, and the link addresses are what their symbol tables state for _text.
+ * Nothing here may exceed CONF_HEURISTIC: a container can state any size. */
+static void test_image_link_base_from_vmalloc(void) {
+#if defined(__aarch64__)
+  static struct engine e;
+  const long none = -1;
+  static const struct {
+    unsigned long kb, page;
+    long text_offset;
+    unsigned long base, want;
+  } cases[] = {
+      /* The newest layout, at 48 bits and at 52 on hardware that has them. */
+      {135288315904ul, 4096, -1, 0xffffa25a03400000ul, 0xffff800080000000ul},
+      {70863806464ul, 4096, -1, 0xffffa25a03400000ul, 0xffff800080000000ul},
+      /* A 128 MiB module window below the area, at 48 bits and at 39. */
+      {133143592960ul, 4096, -1, 0xffffa25a03400000ul, 0xffff800008000000ul},
+      {259653632ul, 4096, -1, 0xffffffd003400000ul, 0xffffffc008000000ul},
+      /* Before the halves of the address space changed places, the image was
+       * linked TEXT_OFFSET above the start. The header outranks the default. */
+      {135290290112ul, 4096, -1, 0xffff2ab608c80000ul, 0xffff000008080000ul},
+      {135290290112ul, 4096, 0, 0xffff2ab608c80000ul, 0xffff000008000000ul},
+      {135290290112ul, 4096, 0x5000, 0xffff2ab608c80000ul,
+       0xffff000008005000ul},
+      /* The same size again just after they did. The base says which half, and
+       * in the upper one kernels were built both with the offset and without,
+       * so it has to be stated. */
+      {133009506240ul, 65536, -1, 0xffff2ab608c80000ul, 0xffff000010080000ul},
+      {133009506240ul, 65536, -1, 0xffffa25a03400000ul, 0},
+      {133009506240ul, 65536, 0, 0xffffa25a03400000ul, 0xffff800010000000ul},
+      {133009506240ul, 65536, 0x80000, 0xffffa25a03480000ul,
+       0xffff800010080000ul},
+      /* Two layouts that agree on the size and both hold the base. */
+      {33128384ul, 16384, -1, 0xfffffff08e88f000ul, 0},
+      /* No base, a base in no layout's area, one below the link address, and a
+       * size nothing modelled has. */
+      {135288315904ul, 4096, -1, 0, 0},
+      {135288315904ul, 4096, -1, 0xffff2ab608c80000ul, 0},
+      {135290290112ul, 4096, 0x80000, 0xffff000008040000ul, 0},
+      {135288315905ul, 4096, -1, 0xffffa25a03400000ul, 0},
+  };
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    unsigned long v = 1, p = 1;
+    enum kasld_confidence vc = CONF_PARSED, pc = CONF_PARSED;
+    engine_init(&e);
+    struct observation s =
+        mk_scalar(SF_VMALLOC_TOTAL, cases[i].kb * 1024ul, CONF_PARSED);
+    struct observation g = mk_scalar(SF_PAGE_SIZE, cases[i].page, CONF_PARSED);
+    evidence_add(&e.ev, &s);
+    evidence_add(&e.ev, &g);
+    if (cases[i].text_offset != none) {
+      struct observation o = mk_scalar(
+          SF_TEXT_OFFSET, (unsigned long)cases[i].text_offset, CONF_PARSED);
+      evidence_add(&e.ev, &o);
+    }
+    int hv =
+        kasld_image_link_base(&e.ev, Q_VIRT_IMAGE_BASE, cases[i].base, &v, &vc);
+    TH_CHECK(hv == (cases[i].want != 0) && v == cases[i].want);
+    TH_CHECK(vc == (hv ? CONF_HEURISTIC : CONF_UNKNOWN));
+    /* Nothing defines a physical link address. */
+    TH_CHECK(!kasld_image_link_base(&e.ev, Q_PHYS_IMAGE_BASE, 0x40200000ul, &p,
+                                    &pc));
+    TH_CHECK(p == 0 && pc == CONF_UNKNOWN);
+  }
+
+  /* No better known than the weaker of the size and the stated offset. */
+  for (int weak = 0; weak < 2; weak++) {
+    unsigned long v = 0;
+    enum kasld_confidence vc = CONF_PARSED;
+    engine_init(&e);
+    struct observation s = mk_scalar(SF_VMALLOC_TOTAL, 135288315904ul * 1024ul,
+                                     weak ? CONF_PARSED : CONF_BRUTE);
+    struct observation o =
+        mk_scalar(SF_TEXT_OFFSET, 0, weak ? CONF_BRUTE : CONF_PARSED);
+    evidence_add(&e.ev, &s);
+    evidence_add(&e.ev, &o);
+    TH_CHECK(kasld_image_link_base(&e.ev, Q_VIRT_IMAGE_BASE,
+                                   0xffffa25a03400000ul, &v, &vc));
+    TH_CHECK(vc == CONF_BRUTE);
+  }
+#endif
+  TH_CHECK(1);
 }
 
 /* virt_kaslr_disabled_pin: SF_VIRT_KASLR_DISABLED + the arch's compile-time
@@ -10917,6 +11002,7 @@ int main(void) {
   BEGIN_CATEGORY("KASLR-off pin");
   RUN(test_load_physical_addr);
   RUN(test_image_link_base);
+  RUN(test_image_link_base_from_vmalloc);
   RUN(test_virt_kaslr_disabled_pin);
   RUN(test_virt_kaslr_disabled_pin_learned);
   RUN(test_virt_kaslr_disabled_pin_learned_unaligned);

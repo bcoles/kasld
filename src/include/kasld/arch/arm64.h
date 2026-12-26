@@ -171,12 +171,15 @@ static inline int arm64_modern_layout_proven(unsigned long witness,
 // arch/arm64/mm/init.c arm64_memblock_init()
 #define LINEAR_MAP_ANCHOR LM_ANCHOR_UNKNOWABLE
 // IMAGE_LINK_BASE: _text is linked at KIMAGE_VADDR, which follows the build's
-// address width and has moved between releases for the same width.
+// address width and has moved between releases for the same width. It is where
+// the vmalloc area starts in every one of them, KIMAGE_VADDR and VMALLOC_START
+// both being MODULES_END.
 // UNSLID_RUNS_AT_LINK_BASE stays 0: an un-randomized kernel keeps the part of
 // its load address below 2 MiB, which is zero only for a loader that honours
 // the boot protocol.
-// arch/arm64/kernel/vmlinux.lds.S; arch/arm64/include/asm/memory.h
-#define IMAGE_LINK_BASE LINK_BASE_VARIES
+// arch/arm64/kernel/vmlinux.lds.S; arch/arm64/include/asm/memory.h;
+// arch/arm64/include/asm/pgtable.h
+#define IMAGE_LINK_BASE LINK_BASE_VMALLOC_START
 #define DIRECTMAP_STATIC 0
 #define TEXT_TRACKS_DIRECTMAP 0
 

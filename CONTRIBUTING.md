@@ -955,13 +955,15 @@ analysing one. `LINK_BASE_CONSTANT` where every kernel the architecture can
 randomize is linked at one address: the header also defines `LINK_BASE_VIRT`, and
 `LINK_BASE_PHYS` where the image has a physical address it was built for.
 `LINK_BASE_LOAD_PHYSICAL_ADDR` on x86, where it follows from a build option a run
-can read. `LINK_BASE_VARIES` everywhere else: the slide is then reported only
-where a source states `SF_VIRT_LINK_BASE`, and is otherwise unknown. Do not
-answer `LINK_BASE_CONSTANT` from the default configuration. A slide measured from
-the wrong address is not implausible, so nothing downstream catches it. The
-optional `UNSLID_RUNS_AT_LINK_BASE` goes with it: 1 where a kernel that was not
-randomized always runs at its virtual link address, which proves a slide of zero
-without the address being known.
+can read. `LINK_BASE_VMALLOC_START` on arm64, whose image is linked where the
+vmalloc area starts: the size in `/proc/meminfo` identifies the layout, and the
+answer is never better than likely. `LINK_BASE_VARIES` everywhere else: the slide
+is then reported only where a source states `SF_VIRT_LINK_BASE`, and is otherwise
+unknown. Do not answer `LINK_BASE_CONSTANT` from the default configuration. A
+slide measured from the wrong address is not implausible, so nothing downstream
+catches it. The optional `UNSLID_RUNS_AT_LINK_BASE` goes with it: 1 where a kernel
+that was not randomized always runs at its virtual link address, which proves a
+slide of zero without the address being known.
 
 Every other axis an architecture header may define is **optional**, and `api.h`
 supplies a default when it is omitted. Each default is the conservative answer
@@ -1097,7 +1099,7 @@ separate question: a permissive answer to one does not license the others.
 | `TEXT_TRACKS_DIRECTMAP` | 0 / 1 | Whether kernel text slides with the linear map |
 | `DIRECTMAP_STATIC` | 0 / 1 | Whether the compile-time direct-map projection holds at runtime |
 | `IMAGE_BASE_RESIDUE_FIXED` | 0 / 1 | Whether `_text`'s residue modulo `KASLR_VIRT_ALIGN` is an architectural constant rather than config-dependent |
-| `IMAGE_LINK_BASE` | `LINK_BASE_CONSTANT` / `LINK_BASE_LOAD_PHYSICAL_ADDR` / `LINK_BASE_VARIES` | Where the address the image was linked at, which a slide is measured from, comes from |
+| `IMAGE_LINK_BASE` | `LINK_BASE_CONSTANT` / `LINK_BASE_LOAD_PHYSICAL_ADDR` / `LINK_BASE_VMALLOC_START` / `LINK_BASE_VARIES` | Where the address the image was linked at, which a slide is measured from, comes from |
 
 A larger set of arch axes is *optional*: `api.h` supplies a default when the
 header omits one, and every default is the conservative answer — the weakest

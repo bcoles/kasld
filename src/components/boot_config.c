@@ -133,6 +133,13 @@ int main(void) {
     kasld_emit_scalar(SF_VIRT_LINK_BASE, kernel_start, cfg_conf);
   }
 
+  /* TEXT_OFFSET — how far above KIMAGE_VADDR an arm64 kernel is linked. */
+  unsigned long text_offset;
+  if (kconfig_arm64_text_offset(fp, &text_offset)) {
+    kasld_info("arm64 TEXT_OFFSET: %#lx", text_offset);
+    kasld_emit_scalar(SF_TEXT_OFFSET, text_offset, cfg_conf);
+  }
+
   emit_randomize_base(fp, cfg_conf);
 
   /* CONFIG_KASAN=y forces the direct-map randomization off at runtime

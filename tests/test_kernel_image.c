@@ -105,6 +105,49 @@ static void test_image_header(void) {
   TH_CHECK(bnd == KIMG_BOUND_EXACT);
 }
 
+/* An arm64 header that states a text_offset, at offset 8. */
+static void arm64_header(uint8_t b[64], uint64_t text_offset,
+                         uint64_t image_size) {
+  memset(b, 0, 64);
+  b[0] = 0x4d;
+  b[1] = 0x5a; /* "MZ" */
+  put_le(b + 8, text_offset, 8);
+  put_le(b + 16, image_size, 8);
+  put_le(b + 56, KIMG_MAGIC_ARM64, 4);
+}
+
+/* Zero is the value on every current kernel and has to be told from a header
+ * that states none, so the answer and the value are separate. */
+static void test_arm64_text_offset(void) {
+  const uint64_t size = 24u * 1024 * 1024;
+  uint8_t b[64];
+  unsigned long v = 1;
+
+  arm64_header(b, 0, size);
+  TH_CHECK(kasld_arm64_text_offset_from_prefix(b, sizeof(b), &v) && v == 0);
+  arm64_header(b, 0x80000, size);
+  TH_CHECK(kasld_arm64_text_offset_from_prefix(b, 60, &v) && v == 0x80000);
+  arm64_header(b, 0x1ff000, size);
+  TH_CHECK(kasld_arm64_text_offset_from_prefix(b, 60, &v) && v == 0x1ff000);
+
+  /* The magic is the last field, so a shorter prefix has not shown it. */
+  TH_CHECK(!kasld_arm64_text_offset_from_prefix(b, 59, &v) && v == 0);
+  /* Values the kernel refuses to build. */
+  arm64_header(b, 0x200000, size);
+  TH_CHECK(!kasld_arm64_text_offset_from_prefix(b, 64, &v) && v == 0);
+  arm64_header(b, 0x80800, size);
+  TH_CHECK(!kasld_arm64_text_offset_from_prefix(b, 64, &v) && v == 0);
+  arm64_header(b, (uint64_t)1 << 32, size);
+  TH_CHECK(!kasld_arm64_text_offset_from_prefix(b, 64, &v) && v == 0);
+  /* Without image_size the field's byte order is not defined. */
+  arm64_header(b, 0x80000, 0);
+  TH_CHECK(!kasld_arm64_text_offset_from_prefix(b, 64, &v) && v == 0);
+  /* riscv has the same field at the same place, counted from elsewhere. */
+  arm64_header(b, 0x80000, size);
+  put_le(b + 56, KIMG_MAGIC_RISCV, 4);
+  TH_CHECK(!kasld_arm64_text_offset_from_prefix(b, 64, &v) && v == 0);
+}
+
 /* A riscv Image header: the same field behind its own magic. */
 static void riscv_header(uint8_t b[64], unsigned long image_size) {
   memset(b, 0, 64);
@@ -779,6 +822,44 @@ static void test_component_exact_emits_both(void) {
   clear_boot();
 }
 
+/* The link offset goes out beside the size, zero included, from a bare Image
+ * and from a gzipped one. */
+static void test_component_text_offset(void) {
+  /* 64 header bytes with text_offset 0x80000, in one stored gzip block. */
+  uint8_t gz[10 + 5 + 64 + 8] = {0x1f, 0x8b, 8, 0,  0, 0,    0,   0,
+                                 0,    3,    1, 64, 0, 0xbf, 0xff};
+  uint8_t b[64];
+  stage_capture_identity();
+  clear_boot();
+  arm64_header(b, 0, 24u * 1024 * 1024);
+  wr("vmlinuz-" STAGED_RELEASE, b, sizeof(b));
+  run_capture();
+  TH_CHECK(strstr(cap, "text_offset conf=parsed value=0x0") != NULL);
+  TH_CHECK(strstr(cap, "image_size_max conf=parsed value=0x1800000") != NULL);
+
+  arm64_header(gz + 15, 0x80000, 24u * 1024 * 1024);
+  uint32_t crc = 0xffffffffu;
+  for (int i = 0; i < 64; i++) {
+    crc ^= gz[15 + i];
+    for (int k = 0; k < 8; k++)
+      crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+  }
+  put_le(gz + 79, crc ^ 0xffffffffu, 4);
+  put_le(gz + 83, 64, 4);
+  wr("vmlinuz-" STAGED_RELEASE, gz, sizeof(gz));
+  run_capture();
+  TH_CHECK(strstr(cap, "text_offset conf=parsed value=0x80000") != NULL);
+
+  /* Another architecture's image states nothing of the kind. */
+  riscv_header(b, 24u * 1024 * 1024);
+  put_le(b + 8, 0x80000, 8);
+  wr("vmlinuz-" STAGED_RELEASE, b, sizeof(b));
+  run_capture();
+  TH_CHECK(strstr(cap, "image_size_max") != NULL);
+  TH_CHECK(strstr(cap, "text_offset") == NULL);
+  clear_boot();
+}
+
 /* An x86 bzImage: init_size bounds the footprint from above alone, so it feeds
  * the upper bound, and the lower bound comes from the compressed file's own
  * length instead. Emitting init_size as both is the failure this covers -- the
@@ -948,6 +1029,7 @@ int main(void) {
   TEST_SUITE("test_kernel_image");
   BEGIN_CATEGORY("exact readers");
   RUN(test_image_header);
+  RUN(test_arm64_text_offset);
   RUN(test_image_header_riscv_is_an_upper_bound);
   RUN(test_bzimage);
   RUN(test_bzimage_old_protocol);
@@ -970,6 +1052,7 @@ int main(void) {
   RUN(test_btf_section_length);
   BEGIN_CATEGORY("component emission");
   RUN(test_component_exact_emits_both);
+  RUN(test_component_text_offset);
   RUN(test_component_upper_bound_source_emits_both_ends_apart);
   RUN(test_component_riscv_header_emits_max_only);
   RUN(test_component_upper_bound_does_not_hide_an_exact_source);

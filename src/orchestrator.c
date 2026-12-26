@@ -1805,7 +1805,8 @@ void compute_kaslr_info(struct summary *s, const struct engine *auth,
       struct kasld_report_point *pt = &pts[image_bases[i]];
       enum kasld_confidence conf;
       pt->has_link =
-          kasld_image_link_base(&auth->ev, image_bases[i], &pt->link, &conf);
+          kasld_image_link_base(&auth->ev, image_bases[i],
+                                pt->present ? pt->value : 0, &pt->link, &conf);
       pt->link_proven = pt->has_link && conf >= KASLD_SOUND_FLOOR;
     }
 

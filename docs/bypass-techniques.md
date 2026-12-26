@@ -610,8 +610,15 @@ target's build, so KASLD reports a slide only where it knows it:
   `/sys/kernel/boot_params/data`, a `/boot` image or a readable kernel config
   states.
 * PowerPC links at `CONFIG_KERNEL_START`, which needs a readable kernel config.
-* arm64 and MIPS link at an address that varies by build or by board, and no
-  source KASLD reads states it. Their slide is reported as unknown.
+* arm64 links where its vmalloc area starts, at an address that varies with the
+  address width and has moved between releases. `/proc/meminfo` states the size of
+  that area (`VmallocTotal`), and matching it against the known layouts gives the
+  address. Kernels before v5.8 are linked a further `TEXT_OFFSET` above it, which
+  the `/boot` image header or a readable kernel config states. `/proc/meminfo` can
+  be faked inside a container, so this slide is always reported as likely, never
+  as proven.
+* MIPS links at an address that varies by board, and no source KASLD reads states
+  it. Its slide is reported as unknown.
 
 A kernel that was not randomized still has a displacement where something else
 moved it: s390 kernels from v6.10 on run at `CONFIG_KERNEL_IMAGE_BASE`, far above

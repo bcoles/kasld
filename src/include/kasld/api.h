@@ -345,6 +345,11 @@ static inline int kasld_mul_ovf(unsigned long a, unsigned long b,
  *   LINK_BASE_LOAD_PHYSICAL_ADDR
  *                          x86: the image is linked for LOAD_PHYSICAL_ADDR, a
  *                          build option this run can read.
+ *   LINK_BASE_VMALLOC_START
+ *                          arm64: the image is linked where the vmalloc area
+ *                          starts, and the area's published size identifies
+ *                          the layout. Never proven, because the size can be
+ *                          faked. No physical link address exists.
  *   LINK_BASE_VARIES       it differs between builds and follows from nothing
  *                          else, so only SF_VIRT_LINK_BASE states it. No
  *                          physical link address is modelled.
@@ -355,6 +360,7 @@ static inline int kasld_mul_ovf(unsigned long a, unsigned long b,
 #define LINK_BASE_CONSTANT 1
 #define LINK_BASE_LOAD_PHYSICAL_ADDR 2
 #define LINK_BASE_VARIES 3
+#define LINK_BASE_VMALLOC_START 4
 
 /* KASLD_ARCH_NAME — single source of truth for what this build calls the
  * architecture it models. One identifier per architecture KASLD supports,
@@ -588,7 +594,7 @@ __extension__ _Static_assert(
 #endif
 #ifndef IMAGE_LINK_BASE
 #error                                                                         \
-    "arch header must define IMAGE_LINK_BASE (LINK_BASE_CONSTANT / _LOAD_PHYSICAL_ADDR / _VARIES)"
+    "arch header must define IMAGE_LINK_BASE (LINK_BASE_CONSTANT / _LOAD_PHYSICAL_ADDR / _VMALLOC_START / _VARIES)"
 #endif
 #if IMAGE_LINK_BASE == LINK_BASE_CONSTANT && !defined(LINK_BASE_VIRT)
 #error                                                                         \
@@ -727,8 +733,9 @@ __extension__ _Static_assert(LINEAR_MAP_ANCHOR == LM_ANCHOR_PHYS_OFFSET ||
 __extension__ _Static_assert(IMAGE_LINK_BASE == LINK_BASE_CONSTANT ||
                                  IMAGE_LINK_BASE ==
                                      LINK_BASE_LOAD_PHYSICAL_ADDR ||
+                                 IMAGE_LINK_BASE == LINK_BASE_VMALLOC_START ||
                                  IMAGE_LINK_BASE == LINK_BASE_VARIES,
-                             "IMAGE_LINK_BASE must be one of the three "
+                             "IMAGE_LINK_BASE must be one of the four "
                              "LINK_BASE_* answers");
 /* A coupled arch cannot have an unknowable anchor. Text rides at a fixed offset
  * inside the linear map there, so the anchor is always the image's physical
@@ -2443,6 +2450,13 @@ enum kasld_scalar_fact {
   /* elsewhere, so no rule may bound a base with it.     */
   /* Read by kasld_image_link_base() where the           */
   /* architecture declares LINK_BASE_VARIES.             */
+  SF_TEXT_OFFSET, /* arm64: how far above KIMAGE_VADDR _text is linked,     */
+  /* from the /boot Image header or a kernel config.     */
+  /* Zero is an answer, and the one every kernel without */
+  /* the constant gives, so a reader has to ask whether  */
+  /* the fact is present rather than test its value.     */
+  /* Read by kasld_image_link_base() where the           */
+  /* architecture declares LINK_BASE_VMALLOC_START.      */
   SF_USER_VIRT_ADDR_BITS, /* width of the USERSPACE virtual address space, as */
   /* a userspace boundary probe measures it. Distinct from */
   /* SF_VIRT_ADDR_BITS because the two are not the same    */
@@ -2489,6 +2503,7 @@ static const char *const kasld_scalar_fact_wire_table[SF__COUNT] = {
     [SF_TEXT_ORDER] = "text_order",
     [SF_VIRT_KERNEL_IMAGE_BASE] = "virt_kernel_image_base",
     [SF_VIRT_LINK_BASE] = "virt_link_base",
+    [SF_TEXT_OFFSET] = "text_offset",
     [SF_USER_VIRT_ADDR_BITS] = "user_virt_addr_bits",
     [SF_PPC64_MMU_MODE] = "ppc64_mmu_mode",
     [SF_KMSAN_ENABLED] = "kmsan_enabled",
