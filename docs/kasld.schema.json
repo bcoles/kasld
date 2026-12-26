@@ -30,7 +30,7 @@
   "properties": {
     "schema_version": {
       "description": "Format version of this document, MAJOR.MINOR. Not the tool's version.",
-      "const": "1.5"
+      "const": "1.6"
     },
     "version": {
       "description": "The kasld binary's version. A `-dev` suffix is not unique to a commit.",
@@ -226,10 +226,13 @@
           "description": "The highest kernel address any configuration of this architecture admits. A build constant, on the same terms as virt_kernel_vas_start.",
           "$ref": "#/$defs/address"
         },
-        "virt_page_offset": { "$ref": "#/$defs/address" },
+        "virt_page_offset": {
+          "description": "The base of the direct map (PAGE_OFFSET), where it is proven, and null where the guaranteed window still admits more than one address. That window, and the likely value where there is one, are in `kaslr.memory_kaslr.virt_page_offset_base`. Zero is an address here, not an absence.",
+          "$ref": "#/$defs/addressOrNull"
+        },
         "virt_page_offset_unrandomized": {
-          "description": "Where the direct map would sit un-randomized, for the paging level the engine resolved. virt_page_offset minus this is the RANDOMIZE_MEMORY slide, which a consumer cannot otherwise recover. Zero where the level is unresolved or the architecture randomizes no region bases.",
-          "$ref": "#/$defs/address"
+          "description": "Where the direct map would sit un-randomized, for the paging level the engine resolved. virt_page_offset minus this is the RANDOMIZE_MEMORY slide, which a consumer cannot otherwise recover. null where the level is unresolved or the architecture randomizes no region bases.",
+          "$ref": "#/$defs/addressOrNull"
         },
         "virt_image_base_min": { "$ref": "#/$defs/address" },
         "virt_image_base_max": { "$ref": "#/$defs/address" },

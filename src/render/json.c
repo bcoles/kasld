@@ -559,16 +559,29 @@ void render_json(const struct summary *s) {
          layout.virt_kernel_vas_start);
   printf("    \"virt_kernel_vas_end\": \"0x%016lx\",\n",
          layout.virt_kernel_vas_end);
-  printf("    \"virt_page_offset\": \"0x%016lx\",\n", layout.virt_page_offset);
+  /* The direct map's base, where it is PROVEN: null while the guaranteed window
+   * still admits more than one address. A floor, a likely value or this build's
+   * own default would each read here as the base, and an address translated
+   * through any of them is wrong rather than approximate. The window, and the
+   * likely value where there is one, are in
+   * kaslr.memory_kaslr.virt_page_offset_base. Zero is a base like any other:
+   * s390 maps from there. */
+  const struct kasld_report_quantity *po =
+      kasld_report_find(rep, Q_PAGE_OFFSET);
+  int po_proven = po && window_names_one(&po->guaranteed);
+  printf("    \"virt_page_offset\": ");
+  json_addr_or_null(po_proven, po_proven ? po->guaranteed.lo : 0ul);
   /* The base the direct map would sit at un-randomized -- __PAGE_OFFSET_BASE
    * for the paging level the engine resolved. virt_page_offset minus this is
    * the RANDOMIZE_MEMORY slide, which a consumer cannot otherwise recover:
    * range-testing virt_page_offset against the two known x86_64 bases misreads
    * a sufficiently slid 5-level map as 4-level, the 4-level base lying inside
-   * the 5-level span. Zero where the level is unresolved, or where the
+   * the 5-level span. null where the level is unresolved, or where the
    * architecture randomizes no region bases at all. */
-  printf("    \"virt_page_offset_unrandomized\": \"0x%016lx\",\n",
-         layout.virt_page_offset_unrandomized);
+  printf(",\n    \"virt_page_offset_unrandomized\": ");
+  json_addr_or_null(layout.virt_page_offset_unrandomized != 0,
+                    layout.virt_page_offset_unrandomized);
+  printf(",\n");
   printf("    \"virt_image_base_min\": \"0x%016lx\",\n",
          layout.virt_image_base_min);
   printf("    \"virt_image_base_max\": \"0x%016lx\",\n",

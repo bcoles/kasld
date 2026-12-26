@@ -87,8 +87,8 @@ struct kasld_environment kasld_env = KASLD_ENV_UNKNOWN;
 #define plain_output() (out_format == OUT_TEXT)
 
 /* =========================================================================
- * Runtime memory layout (initialized from compile-time defaults, may be
- * adjusted at runtime when a pageoffset result overrides PAGE_OFFSET)
+ * Runtime memory layout: initialized from compile-time defaults, then narrowed
+ * by engine_sync_authoritative
  * =========================================================================
  */
 #ifdef KERNEL_PHYS_DEFAULT
@@ -102,7 +102,6 @@ struct kasld_environment kasld_env = KASLD_ENV_UNKNOWN;
 #endif
 
 struct kasld_layout layout = {
-    .virt_page_offset = PAGE_OFFSET,
     .virt_kernel_vas_start = KERNEL_VIRT_VAS_START,
     .virt_kernel_vas_end = KERNEL_VIRT_VAS_END,
     .virt_image_base_min = VIRT_TEXT_PLAUSIBLE_MIN,
@@ -1637,80 +1636,10 @@ static unsigned long observed_stext_base(enum kasld_addr_type type) {
   return best ? best->lo : 0;
 }
 
-/* Did evidence move either edge of Q_PAGE_OFFSET off the architecture's own
- * bracket? The reference is the quantity's honest top, read back through the
- * same accessor as the resolved estimate so the two cannot describe the lattice
- * differently. */
-/* Guarded to its only caller's condition: the coupled-arch branch in
- * compute_kaslr_info() below. */
-#if TEXT_TRACKS_DIRECTMAP
-static int page_offset_narrowed(void) {
-  struct estimate top;
-  unsigned long top_lo = 0, top_hi = 0;
-  quantities[Q_PAGE_OFFSET].init_top(&top);
-  quantity_window(Q_PAGE_OFFSET, &top, &top_lo, &top_hi);
-  return layout.virt_page_offset_min > top_lo ||
-         layout.virt_page_offset_max < top_hi;
-}
-#endif
-
 void compute_kaslr_info(struct summary *s, const struct engine *auth,
                         const struct engine_resolution *likely,
                         const struct engine_resolution *config,
                         struct kasld_report *report) {
-  if (auth) {
-    /* The layered engine is the sole inference path: resolve every quantity
-     * from the collected evidence and write the result into `layout`, which the
-     * rest of this function reads. */
-
-    /* The singular rendered direct-map base follows the LIKELY resolution
-     * wherever the sound one stopped at a window rather than a value. It is a
-     * best-single-answer field — the renderers are its only readers, and the
-     * guaranteed edges travel separately as virt_page_offset_{min,max} — so the
-     * alternative to a likely value is not a sounder one, it is the
-     * compile-time seed: the analysing build's split presented as the target's.
-     * On a moved-VMSPLIT kernel that reads 0xc0000000 beside a guaranteed
-     * window of [0x80000000, 0xbfffffff], which is the one number in the
-     * readout that the evidence contradicts. */
-    {
-      unsigned long po_auth, po_likely;
-      if (!quantity_pinned(Q_PAGE_OFFSET, &auth->est[Q_PAGE_OFFSET],
-                           &po_auth)) {
-        if (likely &&
-            quantity_pinned(Q_PAGE_OFFSET, &likely->est[Q_PAGE_OFFSET],
-                            &po_likely) &&
-            po_likely != 0) {
-          layout.virt_page_offset = po_likely;
-        }
-#if TEXT_TRACKS_DIRECTMAP
-        /* No single likely value either: show the proven FLOOR, the lowest base
-         * the evidence still admits.
-         *
-         * Only where evidence actually narrowed the bracket. With nothing
-         * learned the floor is the architecture's theoretical minimum and no
-         * window is reported beside it to say so, which on arm32 or x86_32
-         * would present 0x40000000 — a split almost no kernel is built with —
-         * as the answer. The seed is a poorer claim but a better default, and
-         * an unnarrowed window is exactly the case the field is informational
-         * for.
-         *
-         * Coupled arches only. There the split is a build choice the evidence
-         * can contradict downward, so a measured floor below the analysing
-         * build's PAGE_OFFSET is the better answer. Decoupled arches randomize
-         * the base UPWARD from their compile-time default, so a floor below it
-         * says nothing — engine_sync_authoritative already moves the field
-         * there, and only once the floor rises above that default. Applying
-         * this branch to them would undo that gate wherever the bracket's own
-         * minimum sits lower than PAGE_OFFSET, which on riscv64 it does. */
-        else if (page_offset_narrowed() && layout.virt_page_offset_min &&
-                 layout.virt_page_offset_min <= layout.virt_page_offset_max) {
-          layout.virt_page_offset = layout.virt_page_offset_min;
-        }
-#endif
-      }
-    }
-  }
-
   /* Virtual image base (_text). Fall back to the engine's pinned singleton
    * (virt_kaslr_disabled_pin etc. land there — engine_sync projects the
    * resolved window onto virt_kaslr_text_min/max, so min==max means "pinned").
@@ -2758,7 +2687,7 @@ void kasld_project_posture(const char *const *exclude, int n_exclude,
  * sink (all fields of the global `layout`):
  *   Q_VIRT_IMAGE_BASE  -> virt_kaslr_text_* and virt_image_base_*
  *   Q_VIRT_KASLR_ALIGN -> virt_kaslr_align
- *   Q_PAGE_OFFSET      -> virt_page_offset_* (and virt_page_offset)
+ *   Q_PAGE_OFFSET      -> virt_page_offset_*
  *   Q_PHYS_IMAGE_BASE  -> phys_kaslr_text_*   (decoupled arches)
  *   Q_PHYS_KASLR_ALIGN -> phys_kaslr_align    (decoupled arches)
  *   Q_VMALLOC_BASE     -> virt_vmalloc_base_* (when constrained)
@@ -2804,20 +2733,6 @@ static void engine_sync_authoritative(const struct engine *e) {
   quantity_window(Q_PAGE_OFFSET, &e->est[Q_PAGE_OFFSET],
                   &layout.virt_page_offset_min, &layout.virt_page_offset_max);
 
-  /* Project the resolved direct-map base onto the rendered singular field
-   * whenever the engine has pinned it. On coupled arches PAGE_OFFSET equals
-   * the compile-time default on the common configuration, so this is normally
-   * a no-op — but a runtime-detected VMSPLIT (arm32 vmsplit_text_base) can pin
-   * it to a different boundary, and the render must follow the engine rather
-   * than show the compile-time seed. (The decoupled, possibly-unpinned
-   * RANDOMIZE_MEMORY case is handled by the block below.) */
-  {
-    unsigned long po_pin;
-    if (quantity_pinned(Q_PAGE_OFFSET, &e->est[Q_PAGE_OFFSET], &po_pin) &&
-        po_pin != 0)
-      layout.virt_page_offset = po_pin;
-  }
-
 #if RANDOMIZE_MEMORY_ALIGN > 0
   /* The base the direct map slid away from, selected by the paging level the
    * engine resolved. Q_VA_BITS is read here rather than the budget model's
@@ -2839,29 +2754,6 @@ static void engine_sync_authoritative(const struct engine *e) {
         kasld_rm_level_for(va_bits, &lv))
       layout.virt_page_offset_unrandomized = lv.vaddr_start;
   }
-#endif
-
-#if !TEXT_TRACKS_DIRECTMAP
-  /* On decoupled arches the direct-map base (PAGE_OFFSET) is randomized away
-   * from the compile-time floor (x86_64 RANDOMIZE_MEMORY). Anchor the rendered
-   * memory map's direct-map band at the engine's best-known base (pinned, or
-   * the proven lower bound). Gated on lo having actually been raised above the
-   * compile-time default, so the claim never exceeds what the engine proved.
-   *
-   * Only layout.virt_page_offset moves — NOT layout.virt_kernel_vas_start. On a
-   * decoupled arch the direct-map base is the lowest kernel *mapping* but NOT
-   * the VAS floor: the architectural KERNEL_VIRT_VAS_START (the canonical-hole
-   * top) sits far below it, and the map's bottom should show that floor with
-   * the directmap-base-uncertainty gap above it, not pretend the address space
-   * begins at the directmap base. */
-  {
-    const struct estimate *po = &e->est[Q_PAGE_OFFSET];
-    unsigned long po_lo;
-    if (quantity_window(Q_PAGE_OFFSET, po, &po_lo, NULL) &&
-        po_lo > (unsigned long)PAGE_OFFSET)
-      layout.virt_page_offset = po_lo;
-  }
-
 #endif
 
   /* The physical window, on every architecture. api.h supplies a default
@@ -3773,9 +3665,7 @@ int main(int argc, char *argv[]) {
   /* The linear-map base's own bracket, not the kernel VAS. Those are different
    * quantities: loongarch64's address space starts a full exabyte below the
    * lowest base it admits, and reading the VAS edge as "the lowest admissible
-   * PAGE_OFFSET" is the conflation this model exists to remove. Seeding from
-   * the quantity's honest top also makes "nothing was learned" mean exactly
-   * "still at the top", which is what page_offset_narrowed() tests. */
+   * PAGE_OFFSET" is the conflation this model exists to remove. */
   layout.virt_page_offset_min = (unsigned long)PAGE_OFFSET_MIN;
   layout.virt_page_offset_max = (unsigned long)PAGE_OFFSET_MAX;
   /* Seeded from each quantity's honest top, exactly as virt_page_offset above,

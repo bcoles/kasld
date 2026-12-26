@@ -44,7 +44,7 @@
  * docs/kasld.schema.json describes exactly this version and pins it as a
  * `const`, so the two cannot disagree; tests/check-json-schema compares them.
  */
-#define KASLD_JSON_SCHEMA_VERSION "1.5"
+#define KASLD_JSON_SCHEMA_VERSION "1.6"
 
 /* =========================================================================
  * Constants
@@ -121,7 +121,6 @@ static inline const char *kasld_glyph(const char *uni, const char *ascii) {
  * =========================================================================
  */
 struct kasld_layout {
-  unsigned long virt_page_offset;
   unsigned long virt_kernel_vas_start;
   unsigned long virt_kernel_vas_end;
   unsigned long virt_image_base_min;
@@ -139,8 +138,7 @@ struct kasld_layout {
   unsigned long phys_kaslr_text_min;
   unsigned long phys_kaslr_text_max;
   unsigned long phys_kaslr_align;
-  /* Engine-resolved direct-map / RANDOMIZE_MEMORY region bounds. Distinct
-   * from layout.virt_page_offset (a single rendered anchor): these are the
+  /* Engine-resolved direct-map / RANDOMIZE_MEMORY region bounds: the
    * [min, max] window the engine proved, read by the address-space map. */
   unsigned long virt_page_offset_min;
   unsigned long virt_page_offset_max;
@@ -165,8 +163,8 @@ struct kasld_layout {
    * one yields a large negative number that still reads as a measurement.
    *
    * Zero where the level is unresolved, or where the architecture randomizes
-   * no memory regions at all. Renderers omit the annotation at zero rather
-   * than measure from a guess. */
+   * no memory regions at all. Renderers omit the annotation at zero, and JSON
+   * states null, rather than measure from a guess. */
   unsigned long virt_page_offset_unrandomized;
 };
 

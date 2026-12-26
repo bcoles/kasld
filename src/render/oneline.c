@@ -252,12 +252,7 @@ void render_oneline(const struct summary *s) {
    * admits a single base the engine pins it and the value appears; where it
    * does not, `na`. arm32 and x86_32 are DIRECTMAP_STATIC yet their PAGE_OFFSET
    * varies with VMSPLIT, so "KASLR does not move the base" was never licence to
-   * state one.
-   *
-   * From the model rather than layout.virt_page_offset, which is seeded from
-   * the compile-time constant and only replaced once the engine pins the
-   * quantity -- so on a kernel whose split differs from the build default it is
-   * a stale constant rather than a measurement. */
+   * state one. */
   oneline_quantity("dmap", kasld_report_find(rep, Q_PAGE_OFFSET));
 
   /* The remaining resolved quantities, on the same terms as the keys above: a

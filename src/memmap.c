@@ -289,13 +289,6 @@ static struct kasld_vregion directmap_region(const struct kasld_report *rep) {
   /* The floor is the low edge of the engine's window, which is the base itself
    * once the quantity is pinned.
    *
-   * Never layout.virt_page_offset while a window is held. That field is a
-   * single rendered anchor, and short of a pin it can carry a compile-time
-   * constant or a value resolved below the sound floor. Either may lie ABOVE
-   * the proven floor, and a band drawn from it states a lower bound the true
-   * base can be under: a kernel built VMSPLIT_2G against a 3G constant, or an
-   * arm64 kernel using 52-bit addresses against a 48-bit anchor.
-   *
    * The window is always populated -- seeded from the quantity's own bracket
    * before any component runs, then overwritten by the engine -- so there is no
    * "unset" state to test for, and testing for one is worse than redundant
@@ -305,7 +298,7 @@ static struct kasld_vregion directmap_region(const struct kasld_report *rep) {
    * the band a mere lower bound. Compare the edges, never their truthiness. */
   unsigned long lo = layout.virt_page_offset_min;
   unsigned long hi = layout.virt_page_offset_max;
-  r.start = lo <= hi ? lo : layout.virt_page_offset;
+  r.start = lo;
   /* Whether that floor is a proven single value or the low end of a window the
    * engine could not close. The band's label says which. */
   r.base_known = lo == hi;

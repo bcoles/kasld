@@ -1308,16 +1308,19 @@ static void test_render_directmap_offset_follows_paging_level(void) {
  * sufficiently slid 5-level map reads as 4-level.
  *
  * Both bases are driven through, so a field wired to either constant satisfies
- * at most half. Zero is published rather than omitted, because a consumer has
- * to be able to tell an unresolved level from a zero slide — and the pairing is
- * asserted alongside it, the two fields being useless apart. */
+ * at most half. An unresolved level is null, as is every architecture that
+ * randomizes no region bases, since subtracting a zero would return the base
+ * itself as the slide — and the pairing is asserted alongside it, the two
+ * fields being useless apart. */
 static void test_render_json_publishes_unrandomized_directmap_base(void) {
-#if RANDOMIZE_MEMORY_ALIGN > 0
   unsigned long sv_ref = layout.virt_page_offset_unrandomized;
-  const unsigned long refs[3] = {(unsigned long)PAGE_OFFSET_BASE_L4,
-                                 (unsigned long)PAGE_OFFSET_BASE_L5, 0ul};
+  const unsigned long refs[] = {
+#if RANDOMIZE_MEMORY_ALIGN > 0
+      (unsigned long)PAGE_OFFSET_BASE_L4, (unsigned long)PAGE_OFFSET_BASE_L5,
+#endif
+      0ul};
 
-  for (int i = 0; i < 3; i++) {
+  for (size_t i = 0; i < sizeof(refs) / sizeof(refs[0]); i++) {
     struct summary s;
     reset_results();
     reset_comp_logs();
@@ -1331,8 +1334,11 @@ static void test_render_json_publishes_unrandomized_directmap_base(void) {
     capture_stdout(wrap_render_summary, &s);
 
     char want[80];
-    snprintf(want, sizeof(want),
-             "\"virt_page_offset_unrandomized\": \"0x%016lx\"", refs[i]);
+    if (refs[i])
+      snprintf(want, sizeof(want),
+               "\"virt_page_offset_unrandomized\": \"0x%016lx\"", refs[i]);
+    else
+      snprintf(want, sizeof(want), "\"virt_page_offset_unrandomized\": null");
     TH_CHECK(strstr(render_cap, want) != NULL);
     /* The minuend the slide is taken from, in the same object. */
     TH_CHECK(strstr(render_cap, "\"virt_page_offset\":") != NULL);
@@ -1340,7 +1346,77 @@ static void test_render_json_publishes_unrandomized_directmap_base(void) {
   }
 
   layout.virt_page_offset_unrandomized = sv_ref;
-#endif
+}
+
+/* The direct-map windows the next render states, in place of the staged ones:
+ * the staging reads a zero edge as unstated, and a base of zero is a case under
+ * test. */
+static struct kasld_report_window t_po_proven, t_po_likely;
+
+static void wrap_render_directmap_windows(void *arg) {
+  memset(&wrap_render_rep, 0, sizeof(wrap_render_rep));
+  test_build_report((const struct summary *)arg, &wrap_render_rep);
+  for (int i = 0; i < wrap_render_rep.n_quantities; i++)
+    if (wrap_render_rep.quantities[i].q == Q_PAGE_OFFSET) {
+      wrap_render_rep.quantities[i].guaranteed = t_po_proven;
+      wrap_render_rep.quantities[i].likely = t_po_likely;
+    }
+  kasld_memmap_build(&wrap_render_rep, &wrap_render_map);
+  wrap_render_rep.map = &wrap_render_map;
+  render_summary((const struct summary *)arg, &wrap_render_rep);
+}
+
+/* JSON's layout.virt_page_offset is the direct map's base or null. A consumer
+ * translates addresses through it, so neither end of an open window, nor a
+ * likely value, nor this build's default may appear there. A proven zero is a
+ * base: s390 maps from there. The likely value is still published, in the
+ * object that grades it. */
+static void test_render_json_directmap_base_only_where_proven(void) {
+  const unsigned long base = layout.virt_kernel_vas_start + 0x1000000ul;
+  const unsigned long top = base + 0x1000000ul;
+  const struct {
+    unsigned long lo, hi, likely;
+    int has_hi, proven;
+  } cases[] = {
+      {base, base, 0, 1, 1},  /* pinned */
+      {0, 0, 0, 1, 1},        /* pinned at zero */
+      {base, top, 0, 1, 0},   /* open window */
+      {base, top, top, 1, 0}, /* open, one likely value */
+      {base, 0, 0, 0, 0},     /* a floor and no ceiling */
+  };
+
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    struct summary s;
+    char want[80];
+    reset_results();
+    reset_comp_logs();
+    stage_likely_reset();
+    num_scalar_facts = 0;
+    memset(&s, 0, sizeof(s));
+    memset(&t_stage, 0, sizeof(t_stage));
+
+    stage_window(&t_po_proven, cases[i].lo, cases[i].hi,
+                 cases[i].proven ? 1 : 64);
+    t_po_proven.present = t_po_proven.has_lo = 1;
+    t_po_proven.has_hi = cases[i].has_hi;
+    stage_window(&t_po_likely, cases[i].likely, cases[i].likely, 1);
+
+    set_render_mode(OUT_JSON);
+    capture_stdout(wrap_render_directmap_windows, &s);
+    set_render_mode(OUT_TEXT);
+
+    if (cases[i].proven)
+      snprintf(want, sizeof(want), "\"virt_page_offset\": \"0x%016lx\"",
+               cases[i].lo);
+    else
+      snprintf(want, sizeof(want), "\"virt_page_offset\": null");
+    TH_CHECK(strstr(render_cap, want) != NULL);
+    if (cases[i].likely) {
+      snprintf(want, sizeof(want), "\"likely\": { \"min\": \"0x%016lx\"",
+               cases[i].likely);
+      TH_CHECK(strstr(render_cap, want) != NULL);
+    }
+  }
 }
 
 /* The residual search space is stated against the space the KASLR window
@@ -1982,15 +2058,6 @@ static void test_render_static_base_prefers_engine_window(void) {
   }
 }
 
-/* The map's direct-map band must be floored on the engine's resolved page
- * offset, not on layout.virt_page_offset. That field is SEEDED from the arch's
- * compile-time PAGE_OFFSET and only replaced when the engine pins the
- * quantity, so where the engine holds a window instead it stays a stale
- * constant. Live witness: an Alpine armv7 VMSPLIT_2G kernel left it at
- * 0xc0000000 while the engine had already proved the direct map starts at or
- * below an address observed inside it at 0x81d44600 -- and the map drew the
- * constant as the region's floor, ABOVE an address it had just proven was
- * inside the region, labelled "base proven". */
 /* The direct map's ceiling is DERIVED at display time -- the resolved base plus
  * the kernel's own RAM span -- under gates that cannot be satisfied by
  * accident. Each is asserted on its own because each fails SILENTLY: a ceiling
@@ -2009,7 +2076,6 @@ static void test_render_static_base_prefers_engine_window(void) {
  * real addresses on the arch under test and cannot overflow a 32-bit word. */
 static void test_render_map_directmap_extent_derived(void) {
   struct summary s;
-  unsigned long sv_po = layout.virt_page_offset;
   unsigned long sv_min = layout.virt_page_offset_min;
   unsigned long sv_max = layout.virt_page_offset_max;
   unsigned long sv_bmin = layout.virt_image_base_min;
@@ -2062,7 +2128,6 @@ static void test_render_map_directmap_extent_derived(void) {
 
   layout.virt_page_offset_min = base;
   layout.virt_page_offset_max = base; /* pinned */
-  layout.virt_page_offset = base;
   layout.virt_image_base_min = layout.virt_kernel_vas_start + step * 10;
   layout.virt_image_base_max = layout.virt_image_base_min;
   t_stage.vslots = 60;
@@ -2099,13 +2164,14 @@ static void test_render_map_directmap_extent_derived(void) {
   verbose = 0;
   set_render_mode(OUT_TEXT);
   num_scalar_facts = 0;
-  layout.virt_page_offset = sv_po;
   layout.virt_page_offset_min = sv_min;
   layout.virt_page_offset_max = sv_max;
   layout.virt_image_base_min = sv_bmin;
   layout.virt_image_base_max = sv_bmax;
 }
 
+/* The map's direct-map band is floored on the low edge of the engine's window,
+ * and labelled as a bound for as long as that window is open. */
 static void test_render_map_directmap_base_from_engine(void) {
   struct summary s;
   reset_results();
@@ -2115,7 +2181,6 @@ static void test_render_map_directmap_base_from_engine(void) {
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
 
-  unsigned long sv_po = layout.virt_page_offset;
   unsigned long sv_min = layout.virt_page_offset_min;
   unsigned long sv_max = layout.virt_page_offset_max;
   unsigned long sv_bmin = layout.virt_image_base_min;
@@ -2126,11 +2191,9 @@ static void test_render_map_directmap_base_from_engine(void) {
   unsigned long step = 0x100000ul;
   unsigned long po_min = layout.virt_kernel_vas_start + step;
   unsigned long po_max = layout.virt_kernel_vas_start + step * 2;
-  unsigned long stale = layout.virt_kernel_vas_start + step * 4;
 
   layout.virt_page_offset_min = po_min;
   layout.virt_page_offset_max = po_max;
-  layout.virt_page_offset = stale; /* above the proven ceiling */
   /* Put the text band clear of the direct-map floor. A decoupled arch draws no
    * direct-map band at all when the two coincide (there the region proves
    * nothing the text band does not already say) -- and on s390 the VAS floor
@@ -2145,7 +2208,6 @@ static void test_render_map_directmap_base_from_engine(void) {
   verbose = 0;
   set_render_mode(OUT_TEXT);
 
-  layout.virt_page_offset = sv_po;
   layout.virt_page_offset_min = sv_min;
   layout.virt_page_offset_max = sv_max;
   layout.virt_image_base_min = sv_bmin;
@@ -2161,10 +2223,6 @@ static void test_render_map_directmap_base_from_engine(void) {
   size_t vlen = end ? (size_t)(end - map) : strlen(map);
 
   char abuf[32];
-  snprintf(abuf, sizeof(abuf), "0x%lx", stale);
-  const char *bad = strstr(map, abuf);
-  TH_CHECK(bad == NULL || (size_t)(bad - map) >= vlen);
-
   snprintf(abuf, sizeof(abuf), "0x%lx", po_min);
   const char *good = strstr(map, abuf);
   TH_CHECK(good != NULL && (size_t)(good - map) < vlen);
@@ -2209,7 +2267,6 @@ static void test_render_map_overlapped_band_states_its_ceiling(void) {
 
   unsigned long sv_ms = layout.modules_start;
   unsigned long sv_me = layout.modules_end;
-  unsigned long sv_po = layout.virt_page_offset;
   unsigned long sv_pmin = layout.virt_page_offset_min;
   unsigned long sv_pmax = layout.virt_page_offset_max;
   unsigned long sv_bmin = layout.virt_image_base_min;
@@ -2221,9 +2278,8 @@ static void test_render_map_overlapped_band_states_its_ceiling(void) {
    * neither can print the other's ceiling as a shared bookend. */
   layout.modules_start = base + step;
   layout.modules_end = base + step * 3;
-  layout.virt_page_offset = base + step * 2;
-  layout.virt_page_offset_min = layout.virt_page_offset;
-  layout.virt_page_offset_max = layout.virt_page_offset;
+  layout.virt_page_offset_min = base + step * 2;
+  layout.virt_page_offset_max = base + step * 2;
   layout.virt_image_base_min = base + step * 10;
   layout.virt_image_base_max = base + step * 10;
 
@@ -2237,7 +2293,6 @@ static void test_render_map_overlapped_band_states_its_ceiling(void) {
   unsigned long mod_end = layout.modules_end;
   layout.modules_start = sv_ms;
   layout.modules_end = sv_me;
-  layout.virt_page_offset = sv_po;
   layout.virt_page_offset_min = sv_pmin;
   layout.virt_page_offset_max = sv_pmax;
   layout.virt_image_base_min = sv_bmin;
@@ -2680,7 +2735,6 @@ static void test_render_map_module_floor_from_engine(void) {
   unsigned long mods;
 
   map_test_begin(&s);
-  layout.virt_page_offset = base;
   layout.virt_page_offset_min = layout.virt_page_offset_max = base;
   layout.virt_image_base_min = layout.virt_image_base_max = base + step * 2;
   layout.modules_start = base + step * 5;
@@ -3023,7 +3077,7 @@ static void test_render_map_directmap_at_text_floor(void) {
   unsigned long base = (unsigned long)PAGE_OFFSET, step = 0x100000ul;
 
   map_test_begin(&s);
-  layout.virt_page_offset = layout.virt_page_offset_min = base;
+  layout.virt_page_offset_min = base;
   layout.virt_page_offset_max = base + step;
   layout.virt_image_base_min = base;
   layout.virt_image_base_max = base + step * 2;
@@ -3050,7 +3104,6 @@ static void test_render_map_zero_floor_directmap(void) {
 
   map_test_begin(&s);
   layout.virt_kernel_vas_start = 0;
-  layout.virt_page_offset = step;
   layout.virt_page_offset_min = 0;
   layout.virt_page_offset_max = step;
   layout.virt_image_base_min = step * 2;
@@ -3098,7 +3151,6 @@ static void test_render_vmalloc_is_not_directmap(void) {
 
   for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
     map_test_begin(&s);
-    layout.virt_page_offset = base;
     layout.virt_page_offset_min = base;
     layout.virt_page_offset_max = base + step;
     layout.virt_image_base_min = layout.virt_image_base_max = base + step * 2;
@@ -3349,8 +3401,9 @@ static void test_render_map_band_contains_its_leaks(void) {
    */
   if (layout.modules_start > win_lo && layout.modules_start < win_hi)
     win_hi = layout.modules_start;
-  if (layout.virt_page_offset > win_lo && layout.virt_page_offset < win_hi)
-    win_hi = layout.virt_page_offset;
+  if ((unsigned long)PAGE_OFFSET > win_lo &&
+      (unsigned long)PAGE_OFFSET < win_hi)
+    win_hi = (unsigned long)PAGE_OFFSET;
   unsigned long win_span = win_hi - win_lo;
   layout.virt_image_base_max = win_lo + win_span / 4;
   /* One byte above the narrowed ceiling: the widening must still fire, while
@@ -3612,14 +3665,12 @@ static void test_render_map_directmap_contains_text(void) {
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
 
-  unsigned long sv_po = layout.virt_page_offset;
   unsigned long sv_pmin = layout.virt_page_offset_min;
   unsigned long sv_pmax = layout.virt_page_offset_max;
   /* The coupled default: the direct map begins exactly where the kernel image
    * may begin. Derived from layout, so it is that arch's own address. */
-  layout.virt_page_offset = layout.virt_image_base_min;
-  layout.virt_page_offset_min = layout.virt_page_offset;
-  layout.virt_page_offset_max = layout.virt_page_offset;
+  layout.virt_page_offset_min = layout.virt_image_base_min;
+  layout.virt_page_offset_max = layout.virt_image_base_min;
 
   t_stage.vslots = 60;
   verbose = 1;
@@ -3627,7 +3678,6 @@ static void test_render_map_directmap_contains_text(void) {
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
   set_render_mode(OUT_TEXT);
-  layout.virt_page_offset = sv_po;
   layout.virt_page_offset_min = sv_pmin;
   layout.virt_page_offset_max = sv_pmax;
 
@@ -3686,7 +3736,6 @@ static void test_render_map_draws_topmost_band_ceiling(void) {
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
 
-  unsigned long sv_po = layout.virt_page_offset;
   unsigned long sv_tmin = layout.virt_image_base_min;
   unsigned long sv_tmax = layout.virt_image_base_max;
   unsigned long sv_mstart = layout.modules_start;
@@ -3700,7 +3749,6 @@ static void test_render_map_draws_topmost_band_ceiling(void) {
   test_build_report(&s, &wrap_render_rep);
   virt_bounds(&wrap_render_rep, &vas_lo, &vas_hi);
   unsigned long q = (vas_hi - vas_lo) / 8;
-  layout.virt_page_offset = vas_lo + q;
   layout.virt_image_base_min = vas_lo + 3 * q;
   layout.virt_image_base_max = vas_lo + 4 * q;
   layout.modules_start = vas_lo + 5 * q;
@@ -3713,7 +3761,6 @@ static void test_render_map_draws_topmost_band_ceiling(void) {
   verbose = 0;
   set_render_mode(OUT_TEXT);
 
-  layout.virt_page_offset = sv_po;
   layout.virt_image_base_min = sv_tmin;
   layout.virt_image_base_max = sv_tmax;
   layout.modules_start = sv_mstart;
@@ -3954,8 +4001,8 @@ static void test_render_oneline_with_rich_content(void) {
   set_render_mode(OUT_TEXT);
 }
 
-/* The oneline `dmap=` field reports the direct-map BASE (PAGE_OFFSET, from the
- * engine-resolved layout.virt_page_offset), never an interior linear-map
+/* The oneline `dmap=` field reports the direct-map BASE (PAGE_OFFSET, as
+ * the engine resolved it), never an interior linear-map
  * sample. Seed an interior directmap leak alongside a resolved base and assert
  * the base — not the leak — is what `dmap=` prints. */
 /* A region key states a BARE address only where the engine resolved the region
@@ -4403,13 +4450,10 @@ static void test_render_oneline_dmap_is_base_not_interior(void) {
   t_stage.virt_page_offset_min = base;
   t_stage.virt_page_offset_max = base;
   t_stage.virt_page_offset_slots = 1;
-  unsigned long saved = layout.virt_page_offset;
-  layout.virt_page_offset = base;
 
   set_render_mode(OUT_ONELINE);
   capture_stdout(wrap_render_summary, &s);
   set_render_mode(OUT_TEXT);
-  layout.virt_page_offset = saved;
 
   TH_CHECK(strstr(render_cap, "dmap=0xc0000000") != NULL);
   TH_CHECK(strstr(render_cap, "c1a2b000") == NULL);
@@ -4834,9 +4878,7 @@ static void seed_two_region_groups(struct summary *s) {
       break;
     }
   }
-  unsigned long dm = layout.virt_page_offset
-                         ? layout.virt_page_offset + 0x1000
-                         : (unsigned long)PAGE_OFFSET + 0x1000ul;
+  unsigned long dm = (unsigned long)PAGE_OFFSET + 0x1000ul;
   struct result *r = push_result();
   r->type = KASLD_TYPE_VIRT;
   r->region = REGION_DIRECTMAP;
@@ -5123,7 +5165,6 @@ static void test_render_evidence_distinct_interior_samples_span(void) {
       base + 0x03ace520ul; /* interior sample 1 (best: pushed 1st) */
   unsigned long s2 =
       base + 0x05000000ul; /* interior sample 2 — higher, distinct */
-  layout.virt_page_offset = base;
 
   struct result *i1 = push_result();
   i1->type = KASLD_TYPE_VIRT;
@@ -5199,9 +5240,7 @@ static void test_section_consensus_lowest_among_ties(void) {
     add_origin(r, "synth");
     r->method_set = 1u << KM_PARSED;
   }
-  /* Make all three pass in_bounds: the directmap base lives at PAGE_OFFSET
-   * by construction, all three samples are above it. */
-  layout.virt_page_offset = (unsigned long)PAGE_OFFSET;
+  /* All three pass in_bounds, being above PAGE_OFFSET. */
   TH_CHECK(section_consensus(KASLD_TYPE_VIRT, "directmap", REGION_UNKNOWN) ==
            lo);
 }
@@ -5267,7 +5306,6 @@ static void test_section_consensus_higher_conf_wins(void) {
   add_origin(r_p, "synth");
   r_p->method_set = 1u << KM_PARSED;
 
-  layout.virt_page_offset = (unsigned long)PAGE_OFFSET;
   TH_CHECK(section_consensus(KASLD_TYPE_VIRT, "directmap", REGION_UNKNOWN) ==
            hi_parsed);
 }
@@ -7875,6 +7913,7 @@ int main(void) {
   RUN(test_render_directmap_base_promoted_unbounded);
   RUN(test_render_directmap_offset_follows_paging_level);
   RUN(test_render_json_publishes_unrandomized_directmap_base);
+  RUN(test_render_json_directmap_base_only_where_proven);
   RUN(test_render_entropy_states_its_baseline);
   RUN(test_render_readout_has_no_double_blank);
   RUN(test_render_verbose_states_the_baseline);
