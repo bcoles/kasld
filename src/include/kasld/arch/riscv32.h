@@ -32,6 +32,11 @@
 // kernel ignores it. The 64-bit kernel anchors on phys_ram_base instead.
 // arch/riscv/mm/init.c setup_vm()
 #define LINEAR_MAP_ANCHOR LM_ANCHOR_LOAD_ADDR
+// IMAGE_LINK_BASE: _start is linked at PAGE_OFFSET, a build option, and
+// setup_vm() maps it there wherever the image was loaded.
+// arch/riscv/kernel/vmlinux.lds.S; arch/riscv/mm/init.c setup_vm()
+#define IMAGE_LINK_BASE LINK_BASE_VARIES
+#define UNSLID_RUNS_AT_LINK_BASE 1
 #define DIRECTMAP_STATIC 1
 #define TEXT_TRACKS_DIRECTMAP 1
 #define PAGE_OFFSET_INVARIANT 1

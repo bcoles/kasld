@@ -105,7 +105,7 @@ render/markdown environment kasld_cap_leaks kasld_group_name
 render/markdown environment kasld_vantage_caps kasld_vantage_confined
 render/markdown environment kasld_vantage_lsm_str kasld_vantage_seccomp_str
 render/markdown orchestrator color_output comp_logs hardening_mode kasld_env
-render/markdown orchestrator kasld_origin_name layout map_mode num_components
+render/markdown orchestrator kasld_origin_name map_mode num_components
 render/markdown orchestrator unicode_output verbose
 render/oneline capture num_results num_scalar_facts scalar_facts
 render/oneline orchestrator kasld_env

@@ -64,6 +64,12 @@
 // PHYS_OFFSET (0) whatever the VMSPLIT moves PAGE_OFFSET to.
 // arch/x86/include/asm/page_32.h __va()
 #define LINEAR_MAP_ANCHOR LM_ANCHOR_PHYS_OFFSET
+// IMAGE_LINK_BASE: _text is linked at PAGE_OFFSET + LOAD_PHYSICAL_ADDR.
+// UNSLID_RUNS_AT_LINK_BASE stays 0: the image is relocated by the distance
+// between where it was loaded and LOAD_PHYSICAL_ADDR, so a loader that places
+// it elsewhere moves the virtual base too, with or without KASLR.
+// arch/x86/kernel/vmlinux.lds.S; arch/x86/boot/compressed/misc.c
+#define IMAGE_LINK_BASE LINK_BASE_LOAD_PHYSICAL_ADDR
 #define DIRECTMAP_STATIC 1
 #define TEXT_TRACKS_DIRECTMAP 1
 

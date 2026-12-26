@@ -220,6 +220,101 @@ kasld_page_size_observed(const struct evidence_set *ev,
   return 0;
 }
 
+/* LOAD_PHYSICAL_ADDR, the physical address an x86 kernel is built for, or 0
+ * where this run cannot state it.
+ *
+ * The kernel rounds CONFIG_PHYSICAL_START up to CONFIG_PHYSICAL_ALIGN, so the
+ * address follows from the two together: an emitter may supply the option as it
+ * was written, which is below the address wherever it is not aligned. Without a
+ * power-of-two alignment the answer is unknown, never the raw value.
+ *
+ * `*conf` (may be NULL) receives the weaker of the two confidences, and
+ * `*start_src` / `*align_src` (either may be NULL) the two observations. All
+ * are cleared where the return is 0. */
+static inline unsigned long
+kasld_load_physical_addr(const struct evidence_set *ev,
+                         enum kasld_confidence *conf, uint32_t *start_src,
+                         uint32_t *align_src) {
+  enum kasld_confidence ps_conf = CONF_UNKNOWN, al_conf = CONF_UNKNOWN;
+  uint32_t ps_src = 0, al_src = 0;
+  unsigned long addr = 0;
+  unsigned long ps =
+      kasld_scalar_fact_value(ev, SF_PHYSICAL_START, &ps_conf, &ps_src);
+  unsigned long align =
+      kasld_scalar_fact_value(ev, SF_PHYS_KERNEL_ALIGN, &al_conf, &al_src);
+
+  if (ps && align && (align & (align - 1)) == 0 && ps <= ~0ul - (align - 1))
+    addr = (ps + align - 1) & ~(align - 1);
+  if (conf)
+    *conf = addr ? kasld_conf_min(ps_conf, al_conf) : CONF_UNKNOWN;
+  if (start_src)
+    *start_src = addr ? ps_src : 0;
+  if (align_src)
+    *align_src = addr ? al_src : 0;
+  return addr;
+}
+
+/* The address the running kernel's _text was linked at, on the axis `q` names
+ * (Q_VIRT_IMAGE_BASE or Q_PHYS_IMAGE_BASE), from wherever this architecture
+ * keeps it (IMAGE_LINK_BASE in api.h). Returns 1 and sets *out, and *conf to
+ * how well it is known; returns 0 where a caller must decline.
+ *
+ * Declining is the ordinary answer on several architectures. This build's own
+ * default is never substituted for it: a slide measured from another kernel's
+ * link address looks like any other slide.
+ *
+ * Where text rides the direct map, x86 links it at the target's PAGE_OFFSET
+ * plus LOAD_PHYSICAL_ADDR, and that split is another thing this build does not
+ * know, so the virtual axis declines. One displacement moves both bases there,
+ * so the physical axis carries the answer and the report applies it to both. */
+static inline int kasld_image_link_base(const struct evidence_set *ev,
+                                        enum kasld_quantity q,
+                                        unsigned long *out,
+                                        enum kasld_confidence *conf) {
+  *out = 0;
+  *conf = CONF_UNKNOWN;
+#if IMAGE_LINK_BASE == LINK_BASE_CONSTANT
+  (void)ev;
+  if (q == Q_VIRT_IMAGE_BASE) {
+    *out = LINK_BASE_VIRT;
+    *conf = CONF_PARSED;
+    return 1;
+  }
+#ifdef LINK_BASE_PHYS
+  if (q == Q_PHYS_IMAGE_BASE) {
+    *out = LINK_BASE_PHYS;
+    *conf = CONF_PARSED;
+    return 1;
+  }
+#endif
+  return 0;
+#elif IMAGE_LINK_BASE == LINK_BASE_LOAD_PHYSICAL_ADDR
+  unsigned long addr = kasld_load_physical_addr(ev, conf, NULL, NULL);
+  if (!addr)
+    return 0;
+  if (q == Q_PHYS_IMAGE_BASE) {
+    *out = addr;
+    return 1;
+  }
+#if !TEXT_TRACKS_DIRECTMAP
+  if (q == Q_VIRT_IMAGE_BASE &&
+      addr <= ~0ul - (unsigned long)VIRT_TEXT_PLAUSIBLE_MIN -
+                  (unsigned long)IMAGE_BASE_OFFSET) {
+    *out = (unsigned long)VIRT_TEXT_PLAUSIBLE_MIN + addr +
+           (unsigned long)IMAGE_BASE_OFFSET;
+    return 1;
+  }
+#endif
+  *conf = CONF_UNKNOWN;
+  return 0;
+#else
+  if (q != Q_VIRT_IMAGE_BASE)
+    return 0;
+  *out = kasld_scalar_fact_value(ev, SF_VIRT_LINK_BASE, conf, NULL);
+  return *out != 0;
+#endif
+}
+
 /* Shared skeleton for the virt/phys KASLR-disabled text pins. On a positive
  * `signal` scalar, pin quantity `q` to the KASLR-off base — but the VALUE and
  * its confidence differ by whether the base is a fact or a guess:

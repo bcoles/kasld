@@ -44,7 +44,7 @@
  * docs/kasld.schema.json describes exactly this version and pins it as a
  * `const`, so the two cannot disagree; tests/check-json-schema compares them.
  */
-#define KASLD_JSON_SCHEMA_VERSION "1.6"
+#define KASLD_JSON_SCHEMA_VERSION "1.7"
 
 /* =========================================================================
  * Constants
@@ -546,13 +546,10 @@ struct kaslr_info {
   unsigned long vtext; /* image base (_text) */
   unsigned long
       vstext; /* _stext for display: observed symbol, else _text + head gap */
-  long vslide;
   /* Physical KASLR */
   unsigned long ptext;  /* phys image base (_text) */
   unsigned long pstext; /* phys _stext for display: observed symbol, else _text
                            + head gap */
-  long pslide;
-  int has_phys;
   /* The direct map's starting candidate count, from the budget window
    * kernel_randomize_memory() draws page_offset_base from. Carried raw rather
    * than in bits: ilog2 rounds up, so a bit count over-states the baseline and

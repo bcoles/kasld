@@ -250,6 +250,19 @@ static void json_addr_pair(const char *lo_key, const char *hi_key,
   json_addr_or_null(w->has_hi, w->hi);
 }
 
+/* A base's slide: how far it is from the address the running kernel was linked
+ * at, or null where that address is not known. Zero is an answer -- the kernel
+ * runs where it was linked -- so it cannot stand for "unknown". */
+static void json_slide(const struct kasld_report_quantity *it) {
+  if (!it->has_slide) {
+    printf("      \"slide_bytes\": null,\n");
+    return;
+  }
+  printf("      \"slide_bytes\": %ld,\n", it->slide);
+  if (it->slide_likely)
+    printf("      \"slide_speculative\": true,\n");
+}
+
 /* The sub-ranges carved out of a window's interior, if any.
  *
  * The min/max above are the window's HULL, not its candidate set: the engine
@@ -686,10 +699,7 @@ void render_json(const struct summary *s) {
     printf("      \"image_base\": \"0x%016lx\",\n", rv->point);
     if (rv->has_stext)
       printf("      \"stext\": \"0x%016lx\",\n", rv->stext);
-    /* `slide_bytes` is this base measured against
-     * `layout.virt_image_base_default`, which carries that constant for every
-     * posture. */
-    printf("      \"slide_bytes\": %ld,\n", rv->slide);
+    json_slide(rv);
     printf("      \"entropy_bits\": %d,\n", rv->guaranteed.bits);
     /* The set the residual is measured against, in BOTH units. ilog2 rounds up,
      * so the bit figure recovers the count only where that count happens to be
@@ -760,10 +770,7 @@ void render_json(const struct summary *s) {
     printf("      \"image_base\": \"0x%016lx\",\n", rp->point);
     if (rp->has_stext)
       printf("      \"stext\": \"0x%016lx\",\n", rp->stext);
-    /* `slide_bytes` is this base measured against
-     * `layout.phys_image_base_default`, which carries that constant for every
-     * posture (and is null where the architecture defines none). */
-    printf("      \"slide_bytes\": %ld,\n", rp->slide);
+    json_slide(rp);
     printf("      \"entropy_bits\": %d,\n", rp->guaranteed.bits);
     if (kasld_entropy_baseline(rp, &rp->guaranteed) > 0)
       printf("      \"slots_initial\": %lu,\n",

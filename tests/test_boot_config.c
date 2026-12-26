@@ -52,6 +52,11 @@ static const char *PARTIAL_CFG = "CONFIG_PHYSICAL_START=0x1000000\n";
 static const char *ENABLED_CFG =
     "CONFIG_RANDOMIZE_BASE=y\nCONFIG_PHYSICAL_START=0x1000000\n";
 
+/* A powerpc config, whose kernel is linked at CONFIG_KERNEL_START. PAGE_OFFSET
+ * is given another value, so reading that option instead would show. */
+static const char *KERNEL_START_CFG = "CONFIG_PAGE_OFFSET=0xb0000000\n"
+                                      "CONFIG_KERNEL_START=0xc2000000\n";
+
 static void write_file(const char *rel, const char *content) {
   th_sysroot_write(rel, content);
 }
@@ -175,6 +180,30 @@ static void test_partial_config_asserts_nothing(void) {
   TH_CHECK(strstr(cap, "kaslr_compiled_in") == NULL);
 }
 
+/* The link address is stated from the option that sets it, with the provenance
+ * of its file, and not at all where the config has no such option. */
+static void test_kernel_start_is_the_link_address(void) {
+  char keyed[300];
+  stage_identity();
+  snprintf(keyed, sizeof(keyed), "/boot/config-%s", STAGED_RELEASE);
+  write_file(keyed, KERNEL_START_CFG);
+  run_capture();
+  rm_file(keyed);
+  TH_CHECK(strstr(cap, "virt_link_base conf=parsed value=0xc2000000") != NULL);
+
+  write_file("/boot/config", KERNEL_START_CFG);
+  run_capture();
+  rm_file("/boot/config");
+  TH_CHECK(strstr(cap, "virt_link_base conf=heuristic value=0xc2000000") !=
+           NULL);
+
+  write_file("/boot/config", CFG);
+  run_capture();
+  rm_file("/boot/config");
+  TH_CHECK(strstr(cap, "physical_start") != NULL);
+  TH_CHECK(strstr(cap, "virt_link_base") == NULL);
+}
+
 /* CONFIG_RANDOMIZE_BASE=y is stated in its own right rather than inferred from
  * the absence of the disabled signal, and carries the provenance of the file it
  * came from -- an unkeyed config is not bound to the running kernel, so its
@@ -209,6 +238,7 @@ int main(void) {
   RUN(test_keyed_config_is_parsed);
   RUN(test_keyed_beats_unkeyed);
   RUN(test_partial_config_asserts_nothing);
+  RUN(test_kernel_start_is_the_link_address);
   RUN(test_enabled_config_states_the_option);
   return TEST_DONE();
 }

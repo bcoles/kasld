@@ -98,6 +98,16 @@
 // wrong one.
 // arch/riscv/include/asm/page.h
 #define LINEAR_MAP_ANCHOR LM_ANCHOR_DRAM_BASE
+// IMAGE_LINK_BASE: every kernel that can randomize is linked at
+// KERNEL_LINK_ADDR, the last 2 GiB of the address space, with _text one head
+// section above it. Older kernels are linked in the linear map, far below; they
+// have no KASLR. The kernel defines no physical link address.
+// UNSLID_RUNS_AT_LINK_BASE holds for both: setup_vm() maps the image at its
+// link address wherever it was loaded.
+// arch/riscv/kernel/vmlinux.lds.S; arch/riscv/mm/init.c setup_vm()
+#define IMAGE_LINK_BASE LINK_BASE_CONSTANT
+#define LINK_BASE_VIRT 0xffffffff80002000ul
+#define UNSLID_RUNS_AT_LINK_BASE 1
 #define DRAM_ANCHORED_PAGE_OFFSETS                                             \
   {0xff60000000000000ul, 0xffffaf8000000000ul, 0xffffffd800000000ul,           \
    0xffffffd600000000ul}

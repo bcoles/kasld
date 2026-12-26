@@ -115,6 +115,186 @@ static int check_item(const struct kasld_report_quantity *it) {
   return 0;
 }
 
+/* One build with an image base at `v` on axis `q`, and its item. `range` leaves
+ * the proven window open and pins only the likely one. */
+static const struct kasld_report_quantity *
+slide_run(struct kasld_report *r, enum kasld_quantity q, unsigned long v,
+          int range, const unsigned long *link, int link_proven,
+          enum kasld_posture posture) {
+  static struct estimate gest[Q__COUNT], lest[Q__COUNT];
+  struct kasld_resolution_view gv, lv;
+  struct kasld_report_point pts[Q__COUNT];
+
+  tops(gest);
+  tops(lest);
+  if (!range)
+    gest[q].lo = gest[q].hi = v;
+  lest[q].lo = lest[q].hi = v;
+  memset(&gv, 0, sizeof(gv));
+  memset(&lv, 0, sizeof(lv));
+  gv.est = gest;
+  gv.floor = CONF_INFERRED;
+  lv.est = lest;
+  lv.floor = CONF_BRUTE;
+  memset(pts, 0, sizeof(pts));
+  pts[q].present = 1;
+  pts[q].value = v;
+  if (link) {
+    pts[q].has_link = 1;
+    pts[q].link = *link;
+    pts[q].link_proven = link_proven;
+  }
+  kasld_report_build(gv, lv, NULL, pts, 0, posture, 0, r);
+  return kasld_report_find(r, q);
+}
+
+static int check_slides(void) {
+  static struct kasld_report r;
+  static const enum kasld_quantity axes[] = {Q_VIRT_IMAGE_BASE,
+                                             Q_PHYS_IMAGE_BASE};
+  const long D = 0x2000000;
+  const struct kasld_report_quantity *it;
+  struct estimate top[Q__COUNT];
+
+  tops(top);
+  for (int a = 0; a < 2; a++) {
+    enum kasld_quantity q = axes[a];
+    /* An address this architecture admits, on its own residue. */
+    unsigned long v = top[q].lo + 0x4000000ul;
+    unsigned long below = v - (unsigned long)D, above = v + (unsigned long)D;
+
+    /* Base and link address both proven, so the slide is. */
+    it = slide_run(&r, q, v, 0, &below, 1, RPOSTURE_RANDOMIZED);
+    CHECK(it && it->has_point && it->has_slide);
+    CHECK(it->slide == D && !it->slide_likely);
+    CHECK(it->link == below && !it->link_likely);
+
+    /* A slide is no better known than the address it is measured from, and no
+     * better than the base. The two are told apart, because a format states the
+     * link address on its own. */
+    it = slide_run(&r, q, v, 0, &below, 0, RPOSTURE_RANDOMIZED);
+    CHECK(it && it->has_slide && it->slide == D);
+    CHECK(it->slide_likely && it->link_likely);
+    it = slide_run(&r, q, v, 1, &below, 1, RPOSTURE_RANDOMIZED);
+    CHECK(it && it->has_slide && it->slide == D);
+    CHECK(it->slide_likely && !it->link_likely);
+
+    /* No link address, so no slide, whatever this build would assume. */
+    it = slide_run(&r, q, v, 0, NULL, 0, RPOSTURE_RANDOMIZED);
+    CHECK(it && it->has_point && !it->has_slide);
+    it = slide_run(&r, q, v, 0, NULL, 0, RPOSTURE_FAILED);
+    CHECK(it && it->has_point && !it->has_slide);
+
+    /* A boot loader moves an image as surely as the randomizer does, and the
+     * displacement is stated either way. */
+    it = slide_run(&r, q, v, 0, &below, 1, RPOSTURE_FAILED);
+    CHECK(it && it->has_slide && it->slide == D);
+    it = slide_run(&r, q, v, 0, &below, 1, RPOSTURE_DISABLED);
+    CHECK(it && it->has_slide && it->slide == D);
+
+    /* Randomizing moves the virtual base up only, so a link address above it is
+     * another kernel's. The physical base may be below its own. */
+    it = slide_run(&r, q, v, 0, &above, 1, RPOSTURE_RANDOMIZED);
+    CHECK(it && it->has_point);
+    if (q == Q_VIRT_IMAGE_BASE)
+      CHECK(!it->has_slide);
+    else
+      CHECK(it->has_slide && it->slide == -D && it->link == above);
+
+    /* Nothing moved the image. Its virtual slide is zero without the link
+     * address, proven where the architecture says so. Where a kernel was put in
+     * physical memory is the boot loader's choice, so nothing follows there. */
+    static const enum kasld_posture off[] = {RPOSTURE_DISABLED,
+                                             RPOSTURE_UNSUPPORTED};
+    for (int k = 0; k < 2; k++) {
+      it = slide_run(&r, q, v, 0, NULL, 0, off[k]);
+      CHECK(it && it->has_point);
+      if (q == Q_PHYS_IMAGE_BASE) {
+        CHECK(!it->has_slide);
+        continue;
+      }
+      CHECK(it->has_slide && it->slide == 0 && it->link == v);
+      CHECK(it->slide_likely == !UNSLID_RUNS_AT_LINK_BASE);
+      CHECK(it->link_likely == !UNSLID_RUNS_AT_LINK_BASE);
+
+      /* That nothing moved does not say where the image is: the link address
+       * read back from a base is no better known than the base. */
+      it = slide_run(&r, q, v, 1, NULL, 0, off[k]);
+      CHECK(it && it->has_slide && it->slide == 0 && it->link == v);
+      CHECK(it->slide_likely == !UNSLID_RUNS_AT_LINK_BASE && it->link_likely);
+    }
+
+    /* An unresolved base has no slide even with the link address in hand. */
+    {
+      struct kasld_report_point pts[Q__COUNT];
+      struct kasld_resolution_view gv, lv;
+      memset(&gv, 0, sizeof(gv));
+      memset(&lv, 0, sizeof(lv));
+      gv.est = top;
+      gv.floor = CONF_INFERRED;
+      memset(pts, 0, sizeof(pts));
+      pts[q].has_link = 1;
+      pts[q].link = below;
+      pts[q].link_proven = 1;
+      kasld_report_build(gv, lv, NULL, pts, 0, RPOSTURE_DISABLED, 0, &r);
+      it = kasld_report_find(&r, q);
+      CHECK(it && !it->has_point && !it->has_slide);
+    }
+  }
+
+  /* Both bases resolved, and a link address on the physical axis alone. On
+   * x86_32 one displacement moves both, so the virtual slide follows, as well
+   * known as the weakest of the link address and the two bases; on every other
+   * architecture the axes are independent or the physical one says nothing
+   * about the link, and it must not. */
+  {
+    static const struct {
+      int link_proven, virt_proven;
+    } known[] = {{0, 1}, {1, 1}, {1, 0}};
+    struct estimate gest[Q__COUNT], lest[Q__COUNT];
+    struct kasld_report_point pts[Q__COUNT];
+    struct kasld_resolution_view gv, lv;
+    const struct kasld_report_quantity *p;
+    unsigned long v = top[Q_VIRT_IMAGE_BASE].lo + 0x4000000ul;
+    unsigned long pv = top[Q_PHYS_IMAGE_BASE].lo + 0x4000000ul;
+
+    memset(&gv, 0, sizeof(gv));
+    memset(&lv, 0, sizeof(lv));
+    gv.est = gest;
+    gv.floor = CONF_INFERRED;
+    lv.est = lest;
+    lv.floor = CONF_BRUTE;
+    for (size_t k = 0; k < sizeof(known) / sizeof(known[0]); k++) {
+      tops(gest);
+      if (known[k].virt_proven)
+        gest[Q_VIRT_IMAGE_BASE].lo = gest[Q_VIRT_IMAGE_BASE].hi = v;
+      gest[Q_PHYS_IMAGE_BASE].lo = gest[Q_PHYS_IMAGE_BASE].hi = pv;
+      memcpy(lest, gest, sizeof(lest));
+      lest[Q_VIRT_IMAGE_BASE].lo = lest[Q_VIRT_IMAGE_BASE].hi = v;
+      memset(pts, 0, sizeof(pts));
+      pts[Q_VIRT_IMAGE_BASE].present = pts[Q_PHYS_IMAGE_BASE].present = 1;
+      pts[Q_VIRT_IMAGE_BASE].value = v;
+      pts[Q_PHYS_IMAGE_BASE].value = pv;
+      pts[Q_PHYS_IMAGE_BASE].has_link = 1;
+      pts[Q_PHYS_IMAGE_BASE].link = pv - (unsigned long)D;
+      pts[Q_PHYS_IMAGE_BASE].link_proven = known[k].link_proven;
+      kasld_report_build(gv, lv, NULL, pts, 0, RPOSTURE_RANDOMIZED, 0, &r);
+      it = kasld_report_find(&r, Q_VIRT_IMAGE_BASE);
+      p = kasld_report_find(&r, Q_PHYS_IMAGE_BASE);
+      CHECK(it && it->has_point && p && p->has_slide && p->slide == D);
+#if defined(__i386__)
+      const int proven = known[k].link_proven && known[k].virt_proven;
+      CHECK(it->has_slide && it->slide == D);
+      CHECK(it->link == v - (unsigned long)D);
+      CHECK(it->slide_likely == !proven && it->link_likely == !proven);
+#else
+      CHECK(!it->has_slide);
+#endif
+    }
+  }
+  return 0;
+}
+
 int main(void) {
   struct estimate gest[Q__COUNT], lest[Q__COUNT];
   struct kasld_report r;
@@ -911,6 +1091,11 @@ int main(void) {
     CHECK(it != NULL);
     CHECK(!it->likely.present);
   }
+
+  /* 14. A slide is measured from the link address the caller supplies, and
+   *     from nothing else. */
+  if (check_slides())
+    return 1;
 
   printf("test_report: OK (%d checks)\n", checks);
   return 0;

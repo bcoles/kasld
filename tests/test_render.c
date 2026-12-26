@@ -254,6 +254,11 @@ struct test_staging {
       virt_vmemmap_likely_slots;
   unsigned long virt_page_offset_bits_top;
   int virt_page_offset_bits, virt_vmalloc_bits, virt_vmemmap_bits;
+  /* The image bases' slides. A slide is known or it is not, so staging one
+   * says which; the `_likely` flags are the model's. */
+  int has_vslide, has_pslide;
+  long vslide, pslide;
+  int vslide_likely, pslide_likely, vlink_likely;
 };
 static struct test_staging t_stage;
 
@@ -306,8 +311,11 @@ static void test_build_report(const struct summary *s, struct kasld_report *r) {
   if (s->kaslr.vtext) {
     it->has_point = 1;
     it->point = s->kaslr.vtext;
-    it->slide = s->kaslr.vslide;
-    it->has_slide = r->posture == RPOSTURE_RANDOMIZED;
+    it->has_slide = t_stage.has_vslide;
+    it->slide = t_stage.vslide;
+    it->slide_likely = t_stage.vslide_likely;
+    it->link = it->point - (unsigned long)it->slide;
+    it->link_likely = t_stage.vlink_likely;
   }
   /* Independently of the point, not instead of it: the orchestrator fills the
    * concrete base and the likely resolution from separate sources, and a run
@@ -316,9 +324,6 @@ static void test_build_report(const struct summary *s, struct kasld_report *r) {
    * orchestrator cannot produce. */
   if (t_vlikely_hi)
     stage_window(&it->likely, t_vlikely_lo, t_vlikely_hi, t_vlikely_slots);
-  if (layout.virt_kaslr_text_min == layout.virt_kaslr_text_max &&
-      layout.virt_kaslr_text_min)
-    it->has_slide = r->posture == RPOSTURE_RANDOMIZED;
 
   it = stage_item(r, Q_PHYS_IMAGE_BASE, "Physical Image Base",
                   layout.phys_kaslr_text_min, layout.phys_kaslr_text_max,
@@ -326,14 +331,13 @@ static void test_build_report(const struct summary *s, struct kasld_report *r) {
   if (s->kaslr.ptext) {
     it->has_point = 1;
     it->point = s->kaslr.ptext;
-    it->slide = s->kaslr.pslide;
-    it->has_slide = r->posture == RPOSTURE_RANDOMIZED;
+    it->has_slide = t_stage.has_pslide;
+    it->slide = t_stage.pslide;
+    it->slide_likely = t_stage.pslide_likely;
+    it->link = it->point - (unsigned long)it->slide;
   }
   if (t_plikely_hi)
     stage_window(&it->likely, t_plikely_lo, t_plikely_hi, t_plikely_slots);
-  if (layout.phys_kaslr_text_min == layout.phys_kaslr_text_max &&
-      layout.phys_kaslr_text_min)
-    it->has_slide = r->posture == RPOSTURE_RANDOMIZED;
 
 #if RANDOMIZE_MEMORY_ALIGN > 0
   it = stage_item(r, Q_PAGE_OFFSET, "Direct Map Base",
@@ -551,7 +555,8 @@ static void set_rich_render_state(struct summary *s) {
    * markdown KASLR rows. Values are illustrative (arch-portable enough; the
    * renderer doesn't validate them, it just prints). */
   s->kaslr.vtext = vt;
-  s->kaslr.vslide = 0x10000000;
+  t_stage.has_vslide = 1;
+  t_stage.vslide = 0x10000000;
   t_stage.vslots = 512;
   s->stats.total = 1;
   s->stats.succeeded = 1;
@@ -757,7 +762,8 @@ static void test_render_vtext_speculative(void) {
                 sv_al = layout.virt_kaslr_align;
 
   s.kaslr.vtext = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT + 0x10000000ul;
-  s.kaslr.vslide = 0x10000000l;
+  t_stage.has_vslide = 1;
+  t_stage.vslide = 0x10000000l;
   t_stage.vslots = 60;
   /* The engine's likely resolution, pinned at the same observation the concrete
    * base was picked from. Staged because that is what a run HAS: the anchor
@@ -947,7 +953,6 @@ static void test_render_windowed_base_likely_order(void) {
 
   /* Guaranteed phys window is a range (no concrete ptext) with a tighter likely
    * window (same low edge, lower top) and a slot grain. */
-  s.kaslr.has_phys = 1;
   t_stage.pslots = 1391;
   layout.phys_kaslr_text_min = 0x01000000ul;
   layout.phys_kaslr_text_max = 0xbffffffful;
@@ -1918,6 +1923,91 @@ static void test_render_memory_kaslr_slots_reach_machine_formats(void) {
   TH_CHECK(strstr(render_cap, "| 7 | 1 GiB |") != NULL);
   set_render_mode(OUT_TEXT);
 #endif
+}
+
+/* A slide is stated as far as it is known, in every format.
+ *
+ * Three states: known as well as the base, only likely beside a proven base,
+ * and unknown. An unknown one must never reach a reader as a number -- zero
+ * least of all, since zero is what an un-randomized kernel has. */
+static void test_render_slide_states(void) {
+  struct summary s;
+  const unsigned long sv[3] = {layout.virt_kaslr_text_min,
+                               layout.virt_kaslr_text_max,
+                               layout.virt_kaslr_align};
+  const unsigned long align = (unsigned long)KASLR_VIRT_ALIGN;
+  const long D = (long)(4 * align);
+  const unsigned long base =
+      (unsigned long)KERNEL_VIRT_TEXT_DEFAULT + 8 * align;
+  enum { PROVEN, LIKELY_LINK, UNKNOWN };
+
+  for (int state = PROVEN; state <= UNKNOWN; state++)
+    for (int off = 0; off < 2; off++) {
+      char note[64], num[64], one[64], link[64];
+      reset_results();
+      reset_comp_logs();
+      stage_likely_reset();
+      num_scalar_facts = 0;
+      memset(&s, 0, sizeof(s));
+      memset(&t_stage, 0, sizeof(t_stage));
+      s.kaslr.vtext = base;
+      s.kaslr.default_addr = base;
+      s.kaslr.disabled = off;
+      layout.virt_kaslr_text_min = layout.virt_kaslr_text_max = base;
+      layout.virt_kaslr_align = align;
+      t_stage.vslots = 1;
+      t_stage.has_vslide = state != UNKNOWN;
+      t_stage.vslide = state != UNKNOWN ? D : 0;
+      t_stage.vslide_likely = t_stage.vlink_likely = state == LIKELY_LINK;
+
+      snprintf(note, sizeof(note), "slide +0x%lx", (unsigned long)D);
+      snprintf(num, sizeof(num), "\"slide_bytes\": %ld,", D);
+      snprintf(one, sizeof(one), " slide=+0x%lx(%ld) ", (unsigned long)D, D);
+      snprintf(link, sizeof(link), "0x%016lx", base - (unsigned long)D);
+
+      /* JSON states the displacement whatever caused it. */
+      set_render_mode(OUT_JSON);
+      capture_stdout(wrap_render_summary, &s);
+      TH_CHECK((strstr(render_cap, num) != NULL) == (state != UNKNOWN));
+      TH_CHECK((strstr(render_cap, "\"slide_bytes\": null,") != NULL) ==
+               (state == UNKNOWN));
+      TH_CHECK((strstr(render_cap, "\"slide_speculative\": true") != NULL) ==
+               (state == LIKELY_LINK));
+
+      /* One line has no mark for a likely value, so it withholds one. */
+      set_render_mode(OUT_ONELINE);
+      capture_stdout(wrap_render_summary, &s);
+      TH_CHECK((strstr(render_cap, one) != NULL) == (state == PROVEN && !off));
+      TH_CHECK((strstr(render_cap, " slide=na ") != NULL) ==
+               !(state == PROVEN && !off));
+
+      /* The tables mark it, and leave an unknown one out. */
+      for (int md = 0; md < 2; md++) {
+        verbose = !md;
+        set_render_mode(md ? OUT_MARKDOWN : OUT_TEXT);
+        capture_stdout(wrap_render_summary, &s);
+        verbose = 0;
+        const char *at = strstr(render_cap, note);
+        TH_CHECK((at != NULL) == (state != UNKNOWN && !off));
+        if (at)
+          TH_CHECK((strncmp(at + strlen(note), " (likely)", 9) == 0) ==
+                   (state == LIKELY_LINK));
+        TH_CHECK(state != UNKNOWN || strstr(render_cap, "slide ") == NULL);
+
+        at = strstr(render_cap, link);
+        if (!off) {
+          TH_CHECK((at != NULL) == (state != UNKNOWN));
+          TH_CHECK((strstr(render_cap, "Compile-time default") != NULL) ==
+                   (state != UNKNOWN));
+        }
+      }
+      set_render_mode(OUT_TEXT);
+    }
+
+  layout.virt_kaslr_text_min = sv[0];
+  layout.virt_kaslr_text_max = sv[1];
+  layout.virt_kaslr_align = sv[2];
+  memset(&t_stage, 0, sizeof(t_stage));
 }
 
 /* The image base under the no-slide postures (KASLR unsupported / disabled),
@@ -7903,6 +7993,7 @@ int main(void) {
   RUN(test_render_json_with_memory_kaslr);
   RUN(test_render_likely_window);
   RUN(test_render_vtext_speculative);
+  RUN(test_render_slide_states);
   RUN(test_render_verdict_guaranteed);
   RUN(test_render_verdict_likely);
   RUN(test_render_verdict_unresolved);

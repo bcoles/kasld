@@ -67,6 +67,12 @@
 // arch/mips/include/asm/page.h ___pa / __va
 // arch/mips/include/asm/mach-generic/spaces.h PAGE_OFFSET / PHYS_OFFSET
 #define LINEAR_MAP_ANCHOR LM_ANCHOR_PHYS_OFFSET
+// IMAGE_LINK_BASE: load-y is set per platform and CONFIG_PHYSICAL_START
+// overrides it. A kernel the randomizer did not move is not relocated at all,
+// so it runs at the address it was linked for.
+// arch/mips/Makefile; arch/mips/kernel/relocate.c relocate_kernel()
+#define IMAGE_LINK_BASE LINK_BASE_VARIES
+#define UNSLID_RUNS_AT_LINK_BASE 1
 #define DIRECTMAP_STATIC 1
 #define TEXT_TRACKS_DIRECTMAP 1
 

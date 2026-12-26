@@ -61,39 +61,23 @@ int rule_virt_kaslr_disabled_pin(const struct evidence_set *ev,
   (void)out_max;
   return 0;
 #else
-  /* Learned CONFIG_PHYSICAL_START -> the exact no-KASLR virtual base. The
-   * kernel loads at VIRT_TEXT_PLAUSIBLE_MIN (__START_KERNEL_map) +
-   * LOAD_PHYSICAL_ADDR, where LOAD_PHYSICAL_ADDR = ALIGN(CONFIG_PHYSICAL_START,
-   * CONFIG_PHYSICAL_ALIGN) — so the EXACT base needs the alignment, not the raw
-   * parsed value (an un-aligned CONFIG_PHYSICAL_START rounds UP, leaving the
-   * raw value BELOW the true base). SF_PHYS_KERNEL_ALIGN carries the alignment
-   * (same config read plus an independent boot_params source), so it is present
-   * whenever the base is. Without a parsed, power-of-two alignment the exact
-   * base is unknown, so pin nothing here (learned_base stays 0 -> the assumed
-   * default shapes only the likely window) — the raw value still floors the
-   * guaranteed window via physical_start_lower_bound. Overflow-guard every sum.
-   */
-  enum kasld_confidence ps_conf = CONF_UNKNOWN;
-  uint32_t ps_src = 0;
-  unsigned long ps =
-      kasld_scalar_fact_value(ev, SF_PHYSICAL_START, &ps_conf, &ps_src);
-  enum kasld_confidence al_conf = CONF_UNKNOWN;
-  uint32_t al_src = 0;
-  unsigned long align =
-      kasld_scalar_fact_value(ev, SF_PHYS_KERNEL_ALIGN, &al_conf, &al_src);
+  /* The exact no-KASLR virtual base, where the kernel's load address is known:
+   * it loads at VIRT_TEXT_PLAUSIBLE_MIN (__START_KERNEL_map) +
+   * LOAD_PHYSICAL_ADDR. Where it is not, pin nothing at the sound floor
+   * (learned_base stays 0 -> the assumed default shapes only the likely
+   * window); a CONFIG_PHYSICAL_START read without its alignment still floors
+   * the guaranteed window via physical_start_lower_bound. Overflow-guard the
+   * sum. */
+  enum kasld_confidence conf = CONF_UNKNOWN;
+  uint32_t ps_src = 0, al_src = 0;
+  unsigned long addr = kasld_load_physical_addr(ev, &conf, &ps_src, &al_src);
   unsigned long learned_base = 0;
   enum kasld_confidence learned_ceiling = CONF_INFERRED;
-  if (ps && align && (align & (align - 1)) == 0 &&
-      ps <= ULONG_MAX - (align - 1)) {
-    unsigned long aligned =
-        (ps + align - 1) & ~(align - 1); /* LOAD_PHYSICAL_ADDR */
-    if (aligned <= ULONG_MAX - (unsigned long)VIRT_TEXT_PLAUSIBLE_MIN -
-                       (unsigned long)IMAGE_BASE_OFFSET) {
-      learned_base = (unsigned long)VIRT_TEXT_PLAUSIBLE_MIN + aligned +
-                     (unsigned long)IMAGE_BASE_OFFSET;
-      learned_ceiling =
-          kasld_conf_min(CONF_INFERRED, kasld_conf_min(ps_conf, al_conf));
-    }
+  if (addr && addr <= ULONG_MAX - (unsigned long)VIRT_TEXT_PLAUSIBLE_MIN -
+                          (unsigned long)IMAGE_BASE_OFFSET) {
+    learned_base = (unsigned long)VIRT_TEXT_PLAUSIBLE_MIN + addr +
+                   (unsigned long)IMAGE_BASE_OFFSET;
+    learned_ceiling = kasld_conf_min(CONF_INFERRED, conf);
   }
   return kasld_emit_kaslr_disabled_pin(
       ev, est, out, out_max, SF_VIRT_KASLR_DISABLED, Q_VIRT_IMAGE_BASE,

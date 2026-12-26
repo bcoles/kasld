@@ -68,6 +68,11 @@
 // boards reserve the first 2 MiB and load the image after that.
 // arch/arm/kernel/head.S; arch/arm/kernel/setup.c arm_add_memory()
 #define LINEAR_MAP_ANCHOR LM_ANCHOR_LOAD_ADDR
+// IMAGE_LINK_BASE: _text is linked at PAGE_OFFSET + TEXT_OFFSET, and both are
+// build options. The page tables map it there wherever the image was loaded.
+// arch/arm/kernel/vmlinux.lds.S; arch/arm/kernel/head.S
+#define IMAGE_LINK_BASE LINK_BASE_VARIES
+#define UNSLID_RUNS_AT_LINK_BASE 1
 #define DIRECTMAP_STATIC 1
 #define TEXT_TRACKS_DIRECTMAP 1
 

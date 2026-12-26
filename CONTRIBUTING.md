@@ -861,7 +861,7 @@ and [Cross-region derivation](docs/architecture.md#cross-region-derivation).
 A new architecture is one header under `src/include/kasld/arch/`. It answers a
 fixed set of questions about how that architecture lays memory out, and `api.h`
 refuses to compile a header that leaves any of the mandatory ones unanswered —
-the seven listed under [Mandatory axes](#api-reference) below. Nothing here is
+the eight listed under [Mandatory axes](#api-reference) below. Nothing here is
 inferred from a neighbouring header: an answer copied from the closest-looking
 architecture is the failure this section exists to prevent.
 
@@ -947,6 +947,21 @@ fixes it for every configuration the architecture admits. Where the residue is
 config-dependent the grid-snap rule must stay inert, because snapping on a
 residue even one page out raises a floor past the true base and drops the truth
 out of the guaranteed window.
+
+**`IMAGE_LINK_BASE`** — where the address the kernel image was *linked* at comes
+from. It is what `System.map` states for `_text`, so it is what a slide is
+measured from, and it is a property of the target's build rather than of the
+analysing one. `LINK_BASE_CONSTANT` where every kernel the architecture can
+randomize is linked at one address: the header also defines `LINK_BASE_VIRT`, and
+`LINK_BASE_PHYS` where the image has a physical address it was built for.
+`LINK_BASE_LOAD_PHYSICAL_ADDR` on x86, where it follows from a build option a run
+can read. `LINK_BASE_VARIES` everywhere else: the slide is then reported only
+where a source states `SF_VIRT_LINK_BASE`, and is otherwise unknown. Do not
+answer `LINK_BASE_CONSTANT` from the default configuration. A slide measured from
+the wrong address is not implausible, so nothing downstream catches it. The
+optional `UNSLID_RUNS_AT_LINK_BASE` goes with it: 1 where a kernel that was not
+randomized always runs at its virtual link address, which proves a slide of zero
+without the address being known.
 
 Every other axis an architecture header may define is **optional**, and `api.h`
 supplies a default when it is omitted. Each default is the conservative answer
@@ -1082,6 +1097,7 @@ separate question: a permissive answer to one does not license the others.
 | `TEXT_TRACKS_DIRECTMAP` | 0 / 1 | Whether kernel text slides with the linear map |
 | `DIRECTMAP_STATIC` | 0 / 1 | Whether the compile-time direct-map projection holds at runtime |
 | `IMAGE_BASE_RESIDUE_FIXED` | 0 / 1 | Whether `_text`'s residue modulo `KASLR_VIRT_ALIGN` is an architectural constant rather than config-dependent |
+| `IMAGE_LINK_BASE` | `LINK_BASE_CONSTANT` / `LINK_BASE_LOAD_PHYSICAL_ADDR` / `LINK_BASE_VARIES` | Where the address the image was linked at, which a slide is measured from, comes from |
 
 A larger set of arch axes is *optional*: `api.h` supplies a default when the
 header omits one, and every default is the conservative answer — the weakest

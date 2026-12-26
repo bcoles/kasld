@@ -350,12 +350,12 @@ void render_markdown(const struct summary *s) {
         printf("| Virtual _stext | `0x%016lx` |\n", iv->stext);
       if (ip && ip->has_stext)
         printf("| Physical _stext | `0x%016lx` |\n", ip->stext);
-      /* Stated beside a resolved base, which is what it is a remark on: with
-       * the base unresolved the table above already shows the window the
-       * default is judged against. */
-      if (iv && iv->has_point)
-        printf("| Compile-time default | `0x%016lx` |\n",
-               layout.virt_image_base_default);
+      /* The address the running kernel was linked at, which is what the slide
+       * above is measured from. This build's own default would state another
+       * kernel's address, so an unknown one is left out. */
+      if (iv && iv->has_slide)
+        printf("| Compile-time default | `0x%016lx`%s |\n", iv->link,
+               iv->link_likely ? " (" GRADE_LIKELY ")" : "");
 
       /* The sub-ranges carved out of each window's interior.
        *

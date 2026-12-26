@@ -328,6 +328,34 @@ static inline int kasld_mul_ovf(unsigned long a, unsigned long b,
 #define LM_ANCHOR_UNKNOWABLE 3
 #define LM_ANCHOR_LOAD_ADDR 4
 
+/* IMAGE_LINK_BASE — where the address the kernel image was LINKED at comes
+ * from.
+ *
+ * The link address is what a vmlinux or a System.map states for _text, so it is
+ * the origin a slide is measured from: runtime address minus link address is
+ * the number that turns a symbol from either file into a runtime address. It
+ * belongs to the target's build. This build's own KERNEL_VIRT_TEXT_DEFAULT is
+ * where an un-randomized kernel of the default configuration RUNS, which is a
+ * different quantity and differs from the link address on s390 by terabytes.
+ *
+ *   LINK_BASE_CONSTANT     one address in every kernel the architecture can
+ *                          randomize. Requires LINK_BASE_VIRT, and takes
+ *                          LINK_BASE_PHYS where the image also has a physical
+ *                          address it was built for.
+ *   LINK_BASE_LOAD_PHYSICAL_ADDR
+ *                          x86: the image is linked for LOAD_PHYSICAL_ADDR, a
+ *                          build option this run can read.
+ *   LINK_BASE_VARIES       it differs between builds and follows from nothing
+ *                          else, so only SF_VIRT_LINK_BASE states it. No
+ *                          physical link address is modelled.
+ *
+ * Declared by every arch header, with no default: the obvious one is this
+ * build's own constant, which reads as an answer and is wrong wherever the
+ * target was configured differently. */
+#define LINK_BASE_CONSTANT 1
+#define LINK_BASE_LOAD_PHYSICAL_ADDR 2
+#define LINK_BASE_VARIES 3
+
 /* KASLD_ARCH_NAME — single source of truth for what this build calls the
  * architecture it models. One identifier per architecture KASLD supports,
  * spelled as the arch header's own basename, defined by the same chain that
@@ -558,6 +586,26 @@ __extension__ _Static_assert(
 #error                                                                         \
     "arch header must define IMAGE_BASE_RESIDUE_FIXED (0 or 1) -- see its contract later in this header"
 #endif
+#ifndef IMAGE_LINK_BASE
+#error                                                                         \
+    "arch header must define IMAGE_LINK_BASE (LINK_BASE_CONSTANT / _LOAD_PHYSICAL_ADDR / _VARIES)"
+#endif
+#if IMAGE_LINK_BASE == LINK_BASE_CONSTANT && !defined(LINK_BASE_VIRT)
+#error                                                                         \
+    "arch header must define LINK_BASE_VIRT (the linked _text address) when IMAGE_LINK_BASE is LINK_BASE_CONSTANT"
+#endif
+
+/* UNSLID_RUNS_AT_LINK_BASE — does a kernel that was not randomized run at the
+ * virtual address it was linked at, on every configuration and however it was
+ * loaded?
+ *
+ * With KASLR off a 1 proves a virtual slide of zero without the link address
+ * being known. At 0 the slide is still expected to be zero and is only likely:
+ * a boot loader can leave a relocatable image somewhere else, and the virtual
+ * base moves with it. */
+#ifndef UNSLID_RUNS_AT_LINK_BASE
+#define UNSLID_RUNS_AT_LINK_BASE 0
+#endif
 
 /* Is an address inside [VIRT_TEXT_PLAUSIBLE_MIN, VIRT_TEXT_PLAUSIBLE_MAX]
  * necessarily part of the kernel image or a module, so that ruling out the
@@ -676,6 +724,12 @@ __extension__ _Static_assert(LINEAR_MAP_ANCHOR == LM_ANCHOR_PHYS_OFFSET ||
                                  LINEAR_MAP_ANCHOR == LM_ANCHOR_UNKNOWABLE,
                              "LINEAR_MAP_ANCHOR must be one of the four "
                              "LM_ANCHOR_* answers");
+__extension__ _Static_assert(IMAGE_LINK_BASE == LINK_BASE_CONSTANT ||
+                                 IMAGE_LINK_BASE ==
+                                     LINK_BASE_LOAD_PHYSICAL_ADDR ||
+                                 IMAGE_LINK_BASE == LINK_BASE_VARIES,
+                             "IMAGE_LINK_BASE must be one of the three "
+                             "LINK_BASE_* answers");
 /* A coupled arch cannot have an unknowable anchor. Text rides at a fixed offset
  * inside the linear map there, so the anchor is always the image's physical
  * base less a fixed amount, and an arch where nothing else names it answers
@@ -2381,6 +2435,14 @@ enum kasld_scalar_fact {
   /* Consumed by s390_image_base_from_config to recover  */
   /* a tight Q_VIRT_IMAGE_BASE window without trusting    */
   /* version numbers.                                    */
+  SF_VIRT_LINK_BASE, /* virtual address the running kernel's _text was      */
+  /* linked at, from a source that states that build: on */
+  /* powerpc CONFIG_KERNEL_START in a readable kernel    */
+  /* config. It is the origin a slide is measured from,  */
+  /* and it locates nothing: a randomized kernel runs    */
+  /* elsewhere, so no rule may bound a base with it.     */
+  /* Read by kasld_image_link_base() where the           */
+  /* architecture declares LINK_BASE_VARIES.             */
   SF_USER_VIRT_ADDR_BITS, /* width of the USERSPACE virtual address space, as */
   /* a userspace boundary probe measures it. Distinct from */
   /* SF_VIRT_ADDR_BITS because the two are not the same    */
@@ -2426,6 +2488,7 @@ static const char *const kasld_scalar_fact_wire_table[SF__COUNT] = {
     [SF_VMALLOC_TOTAL] = "vmalloc_total",
     [SF_TEXT_ORDER] = "text_order",
     [SF_VIRT_KERNEL_IMAGE_BASE] = "virt_kernel_image_base",
+    [SF_VIRT_LINK_BASE] = "virt_link_base",
     [SF_USER_VIRT_ADDR_BITS] = "user_virt_addr_bits",
     [SF_PPC64_MMU_MODE] = "ppc64_mmu_mode",
     [SF_KMSAN_ENABLED] = "kmsan_enabled",

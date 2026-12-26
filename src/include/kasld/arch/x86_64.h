@@ -74,6 +74,13 @@
 // RANDOMIZE_MEMORY slides the VIRTUAL base, never the physical anchor.
 // arch/x86/include/asm/page_64.h __va()
 #define LINEAR_MAP_ANCHOR LM_ANCHOR_PHYS_OFFSET
+// IMAGE_LINK_BASE: the linker script starts _text at __START_KERNEL, which is
+// __START_KERNEL_map + LOAD_PHYSICAL_ADDR. An un-randomized kernel keeps that
+// virtual address wherever the boot loader put the image, because the
+// decompressor leaves virt_addr at LOAD_PHYSICAL_ADDR.
+// arch/x86/kernel/vmlinux.lds.S; arch/x86/boot/compressed/misc.c
+#define IMAGE_LINK_BASE LINK_BASE_LOAD_PHYSICAL_ADDR
+#define UNSLID_RUNS_AT_LINK_BASE 1
 #define DIRECTMAP_STATIC 0
 #define TEXT_TRACKS_DIRECTMAP 0
 // PHYS_OFFSET is unconditionally 0 on x86_64 (__pa(x) = x - PAGE_OFFSET, no

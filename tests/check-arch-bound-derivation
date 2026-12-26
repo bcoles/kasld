@@ -192,7 +192,13 @@ kasld_perf_min_cb"
 #   arch_default_text_base  returns the architecture's compile-time text base.
 #                           Its callers place that value, so they are reviewed
 #                           below like any other derivation.
-HELPER_VALUE="arch_default_text_base"
+#   kasld_image_link_base   returns the address the target was linked at, which
+#                           on x86_64 is VIRT_TEXT_PLAUSIBLE_MIN plus the load
+#                           address a source states. The report measures a slide
+#                           from it. A randomized kernel is not at that address,
+#                           so a rule that called this to place a bound would
+#                           have to say why it holds.
+HELPER_VALUE="arch_default_text_base kasld_image_link_base"
 
 # The non-invariant families. _ANY_CONFIG is deliberately absent: deriving from
 # it is the correct thing and needs no review.

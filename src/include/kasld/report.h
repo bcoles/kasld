@@ -242,8 +242,25 @@ struct kasld_report_quantity {
    * witnessed cannot change what it means by the time it reaches here. */
   int has_point;
   unsigned long point;
-  long slide; /* displacement from the un-randomized base */
+
+  /* How far `point` is from the address the running kernel was LINKED at, which
+   * is `link`: the number to add to a symbol from its vmlinux or System.map.
+   * Recorded beside a point, and only where that link address is known. It
+   * belongs to the target's build, so a default this build assumes never stands
+   * in for it.
+   *
+   * Recorded whether or not anything was randomized, because the displacement
+   * is as real where a boot loader caused it. A format that presents it as
+   * KASLR's doing reads the posture first.
+   *
+   * `slide_likely` is set where the slide is not proven: the point above rests
+   * on a likely window, or the link address on evidence below the sound floor.
+   * `link_likely` says the second alone. */
   int has_slide;
+  long slide;
+  int slide_likely;
+  unsigned long link;
+  int link_likely;
 
   /* The region's _stext, where a component OBSERVED it and the base above is
    * resolved. Recorded beside the base rather than as a quantity of its own,
@@ -281,8 +298,12 @@ enum kasld_posture {
 struct kasld_report_point {
   int present;
   unsigned long value;
-  long slide;
-  int has_slide;
+  /* The address the image was linked at on this axis, where the caller's
+   * evidence states it, and whether it states it at the sound floor. The slide
+   * is the builder's to measure. */
+  int has_link;
+  unsigned long link;
+  int link_proven;
   /* An observed _stext for the same region, or 0. Supplied, not derived: only
    * the caller sees the observations. */
   unsigned long stext;

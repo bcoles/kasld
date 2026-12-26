@@ -226,7 +226,7 @@ The Layout table carries one row per quantity and basis:
 |:-------|:--------------|
 | `Quantity` | what is being located — a *base*, a single address, not a region, with one exception: `Paging Level` reports the address-space width in bits (48 = four-level paging, 57 = five-level), and its `Candidates` counts the widths still admissible rather than placements |
 | `Certainty` | `guaranteed` (proven; contains the true base) or `likely` (the all-signals estimate, a subset of the guaranteed window, and may be wrong) |
-| `Window` | the addresses: a window, a single address where the quantity is pinned, or a one-sided `>=` / `<=` bound. A concrete base carries its `slide` from the compile-time default |
+| `Window` | the addresses: a window, a single address where the quantity is pinned, or a one-sided `>=` / `<=` bound. A concrete base carries its `slide`, measured from the address the running kernel was linked at, where that is known. A slide that is only likely says so where the row itself is proven |
 | `Candidates` | how many placements remain, against the set the row narrows. Reported whether or not evidence narrowed it, so a baseline run states the size of the problem. The forms are given below |
 | `Grain` | the spacing the candidates sit on, which is what reconciles the count with the window. Prefixed `>=` where it is only a lower bound, so a coarser true spacing means fewer real candidates than stated and the count beside it is a ceiling. Unprefixed where the spacing is the pitch itself and the count is exact — either because the architecture fixes it, as the memory-randomization grid does, or because the run resolved it: an image base's slot granularity is a build option (`CONFIG_PHYSICAL_ALIGN` on x86), so a run that read it reports an exact grain and one that did not reports the architectural minimum as a floor. Whether this column is prefixed is therefore a property of the run, not only of the target |
 
@@ -360,8 +360,8 @@ per-component logs, per-region "Results" table, KASLR analysis section,
 and the virtual + physical address-space diagram (also available on its own
 via `--map`). The KASLR analysis section draws the same **Layout** table the
 default readout does, then adds only what its columns cannot carry: `_stext`
-where a quantity has one, the compile-time default a slide is measured from,
-and the residual expressed in bits.
+where a quantity has one, the compile-time address a slide is measured from
+where it is known, and the residual expressed in bits.
 
 The system-config block reports the recon vantage: whether the process is
 containerized, which mandatory-access-control policy is in force, the security
@@ -618,11 +618,11 @@ arch=x86_64 kaslr=on text=0xffffffffa2e00000 stext=na slide=+0x21e00000(56832819
 | `kaslr` | `on` \| `off` \| `unsupported` \| `failed` (`failed` = randomization failed at boot: effective 0 bits, deterministic per boot — distinct from `off`, a deliberate opt-out at the link-time default) |
 | `text` | virtual image base (`_text`); engine-resolved, never a leak. This is the best concrete answer, which may rest on a sub-floor signal; the line carries no speculative marker, so read `slots` alongside it — `slots=1` means one surviving candidate, i.e. proven |
 | `stext` | virtual `_stext`, when it differs from the image base |
-| `slide` | virtual KASLR slide, signed `±0xHEX(decimal)` |
+| `slide` | virtual KASLR slide, signed `±0xHEX(decimal)`, measured from the address the running kernel was linked at. `na` where that address is not known, or is only likely while `text` is proven |
 | `slots` | virtual residual slot count over the guaranteed window: the exact number of image-base placements still admissible. Present whenever a window was resolved — an unpinned window reports its count, a pin reports `1`. `na` only when KASLR is off/unsupported. Bits of entropy are `ceil(log2(slots))`, left to the reader |
 | `ptext` | physical image base (`_text`) |
 | `pstext` | physical `_stext`, when it differs from the physical image base |
-| `pslide` | physical KASLR slide (decoupled arches only) |
+| `pslide` | physical KASLR slide, on the same terms. Also `na` on the architectures whose kernels have no physical link address |
 | `pslots` | physical residual slot count (same window / `na` rule as `slots`) |
 | `dmap` | direct-map base (`PAGE_OFFSET`), per the value grammar below; never the compile-time constant |
 | `vmalloc` | vmalloc base, same. `na` where the architecture does not randomize the region, so there is no such unknown |
@@ -826,8 +826,8 @@ with the same five columns and the same rows — both are rendered from one row
 model, so the two views cannot describe the same resolved state differently.
 
 Beneath it a short table holds what those columns have no room for: `_stext`
-where a quantity has one, the compile-time default a slide is measured from,
-and the **Phys/Virt coupling** classification. When the kernel-text function
+where a quantity has one, the compile-time address a slide is measured from
+where it is known, and the **Phys/Virt coupling** classification. When the kernel-text function
 order is reordered (FG-KASLR / LTO / AutoFDO / Propeller), a **Caution** note
 warns that a leaked address no longer resolves the rest of the symbols via a
 generic `System.map`.
@@ -1137,7 +1137,8 @@ The fields a gate keys on:
 
 To ask which placement the kernel actually chose — for a distribution across
 boots, say — divide `.kaslr.virtual.slide_bytes` by the quantity's alignment.
-That counts from the un-randomized base, so it describes the target. A position
+That counts from the address the kernel was linked at, so it describes the
+target; it is `null` where that address is not known. A position
 counted from `.kaslr.inferred.range_min` instead describes how far KASLD
 narrowed the window and from which direction: for a leak that bounds from
 above, the base sits at that window's last slot by construction.

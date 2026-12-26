@@ -282,12 +282,14 @@ const char *kasld_entropy_phrase(int bits, int bits_top,
   return buf;
 }
 
-/* The displacement of a base from the un-randomized one it was drawn against,
- * as a trailing note on the address rather than a column: it is the same value
- * in another coordinate system, and only a concrete base has one. */
-const char *readout_slide(long slide, char *buf, size_t sz) {
+/* The displacement of a base from the address the image was linked at, as a
+ * trailing note on the address rather than a column: it is the same value in
+ * another coordinate system, and only a concrete base has one. `likely` marks a
+ * slide that is weaker than the row it sits on. */
+const char *readout_slide(long slide, int likely, char *buf, size_t sz) {
   unsigned long mag = (unsigned long)(slide < 0 ? -slide : slide);
-  snprintf(buf, sz, "slide %s0x%lx", slide < 0 ? "-" : "+", mag);
+  snprintf(buf, sz, "slide %s0x%lx%s", slide < 0 ? "-" : "+", mag,
+           likely ? " (" GRADE_LIKELY ")" : "");
   return buf;
 }
 
@@ -615,22 +617,33 @@ static unsigned long layout_row_top(const struct kasld_report_quantity *it,
 
 /* The slide note for a row, or NULL.
  *
- * A slide is the displacement of a RESOLVED value from the un-randomized base,
- * so it belongs to a window that names one address and to no other: measured
- * from one end of a range it is not a measurement of anything. The picked base
- * must also BE that address -- the slide was computed from the pick, and
- * attaching it to a window resolved elsewhere would label one value with the
- * displacement of another. */
-static const char *layout_row_slide(const struct kasld_report_quantity *it,
+ * A slide is the displacement of a RESOLVED value from the link address, so it
+ * belongs to a window that names one address and to no other: measured from one
+ * end of a range it is not a measurement of anything. The picked base must also
+ * BE that address -- the slide was computed from the pick, and attaching it to
+ * a window resolved elsewhere would label one value with the displacement of
+ * another.
+ *
+ * It carries meaning in this table only where something randomized. In the
+ * other postures the line above the table already says nothing did, and the
+ * note would read as evidence of movement.
+ *
+ * A row's grade speaks for its slide too, so a slide that is only likely says
+ * so where the row is proven. */
+static const char *layout_row_slide(enum kasld_posture posture,
+                                    const struct kasld_report_quantity *it,
                                     const struct kasld_report_window *w,
                                     char *buf, size_t bufsz) {
+  if (posture != RPOSTURE_RANDOMIZED)
+    return NULL;
   if (!it->has_slide || w->candidates != 1 || !w->has_lo || !w->has_hi)
     return NULL;
   if (w->lo != w->hi)
     return NULL;
   if (it->has_point && it->point != w->lo)
     return NULL;
-  return readout_slide(it->slide, buf, bufsz);
+  return readout_slide(it->slide, it->slide_likely && w == &it->guaranteed, buf,
+                       bufsz);
 }
 
 /* One row, drawn from one resolved window.
@@ -732,12 +745,9 @@ void layout_build(void) {
 
     pinned = g->has_lo && g->has_hi && g->lo == g->hi;
 
-    /* A slide is a displacement from the un-randomized base, so it carries
-     * meaning only where something randomized. In the static postures the line
-     * above the table already says nothing did, and the note would restate it
-     * in a form that reads as evidence of movement. */
-    layout_add_window(it, GRADE_GUARANTEED, g,
-                      layout_row_slide(it, g, note, sizeof(note)));
+    layout_add_window(
+        it, GRADE_GUARANTEED, g,
+        layout_row_slide(rep->posture, it, g, note, sizeof(note)));
 
     if (pinned)
       continue; /* the proven row already states the single answer */
@@ -775,7 +785,7 @@ void layout_build(void) {
         n = note;
       }
       if (!n)
-        n = layout_row_slide(it, l, note, sizeof(note));
+        n = layout_row_slide(rep->posture, it, l, note, sizeof(note));
       layout_add_window(it, GRADE_LIKELY, l, n);
     }
   }

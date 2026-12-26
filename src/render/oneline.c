@@ -38,7 +38,9 @@
 //   text      virtual image base (_text), per the value grammar above; never a
 //             raw leak consensus
 //   stext     virtual _stext, when it differs from the image base
-//   slide     virtual KASLR slide, signed: ±0xHEX(decimal)
+//   slide     virtual KASLR slide, signed: ±0xHEX(decimal). Measured from the
+//             address the running kernel was linked at; `na` where that is not
+//             known, or is known less well than `text`
 //   slots     virtual residual slot count over the guaranteed window: the exact
 //             number of image-base placements still admissible. Present
 //             whenever a window was resolved (an unpinned window reports its
@@ -47,7 +49,8 @@
 //             reader.
 //   ptext     physical image base (_text), per the value grammar
 //   pstext    physical _stext, when it differs from the physical image base
-//   pslide    physical KASLR slide (decoupled arches only)
+//   pslide    physical KASLR slide, on the same terms. `na` also where the
+//             architecture gives the image no physical link address
 //   pslots    physical residual slot count (same window/`na` rule as slots)
 //   dmap      direct-map base (PAGE_OFFSET), per the value grammar; never the
 //             compile-time constant
@@ -151,6 +154,22 @@ static void oneline_quantity(const char *key,
   printf(" %s=na", key);
 }
 
+/* An image base's slide, or `na`.
+ *
+ * Stated only where KASLR moved the image, and only where it is known as well
+ * as the base beside it. The line has no mark for a likely value: `slots=1` is
+ * what says the base is proven, and a reader applies that to the slide too. */
+static void oneline_slide(const char *key, const struct kasld_report *rep,
+                          const struct kasld_report_quantity *q) {
+  if (!q || !q->has_slide || rep->posture != RPOSTURE_RANDOMIZED ||
+      (q->slide_likely && q->guaranteed.candidates == 1)) {
+    printf(" %s=na", key);
+    return;
+  }
+  printf(" %s=%s0x%lx(%ld)", key, q->slide < 0 ? "-" : "+",
+         (unsigned long)(q->slide < 0 ? -q->slide : q->slide), q->slide);
+}
+
 void render_oneline(const struct summary *s) {
   struct utsname u = kasld_env.uts;
   int have_uname = kasld_env.have_uts;
@@ -197,13 +216,7 @@ void render_oneline(const struct summary *s) {
   else
     printf(" stext=na");
 
-  if (qv && qv->has_point && qv->has_slide) {
-    long abs_vs = qv->slide < 0 ? -qv->slide : qv->slide;
-    printf(" slide=%s0x%lx(%ld)", qv->slide < 0 ? "-" : "+",
-           (unsigned long)abs_vs, qv->slide);
-  } else {
-    printf(" slide=na");
-  }
+  oneline_slide("slide", rep, qv);
 
   /* Residual slot count over the guaranteed window — the exact number of base
    * placements the evidence could not strip, which is the quantity the tool
@@ -228,13 +241,7 @@ void render_oneline(const struct summary *s) {
   else
     printf(" pstext=na");
 
-  if (s->kaslr.has_phys && qp && qp->has_point && qp->has_slide) {
-    long abs_ps = qp->slide < 0 ? -qp->slide : qp->slide;
-    printf(" pslide=%s0x%lx(%ld)", qp->slide < 0 ? "-" : "+",
-           (unsigned long)abs_ps, qp->slide);
-  } else {
-    printf(" pslide=na");
-  }
+  oneline_slide("pslide", rep, qp);
 
   if (qp && qp->guaranteed.present && qp->guaranteed.candidates > 0)
     printf(" pslots=%lu", qp->guaranteed.candidates);

@@ -337,6 +337,7 @@ kaslr.module_base.excluded
 kaslr.module_base.excluded.[].max
 kaslr.module_base.excluded.[].min
 kaslr.module_base.excluded_total
+kaslr.physical.slide_speculative
 kaslr.physical.stext
 kaslr.virtual.speculative
 EOF

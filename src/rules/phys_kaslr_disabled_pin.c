@@ -44,7 +44,6 @@
 
 #include "include/kasld/engine_rules.h"
 
-#include <limits.h>
 #include <string.h>
 
 int rule_phys_kaslr_disabled_pin(const struct evidence_set *ev,
@@ -57,25 +56,13 @@ int rule_phys_kaslr_disabled_pin(const struct evidence_set *ev,
   (void)out_max;
   return 0;
 #else
-  /* LOAD_PHYSICAL_ADDR = ALIGN(CONFIG_PHYSICAL_START, CONFIG_PHYSICAL_ALIGN).
-   * The raw parsed CONFIG_PHYSICAL_START is NOT that address when it is not
-   * align-aligned (the kernel rounds it UP), so stating it needs the alignment
-   * too. SF_PHYS_KERNEL_ALIGN supplies it (config read + independent
-   * boot_params source). Without a parsed, power-of-two alignment the address
-   * is unknown and the assumed default stands in for it
-   * (physical_start_lower_bound still floors the window from the raw value). */
-  enum kasld_confidence ps_conf = CONF_UNKNOWN;
-  uint32_t ps_src = 0;
-  unsigned long ps =
-      kasld_scalar_fact_value(ev, SF_PHYSICAL_START, &ps_conf, &ps_src);
-  enum kasld_confidence al_conf = CONF_UNKNOWN;
-  uint32_t al_src = 0;
-  unsigned long align =
-      kasld_scalar_fact_value(ev, SF_PHYS_KERNEL_ALIGN, &al_conf, &al_src);
-  unsigned long learned_base = 0;
-  if (ps && align && (align & (align - 1)) == 0 &&
-      ps <= ULONG_MAX - (align - 1))
-    learned_base = (ps + align - 1) & ~(align - 1); /* LOAD_PHYSICAL_ADDR */
+  /* LOAD_PHYSICAL_ADDR. Where it cannot be stated the assumed default stands in
+   * for it, and a CONFIG_PHYSICAL_START read without its alignment still floors
+   * the window via physical_start_lower_bound. */
+  enum kasld_confidence conf = CONF_UNKNOWN;
+  uint32_t ps_src = 0, al_src = 0;
+  unsigned long learned_base =
+      kasld_load_physical_addr(ev, &conf, &ps_src, &al_src);
 
   /* Whether the kernel is entailed to BE there. Only a non-relocatable image
    * is, and only where its decompressor ran: a synthesized setup header says
@@ -89,9 +76,9 @@ int rule_phys_kaslr_disabled_pin(const struct evidence_set *ev,
       kasld_scalar_fact_value(ev, SF_KERNEL_NONRELOCATABLE, &fixed_conf,
                               &fixed_src) != 0 &&
       !kasld_scalar_fact_value(ev, SF_BOOT_HEADER_SYNTHESIZED, NULL, NULL);
-  enum kasld_confidence learned_ceiling = kasld_conf_min(
-      kasld_conf_min(ps_conf, al_conf),
-      entailed ? kasld_conf_min(CONF_INFERRED, fixed_conf) : CONF_HEURISTIC);
+  enum kasld_confidence learned_ceiling =
+      kasld_conf_min(conf, entailed ? kasld_conf_min(CONF_INFERRED, fixed_conf)
+                                    : CONF_HEURISTIC);
 
   int n = kasld_emit_kaslr_disabled_pin(
       ev, est, out, out_max, SF_PHYS_KASLR_DISABLED, Q_PHYS_IMAGE_BASE,

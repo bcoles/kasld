@@ -33,6 +33,12 @@
 // Either way the lowest observed physical RAM base names the anchor.
 // arch/powerpc/include/asm/page.h MEMORY_START; arch/powerpc/kernel/prom.c
 #define LINEAR_MAP_ANCHOR LM_ANCHOR_DRAM_BASE
+// IMAGE_LINK_BASE: _text is linked at KERNELBASE, which is
+// CONFIG_KERNEL_START, a build option. UNSLID_RUNS_AT_LINK_BASE stays 0: a
+// relocatable 44x kernel takes the low bits of its virtual base from the
+// address it was loaded at.
+// arch/powerpc/kernel/vmlinux.lds.S; arch/powerpc/include/asm/page.h
+#define IMAGE_LINK_BASE LINK_BASE_VARIES
 #define DIRECTMAP_STATIC 1
 #define TEXT_TRACKS_DIRECTMAP 1
 

@@ -35,6 +35,14 @@
 // PHYS_OFFSET a compile-time 0, so the anchor is that constant.
 // arch/loongarch/include/asm/page.h __va(); asm/addrspace.h PHYS_OFFSET
 #define LINEAR_MAP_ANCHOR LM_ANCHOR_PHYS_OFFSET
+// IMAGE_LINK_BASE: load-y in the arch Makefile is one address for every 64-bit
+// kernel, and the direct-mapped window makes its low bits the physical one.
+// UNSLID_RUNS_AT_LINK_BASE stays 0: a relocatable image runs wherever the boot
+// loader left it unless the randomizer moves it.
+// arch/loongarch/Makefile; arch/loongarch/kernel/relocate.c
+#define IMAGE_LINK_BASE LINK_BASE_CONSTANT
+#define LINK_BASE_VIRT 0x9000000000200000ul
+#define LINK_BASE_PHYS 0x200000ul
 #define DIRECTMAP_STATIC 1
 #define TEXT_TRACKS_DIRECTMAP 1
 

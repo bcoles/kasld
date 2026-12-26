@@ -138,6 +138,24 @@ get_kconfig_kernel_image_base(FILE *fp) {
   return 0;
 }
 
+/* Search for CONFIG_KERNEL_START=0x... in the kernel config — the virtual
+ * address a powerpc kernel is linked at (KERNELBASE). Returns the value, or 0
+ * if not found. */
+static unsigned long __attribute__((unused))
+get_kconfig_kernel_start(FILE *fp) {
+  const char *key = "CONFIG_KERNEL_START=";
+  size_t keylen = strlen(key);
+  char buf[BUFSIZ];
+
+  rewind(fp);
+
+  while (fgets(buf, sizeof(buf), fp) != NULL) {
+    if (strncmp(buf, key, keylen) == 0)
+      return strtoul(buf + keylen, NULL, 0);
+  }
+  return 0;
+}
+
 /* Check if the kernel was compiled with KASLR support
  * (CONFIG_RANDOMIZE_BASE=y).
  *

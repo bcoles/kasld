@@ -600,15 +600,29 @@ dmesg line:
 
 ### Slide baseline
 
-The renderer reports `KERNEL_VIRT_TEXT_DEFAULT` (the per-arch compile-time
-default kernel text base) as the slide baseline, sourced from
-`layout.virt_image_base_default`. When KASLR is disabled (opt-out), this
-is the kernel's actual load address on arches that set
-`KASLR_DISABLED_PINS_VIRT_TEXT`; on relocating arches the bootloader may
-still place the image elsewhere, and the rule's window-containment
-check catches that case. When KASLR randomization failed, the kernel
-is NOT at `KERNEL_VIRT_TEXT_DEFAULT` — the engine resolves the actual
-position from observable evidence rather than pinning to default.
+A slide is measured from the address the running kernel was *linked* at, which is
+what its `vmlinux` and `System.map` state for `_text`. That address belongs to the
+target's build, so KASLD reports a slide only where it knows it:
+
+* s390, LoongArch and riscv64 link every kernel that supports KASLR at one
+  address. riscv64 defines no physical one, so it has no physical slide.
+* x86 links for `LOAD_PHYSICAL_ADDR`, which the setup header in
+  `/sys/kernel/boot_params/data`, a `/boot` image or a readable kernel config
+  states.
+* PowerPC links at `CONFIG_KERNEL_START`, which needs a readable kernel config.
+* arm64 and MIPS link at an address that varies by build or by board, and no
+  source KASLD reads states it. Their slide is reported as unknown.
+
+A kernel that was not randomized still has a displacement where something else
+moved it: s390 kernels from v6.10 on run at `CONFIG_KERNEL_IMAGE_BASE`, far above
+their link address, with KASLR off, and an x86 one runs where the boot loader
+placed it in physical memory. JSON states that displacement, and the other
+formats show a slide only where KASLR ran.
+
+`layout.virt_image_base_default` is not this address. It is where a kernel of the
+default configuration runs without KASLR (`KERNEL_VIRT_TEXT_DEFAULT`), and it is
+the same for every target the build analyses. When KASLR randomization failed the
+kernel is at neither: the engine resolves its position from observable evidence.
 
 See also:
 

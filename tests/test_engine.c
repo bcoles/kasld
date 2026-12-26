@@ -7510,6 +7510,94 @@ static void test_page_offset_from_leak_inert(void) {
   TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == po_hi(&top));
 }
 
+/* LOAD_PHYSICAL_ADDR is CONFIG_PHYSICAL_START rounded up to the alignment, so
+ * it needs both, and it is known no better than the weaker of them. */
+static void test_load_physical_addr(void) {
+  static const struct {
+    unsigned long start, align, want;
+  } cases[] = {
+      {0x1000000ul, 0x200000ul, 0x1000000ul},  /* as written */
+      {0x1100000ul, 0x1000000ul, 0x2000000ul}, /* rounded up */
+      {0x1000000ul, 0, 0},                     /* no alignment */
+      {0, 0x200000ul, 0},                      /* no address */
+      {0x1000000ul, 0x300000ul, 0},            /* not a power of two */
+      {~0ul - 0xffful, 0x200000ul, 0},         /* rounding up would wrap */
+  };
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    static struct engine e;
+    engine_init(&e);
+    struct observation s =
+        mk_scalar(SF_PHYSICAL_START, cases[i].start, CONF_PARSED);
+    struct observation a =
+        mk_scalar(SF_PHYS_KERNEL_ALIGN, cases[i].align, CONF_HEURISTIC);
+    if (cases[i].start)
+      evidence_add(&e.ev, &s);
+    if (cases[i].align)
+      evidence_add(&e.ev, &a);
+    enum kasld_confidence conf = CONF_PARSED;
+    TH_CHECK(kasld_load_physical_addr(&e.ev, &conf, NULL, NULL) ==
+             cases[i].want);
+    TH_CHECK(conf == (cases[i].want ? CONF_HEURISTIC : CONF_UNKNOWN));
+  }
+}
+
+/* Where each architecture's kernels are linked. The addresses are written out
+ * rather than taken from the header under test: they are what a symbol table
+ * from such a kernel states for _text. */
+static void test_image_link_base(void) {
+  static struct engine e;
+  unsigned long v = 1, p = 1;
+  enum kasld_confidence vc = CONF_PARSED, pc = CONF_PARSED;
+
+  /* No evidence. Only a constant answers, and a value this build assumes is
+   * never one. */
+  engine_init(&e);
+  int hv = kasld_image_link_base(&e.ev, Q_VIRT_IMAGE_BASE, &v, &vc);
+  int hp = kasld_image_link_base(&e.ev, Q_PHYS_IMAGE_BASE, &p, &pc);
+#if defined(__s390x__)
+  TH_CHECK(hv && v == 0x100000ul && vc == CONF_PARSED);
+  TH_CHECK(hp && p == 0x100000ul && pc == CONF_PARSED);
+#elif defined(__loongarch__)
+  TH_CHECK(hv && v == 0x9000000000200000ul && vc == CONF_PARSED);
+  TH_CHECK(hp && p == 0x200000ul && pc == CONF_PARSED);
+#elif defined(__riscv) && __riscv_xlen == 64
+  TH_CHECK(hv && v == 0xffffffff80002000ul && vc == CONF_PARSED);
+  TH_CHECK(!hp && p == 0 && pc == CONF_UNKNOWN);
+#else
+  TH_CHECK(!hv && v == 0 && vc == CONF_UNKNOWN);
+  TH_CHECK(!hp && p == 0 && pc == CONF_UNKNOWN);
+#endif
+
+#if defined(__x86_64__) || defined(__i386__)
+  /* Built for 32 MiB rather than the usual 16. */
+  struct observation s = mk_scalar(SF_PHYSICAL_START, 0x2000000ul, CONF_PARSED);
+  struct observation a =
+      mk_scalar(SF_PHYS_KERNEL_ALIGN, 0x200000ul, CONF_PARSED);
+  evidence_add(&e.ev, &s);
+  evidence_add(&e.ev, &a);
+  hv = kasld_image_link_base(&e.ev, Q_VIRT_IMAGE_BASE, &v, &vc);
+  hp = kasld_image_link_base(&e.ev, Q_PHYS_IMAGE_BASE, &p, &pc);
+  TH_CHECK(hp && p == 0x2000000ul && pc == CONF_PARSED);
+#if defined(__x86_64__)
+  TH_CHECK(hv && v == 0xffffffff82000000ul && vc == CONF_PARSED);
+#else
+  /* PAGE_OFFSET is the target's and is not known here. */
+  TH_CHECK(!hv && v == 0 && vc == CONF_UNKNOWN);
+#endif
+#endif
+
+#if IMAGE_LINK_BASE == LINK_BASE_VARIES
+  /* The build is stated, and only the virtual axis follows from it. */
+  unsigned long linked = (unsigned long)PAGE_OFFSET + 0x100000ul;
+  struct observation l = mk_scalar(SF_VIRT_LINK_BASE, linked, CONF_HEURISTIC);
+  evidence_add(&e.ev, &l);
+  hv = kasld_image_link_base(&e.ev, Q_VIRT_IMAGE_BASE, &v, &vc);
+  hp = kasld_image_link_base(&e.ev, Q_PHYS_IMAGE_BASE, &p, &pc);
+  TH_CHECK(hv && v == linked && vc == CONF_HEURISTIC);
+  TH_CHECK(!hp && p == 0 && pc == CONF_UNKNOWN);
+#endif
+}
+
 /* virt_kaslr_disabled_pin: SF_VIRT_KASLR_DISABLED + the arch's compile-time
  * default text base pins Q_VIRT_IMAGE_BASE on arches where
  * KASLR_DISABLED_PINS_VIRT_TEXT==1 (x86_64, loongarch64); inert elsewhere
@@ -10827,6 +10915,8 @@ int main(void) {
   RUN(test_base_align_cross_validate_phys);
 
   BEGIN_CATEGORY("KASLR-off pin");
+  RUN(test_load_physical_addr);
+  RUN(test_image_link_base);
   RUN(test_virt_kaslr_disabled_pin);
   RUN(test_virt_kaslr_disabled_pin_learned);
   RUN(test_virt_kaslr_disabled_pin_learned_unaligned);

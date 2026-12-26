@@ -30,7 +30,7 @@
   "properties": {
     "schema_version": {
       "description": "Format version of this document, MAJOR.MINOR. Not the tool's version.",
-      "const": "1.6"
+      "const": "1.7"
     },
     "version": {
       "description": "The kasld binary's version. A `-dev` suffix is not unique to a commit.",
@@ -238,7 +238,7 @@
         "virt_image_base_max": { "$ref": "#/$defs/address" },
         "image_align": { "$ref": "#/$defs/address" },
         "virt_image_base_default": {
-          "description": "Where a build of this architecture links the kernel absent any relocation. A build constant, not a finding: containment in the resolved window is not corroboration, so that comparison is the consumer's to make.",
+          "description": "Where a kernel of this architecture's default configuration runs absent any relocation. A build constant, not a finding, and not what `slide_bytes` is measured from: containment in the resolved window is not corroboration, so that comparison is the consumer's to make.",
           "$ref": "#/$defs/address"
         },
         "phys_image_base_default": { "$ref": "#/$defs/addressOrNull" },
@@ -881,8 +881,12 @@
         "image_base": { "$ref": "#/$defs/address" },
         "stext": { "$ref": "#/$defs/address" },
         "slide_bytes": {
-          "description": "This base measured against the corresponding compile-time default in `layout`.",
-          "type": "integer"
+          "description": "How far this base is from the address the running kernel was linked at: the number to add to an address from its vmlinux or System.map. null where the link address is not known, which is not zero: zero says the kernel runs where it was linked. It is the target's own link address, not the build constant in `layout`. Stated whether or not KASLR ran, because a boot loader can move the image too.",
+          "type": ["integer", "null"]
+        },
+        "slide_speculative": {
+          "description": "Present and true where slide_bytes is the likely value rather than a proven one: this base, or the link address it is measured from, is not proven.",
+          "const": true
         },
         "entropy_bits": { "type": "integer" },
         "slots_initial": { "description": "The set the residual is measured against, so `slots` out of `slots_initial` is what the evidence removed. An upper bound on the set the kernel drew from rather than an identity, so the reduction it implies is a ceiling. It is the window that remains once every observation locating the kernel is withheld and the same rules are run again -- what the machine alone fixes about where the kernel could have gone; failing that, a window proved from this run, or the set the engine started from, which spans every layout the architecture admits. Absent where the quantity has none of those.", "type": "integer" },
@@ -910,8 +914,12 @@
         "image_base": { "$ref": "#/$defs/address" },
         "stext": { "$ref": "#/$defs/address" },
         "slide_bytes": {
-          "description": "This base measured against the corresponding compile-time default in `layout`.",
-          "type": "integer"
+          "description": "How far this base is from the address the running kernel was linked at: the number to add to an address from its vmlinux or System.map. null where the link address is not known, which is not zero: zero says the kernel runs where it was linked. It is the target's own link address, not the build constant in `layout`. Stated whether or not KASLR ran, because a boot loader can move the image too. Several architectures give the image no physical link address, and it is always null there.",
+          "type": ["integer", "null"]
+        },
+        "slide_speculative": {
+          "description": "Present and true where slide_bytes is the likely value rather than a proven one: this base, or the link address it is measured from, is not proven.",
+          "const": true
         },
         "entropy_bits": { "type": "integer" },
         "slots": { "type": "integer" },

@@ -459,7 +459,7 @@ const char *readout_addr(unsigned long v, int digits, char *buf, size_t sz);
  * vocabulary: every format states the same word for the same claim. */
 #define GRADE_LIKELY "likely"
 #define GRADE_GUARANTEED "guaranteed"
-const char *readout_slide(long slide, char *buf, size_t sz);
+const char *readout_slide(long slide, int likely, char *buf, size_t sz);
 
 /* Whether a window states a single address rather than a range. */
 int window_names_one(const struct kasld_report_window *w);

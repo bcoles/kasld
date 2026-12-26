@@ -621,7 +621,7 @@ Key rules for cross-region derivation:
 
 Whether a physical leak reveals the virtual text base is governed by two
 orthogonal per-architecture flags — `TEXT_TRACKS_DIRECTMAP` and
-`DIRECTMAP_STATIC`. They are two of seven mandatory axes an architecture header
+`DIRECTMAP_STATIC`. They are two of eight mandatory axes an architecture header
 answers; the others are covered in
 [Adding an architecture](../CONTRIBUTING.md#adding-an-architecture). Each axis
 is a separate question, and the reason they are not collapsed into fewer flags
@@ -726,7 +726,7 @@ image carries the build-time value, where it is unset on every kernel ever
 built — so falling back to the image would report "KASLR did not run"
 universally. The orchestrator reads
 `SF_VIRT_KASLR_DISABLED` to set the summary's `kaslr.disabled` flag (driving the
-"kernel sits at default text base" banner and `slide`/`slot` zeroing). The
+"kernel sits at default text base" banner). The
 engine's `virt_kaslr_disabled_pin` pins `Q_VIRT_IMAGE_BASE` on arches that set
 `KASLR_DISABLED_PINS_VIRT_TEXT` (x86_64, loongarch64), gated by a
 window-containment soundness check. Which value it pins, and how far that pin

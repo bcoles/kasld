@@ -117,6 +117,14 @@
 // reported RAM starting higher.
 // arch/s390/include/asm/page.h __va() / __identity_base
 #define LINEAR_MAP_ANCHOR LM_ANCHOR_PHYS_OFFSET
+// IMAGE_LINK_BASE: _text is linked at 1 MiB, and __kaslr_offset is the
+// distance from there to the address the image runs at.
+// UNSLID_RUNS_AT_LINK_BASE stays 0: with KASLR off a kernel built with
+// CONFIG_KERNEL_IMAGE_BASE still runs that far above its link address.
+// arch/s390/kernel/vmlinux.lds.S; arch/s390/boot/startup.c
+#define IMAGE_LINK_BASE LINK_BASE_CONSTANT
+#define LINK_BASE_VIRT 0x100000ul
+#define LINK_BASE_PHYS 0x100000ul
 #define DIRECTMAP_STATIC 0
 #define TEXT_TRACKS_DIRECTMAP 0
 

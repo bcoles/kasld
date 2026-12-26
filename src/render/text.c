@@ -381,10 +381,13 @@ static void render_kaslr_text(void) {
       printf("  %-*s 0x%016lx\n", KASLR_LABEL_W, "Virtual _stext:", iv->stext);
     if (ip && ip->has_stext)
       printf("  %-*s 0x%016lx\n", KASLR_LABEL_W, "Physical _stext:", ip->stext);
-    /* Beside a resolved base, which is what the default is a remark on. */
-    if (iv && iv->has_point)
-      printf("  %-*s 0x%016lx\n", KASLR_LABEL_W,
-             "Compile-time default:", layout.virt_image_base_default);
+    /* The address the running kernel was linked at, which is what the slide
+     * above is measured from. This build's own default would state another
+     * kernel's address, so an unknown one is left out. */
+    if (iv && iv->has_slide)
+      printf("  %-*s 0x%016lx%s\n", KASLR_LABEL_W,
+             "Compile-time default:", iv->link,
+             iv->link_likely ? " (" GRADE_LIKELY ")" : "");
     /* Residual entropy against what it narrows, both from the model: the two
      * figures have to come from one place or the pair can disagree. */
     if (iv && iv->guaranteed.candidates > 0)

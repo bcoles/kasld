@@ -1676,29 +1676,7 @@ void compute_kaslr_info(struct summary *s, const struct engine *auth,
   s->kaslr.vstext = observed_stext_base(KASLD_TYPE_VIRT);
 
   s->kaslr.ptext = ptext;
-  s->kaslr.has_phys = 0;
   s->kaslr.pstext = observed_stext_base(KASLD_TYPE_PHYS);
-
-  if (s->kaslr.vtext) {
-    s->kaslr.vslide = (long)(s->kaslr.vtext - layout.virt_image_base_default);
-  }
-
-  if (s->kaslr.ptext) {
-#ifdef KERNEL_PHYS_DEFAULT
-    s->kaslr.has_phys = 1;
-    s->kaslr.pslide = (long)(s->kaslr.ptext - KERNEL_PHYS_DEFAULT);
-#endif
-  }
-
-  if (s->kaslr.disabled || s->kaslr.unsupported) {
-    /* KASLR off: no slide, and no slot/entropy count even when the base
-     * resolves to a *range* rather than a single address (legacy riscv64:
-     * linear-map text at a build-specific, non-randomized offset). A candidate
-     * count there would dress KASLD's uncertainty about a deterministic offset
-     * up as brute-force entropy it does not have. The range is still shown. */
-    s->kaslr.vslide = 0;
-    s->kaslr.pslide = 0;
-  }
 
   if (auth) {
     /* Baseline for the direct-map residual. The denominator is NOT
@@ -1787,7 +1765,9 @@ void compute_kaslr_info(struct summary *s, const struct engine *auth,
    *
    * The bases are supplied rather than derived because they are not engine
    * facts -- the headline value is picked by scanning the observations and
-   * reconciled against the engine, which is this layer's judgement. What the
+   * reconciled against the engine, which is this layer's judgement. The link
+   * address goes with each, because it is read from the evidence; the slide it
+   * gives is the model's to measure. What the
    * model records with each is HOW it was witnessed, so a later consumer cannot
    * present a point known only to lie inside the region as the region's base.
    */
@@ -1812,16 +1792,21 @@ void compute_kaslr_info(struct summary *s, const struct engine *auth,
     if (s->kaslr.vtext) {
       pts[Q_VIRT_IMAGE_BASE].present = 1;
       pts[Q_VIRT_IMAGE_BASE].value = s->kaslr.vtext;
-      pts[Q_VIRT_IMAGE_BASE].slide = s->kaslr.vslide;
-      pts[Q_VIRT_IMAGE_BASE].has_slide = posture == RPOSTURE_RANDOMIZED;
       pts[Q_VIRT_IMAGE_BASE].stext = s->kaslr.vstext;
     }
     if (s->kaslr.ptext) {
       pts[Q_PHYS_IMAGE_BASE].present = 1;
       pts[Q_PHYS_IMAGE_BASE].value = s->kaslr.ptext;
-      pts[Q_PHYS_IMAGE_BASE].slide = s->kaslr.pslide;
-      pts[Q_PHYS_IMAGE_BASE].has_slide = posture == RPOSTURE_RANDOMIZED;
       pts[Q_PHYS_IMAGE_BASE].stext = s->kaslr.pstext;
+    }
+    static const enum kasld_quantity image_bases[] = {Q_VIRT_IMAGE_BASE,
+                                                      Q_PHYS_IMAGE_BASE};
+    for (size_t i = 0; i < sizeof(image_bases) / sizeof(image_bases[0]); i++) {
+      struct kasld_report_point *pt = &pts[image_bases[i]];
+      enum kasld_confidence conf;
+      pt->has_link =
+          kasld_image_link_base(&auth->ev, image_bases[i], &pt->link, &conf);
+      pt->link_proven = pt->has_link && conf >= KASLD_SOUND_FLOOR;
     }
 
     gv.est = auth->est;

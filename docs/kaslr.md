@@ -91,9 +91,11 @@ table below states the two separately.
 The table is the kernel's compile-time default — the address the image
 lands at when no relocation occurs. On relocating architectures (every
 supported arch except PowerPC64 and SPARC) the bootloader chooses the
-load address from the board's memory map. The table is the baseline
-against which the KASLR slide is measured, not the load address on every
-system.
+load address from the board's memory map. The table is where a kernel of the
+default configuration runs, not the load address on every system, and not
+always the address its slide is measured from: that is the address the kernel
+was *linked* at, which on s390 is far below the one in the table. See
+[Slide baseline](bypass-techniques.md#slide-baseline).
 
 The "default text base" here is the **image base** (`_text`) — the start of
 the kernel image, which is what KASLR aligns and what KASLD reports. The
@@ -564,11 +566,12 @@ KASLR and kernel-memory-layout terms used across the docs and in KASLD's output.
 For KASLD's own engine and tool vocabulary (quantity, estimate, covering, rule,
 …), see [architecture.md → Glossary](architecture.md#glossary).
 
-- **slide** — the per-boot offset between the kernel's compile-time default base
-  and where it actually loaded. The quantity KASLR randomizes; reported as
-  `slide +0x…`. See [Default text base](#default-text-base-and-kaslr-alignment).
-- **default text base** — the fixed virtual address the kernel image loads at when
-  KASLR is disabled; the baseline the slide is measured against. See
+- **slide** — the offset between the address the kernel was linked at and the one
+  it runs at. The quantity KASLR randomizes; reported as `slide +0x…` where the
+  link address is known. See
+  [Slide baseline](bypass-techniques.md#slide-baseline).
+- **default text base** — the fixed virtual address a kernel of the default
+  configuration runs at when KASLR is disabled. See
   [Default text base](#default-text-base-and-kaslr-alignment).
 - **image base (`_text`)** — the start of the kernel image: the address KASLR
   aligns and KASLD solves. `_stext` (code-section start) sits a *head gap*

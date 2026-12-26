@@ -125,6 +125,14 @@ int main(void) {
     kasld_emit_scalar(SF_PHYS_KERNEL_ALIGN, phys_align, cfg_conf);
   }
 
+  /* CONFIG_KERNEL_START — the address a powerpc kernel is linked at, which is
+   * what its slide is measured from. */
+  unsigned long kernel_start = get_kconfig_kernel_start(fp);
+  if (kernel_start) {
+    kasld_info("CONFIG_KERNEL_START: %#lx", kernel_start);
+    kasld_emit_scalar(SF_VIRT_LINK_BASE, kernel_start, cfg_conf);
+  }
+
   emit_randomize_base(fp, cfg_conf);
 
   /* CONFIG_KASAN=y forces the direct-map randomization off at runtime

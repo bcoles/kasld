@@ -54,6 +54,11 @@
 // is the anchor.
 // arch/powerpc/include/asm/page.h (#ifdef CONFIG_PPC64: MEMORY_START 0UL)
 #define LINEAR_MAP_ANCHOR LM_ANCHOR_PHYS_OFFSET
+// IMAGE_LINK_BASE: _text is linked at KERNELBASE, which is
+// CONFIG_KERNEL_START. UNSLID_RUNS_AT_LINK_BASE stays 0: a relocatable crash
+// kernel runs at the address it was loaded to.
+// arch/powerpc/kernel/vmlinux.lds.S; arch/powerpc/include/asm/page.h
+#define IMAGE_LINK_BASE LINK_BASE_VARIES
 #define DIRECTMAP_STATIC 1
 #define TEXT_TRACKS_DIRECTMAP 1
 

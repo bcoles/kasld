@@ -574,6 +574,79 @@ static void build_likely_window(struct kasld_report_window *w,
     memset(w, 0, sizeof(*w));
 }
 
+/* Whether a window admits exactly one address, and it is `v`. */
+static int window_names(const struct kasld_report_window *w, unsigned long v) {
+  return w->present && w->candidates == 1 && w->has_lo && w->has_hi &&
+         w->lo == w->hi && w->lo == v;
+}
+
+static void set_slide(struct kasld_report_quantity *it, long slide,
+                      int slide_likely, int link_likely) {
+  it->has_slide = 1;
+  it->slide = slide;
+  it->slide_likely = slide_likely;
+  it->link = it->point - (unsigned long)slide;
+  it->link_likely = link_likely;
+}
+
+/* Measure each image base from the address the image was linked at.
+ *
+ * Runs once every quantity is built, because on one architecture the two bases
+ * answer together. */
+static void measure_slides(const struct kasld_report_point *points,
+                           struct kasld_report *out) {
+  struct kasld_report_quantity *v = NULL, *p = NULL;
+
+  for (int i = 0; i < out->n_quantities; i++) {
+    struct kasld_report_quantity *it = &out->quantities[i];
+    const struct kasld_report_point *pt;
+
+    if (it->q == Q_VIRT_IMAGE_BASE)
+      v = it;
+    else if (it->q == Q_PHYS_IMAGE_BASE)
+      p = it;
+    else
+      continue;
+    pt = &points[it->q];
+    if (!it->has_point || !pt->has_link)
+      continue;
+    /* A randomizer only ever moves the virtual base up, so one below the link
+     * address belongs to a kernel that was linked somewhere else. The physical
+     * base can be below: an x86 kernel built for a high address is placed from
+     * 512 MiB. */
+    if (it->q == Q_VIRT_IMAGE_BASE && it->point < pt->link)
+      continue;
+    set_slide(it, (long)(it->point - pt->link),
+              !pt->link_proven || !window_names(&it->guaranteed, it->point),
+              !pt->link_proven);
+  }
+
+  if (!v || !v->has_point || v->has_slide)
+    return;
+
+#if IMAGE_LINK_BASE == LINK_BASE_LOAD_PHYSICAL_ADDR && TEXT_TRACKS_DIRECTMAP
+  /* Text rides the direct map at a fixed distance, so one displacement moves
+   * both bases and the physical slide is the virtual one. This answers without
+   * the target's PAGE_OFFSET, which is what the virtual link address needs and
+   * a run can lack. */
+  if (p && p->has_slide) {
+    int likely = p->slide_likely || !window_names(&v->guaranteed, v->point);
+    set_slide(v, p->slide, likely, likely);
+    return;
+  }
+#else
+  (void)p;
+#endif
+
+  /* Nothing moved the image, so its slide is known where its link address is
+   * not. Only on the virtual axis: what fixes the physical one is the boot
+   * loader. */
+  if (out->posture == RPOSTURE_DISABLED || out->posture == RPOSTURE_UNSUPPORTED)
+    set_slide(v, 0, !UNSLID_RUNS_AT_LINK_BASE,
+              !UNSLID_RUNS_AT_LINK_BASE ||
+                  !window_names(&v->guaranteed, v->point));
+}
+
 void kasld_report_build(struct kasld_resolution_view guaranteed,
                         struct kasld_resolution_view likely,
                         const struct kasld_resolution_view *config,
@@ -709,13 +782,9 @@ void kasld_report_build(struct kasld_resolution_view guaranteed,
     if (points && points[q].present) {
       const struct kasld_report_window *w =
           it->likely.present ? &it->likely : &it->guaranteed;
-      int names_one = w->present && w->candidates == 1 && w->has_lo &&
-                      w->has_hi && w->lo == w->hi;
-      if (names_one && points[q].value == w->lo) {
+      if (window_names(w, points[q].value)) {
         it->has_point = 1;
         it->point = points[q].value;
-        it->slide = points[q].slide;
-        it->has_slide = points[q].has_slide;
         /* Only alongside a resolved base, and only where it differs from it. */
         if (points[q].stext && points[q].stext != it->point) {
           it->has_stext = 1;
@@ -724,6 +793,9 @@ void kasld_report_build(struct kasld_resolution_view guaranteed,
       }
     }
   }
+
+  if (points)
+    measure_slides(points, out);
 }
 
 int kasld_report_likely_is_tighter(const struct kasld_report_quantity *it) {
