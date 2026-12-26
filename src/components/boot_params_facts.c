@@ -4,8 +4,8 @@
 // size (init_size, emitted as SF_IMAGE_SIZE_MAX alone -- it is the greater of
 // the footprint and the decompressor's working space, so it bounds the image
 // from above and not from below), SF_PHYS_KERNEL_ALIGN (CONFIG_PHYSICAL_ALIGN,
-// the KASLR slot granularity), and the KASLR-off scalars for a kernel built
-// without CONFIG_RELOCATABLE.
+// the KASLR slot granularity), and, for a kernel built without
+// CONFIG_RELOCATABLE, SF_KERNEL_NONRELOCATABLE and the KASLR-off scalars.
 //
 // Two places carry the same header. /sys/kernel/boot_params/data is the
 // structure the kernel copied it into, and /boot/vmlinuz-<release> is the image
@@ -108,11 +108,12 @@ int main(void) {
      * cannot be relocated cannot be randomized either — and it goes further
      * than a disabled-KASLR signal does: it ignores the address the boot
      * loader chose and decompresses to the one it was compiled for. The
-     * KASLR-off scalars are the vocabulary for that, and the pin rules behind
-     * them already decide how much of the base a given build's evidence
-     * supports. */
+     * KASLR-off scalars carry the first half and SF_KERNEL_NONRELOCATABLE the
+     * second, which no other KASLR-off source can state: a relocatable kernel
+     * booted with nokaslr runs from wherever it was loaded. */
     kasld_emit_scalar(SF_VIRT_KASLR_DISABLED, 1, CONF_PARSED);
     kasld_emit_scalar(SF_PHYS_KASLR_DISABLED, 1, CONF_PARSED);
+    kasld_emit_scalar(SF_KERNEL_NONRELOCATABLE, 1, CONF_PARSED);
   }
 
   /* Whether this header was synthesized rather than copied out of the image.

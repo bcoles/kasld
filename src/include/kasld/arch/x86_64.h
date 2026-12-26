@@ -294,33 +294,37 @@ static inline unsigned long arch_default_text_base(void) {
 }
 
 /* KASLR-off ⇒ phys pin contract: x86_64's choose_random_location() returns
- * early when nokaslr / CONFIG_RANDOMIZE_BASE=n is in effect, so the kernel
- * stays at CONFIG_PHYSICAL_START (= PHYSICAL_START here, the compile-time
- * default). The physical_start_lower_bound rule already overrides this with
- * a learned SF_PHYSICAL_START at higher confidence when a kernel config or the
- * PVH relocation note is readable, so the heuristic here is the
- * lowest layer and yields cleanly to truth.
+ * early when nokaslr / CONFIG_RANDOMIZE_BASE=n is in effect, and the
+ * decompressor then unpacks the kernel where the boot loader put it, raised to
+ * LOAD_PHYSICAL_ADDR if it was loaded lower (compressed/head_64.S). That
+ * address (= PHYSICAL_START here, the compile-time default) is the one the
+ * setup header asks loaders for as pref_address, so it is where to expect the
+ * kernel. It is not a guarantee: the header also declares the image
+ * relocatable, and a loader may use any aligned address above it.
+ * kexec_file_load searches from the top of RAM down, and an EFI boot can leave
+ * the image where the firmware loaded it.
+ *
+ * Without CONFIG_RELOCATABLE the same code moves the kernel to
+ * LOAD_PHYSICAL_ADDR unconditionally, and the contract holds exactly.
+ * SF_KERNEL_NONRELOCATABLE carries that case, and phys_kaslr_disabled_pin
+ * requires it before the pin may reach the guaranteed window.
  *
  * That reasoning is the decompressor's, and one boot path has no decompressor:
  * a monitor may load the uncompressed vmlinux and enter at the PVH entry point,
  * where the physical placement is the monitor's choice and the kernel derives
- * phys_base from wherever it finds itself running. The image then sits where
- * the loader put it, which every known monitor takes from the ELF's PT_LOAD
- * p_paddr
- * -- itself LOAD_PHYSICAL_ADDR -- so on that path the contract holds by the
- * loader's convention rather than by the kernel's own code. A CONFIG_PVH kernel
- * advertises the freedom explicitly in XEN_ELFNOTE_PHYS32_RELOC (alignment,
- * minimum address, maximum last byte), and a monitor acting on it would place
- * the image outside this pin. What distinguishes the path at runtime is the
- * ABSENCE of the setup-header magic: the kernel synthesizes its own boot_params
- * there and never writes "HdrS", so every build-time field reads zero, which is
- * the condition kasld_boot_params_hdr_version() already reports as 0.
- * type_of_loader does NOT distinguish it -- on the compressed path that byte is
- * written by the boot loader, and a loader may write the same value it writes
- * for a PVH guest. The same absent-magic condition also covers an EFI stub boot
- * that did not randomize, where the placement is likewise the loader's. The
- * virtual pin above is unaffected, because that relocation moves phys_base
- * alone. */
+ * phys_base from wherever it finds itself running. Known monitors take the
+ * address from the ELF's PT_LOAD p_paddr -- itself LOAD_PHYSICAL_ADDR -- but a
+ * CONFIG_PVH kernel advertises the freedom explicitly in
+ * XEN_ELFNOTE_PHYS32_RELOC (alignment, minimum address, maximum last byte), and
+ * a monitor acting on it would place the image outside this pin. What
+ * distinguishes the path at runtime is the ABSENCE of the setup-header magic:
+ * the kernel synthesizes its own boot_params there and never writes "HdrS", so
+ * every build-time field reads zero, which is the condition
+ * kasld_boot_params_hdr_version() already reports as 0. type_of_loader does NOT
+ * distinguish it -- on the compressed path that byte is written by the boot
+ * loader, and a loader may write the same value it writes for a PVH guest. The
+ * virtual pin above is unaffected by any of this, because the relocation moves
+ * phys_base alone. */
 #define KASLR_DISABLED_PINS_PHYS 1
 #define KASLD_ARCH_DEFAULT_PHYS_TEXT_BASE_DEFINED 1
 static inline unsigned long arch_default_phys_text_base(void) {

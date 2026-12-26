@@ -45,9 +45,11 @@ shapes only the speculative window. `make test-fixtures-perturb` asserts exactly
 this across the whole fixture corpus: shrinking `MemTotal` must not move the
 guaranteed window.
 
-A substituted fact source goes further. On x86, the no-KASLR base is fixed
-exactly by `CONFIG_PHYSICAL_START` together with a kernel alignment, so a source
-supplying that pair narrows the guaranteed window to a single address:
+A substituted fact source goes further. On x86, the no-KASLR virtual base is
+fixed exactly by `CONFIG_PHYSICAL_START` together with a kernel alignment, so a
+source supplying that pair narrows the guaranteed window to a single address (and
+the physical one with it, where the setup header also states that the kernel is
+not relocatable):
 
 - `CONFIG_PHYSICAL_START` is read only from a kernel configuration —
   `/boot/config-<release>`, `/lib/modules/<release>/{build/.config,config}`, or
@@ -60,8 +62,8 @@ With no alignment from anywhere the value raises a floor instead of pinning,
 because the kernel rounds an unaligned `CONFIG_PHYSICAL_START` up.
 
 `/proc/cmdline` carrying `nokaslr` does not reach that far on its own. A kernel
-booted that way did not randomise, but the base it settled on is known only when
-the pair above is readable; otherwise the compile-time default stands in as a
+booted that way did not randomise, but its virtual base is known only when the
+pair above is readable; otherwise the compile-time default stands in as a
 guess and shapes the speculative window alone, so a build with a non-default
 `CONFIG_PHYSICAL_START` never has its true base excluded from the guarantee.
 

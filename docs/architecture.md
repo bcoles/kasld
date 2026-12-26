@@ -693,7 +693,7 @@ they have different implications for the inference engine:
 
 | State | Scalar fact(s) | Kernel position | Engine action |
 |---|---|---|---|
-| **Disabled** (user/build opt-out) | `SF_VIRT_KASLR_DISABLED` + `SF_PHYS_KASLR_DISABLED` | Compile-time default on each axis, except where `SF_BOOT_HEADER_SYNTHESIZED` shows the physical placement was the loader's | `virt_kaslr_disabled_pin` pins `Q_VIRT_IMAGE_BASE` on arches that set `KASLR_DISABLED_PINS_VIRT_TEXT`; `phys_kaslr_disabled_pin` pins `Q_PHYS_IMAGE_BASE` on arches that set `KASLR_DISABLED_PINS_PHYS` — each at `CONF_INFERRED` where `CONFIG_PHYSICAL_START` and `CONFIG_PHYSICAL_ALIGN` are both parsed, and at `CONF_HEURISTIC` (likely window only) where the compile-time default has to stand in; on x86_64 `directmap_kaslr_disabled_pin` also pins the direct-map bases. `SF_BOOT_HEADER_SYNTHESIZED` holds the physical pin below the sound floor, leaving the guaranteed physical window to the rest of the evidence |
+| **Disabled** (user/build opt-out) | `SF_VIRT_KASLR_DISABLED` + `SF_PHYS_KASLR_DISABLED` | Compile-time default on the virtual axis. On the physical axis x86_64 expects it there too, but only a kernel built without `CONFIG_RELOCATABLE` has to be: any other runs from the address the boot loader chose | `virt_kaslr_disabled_pin` pins `Q_VIRT_IMAGE_BASE` on arches that set `KASLR_DISABLED_PINS_VIRT_TEXT`; `phys_kaslr_disabled_pin` pins `Q_PHYS_IMAGE_BASE` on arches that set `KASLR_DISABLED_PINS_PHYS` — each at `CONF_INFERRED` where `CONFIG_PHYSICAL_START` and `CONFIG_PHYSICAL_ALIGN` are both parsed, and at `CONF_HEURISTIC` (likely window only) where the compile-time default has to stand in. The physical pin also needs `SF_KERNEL_NONRELOCATABLE`, without `SF_BOOT_HEADER_SYNTHESIZED`, to reach `CONF_INFERRED`; otherwise the guaranteed physical window is left to the rest of the evidence. On x86_64 `directmap_kaslr_disabled_pin` also pins the direct-map bases |
 | **Direct map unrandomized** (x86_64 `CONFIG_KASAN`) | `SF_KASAN_ENABLED` | TEXT still randomized; `page_offset` / `vmalloc` / `vmemmap` at their L4/L5 defaults | `directmap_kaslr_disabled_pin` bounds the three direct-map quantities, exactly at L5 and to a two-address span at L4 — `kaslr_memory_enabled() = kaslr_enabled() && !CONFIG_KASAN`, so KASAN suppresses `RANDOMIZE_MEMORY` even when it is configured |
 | **Unsupported** (arch never had KASLR) | both `SF_*_KASLR_DISABLED` synthesized with origin `arch-no-kaslr` | Bootloader-determined | Inert for inference (these arches set neither pin flag); lights the renderer's "KASLR not supported" banner |
 | **Randomization failed** (boot stub tried, no entropy) | `SF_VIRT_KASLR_RANDOMIZATION_FAILED` + `SF_PHYS_KASLR_RANDOMIZATION_FAILED` | Firmware-/boot-stub-deterministic, NOT the link-time default | Does not pin. Drives the hardening-report entropy downgrade and the `s390_text_no_random` upper bound |
@@ -743,7 +743,15 @@ to 0 and own their no-KASLR base in a bespoke rule, because it is layout-depende
 there: `arm64_text_base`, `riscv64_text_base`, and `s390_image_base_from_config`
 (which pins the parsed `CONFIG_KERNEL_IMAGE_BASE` on a KASLR-off signal).
 `phys_kaslr_disabled_pin` does the analogous job for `Q_PHYS_IMAGE_BASE` on arches
-that set `KASLR_DISABLED_PINS_PHYS` (currently x86_64 and loongarch64).
+that set `KASLR_DISABLED_PINS_PHYS` (currently x86_64 and loongarch64), with one
+condition more. An x86 kernel built with `CONFIG_RELOCATABLE` runs from the
+address it was loaded at and treats `CONFIG_PHYSICAL_START` as a minimum, so with
+KASLR off its physical base is the boot loader's choice. A loader is asked to use
+that address where it can, but `kexec_file_load` searches from the top of RAM
+down, and UEFI firmware loads an image wherever it has room. The pin therefore
+reaches the guaranteed window only where the setup header states the kernel is
+not relocatable (`SF_KERNEL_NONRELOCATABLE`), and shapes the likely window
+otherwise.
 
 **Unsupported.** "KASLR not supported" (compile-time `KASLR_SUPPORTED=0` — arm32,
 ppc64, riscv32) is synthesized by the orchestrator as both facts with origin

@@ -214,10 +214,10 @@ RULES=$ROOT/src/rules
 #                                 base, etc.); ISA constant, not a guess -- gated
 #                                 on PAGE_OFFSET_INVARIANT, inert on configurable
 #                                 arches (x86/arm/riscv64/s390)
-#   phys_kaslr_disabled_pin       gated on a positive KASLR-disabled signal, which
-#                                 is what makes the compile-time default the value
-#                                 actually in use; a learned base is preferred
-#                                 where evidence supplies one
+#   phys_kaslr_disabled_pin       gated on a positive KASLR-disabled signal, and
+#                                 above the floor only for a learned base on a
+#                                 kernel stated to be non-relocatable, which moves
+#                                 itself there whatever the loader chose
 #   phys_reservation_exclude      computed: bases whose image would fall outside
 #                                 System RAM or inside a region it cannot occupy
 #   phys_virt_synth               page_offset = virt-phys; guaranteed (CONF_DERIVED)
@@ -279,7 +279,10 @@ RULES=$ROOT/src/rules
 #   text_pin_from_observation     computed: image base = observed address minus
 #                                 the head gap. Where the gap is not a single
 #                                 value the rule emits bounds instead of a pin
-#   virt_kaslr_disabled_pin       as phys_kaslr_disabled_pin, on the virtual axis
+#   virt_kaslr_disabled_pin       gated on a positive KASLR-disabled signal, which
+#                                 is what makes the link address the one in use; a
+#                                 learned base is preferred where evidence
+#                                 supplies one
 #   x86_64_efi_phys_seed_zero     read: the observed kernel_image phys address,
 #                                 alignment-checked, on a corroborated zero seed
 #   x86_64_la57_from_directmap    computed: the paging level from a directmap

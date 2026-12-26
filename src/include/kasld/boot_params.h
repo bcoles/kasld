@@ -46,17 +46,18 @@
 /* Boot protocol version of the setup header in boot_params, or 0 where what is
  * there is not a setup header at all.
  *
- * A boot_params that reached the kernel through the EFI stub does not hold the
- * image's header. The stub allocates a page, zeroes it, and assigns only the
- * few fields the boot path needs -- loader type, video mode, cmdline pointer --
- * so every BUILD-TIME field, and the "HdrS" magic itself, stays zero. Those
- * zeroes are indistinguishable from answers to a reader that just takes the
- * byte: relocatable_kernel reads 0, which states that the kernel cannot be
- * relocated, on a machine where the stub relocated it and set the KASLR flag
- * two fields away.
+ * A boot_params that reached the kernel through the EFI stub need not hold the
+ * image's header. Some stubs copy it out of the image, magic included; others
+ * allocate a page, zero it, and assign only the few fields the boot path needs
+ * -- loader type, video mode, cmdline pointer -- so every BUILD-TIME field, and
+ * the "HdrS" magic itself, stays zero. Those zeroes are indistinguishable from
+ * answers to a reader that just takes the byte: relocatable_kernel reads 0,
+ * which states that the kernel cannot be relocated, on a machine where the stub
+ * relocated it and set the KASLR flag two fields away.
  *
- * The magic separates the two. A header a boot loader copied from the image
- * carries it; a header the stub synthesized never does. Readers of a
+ * The magic separates the two. A header copied from the image carries it,
+ * whether a boot loader or the stub did the copying; a synthesized one never
+ * does. Its presence is therefore no sign of a non-EFI boot. Readers of a
  * build-time field gate on this and report "could not ask" without it, which
  * sends the caller to the image, where the field really lives.
  *

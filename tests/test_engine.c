@@ -7772,10 +7772,10 @@ static void test_directmap_kaslr_disabled_pin(void) {
 #endif
 }
 
-/* SF_PHYS_KASLR_DISABLED pins Q_PHYS_IMAGE_BASE on arches where the kernel's
- * decompressor/relocator keeps the image at its compile-time physical default
- * under nokaslr (KASLR_DISABLED_PINS_PHYS=1). Per-quantity window-containment
- * applies independently. */
+/* SF_PHYS_KASLR_DISABLED pins Q_PHYS_IMAGE_BASE on arches whose compile-time
+ * physical default is the address to expect under nokaslr
+ * (KASLR_DISABLED_PINS_PHYS=1). Per-quantity window-containment applies
+ * independently. */
 static void test_phys_kaslr_disabled_pin(void) {
   struct engine e;
   engine_init(&e);
@@ -7820,10 +7820,10 @@ static void test_phys_kaslr_disabled_pin(void) {
 #endif
 }
 
-/* Regression (soundness): the phys no-KASLR base is LOAD_PHYSICAL_ADDR =
- * ALIGN(CONFIG_PHYSICAL_START, CONFIG_PHYSICAL_ALIGN). An un-aligned
- * CONFIG_PHYSICAL_START must pin the ALIGNED value, not the raw one, or the
- * guaranteed window collapses below the true phys base. */
+/* Regression (soundness): the phys base of a kernel that cannot be relocated is
+ * LOAD_PHYSICAL_ADDR = ALIGN(CONFIG_PHYSICAL_START, CONFIG_PHYSICAL_ALIGN). An
+ * un-aligned CONFIG_PHYSICAL_START must pin the ALIGNED value, not the raw one,
+ * or the guaranteed window collapses below the true phys base. */
 static void test_phys_kaslr_disabled_pin_learned_unaligned(void) {
 #if KASLR_DISABLED_PINS_PHYS
   struct engine e;
@@ -7838,9 +7838,12 @@ static void test_phys_kaslr_disabled_pin_learned_unaligned(void) {
   struct observation sig = mk_scalar(SF_PHYS_KASLR_DISABLED, 1, CONF_PARSED);
   struct observation psf = mk_scalar(SF_PHYSICAL_START, ps, CONF_PARSED);
   struct observation alf = mk_scalar(SF_PHYS_KERNEL_ALIGN, align, CONF_PARSED);
+  struct observation fixed =
+      mk_scalar(SF_KERNEL_NONRELOCATABLE, 1, CONF_PARSED);
   evidence_add(&e.ev, &sig);
   evidence_add(&e.ev, &psf);
   evidence_add(&e.ev, &alf);
+  evidence_add(&e.ev, &fixed);
   const rule_fn rules[] = {rule_phys_kaslr_disabled_pin};
   engine_run(&e, rules, 1);
   int found = 0;
@@ -7851,6 +7854,8 @@ static void test_phys_kaslr_disabled_pin_learned_unaligned(void) {
       TH_CHECK(c->value == aligned); /* LOAD_PHYSICAL_ADDR, not raw ps */
       TH_CHECK(c->value != ps);
       TH_CHECK(c->conf == CONF_INFERRED);
+      /* The signal, both constants, and what licenses the confidence. */
+      TH_CHECK(c->lineage_count == 4);
     }
   }
   TH_CHECK(found);
@@ -7859,12 +7864,64 @@ static void test_phys_kaslr_disabled_pin_learned_unaligned(void) {
 #endif
 }
 
-/* The same learned pin, with the setup header reported as synthesized. No
- * decompressor ran on such a boot, and it is the decompressor that holds the
- * image at LOAD_PHYSICAL_ADDR, so the value is a best guess rather than an
- * entailment. The pin is kept -- it is still the right guess -- but drops below
- * the sound floor to CONF_HEURISTIC, which is what keeps the GUARANTEED
- * physical window at its honest top while the likely one stays precise. */
+/* The same constants without SF_KERNEL_NONRELOCATABLE. With KASLR off a
+ * relocatable kernel runs from the address its boot loader chose, so
+ * LOAD_PHYSICAL_ADDR is where to expect it and not where it has to be. The pin
+ * shapes the likely window alone, and a kernel that kexec or the firmware put
+ * higher up stays inside the guaranteed one. */
+static void test_phys_kaslr_disabled_pin_relocatable_is_a_guess(void) {
+#if KASLR_DISABLED_PINS_PHYS
+  struct engine e;
+  engine_init(&e);
+  struct estimate top_p;
+  quantities[Q_PHYS_IMAGE_BASE].init_top(&top_p);
+  unsigned long align = 0x200000ul;
+  unsigned long ps = 0x1000000ul;
+  unsigned long elsewhere = 0x40000000ul; /* 1 GiB: a loader's own choice */
+  if (ps < top_p.lo || elsewhere > top_p.hi)
+    return; /* window doesn't admit both; skip */
+  struct observation sig = mk_scalar(SF_PHYS_KASLR_DISABLED, 1, CONF_PARSED);
+  struct observation psf = mk_scalar(SF_PHYSICAL_START, ps, CONF_PARSED);
+  struct observation alf = mk_scalar(SF_PHYS_KERNEL_ALIGN, align, CONF_PARSED);
+  evidence_add(&e.ev, &sig);
+  evidence_add(&e.ev, &psf);
+  evidence_add(&e.ev, &alf);
+  const rule_fn rules[] = {rule_physical_start_lower_bound,
+                           rule_phys_kaslr_disabled_pin};
+  engine_run(&e, rules, 2);
+  int found = 0;
+  for (int i = 0; i < e.n_constraints; i++) {
+    const struct constraint *c = &e.constraints[i];
+    if (c->q == Q_PHYS_IMAGE_BASE && c->op == C_EQUALS) {
+      found = 1;
+      TH_CHECK(c->value == ps);
+      TH_CHECK(c->conf == CONF_HEURISTIC);
+    }
+  }
+  TH_CHECK(found);
+  /* Every window that reads the likely tier is a single address ... */
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == ps);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == ps);
+  /* ... and the guaranteed one keeps the floor and nothing else. */
+  struct resolve_result sound;
+  estimate_resolve(Q_PHYS_IMAGE_BASE, CONF_INFERRED, e.constraints,
+                   e.n_constraints, &sound);
+#if defined(__x86_64__)
+  TH_CHECK(sound.est.lo == ps);
+#else
+  TH_CHECK(sound.est.lo <= ps); /* no rule states a floor here */
+#endif
+  TH_CHECK(sound.est.hi >= elsewhere);
+#endif
+}
+
+/* The learned pin on a non-relocatable kernel, with the setup header reported
+ * as synthesized. No decompressor ran on such a boot, and it is the
+ * decompressor that moves the image to LOAD_PHYSICAL_ADDR, so the value is a
+ * best guess rather than an entailment. The pin is kept -- it is still the
+ * right guess -- but drops below the sound floor to CONF_HEURISTIC, which is
+ * what keeps the GUARANTEED physical window at its honest top while the likely
+ * one stays precise. */
 static void test_phys_kaslr_disabled_pin_synthesized_header_is_a_guess(void) {
 #if KASLR_DISABLED_PINS_PHYS
   struct engine e;
@@ -7885,6 +7942,9 @@ static void test_phys_kaslr_disabled_pin_synthesized_header_is_a_guess(void) {
   evidence_add(&e.ev, &psf);
   evidence_add(&e.ev, &alf);
   evidence_add(&e.ev, &syn);
+  struct observation fixed =
+      mk_scalar(SF_KERNEL_NONRELOCATABLE, 1, CONF_PARSED);
+  evidence_add(&e.ev, &fixed);
   const rule_fn rules[] = {rule_phys_kaslr_disabled_pin};
   engine_run(&e, rules, 1);
   int found = 0;
@@ -10755,6 +10815,7 @@ int main(void) {
   RUN(test_directmap_kaslr_disabled_pin);
   RUN(test_phys_kaslr_disabled_pin);
   RUN(test_phys_kaslr_disabled_pin_learned_unaligned);
+  RUN(test_phys_kaslr_disabled_pin_relocatable_is_a_guess);
   RUN(test_phys_kaslr_disabled_pin_synthesized_header_is_a_guess);
   RUN(test_phys_kaslr_disabled_pin_synthesized_header_floor_is_stable);
   RUN(test_phys_kaslr_disabled_pin_defers_to_real_leak);

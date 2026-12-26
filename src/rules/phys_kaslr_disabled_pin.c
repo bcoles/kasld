@@ -6,39 +6,39 @@
 // CONFIG_RANDOMIZE_BASE=n, riscv64 no FDT seed, hibernation override,
 // !KASLR_SUPPORTED synth, or a future detector that proves only physical
 // KASLR is off — e.g. EFI_RNG_PROTOCOL unavailable with virt KASLR intact
-// via the DTB seed) the kernel's physical text base sits at LOAD_PHYSICAL_ADDR
-// = ALIGN(CONFIG_PHYSICAL_START, CONFIG_PHYSICAL_ALIGN). Pin Q_PHYS_IMAGE_BASE
-// to that learned value when BOTH SF_PHYSICAL_START and SF_PHYS_KERNEL_ALIGN
-// are available (a fact), else to arch_default_phys_text_base() (a guess).
+// via the DTB seed) the address to expect for the kernel's physical text base
+// is LOAD_PHYSICAL_ADDR = ALIGN(CONFIG_PHYSICAL_START, CONFIG_PHYSICAL_ALIGN).
+// Pin Q_PHYS_IMAGE_BASE to that value where BOTH SF_PHYSICAL_START and
+// SF_PHYS_KERNEL_ALIGN are available, else to arch_default_phys_text_base().
 //
 // Per-arch enable:
-//   KASLR_DISABLED_PINS_PHYS — 1 on arches where the kernel's own code
-//     path (decompressor / relocate.c) keeps the image at its compile-time
-//     physical default under nokaslr (currently x86_64, loongarch64). 0
+//   KASLR_DISABLED_PINS_PHYS — 1 on arches whose compile-time physical default
+//     is the address to expect under nokaslr (currently x86_64, loongarch64). 0
 //     on arches where phys placement is bootloader / DT / memstart-
 //     determined (arm64, riscv64, s390) or independently randomized. Even
 //     when SF_PHYS_KASLR_DISABLED is true on those arches, no pin fires
-//     because the address isn't predictable from compile-time data. On x86 the
-//     premise belongs to the decompressor, so it does not cover a PVH boot of
-//     an uncompressed vmlinux, where none runs and the monitor picks the
-//     physical address; the contract note in arch/x86_64.h states what carries
-//     it there.
+//     because the address isn't predictable from compile-time data.
 //
-// The learned ALIGN(SF_PHYSICAL_START, SF_PHYS_KERNEL_ALIGN) is a parsed fact,
-// pinned at CONF_INFERRED (correct for default AND non-default builds); the
-// compile-time default is an assumed standard-config value, pinned at
-// CONF_HEURISTIC (likely window only) so a non-default CONFIG_PHYSICAL_START
-// build's true base is never excluded from the guaranteed window. Without a
-// parsed alignment no exact pin is emitted (the raw value still floors the
-// window via physical_start_lower_bound). A real phys-text leak outranks either
-// by confidence.
+// Knowing LOAD_PHYSICAL_ADDR is not knowing where the kernel is. With KASLR off
+// an x86 kernel built with CONFIG_RELOCATABLE runs from the address the boot
+// loader chose and treats LOAD_PHYSICAL_ADDR as a minimum (arch/x86/Kconfig,
+// RELOCATABLE). Loaders prefer that address and need not use it:
+// kexec_file_load searches from the top of RAM down, and UEFI firmware loads an
+// image wherever it has room. Only a kernel built WITHOUT the option moves
+// itself there regardless. So the learned value reaches CONF_INFERRED only
+// beside SF_KERNEL_NONRELOCATABLE, and is otherwise pinned at CONF_HEURISTIC
+// (likely window only), as the assumed default always is; the guaranteed window
+// keeps the lower bound physical_start_lower_bound states, which holds either
+// way. A PVH boot of an uncompressed vmlinux is excluded even then, because the
+// decompressor that does the moving never runs; SF_BOOT_HEADER_SYNTHESIZED
+// identifies it. A real phys-text leak outranks the pin by confidence.
 //
 // Soundness backstops:
 //   1. Fires only on a positive SF_PHYS_KASLR_DISABLED signal.
 //   2. Window-containment check: the value must lie within the current honest
 //      window — if not, it is dropped.
-//   3. Confidence: a real phys-text leak overrides the pin; the guess-tier
-//      default only shapes the likely window.
+//   3. Confidence: a real phys-text leak overrides the pin, and a value the
+//      kernel was free to leave only shapes the likely window.
 // ---
 // <bcoles@gmail.com>
 
@@ -57,14 +57,13 @@ int rule_phys_kaslr_disabled_pin(const struct evidence_set *ev,
   (void)out_max;
   return 0;
 #else
-  /* Learned no-KASLR physical base = LOAD_PHYSICAL_ADDR =
-   * ALIGN(CONFIG_PHYSICAL_START, CONFIG_PHYSICAL_ALIGN). The raw parsed
-   * CONFIG_PHYSICAL_START is NOT the base when it is not align-aligned (the
-   * kernel rounds it UP), so an exact C_EQUALS pin needs the alignment too.
-   * SF_PHYS_KERNEL_ALIGN supplies it (config read + independent boot_params
-   * source). Without a parsed, power-of-two alignment the exact base is
-   * unknown, so pin nothing (physical_start_lower_bound still floors it from
-   * the raw value); the assumed default then shapes only the likely window. */
+  /* LOAD_PHYSICAL_ADDR = ALIGN(CONFIG_PHYSICAL_START, CONFIG_PHYSICAL_ALIGN).
+   * The raw parsed CONFIG_PHYSICAL_START is NOT that address when it is not
+   * align-aligned (the kernel rounds it UP), so stating it needs the alignment
+   * too. SF_PHYS_KERNEL_ALIGN supplies it (config read + independent
+   * boot_params source). Without a parsed, power-of-two alignment the address
+   * is unknown and the assumed default stands in for it
+   * (physical_start_lower_bound still floors the window from the raw value). */
   enum kasld_confidence ps_conf = CONF_UNKNOWN;
   uint32_t ps_src = 0;
   unsigned long ps =
@@ -74,28 +73,33 @@ int rule_phys_kaslr_disabled_pin(const struct evidence_set *ev,
   unsigned long align =
       kasld_scalar_fact_value(ev, SF_PHYS_KERNEL_ALIGN, &al_conf, &al_src);
   unsigned long learned_base = 0;
-  enum kasld_confidence learned_ceiling = CONF_INFERRED;
   if (ps && align && (align & (align - 1)) == 0 &&
-      ps <= ULONG_MAX - (align - 1)) {
+      ps <= ULONG_MAX - (align - 1))
     learned_base = (ps + align - 1) & ~(align - 1); /* LOAD_PHYSICAL_ADDR */
-    learned_ceiling =
-        kasld_conf_min(CONF_INFERRED, kasld_conf_min(ps_conf, al_conf));
-  }
-  /* A synthesized setup header says the physical address was the loader's: the
-   * PVH entry runs no decompressor at all, and the EFI stub relocates the image
-   * itself before running one. Nothing held it at LOAD_PHYSICAL_ADDR either
-   * way, so the learned value is the best guess rather than an entailment: keep
-   * it, below the sound floor, so it shapes the likely window and leaves the
-   * guaranteed one to whatever the rest of the evidence supports. The virtual
-   * pin is unaffected -- the link address holds on those paths. */
-  enum kasld_confidence syn_conf = CONF_UNKNOWN;
-  uint32_t syn_src = 0;
-  if (kasld_scalar_fact_value(ev, SF_BOOT_HEADER_SYNTHESIZED, &syn_conf,
-                              &syn_src))
-    learned_ceiling = kasld_conf_min(learned_ceiling, CONF_HEURISTIC);
-  return kasld_emit_kaslr_disabled_pin(
+
+  /* Whether the kernel is entailed to BE there. Only a non-relocatable image
+   * is, and only where its decompressor ran: a synthesized setup header says
+   * the kernel was entered another way, at an address the loader picked. In
+   * every other case the value is the best guess rather than an entailment, so
+   * it is kept below the sound floor. The virtual pin has no such condition --
+   * the link address holds wherever the image was loaded. */
+  enum kasld_confidence fixed_conf = CONF_UNKNOWN;
+  uint32_t fixed_src = 0;
+  int entailed =
+      kasld_scalar_fact_value(ev, SF_KERNEL_NONRELOCATABLE, &fixed_conf,
+                              &fixed_src) != 0 &&
+      !kasld_scalar_fact_value(ev, SF_BOOT_HEADER_SYNTHESIZED, NULL, NULL);
+  enum kasld_confidence learned_ceiling = kasld_conf_min(
+      kasld_conf_min(ps_conf, al_conf),
+      entailed ? kasld_conf_min(CONF_INFERRED, fixed_conf) : CONF_HEURISTIC);
+
+  int n = kasld_emit_kaslr_disabled_pin(
       ev, est, out, out_max, SF_PHYS_KASLR_DISABLED, Q_PHYS_IMAGE_BASE,
       learned_base, learned_ceiling, ps_src, al_src,
       arch_default_phys_text_base(), "phys_kaslr_disabled_pin");
+  /* The fact that licensed the confidence is part of what the pin rests on. */
+  if (n && learned_base && entailed && out[0].lineage_count < MAX_LINEAGE)
+    out[0].derived_from[out[0].lineage_count++] = fixed_src;
+  return n;
 #endif
 }

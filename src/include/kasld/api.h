@@ -1438,11 +1438,13 @@ static inline unsigned long arch_default_text_base(void) { return 0; }
  * KASLR_DISABLED_PINS_VIRT_TEXT and orthogonal to it: virt and phys KASLR
  * offsets are not always linked, so per-arch reality decides per-quantity.
  *
- * 1 (locked) on arches where SF_PHYS_KASLR_DISABLED proves the kernel sits
- * at the compile-time physical default — i.e. the kernel's own
- * decompressor/relocator respects nokaslr for BOTH virt and phys:
- *   x86_64 (choose_random_location returns early; image stays at
- *           CONFIG_PHYSICAL_START)
+ * 1 on arches where the compile-time physical default is the address to expect
+ * once SF_PHYS_KASLR_DISABLED holds — i.e. the kernel's own
+ * decompressor/relocator respects nokaslr for BOTH virt and phys. How firmly
+ * the pin states that address is phys_kaslr_disabled_pin's decision:
+ *   x86_64 (choose_random_location returns early; the image stays where the
+ *           boot loader put it, which is LOAD_PHYSICAL_ADDR by preference and
+ *           is certain only for a kernel built without CONFIG_RELOCATABLE)
  *   loongarch64 (kaslr_disabled() short-circuits relocate.c; image stays at
  *           VMLINUX_LOAD_ADDRESS = PAGE_OFFSET + IMAGE_BASE_OFFSET)
  *
@@ -2276,7 +2278,8 @@ enum kasld_scalar_fact {
   /* copied out of the image. Two paths do that: the     */
   /* PVH entry point, where                              */
   /* arch/x86/platform/pvh/enlighten.c zeroes the page   */
-  /* and fills a handful of fields, and the EFI stub.    */
+  /* and fills a handful of fields, and an EFI stub that */
+  /* does the same instead of copying the image's own.   */
   /* Neither leaves the image at its compile-time        */
   /* physical address: the PVH entry runs no             */
   /* decompressor at all, and the stub relocates the     */
@@ -2288,6 +2291,16 @@ enum kasld_scalar_fact {
   /* which is the link address on both paths. Absence is */
   /* not the opposite: a boot_params that could not be   */
   /* read states nothing either way.                     */
+  SF_KERNEL_NONRELOCATABLE, /* 1 where the x86 setup header states the      */
+  /* kernel was built without CONFIG_RELOCATABLE. Such a */
+  /* kernel moves itself to LOAD_PHYSICAL_ADDR whatever  */
+  /* address the boot loader chose; a relocatable one    */
+  /* runs from where it was loaded and treats that       */
+  /* address as a minimum. It is therefore what lets     */
+  /* phys_kaslr_disabled_pin state a compile-time        */
+  /* PHYSICAL base as entailed. Emitted only for the     */
+  /* positive case; its absence covers both a            */
+  /* relocatable kernel and a header nobody could read.  */
   SF_VIRT_KASLR_RANDOMIZATION_FAILED, /* 1 if the boot stub attempted    */
   /* virtual KASLR but could not produce a random virt offset. Emitters: */
   /* arm64/riscv64 "lack of seed" and s390 "CPU has no PRNG" (current);  */
@@ -2419,6 +2432,7 @@ static const char *const kasld_scalar_fact_wire_table[SF__COUNT] = {
     [SF_KASLR_RANDOMIZED] = "kaslr_randomized",
     [SF_KASLR_COMPILED_IN] = "kaslr_compiled_in",
     [SF_BOOT_HEADER_SYNTHESIZED] = "boot_header_synthesized",
+    [SF_KERNEL_NONRELOCATABLE] = "kernel_nonrelocatable",
 };
 /* The [SF__COUNT] dimension keeps the table indexable for every SF_* (a missing
  * entry is a NULL hole, not out of bounds); it does NOT make the table
