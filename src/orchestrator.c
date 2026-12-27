@@ -32,6 +32,7 @@
 #include "include/kasld/report.h"
 #include "include/kasld/report_components.h"
 #include "include/kasld/report_discards.h"
+#include "include/kasld/report_hardening.h"
 #include "include/kasld/self_exec.h"
 
 #include <dirent.h>
@@ -1534,6 +1535,7 @@ static struct kasld_report g_report;
 #ifndef KASLD_TESTING
 static struct kasld_report_components g_components;
 static struct kasld_report_discards g_discards;
+static struct hardening_report g_hardening;
 static struct kasld_memmap g_memmap;
 #endif
 static int g_have_likely;
@@ -2528,8 +2530,8 @@ static int projected_bits(enum kasld_quantity q,
  * Counted by the report model from this re-run's own estimates, so
  * kasld_project_posture(NULL, 0) reproduces the displayed current entropy, and
  * a re-run without the evidence for a coarse alignment is not counted on it. */
-void kasld_project_posture(const char *const *exclude, int n_exclude,
-                           struct projected_posture *out) {
+static void kasld_project_posture(const char *const *exclude, int n_exclude,
+                                  struct projected_posture *out) {
   static struct engine pe;
   int n_rules = 0, n_vrules = 0;
   const rule_fn *rules = engine_rules(&n_rules);
@@ -2577,8 +2579,8 @@ void kasld_project_posture(const char *const *exclude, int n_exclude,
  *       admits no candidate count, so the advisor must state no figure at all
  *       rather than the zero a memset would leave behind. */
 int kasld_test_projection = 0;
-void kasld_project_posture(const char *const *exclude, int n_exclude,
-                           struct projected_posture *out) {
+static void kasld_project_posture(const char *const *exclude, int n_exclude,
+                                  struct projected_posture *out) {
   memset(out, 0, sizeof(*out));
   if (!kasld_test_projection) {
     out->vbits = KASLD_POSTURE_BITS_UNKNOWN;
@@ -2751,6 +2753,15 @@ static struct kasld_view run_view(void) {
       .style = out_style,
   };
   return view;
+}
+
+/* Whether a view draws the hardening assessment. JSON always carries it; text
+ * and markdown do where it was asked for. Building it resolves again for every
+ * suggestion, so a run that would not draw it does not build it. */
+static int draws_hardening(const struct kasld_view *view) {
+  return view->format == OUT_JSON ||
+         (view->hardening &&
+          (view->format == OUT_TEXT || view->format == OUT_MARKDOWN));
 }
 
 #ifndef KASLD_TESTING
@@ -3208,6 +3219,11 @@ static int emit_summary(void) {
   g_report.environment = &kasld_env;
   kasld_memmap_build(&g_report, &g_memmap);
   g_report.map = &g_memmap;
+  if (draws_hardening(&view)) {
+    kasld_report_hardening_build(&g_report, kasld_project_posture,
+                                 &g_hardening);
+    g_report.hardening = &g_hardening;
+  }
 #else
   compute_kaslr_info(&s, NULL, NULL, NULL, NULL);
 #endif

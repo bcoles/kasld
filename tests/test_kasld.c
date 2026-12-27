@@ -52,6 +52,7 @@
 #include "../src/report_components.c"
 #include "../src/report_environment.c"
 #include "../src/report_facts.c"
+#include "../src/report_hardening.c"
 #include "../src/section_query.c"
 
 #include "../src/render/oneline.c"

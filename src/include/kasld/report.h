@@ -416,6 +416,9 @@ struct kasld_report {
    * reference: it is built from this report's resolved windows and from the
    * collected results, which the quantity builder deliberately never sees. */
   const struct kasld_memmap *map;
+  /* The hardening assessment (report_hardening.h), or NULL where nothing that
+   * was asked for draws it. */
+  const struct hardening_report *hardening;
 };
 
 /* A read-only view of one resolution: the estimates, and the constraints the

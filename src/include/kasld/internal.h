@@ -553,33 +553,6 @@ struct summary {
   int decoupled_note;
 };
 
-/* Counterfactual "projected posture" for the hardening advisor: the residual
- * KASLR entropy the guaranteed window would have if a set of components' leaks
- * were removed (e.g. those a sysctl would silence). Computed by re-resolving
- * the engine over the collected evidence minus the excluded components — a pure
- * fixpoint re-run, no component re-execution. `available` is 0 when the engine
- * is compiled out (KASLD_TESTING); readers must gate on it. */
-/* An axis whose candidate set the engine could not count. A window with no
- * count is an unknown residual, and 0 would state it as a base pinned exactly
- * -- the strongest claim the advisor can make, from the least evidence.
- * Negative so that an unguarded read is visibly wrong rather than plausibly
- * zero. */
-#define KASLD_POSTURE_BITS_UNKNOWN (-1)
-#define KASLD_POSTURE_BITS_KNOWN(b) ((b) >= 0)
-
-struct projected_posture {
-  int available;
-  /* Guaranteed residual entropy, bits (virt / phys base), or
-   * KASLD_POSTURE_BITS_UNKNOWN where the window admits no candidate count. */
-  int vbits, pbits;
-};
-
-/* Re-resolve the guaranteed window with the named component origins'
- * observations excluded, and report the residual posture. exclude may be NULL
- * (n_exclude 0) to re-derive the current posture. Defined in orchestrator.c. */
-void kasld_project_posture(const char *const *exclude, int n_exclude,
-                           struct projected_posture *out);
-
 #ifdef KASLD_TESTING
 /* Render-test seam: with the engine compiled out kasld_project_posture is a
  * stub reporting available == 0; set this to make it report an available

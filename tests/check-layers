@@ -56,7 +56,7 @@ vocabulary quantities region_info
 acquisition capture discard meta environment
 engine evidence estimate engine engine_rules rules/*
 model report report_facts report_components report_discards report_environment memmap
-model section_query
+model report_hardening section_query
 render render render/base render/hardening render/json render/map
 render render/markdown render/oneline render/text
 orchestration orchestrator self_exec
@@ -80,10 +80,6 @@ capture orchestrator kasld_origin_name kasld_result_lock kasld_result_unlock
 capture orchestrator progress_note quiet verbose
 environment orchestrator kasld_env
 section_query orchestrator module_band result_in_bounds
-render capture num_results num_scalar_facts results scalar_facts
-render/hardening environment kasld_oracles
-render/hardening meta meta_get meta_get_all
-render/hardening orchestrator kasld_project_posture
 '
 
 NM=${NM:-nm}

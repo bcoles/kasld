@@ -44,6 +44,7 @@
 #include "../src/report_discards.c"
 #include "../src/report_environment.c"
 #include "../src/report_facts.c"
+#include "../src/report_hardening.c"
 #include "../src/section_query.c"
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -485,6 +486,7 @@ static int evidence_sources(const char *cap, const char *label,
 static struct kasld_report wrap_render_rep;
 static struct kasld_report_components wrap_render_components;
 static struct kasld_report_discards wrap_render_discards;
+static struct hardening_report wrap_render_hardening;
 static struct kasld_memmap wrap_render_map;
 
 /* Add the sections built from the collected records and the environment. */
@@ -499,12 +501,15 @@ static const struct kasld_report *stage_report_sections(void) {
   kasld_report_discards_build(&wrap_render_discards);
   wrap_render_rep.discards = &wrap_render_discards;
   wrap_render_rep.environment = &kasld_env;
+  kasld_report_hardening_build(&wrap_render_rep, kasld_project_posture,
+                               &wrap_render_hardening);
+  wrap_render_rep.hardening = &wrap_render_hardening;
   return &wrap_render_rep;
 }
 
 /* The hardening assessment of what the test staged. */
 static void stage_hardening_report(struct hardening_report *r) {
-  build_hardening_report(stage_report_sections(), r);
+  *r = *stage_report_sections()->hardening;
 }
 
 /* Add the sections, as the orchestrator does once the quantities are in, and
@@ -6704,7 +6709,7 @@ static void test_render_hardening_markdown(void) {
 }
 
 /* Direct coverage of the hardening model (the text/json/markdown renderers all
- * consume build_hardening_report; this asserts its fields without going through
+ * consume it; this asserts its fields without going through
  * a formatter). Seeds a representative component set + sysctl state and checks
  * exposure, posture, per-gate counts/names, suggestions, and the vuln /
  * surface / side-channel / no-mitigation lists. */
@@ -7206,6 +7211,8 @@ static void test_hardening_disclosure_is_observed(void) {
   struct component_log *u = hr_seed_comp("c_unstated", OUTCOME_NO_RESULT);
   hr_seed_meta(u, "method", "timing");
   hr_seed_meta(u, "hardware", "some CPU feature");
+  /* A fact is its own component's disclosure and no other's. */
+  hr_seed_fact(SF_EFI_PRESENT, 1, "c_obs");
 
   struct hardening_report rep;
   stage_hardening_report(&rep);
@@ -7715,7 +7722,8 @@ static void test_render_hardening_reads_what_it_is_handed(void) {
   report.facts.text_order_conf = CONF_HEURISTIC;
 
   struct hardening_report rep;
-  build_hardening_report(&report, &rep);
+  kasld_report_hardening_build(&report, kasld_project_posture, &rep);
+  report.hardening = &rep;
   TH_CHECK(rep.lockdown == LOCKDOWN_INTEGRITY);
   TH_CHECK(rep.text_order == TEXT_ORDER_STATIC);
   TH_CHECK(rep.text_order_conf == CONF_HEURISTIC);
@@ -7741,6 +7749,22 @@ static void test_render_hardening_reads_what_it_is_handed(void) {
   capture_stdout(wrap_draw_hardening, &d);
   TH_CHECK(strstr(render_cap, "| [ok]") != NULL);
   TH_CHECK(strstr(render_cap, "\033[") == NULL);
+}
+
+/* The assessment is built for the views that draw it and no others: each one
+ * resolves again for every suggestion. */
+static void test_hardening_is_built_where_it_is_drawn(void) {
+  const enum out_format all[] = {OUT_TEXT, OUT_JSON, OUT_ONELINE, OUT_MARKDOWN,
+                                 OUT_BASE};
+  for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
+    struct kasld_view view = run_view();
+    view.format = all[i];
+    view.hardening = 0;
+    TH_CHECK(draws_hardening(&view) == (all[i] == OUT_JSON));
+    view.hardening = 1;
+    TH_CHECK(draws_hardening(&view) ==
+             (all[i] != OUT_ONELINE && all[i] != OUT_BASE));
+  }
 }
 
 /* A lockdown state that could not be read is not an inactive one. The file is
@@ -9475,6 +9499,7 @@ int main(void) {
   RUN(test_render_markdown_lockdown_unreadable);
   RUN(test_render_hardening_unread_setting_is_not_active);
   RUN(test_render_hardening_reads_what_it_is_handed);
+  RUN(test_hardening_is_built_where_it_is_drawn);
   RUN(test_hardening_synthesises_a_seccomp_gate);
   RUN(test_hardening_no_seccomp_gate_without_a_filter);
   RUN(test_hardening_attributes_a_denial_to_selinux);

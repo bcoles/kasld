@@ -45,25 +45,6 @@ const char *section_display_name(enum kasld_addr_type type,
 const char *group_display_name(enum kasld_addr_type type, const char *section,
                                enum kasld_region region);
 
-/* The disclosure phrases, named so a caller that needs to TEST one compares
- * against the same definition the producer returns. A bare literal at the
- * comparison drifts silently the day the wording changes. */
-#define DISCLOSE_VIRT "virtual addresses"
-#define DISCLOSE_PHYS "physical addresses"
-#define DISCLOSE_BOTH "virtual and physical addresses"
-#define DISCLOSE_FACTS "system facts"
-
-/* What a component disclosed, as one phrase shared by every output format so
- * the three cannot word the same fact differently.
- *
- * component_disclosed() reads it off the records attributed to the component
- * and is exact for anything that succeeded; disclosure_descr() renders a
- * DECLARED value, for the sections that list components which produced nothing.
- * Both return NULL when there is nothing to say -- callers must print nothing
- * rather than substitute a kind the component never claimed. */
-const char *component_disclosed(int slot);
-const char *disclosure_descr(const char *declared);
-
 /* JSON string escaper — used by json.c and hardening.c. */
 void json_print_escaped(const char *s);
 
@@ -88,240 +69,6 @@ void render_markdown(const struct kasld_report *rep,
 /* Prints one quantity read from the report, and returns whether it printed,
  * which is what --base's exit status is derived from. */
 int render_base(const struct kasld_report *rep);
-
-/* -------------------------------------------------------------------------
- * Hardening assessment model.
- *
- * build_hardening_report() walks the report's components and the sysctl gates
- * ONCE and fills this structure; the text, json, and markdown hardening
- * renderers then consume it, so the section-derivation logic lives in exactly
- * one place. Each renderer still chooses how to present (and which fields to
- * show): json omits the side-channel section; only text annotates ✓/⚠/✗ and
- * residual counts. Raw origin
- * strings are stored verbatim (empty allowed) so each format applies its own
- * "(unknown)" / "unknown" fallback.
- * -------------------------------------------------------------------------
- */
-#define HR_NAME_MAX 64
-#define HR_GATES_MAX                                                           \
-  6 /* 5 sysctl gates + the synthetic seccomp filter gate                      \
-     */
-#define HR_VULNS_MAX 16
-#define HR_SURFACE_MAX 64
-#define HR_HW_MAX 64
-#define HR_NOMIT_MAX 128
-#define HR_SUGG_MAX 8
-
-enum hr_posture {
-  HR_POSTURE_ACTIVE = 0,
-  HR_POSTURE_RANDOMIZATION_FAILED,
-  HR_POSTURE_DISABLED,
-  HR_POSTURE_UNSUPPORTED,
-};
-
-/* What a gate's exemption was owed to: a privilege the account holds that the
- * gate's own check accepts, rather than the gate having been got around. */
-enum hr_exempt_kind {
-  HR_EXEMPT_NONE = 0,
-  HR_EXEMPT_CAPABILITY, /* a capability the gate's own check accepts */
-  HR_EXEMPT_GROUP,      /* a group granting read to a copy of the source */
-  HR_EXEMPT_ACCOUNT,    /* the account's own access to that copy */
-};
-
-struct hr_gate {
-  const char *display;
-  const char *surface; /* enforcement lever: "sysctl" / "boot_param" /
-                        * "seccomp" — routes a report to the owning team */
-  int value, threshold, active;
-  int gated, blocked, bypassed, fallback; /* full counts (names may be fewer) */
-  const char *gated_names[HR_NAME_MAX];
-  int n_gated_names;
-  const char *blocked_names[HR_NAME_MAX];
-  int n_blocked_names;
-  const char *bypassed_names[HR_NAME_MAX];
-  int n_bypassed_names;
-  /* Succeeded through a privilege this account holds that the gate does not
-   * restrict -- a capability the gate's check accepts, or, for dmesg_restrict,
-   * a group the log copies grant read to -- so neither blocked nor a way around
-   * it.
-   *
-   * The reason is a property of the gate and the vantage rather than of any one
-   * component, so it is settled once per gate and held here: `exempt_source`
-   * names what was read where the gate has a source worth naming, `exempt_cap`
-   * the capability, `exempt_gid` the groups. Each gate carries its own because
-   * a vantage can be exempt from several through different privileges. */
-  int exempt;
-  const char *exempt_names[HR_NAME_MAX];
-  int n_exempt_names;
-  enum hr_exempt_kind exempt_kind;
-  const char *exempt_cap;
-  const char *exempt_source;
-  unsigned long exempt_gid[KASLD_N_GROUPS + 1];
-  int n_exempt_gid;
-  /* Components enabling this gate would actually SILENCE: succeeded and gated
-   * with no fallback source (a fallback-bypassing leak survives the sysctl).
-   * The exclude set for the counterfactual posture projection. */
-  const char *silenced_names[HR_NAME_MAX];
-  int n_silenced;
-};
-
-struct hr_suggestion {
-  const char *display;
-  const char *surface; /* enforcement lever (see hr_gate.surface) */
-  int threshold;
-  int impact; /* components this gate governs (gated count) */
-  /* Projected posture, leave-one-out framing: skip_* is the guaranteed
-   * residual entropy with EVERY suggestion applied EXCEPT this one, so the bits
-   * forfeited by omitting it are (report.all_vbits - skip_vbits). silences is
-   * how many succeeded base-leaks this suggestion actually removes (0 => the
-   * gate governs components but none leak the base). has_projection is 0 when
-   * the engine is compiled out. */
-  int has_projection;
-  int silences;
-  int skip_vbits, skip_pbits;
-};
-struct hr_vuln {
-  const char *name, *cve, *patch;
-};
-/* `discloses` on these two is observed where the component produced something
- * and falls back to its declaration otherwise: both sections list a component
- * whether or not it ran to a result, so there is not always anything to
- * observe. NULL means neither answered -- render nothing, never a default. */
-struct hr_surface {
-  const char *name, *config, *discloses;
-};
-struct hr_hw {
-  const char *name, *hardware, *discloses;
-  int succeeded;
-};
-struct hr_nomit {
-  const char *name;
-  /* Observed, not declared: what the component's own records disclosed this
-   * run. NULL only if it somehow disclosed nothing, which OUTCOME_SUCCESS
-   * rules out for every row in this list. */
-  const char *discloses;
-};
-
-/* How this run read the kernel log while dmesg_restrict was active.
- *
- * The sysctl governs the ring buffer and nothing else. An account holding
- * CAP_SYSLOG is not subject to it, and the copies of the log on disk answer to
- * their own modes and ACLs, which grant root and the log-reader groups read by
- * design. So only a copy every account can read is a way around the sysctl;
- * reading through the account's own privilege is an exemption it was meant to
- * leave. */
-enum hr_log_route {
-  HR_LOG_UNSETTLED = 0, /* not established, so not credited either way */
-  HR_LOG_CAPABILITY,    /* the ring buffer, through a capability held */
-  HR_LOG_GROUP,         /* /var/log/dmesg, through this account's groups */
-  HR_LOG_SELF,          /* /var/log/dmesg, through this account's own access */
-  HR_LOG_WORLD,         /* /var/log/dmesg, which every account can read */
-};
-
-struct hardening_report {
-  int succeeded, total; /* exposure: non-detection components */
-  /* Of `succeeded`, those that went through a privilege this account holds
-   * rather than past a defense (hr_gate.exempt, summed over the gates). */
-  int exempt;
-
-  /* KASLR posture. rand_detectors[] is the raw set of randomization-failure
-   * witnesses, kept whatever `posture` resolved to. A format describes the
-   * state from `posture` and lists these beside it. */
-  enum hr_posture posture;
-  int slot_entropy_zero, kernel_at_default;
-  const char *rand_detectors[HR_NAME_MAX];
-  int n_rand_detectors;
-
-  struct hr_gate gates[HR_GATES_MAX];
-  int n_gates; /* gates with a readable value and >= 1 gated component */
-  /* The gates left out of gates[] because their value could not be read, by
-   * display name. Nothing is known about them, so nothing may be concluded from
-   * their absence. */
-  const char *unread[HR_GATES_MAX];
-  int n_unread;
-  int lockdown; /* enum lockdown_state */
-
-  struct hr_suggestion gate_suggestions[HR_SUGG_MAX];
-  int n_gate_suggestions;
-  int suggest_lockdown, lockdown_impact;
-  int lockdown_suggest_mode; /* enum lockdown_mode the suggestion recommends */
-
-  /* How the dmesg components read the log past an active dmesg_restrict, and
-   * what it went through: the capability, or the groups granting
-   * /var/log/dmesg. */
-  enum hr_log_route log_route;
-  const char *log_route_cap;
-  unsigned long log_route_gid[KASLD_N_GROUPS + 1];
-  int n_log_route_gid;
-
-  /* Copies of the kernel log every account can read, as indices into
-   * kasld_oracles[]. dmesg_restrict governs only the ring buffer, so such a
-   * copy opens the records to every account whatever the sysctl says. It is
-   * flagged from any vantage; it silences only the leaks this run took
-   * through it. */
-  int suggest_world_log;
-  int world_log_copy[KASLD_N_ORACLES];
-  int n_world_log_copies;
-
-  /* Projected posture: current guaranteed residual entropy, and the
-   * ceiling if ALL suggestions are applied together. has_projection is 0 when
-   * the engine is compiled out (projected rows are then suppressed). The
-   * lockdown and world-readable-log suggestions carry their own projected pair
-   * because they are not gate_suggestions[] entries. */
-  int has_projection;
-  int cur_vbits, cur_pbits;
-  int all_vbits, all_pbits;
-  int all_impact; /* distinct components silenced by applying every suggestion
-                   */
-  /* Leave-one-out for the lockdown and world-readable-log suggestions (they
-   * are not gate_suggestions[] entries). skip_* / silences mirror
-   * hr_suggestion. */
-  int lockdown_has_projection, lockdown_silences;
-  int lockdown_skip_vbits, lockdown_skip_pbits;
-  int world_log_has_projection, world_log_silences;
-  int world_log_skip_vbits, world_log_skip_pbits;
-
-  /* Vulnerability-based components that ran, split by what their outcome says
-   * about the target. `vuln_quiet`: the technique ran against this kernel and
-   * found nothing, or a control was confirmed to stop it -- the only subset
-   * the "likely patched or blocked" line covers. `vuln_na`: an absent
-   * prerequisite, a denial, a crash, a timeout, or an inconclusive run, which
-   * say nothing either way. The three sum to `vuln_total`. `vuln_succeeded` is
-   * the uncapped tally; `vulns[]` holds the first HR_VULNS_MAX for display, so
-   * do not compute counts from the array length. */
-  int vuln_total;
-  struct hr_vuln vulns[HR_VULNS_MAX]; /* succeeded (possibly unpatched) */
-  int n_vulns;                        /* entries in vulns[], capped */
-  int vuln_succeeded, vuln_quiet, vuln_na;
-
-  struct hr_surface surface[HR_SURFACE_MAX];
-  int n_surface;
-
-  struct hr_hw hw[HR_HW_MAX]; /* side-channels (text-only section) */
-  int n_hw, hw_succeeded;
-
-  struct hr_nomit nomit[HR_NOMIT_MAX];
-  int n_nomit;
-
-  /* Controls a component positively observed to defeat it at runtime (a
-   * `mitigation` disposition). Distinct from `gates`, which are sysctl levers
-   * read from their values: these are confirmed by a leak being foiled, and
-   * name controls no sysctl reports (KPTI, an MDS hardware fix, a hardening
-   * CONFIG). Pointers alias the owning comp_logs entry, which outlives the
-   * report. */
-  struct hr_confirmed {
-    const char *component;
-    const char *gate;
-    const char *message;
-  } confirmed[HR_NAME_MAX];
-  int n_confirmed;
-
-  /* Kernel-text function ordering, as the report's facts state it.
-   * text_order == 0 means undetermined. Gates whether a generic System.map can
-   * resolve symbols from the slide (see render of the two rows). */
-  enum kasld_text_order text_order;
-  enum kasld_confidence text_order_conf;
-};
 
 /* The compile-time default as a remark on the resolved image base, or NULL when
  * there is nothing to say. Shared by every format that reports a base with no
@@ -464,10 +211,6 @@ const struct kasld_report *render_report(void);
  * summary's slot counts. */
 int layout_has_resolved(void);
 
-/* Fill the assessment from the report's components, facts and environment. */
-void build_hardening_report(const struct kasld_report *rep,
-                            struct hardening_report *r);
-
 /* The address-space map: the virtual and physical layout, drawn from the report
  * in the style given. Defined in src/render/map.c; text prints it in the run's
  * own style, and markdown embeds it, color-free, in a code block. */
@@ -485,10 +228,10 @@ void render_system_config(const struct kasld_environment *env, int replay,
 /* The hardening assessment, one per format that carries it: text and markdown
  * append it under -H, JSON always embeds it. Defined in
  * src/render/hardening.c. */
-void render_hardening_text(const struct kasld_report *report,
+void render_hardening_text(const struct kasld_report *rep,
                            const struct kasld_style *st);
-void render_hardening_json(const struct kasld_report *report);
-void render_hardening_markdown(const struct kasld_report *report,
+void render_hardening_json(const struct kasld_report *rep);
+void render_hardening_markdown(const struct kasld_report *rep,
                                const struct kasld_style *st);
 
 #endif /* KASLD_RENDER_INTERNAL_H */
