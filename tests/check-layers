@@ -85,9 +85,9 @@ render/hardening capture num_scalar_facts scalar_facts
 render/hardening environment kasld_group_name kasld_oracles
 render/hardening environment kasld_vantage_mac_enforcing
 render/hardening meta meta_get meta_get_all
-render/hardening orchestrator color_output comp_logs kasld_env
+render/hardening orchestrator comp_logs kasld_env
 render/hardening orchestrator kasld_origin_name kasld_project_posture
-render/hardening orchestrator num_components unicode_output
+render/hardening orchestrator num_components out_style
 render/json capture num_results results
 render/json discard kasld_discard_at kasld_discard_count
 render/json discard kasld_discard_reason_name kasld_discard_total
@@ -98,22 +98,21 @@ render/json environment kasld_vantage_seccomp_str
 render/json meta meta_get_all
 render/json orchestrator comp_logs kasld_env kasld_origin_name
 render/json orchestrator num_components verbose
-render/map orchestrator color_output unicode_output
 render/markdown capture num_results num_scalar_facts results scalar_facts
 render/markdown environment kasld_cap_leaks kasld_group_name
 render/markdown environment kasld_vantage_caps kasld_vantage_confined
 render/markdown environment kasld_vantage_lsm_str kasld_vantage_seccomp_str
-render/markdown orchestrator color_output comp_logs hardening_mode kasld_env
+render/markdown orchestrator comp_logs hardening_mode kasld_env
 render/markdown orchestrator kasld_origin_name map_mode num_components
-render/markdown orchestrator unicode_output verbose
+render/markdown orchestrator out_style verbose
 render/text capture conf_weight num_results num_scalar_facts results
 render/text capture scalar_facts
 render/text environment kasld_cap_leaks kasld_group_name kasld_oracles
 render/text environment kasld_vantage_caps kasld_vantage_confined
 render/text environment kasld_vantage_lsm_str kasld_vantage_seccomp_str
-render/text orchestrator color_output comp_logs hardening_mode kasld_env
+render/text orchestrator comp_logs hardening_mode kasld_env
 render/text orchestrator kasld_origin_name map_mode num_components quiet
-render/text orchestrator unicode_output verbose
+render/text orchestrator out_style verbose
 '
 
 NM=${NM:-nm}

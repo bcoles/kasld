@@ -80,7 +80,24 @@
 #define MAX_LINE_LEN 512
 
 /* =========================================================================
- * ANSI color helpers (gated by color_output flag)
+ * Output style: what the reader's terminal can show
+ *
+ * A value rather than two flags, so a block drawn into another format's output
+ * is handed the style that suits it: markdown embeds the address-space map
+ * without color whatever the terminal takes.
+ * =========================================================================
+ */
+struct kasld_style {
+  int color;   /* emit ANSI escapes */
+  int unicode; /* emit glyphs outside ASCII */
+};
+
+/* The style of the run's own output, set from the options, the environment and
+ * the locale before anything is printed. */
+extern struct kasld_style out_style;
+
+/* =========================================================================
+ * ANSI color helpers
  * =========================================================================
  */
 #define C_RESET "\033[0m"
@@ -92,22 +109,28 @@
 #define C_CYAN "\033[36m"
 #define C_MAGENTA "\033[35m"
 
-extern int color_output; /* forward declaration for c() */
+static inline const char *style_color(const struct kasld_style *st,
+                                      const char *code) {
+  return st->color ? code : "";
+}
 static inline const char *c(const char *code) {
-  return color_output ? code : "";
+  return style_color(&out_style, code);
 }
 
 /* =========================================================================
  * Output glyphs: Unicode when the terminal can render it, ASCII otherwise.
- * unicode_output is set from the locale codeset (a non-UTF-8 locale cannot
- * render the box-art banner or the check/cross/arrow glyphs) and forced off
- * by --ascii. kasld_glyph() mirrors c(): pick per output mode; the GLYPH_*
- * macros pair each Unicode glyph with its ASCII fallback in one place.
+ * The style's `unicode` comes from the locale codeset (a non-UTF-8 locale
+ * cannot render the box-art banner or the check/cross/arrow glyphs) and is
+ * forced off by --ascii. kasld_glyph() mirrors c(): pick per output mode; the
+ * GLYPH_* macros pair each Unicode glyph with its ASCII fallback in one place.
  * =========================================================================
  */
-extern int unicode_output; /* forward declaration for kasld_glyph() */
+static inline const char *style_glyph(const struct kasld_style *st,
+                                      const char *uni, const char *ascii) {
+  return st->unicode ? uni : ascii;
+}
 static inline const char *kasld_glyph(const char *uni, const char *ascii) {
-  return unicode_output ? uni : ascii;
+  return style_glyph(&out_style, uni, ascii);
 }
 #define GLYPH_OK kasld_glyph("\xe2\x9c\x93", "[ok]")     /* U+2713 check */
 #define GLYPH_WARN kasld_glyph("\xe2\x9a\xa0", "[warn]") /* U+26A0 warning */

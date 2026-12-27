@@ -103,40 +103,57 @@ static int map_addr_w(int w, unsigned long v) {
  * The fill is one statement about the WHOLE band. A band's rows are its label
  * and leak lines, not a proportional slice of its span, so shading part of a
  * band would invent a vertical scale the column does not have and invite the
- * reader to take row position for address position. */
-#define RAIL_SOLID kasld_glyph("\xe2\x96\x88", "#")  /* full block */
-#define RAIL_BAND kasld_glyph("\xe2\x94\x82", "|")   /* light vertical */
-#define RAIL_GAP kasld_glyph("\xe2\x95\x8e", ":")    /* dashed vertical */
-#define RAIL_TOP kasld_glyph("\xe2\x94\x90", "+")    /* down-and-left */
-#define RAIL_BOTTOM kasld_glyph("\xe2\x94\x98", "+") /* up-and-left */
-#define RAIL_EDGE kasld_glyph("\xe2\x94\xa4", "+")   /* band boundary */
-#define RAIL_TICK kasld_glyph("\xe2\x94\xbc", "*")   /* address inside a band */
-#define RAIL_ARM kasld_glyph("\xe2\x94\x80", "-")    /* address-to-rail arm */
+ * reader to take row position for address position.
+ *
+ * SOLID is a full block, BAND a light vertical and GAP a dashed one. TOP turns
+ * down and to the left, BOTTOM up and to the left, and EDGE marks a boundary
+ * between bands. TICK marks an address inside one, and ARM joins an address to
+ * the rail. */
+#define RAIL_SOLID(st) style_glyph((st), "\xe2\x96\x88", "#")
+#define RAIL_BAND(st) style_glyph((st), "\xe2\x94\x82", "|")
+#define RAIL_GAP(st) style_glyph((st), "\xe2\x95\x8e", ":")
+#define RAIL_TOP(st) style_glyph((st), "\xe2\x94\x90", "+")
+#define RAIL_BOTTOM(st) style_glyph((st), "\xe2\x94\x98", "+")
+#define RAIL_EDGE(st) style_glyph((st), "\xe2\x94\xa4", "+")
+#define RAIL_TICK(st) style_glyph((st), "\xe2\x94\xbc", "*")
+#define RAIL_ARM(st) style_glyph((st), "\xe2\x94\x80", "-")
+
+/* The column a block draws in: how wide its addresses are, and what the
+ * reader's terminal can show. Every line of the block takes both. */
+struct map_column {
+  const struct kasld_style *style;
+  int w; /* hex digits in the widest address the block draws */
+};
+
+static const char *col_color(const struct map_column *col, const char *code) {
+  return style_color(col->style, code);
+}
 
 /* Where the rail sits, in display columns: the two-space margin, the address
  * column (w hex digits plus "0x"), then the arm. Body lines pad to it. */
-static int rail_col(int w) { return 2 + w + 2 + 2; }
+static int rail_col(const struct map_column *col) { return 2 + col->w + 2 + 2; }
 
 /* A body line's prefix: blank through the address column, then the rail. The
  * caller writes its text after the two spaces this leaves. */
-static void print_rail(int w, const char *glyph) {
-  printf("%*s%s  ", rail_col(w), "", glyph);
+static void print_rail(const struct map_column *col, const char *glyph) {
+  printf("%*s%s  ", rail_col(col), "", glyph);
 }
 
 /* One address bookend at the map's left margin, joined to the rail.
  * `junction` is the glyph the rail wears at this height; NULL draws the
  * address alone, for the lines that stand outside the rail. */
-static void print_map_addr_j(int w, unsigned long v, const char *junction,
-                             const char *tail) {
+static void print_map_addr_j(const struct map_column *col, unsigned long v,
+                             const char *junction, const char *tail) {
   char ab[40];
-  printf("  %s", readout_addr(v, w, ab, sizeof(ab)));
+  printf("  %s", readout_addr(v, col->w, ab, sizeof(ab)));
   if (junction)
-    printf(" %s%s", RAIL_ARM, junction);
+    printf(" %s%s", RAIL_ARM(col->style), junction);
   printf("%s\n", tail ? tail : "");
 }
 
-static void print_map_addr(int w, unsigned long v, const char *tail) {
-  print_map_addr_j(w, v, RAIL_EDGE, tail);
+static void print_map_addr(const struct map_column *col, unsigned long v,
+                           const char *tail) {
+  print_map_addr_j(col, v, RAIL_EDGE(col->style), tail);
 }
 
 /* One downward boundary transition in the virtual column: the
@@ -152,7 +169,7 @@ static void print_map_addr(int w, unsigned long v, const char *tail) {
  * drawn at all and the reader takes the map's top for the band's own end --
  * e.g. kernel text appearing to run to 0xffffffffffffffff on arm64 while the
  * readout states an image-base window that ends far below. */
-static int print_map_boundary(int w, unsigned long above,
+static int print_map_boundary(const struct map_column *col, unsigned long above,
                               const struct kasld_virt_map *vm, int pos) {
   const struct kasld_vregion *below = &vm->regions[vm->bands[pos]];
   int claims[KASLD_VREGIONS_MAX];
@@ -163,18 +180,19 @@ static int print_map_boundary(int w, unsigned long above,
   /* `above - reach > 1` rather than `reach + 1 < above`: the latter wraps when
    * the band ends at the top of the address space. */
   if (above - reach > 1) {
-    print_rail(w, RAIL_GAP);
-    printf("%s%s gap%s\n", c(C_DIM),
-           kasld_grain(above - reach - 1, hbuf, sizeof(hbuf)), c(C_RESET));
+    print_rail(col, RAIL_GAP(col->style));
+    printf("%s%s gap%s\n", col_color(col, C_DIM),
+           kasld_grain(above - reach - 1, hbuf, sizeof(hbuf)),
+           col_color(col, C_RESET));
   }
   /* The part a lower band reaches into is not free, and is not called a gap. */
   if (n) {
-    print_rail(w, RAIL_BAND);
-    printf("%s%s, ", c(C_DIM),
+    print_rail(col, RAIL_BAND(col->style));
+    printf("%s%s, ", col_color(col, C_DIM),
            kasld_grain(reach - below->end, hbuf, sizeof(hbuf)));
     for (int i = 0; i < n; i++)
       printf("%s%s", i ? " or " : "", vregion_label(vm->regions[claims[i]].id));
-    printf(" may lie here%s\n", c(C_RESET));
+    printf(" may lie here%s\n", col_color(col, C_RESET));
   }
   /* A base-only region with no leak to widen it has no known ceiling, so there
    * is no upper boundary to draw. Printing its base here would repeat the
@@ -183,11 +201,12 @@ static int print_map_boundary(int w, unsigned long above,
    * band's own label does not go on to say the same thing a second time in
    * different words. */
   if (below->base_only && below->start == below->end) {
-    print_rail(w, n ? RAIL_BAND : RAIL_GAP);
-    printf("%s^ extent unknown%s\n", c(C_DIM), c(C_RESET));
+    print_rail(col, n ? RAIL_BAND(col->style) : RAIL_GAP(col->style));
+    printf("%s^ extent unknown%s\n", col_color(col, C_DIM),
+           col_color(col, C_RESET));
     return 1;
   }
-  print_map_addr(w, below->end, NULL);
+  print_map_addr(col, below->end, NULL);
   return 0;
 }
 
@@ -227,28 +246,29 @@ static int has_leak_span(const struct kasld_vregion *r) {
 
 /* The addresses seen in a region, on rows of their own. The pair is padded to
  * the column so its digits line up; a lone one is not. */
-static void print_leaks(int w, const struct kasld_vregion *r,
-                        const char *indent, const char *fill) {
+static void print_leaks(const struct map_column *col,
+                        const struct kasld_vregion *r, const char *indent,
+                        const char *fill) {
   char a[40];
   if (!r->leak_lo)
     return;
   if (has_leak_span(r)) {
-    print_rail(w, fill);
+    print_rail(col, fill);
     printf("%sleak hi: %s\n", indent,
-           readout_addr(r->leak_hi, w, a, sizeof(a)));
-    print_rail(w, fill);
+           readout_addr(r->leak_hi, col->w, a, sizeof(a)));
+    print_rail(col, fill);
     printf("%sleak lo: %s\n", indent,
-           readout_addr(r->leak_lo, w, a, sizeof(a)));
+           readout_addr(r->leak_lo, col->w, a, sizeof(a)));
     return;
   }
-  print_rail(w, fill);
+  print_rail(col, fill);
   printf("%sleak: %s\n", indent, readout_addr(r->leak_lo, 1, a, sizeof(a)));
 }
 
 /* One member of the shared band: its name, where its base is (the address once
  * pinned, the candidate count until then), and what it holds. */
-static void print_member_rows(int w, const struct kasld_vregion *m,
-                              const char *fill) {
+static void print_member_rows(const struct map_column *col,
+                              const struct kasld_vregion *m, const char *fill) {
   const struct kasld_report_quantity *it = m->base;
   char note[64], a[40];
 
@@ -256,28 +276,29 @@ static void print_member_rows(int w, const struct kasld_vregion *m,
    * a direct map of unknown extent has equal edges without being pinned, and a
    * leak widens the edges of one that is. */
   band_note(m, note, sizeof(note));
-  print_rail(w, fill);
+  print_rail(col, fill);
   printf("  > %-10s  ", vregion_label(m->id));
   if (it && m->base_known)
     printf("base %s %s ", readout_addr(it->guaranteed.lo, 1, a, sizeof(a)),
-           kasld_glyph("\xc2\xb7", "-"));
+           style_glyph(col->style, "\xc2\xb7", "-"));
   else
     printf("%s %s ", note[0] ? note : "base unresolved",
-           kasld_glyph("\xc2\xb7", "-"));
+           style_glyph(col->style, "\xc2\xb7", "-"));
   printf("%s\n", member_holds(m->id));
 
   if (m->extent_derived) {
-    print_rail(w, fill);
+    print_rail(col, fill);
     printf("      extent derived: ends %s\n",
            readout_addr(m->end, 1, a, sizeof(a)));
   }
-  print_leaks(w, m, "      ", fill);
+  print_leaks(col, m, "      ", fill);
 }
 
 /* The image's located sections, top to bottom, each with its distance from the
  * base: the distance is the same on every boot of one kernel build, so it
  * places the section wherever the base lands next. */
-static void print_image_parts(int w, const struct kasld_virt_map *vm,
+static void print_image_parts(const struct map_column *col,
+                              const struct kasld_virt_map *vm,
                               const char *indent, const char *fill) {
   char a[40];
   for (int i = vm->n_parts - 1; i >= 0; i--) {
@@ -285,7 +306,7 @@ static void print_image_parts(int w, const struct kasld_virt_map *vm,
     const char *name = p->region == REGION_KERNEL_DATA  ? "data"
                        : p->region == REGION_KERNEL_BSS ? "bss"
                                                         : "text";
-    print_rail(w, fill);
+    print_rail(col, fill);
     printf("%s> %-4s  %s", indent, name,
            readout_addr(p->addr, 1, a, sizeof(a)));
     if (p->offset)
@@ -380,29 +401,31 @@ static void band_tail(const struct kasld_virt_map *vm,
 }
 
 /* A band's own rows: its name, what is known of it, and what was seen. */
-static void print_band(int w, const struct kasld_virt_map *vm,
+static void print_band(const struct map_column *col,
+                       const struct kasld_virt_map *vm,
                        const struct kasld_vregion *r, int open_top,
                        const char *fill) {
   const char *label = drawn_label(vm, r);
   char tail[128], a[40];
 
   band_tail(vm, r, open_top, tail, sizeof(tail));
-  print_rail(w, fill);
+  print_rail(col, fill);
   if (r->id == VR_KERNEL_IMAGE && vm->n_parts) {
     printf("%s%s\n", label, tail);
-    print_image_parts(w, vm, "  ", fill);
+    print_image_parts(col, vm, "  ", fill);
     if (!leak_is_base(vm, r))
-      print_leaks(w, r, "  ", fill);
+      print_leaks(col, r, "  ", fill);
   } else if (has_leak_span(r)) {
     printf("%s%s\n", label, tail);
-    print_leaks(w, r, "  ", fill);
+    print_leaks(col, r, "  ", fill);
   } else if (r->leak_lo) {
     printf("%s%s -- leak %s\n", label, tail,
            readout_addr(r->leak_lo, 1, a, sizeof(a)));
   } else if (r->pinned) {
     printf("%s%s\n", label, tail);
   } else {
-    printf("%s%s%s%s\n", c(C_DIM), label, tail, c(C_RESET));
+    printf("%s%s%s%s\n", col_color(col, C_DIM), label, tail,
+           col_color(col, C_RESET));
   }
 }
 
@@ -416,19 +439,22 @@ static void print_band(int w, const struct kasld_virt_map *vm,
  * direct map: the direct-map band drew one address as both bookends with
  * its own interior leak sitting 64 MiB above them. State the ceiling here
  * instead; it cannot be a bookend without running the column backwards. */
-static void print_overlapped_ceiling(int w, const struct kasld_vregion *r,
+static void print_overlapped_ceiling(const struct map_column *col,
+                                     const struct kasld_vregion *r,
                                      const char *fill) {
   char a[40];
   /* Where the band was widened to cover a leak, that leak IS the ceiling
    * and the line above has already printed it -- say only what is still
    * unsaid, which is where the edge sits. */
   unsigned long shown = has_leak_span(r) ? r->leak_hi : r->leak_lo;
-  print_rail(w, fill);
+  print_rail(col, fill);
   if (shown == r->end)
-    printf("  %s^ top edge overlaps the band above%s\n", c(C_DIM), c(C_RESET));
+    printf("  %s^ top edge overlaps the band above%s\n", col_color(col, C_DIM),
+           col_color(col, C_RESET));
   else
-    printf("  %sextends to %s  (overlaps the band above)%s\n", c(C_DIM),
-           readout_addr(r->end, 1, a, sizeof(a)), c(C_RESET));
+    printf("  %sextends to %s  (overlaps the band above)%s\n",
+           col_color(col, C_DIM), readout_addr(r->end, 1, a, sizeof(a)),
+           col_color(col, C_RESET));
 }
 
 /* Regions mapped through this one, drawn inside its bookends with their own
@@ -439,7 +465,8 @@ static void print_overlapped_ceiling(int w, const struct kasld_vregion *r,
  * maps it. The `> ` marker distinguishes a region nested in THIS band from
  * the leak rows beneath it, which sit at the same depth and were otherwise
  * told apart only by their prefix text. */
-static void print_nested(int w, const struct kasld_virt_map *vm,
+static void print_nested(const struct map_column *col,
+                         const struct kasld_virt_map *vm,
                          const struct kasld_vregion *r) {
   char a1[40], a2[40];
 
@@ -461,42 +488,44 @@ static void print_nested(int w, const struct kasld_virt_map *vm,
      * does not prove any one of them present. */
     const char *fill =
         (sub->occupied || (r->occupied && sub->parent != VR_MEMORY))
-            ? RAIL_SOLID
-            : RAIL_BAND;
+            ? RAIL_SOLID(col->style)
+            : RAIL_BAND(col->style);
     if (sub->parent == VR_MEMORY) {
-      print_member_rows(w, sub, fill);
+      print_member_rows(col, sub, fill);
       continue;
     }
-    print_rail(w, fill);
+    print_rail(col, fill);
     printf("  > %s  %s", drawn_label(vm, sub),
            readout_addr(sub->start, 1, a1, sizeof(a1)));
     if (sub->start != sub->end)
       printf(" - %s", readout_addr(sub->end, 1, a2, sizeof(a2)));
     printf("\n");
     if (sub->id == VR_KERNEL_IMAGE && vm->n_parts) {
-      print_image_parts(w, vm, "      ", fill);
+      print_image_parts(col, vm, "      ", fill);
       if (leak_is_base(vm, sub))
         continue;
     }
     if (sub->leak_lo) {
-      print_leaks(w, sub, "      ", fill);
+      print_leaks(col, sub, "      ", fill);
     } else {
-      print_rail(w, fill);
-      printf("      %s(no leak)%s\n", c(C_DIM), c(C_RESET));
+      print_rail(col, fill);
+      printf("      %s(no leak)%s\n", col_color(col, C_DIM),
+             col_color(col, C_RESET));
     }
   }
 }
 
 /* The bottom of the kernel's address space, with the unclaimed span above it.
  */
-static void print_virt_floor(int w, const struct kasld_virt_map *vm) {
+static void print_virt_floor(const struct map_column *col,
+                             const struct kasld_virt_map *vm) {
   if (vm->n_bands > 0) {
     unsigned long gap = vm->regions[vm->bands[0]].start - vm->floor;
     char hbuf[32];
     if (gap > 1) {
-      print_rail(w, RAIL_GAP);
-      printf("%s%s gap%s\n", c(C_DIM), kasld_grain(gap, hbuf, sizeof(hbuf)),
-             c(C_RESET));
+      print_rail(col, RAIL_GAP(col->style));
+      printf("%s%s gap%s\n", col_color(col, C_DIM),
+             kasld_grain(gap, hbuf, sizeof(hbuf)), col_color(col, C_RESET));
     }
   }
   /* Annotate the kernel VAS floor: what lies below it is not a KASLR target
@@ -506,25 +535,30 @@ static void print_virt_floor(int w, const struct kasld_virt_map *vm) {
                           ? "user space + non-canonical hole below"
                           : "user space below";
   char foot[96];
-  snprintf(foot, sizeof(foot), "  %s(%s)%s", c(C_DIM), below, c(C_RESET));
-  print_map_addr_j(w, vm->floor, RAIL_BOTTOM, foot);
+  snprintf(foot, sizeof(foot), "  %s(%s)%s", col_color(col, C_DIM), below,
+           col_color(col, C_RESET));
+  print_map_addr_j(col, vm->floor, RAIL_BOTTOM(col->style), foot);
 }
 
 /* Render the virtual half of the memory map: its bands, the gaps between them,
  * and the annotated floor. The address column at the left bookends each band,
  * and a band's own rows are indented beside it. */
-static void print_virtual_layout(const struct kasld_virt_map *vm) {
+static void print_virtual_layout(const struct kasld_virt_map *vm,
+                                 const struct kasld_style *style) {
   const struct kasld_vregion *regions = vm->regions;
-  int nb = vm->n_bands, w = virt_addr_width(vm);
+  const struct map_column column = {style, virt_addr_width(vm)}, *col = &column;
+  int nb = vm->n_bands;
 
   /* "not to scale" is the one thing a column of addresses cannot say for
    * itself: the bands are drawn at a fixed height each, so a 128 TiB gap and a
    * 2 MiB one occupy the same three lines. docs/diagrams/address-space-map.svg
    * has carried the caption since it was drawn; the rendered map had not. */
-  printf("%sVirtual address space (%s, not to scale):%s\n\n", c(C_BOLD),
-         TEXT_TRACKS_DIRECTMAP ? "coupled" : "decoupled", c(C_RESET));
+  printf("%sVirtual address space (%s, not to scale):%s\n\n",
+         col_color(col, C_BOLD),
+         TEXT_TRACKS_DIRECTMAP ? "coupled" : "decoupled",
+         col_color(col, C_RESET));
 
-  print_map_addr_j(w, vm->top, RAIL_TOP, NULL);
+  print_map_addr_j(col, vm->top, RAIL_TOP(col->style), NULL);
 
   /* Whether the VAS-floor footer will print. It draws the column's last line
    * and closes the rail; where the lowest band starts AT the floor it is
@@ -536,7 +570,7 @@ static void print_virtual_layout(const struct kasld_virt_map *vm) {
    * the region reaches the top of the address space. */
   int open_top = 0;
   if (nb > 0 && vm->top > regions[vm->bands[nb - 1]].end)
-    open_top = print_map_boundary(w, vm->top, vm, nb - 1);
+    open_top = print_map_boundary(col, vm->top, vm, nb - 1);
   /* The topmost band always has its ceiling on screen: either the boundary
    * below draws it, or it coincides with the map's own top line, which was
    * just printed. Nothing sits above it to overlap it. */
@@ -544,18 +578,21 @@ static void print_virtual_layout(const struct kasld_virt_map *vm) {
 
   for (int i = nb - 1; i >= 0; i--) {
     const struct kasld_vregion *r = &regions[vm->bands[i]];
-    const char *fill = r->occupied ? RAIL_SOLID : RAIL_BAND;
+    const char *fill =
+        r->occupied ? RAIL_SOLID(col->style) : RAIL_BAND(col->style);
 
-    print_band(w, vm, r, open_top, fill);
+    print_band(col, vm, r, open_top, fill);
     if (!ceiling_drawn && r->end != r->start)
-      print_overlapped_ceiling(w, r, fill);
-    print_nested(w, vm, r);
+      print_overlapped_ceiling(col, r, fill);
+    print_nested(col, vm, r);
 
     /* Bands that share a floor share its bookend, which the lowest of them
      * prints: repeating it between them would draw that band at zero height. */
     if (i == 0 || regions[vm->bands[i - 1]].start != r->start)
-      print_map_addr_j(w, r->start,
-                       (i == 0 && !has_footer) ? RAIL_BOTTOM : RAIL_EDGE, NULL);
+      print_map_addr_j(col, r->start,
+                       (i == 0 && !has_footer) ? RAIL_BOTTOM(col->style)
+                                               : RAIL_EDGE(col->style),
+                       NULL);
 
     open_top = 0;
     if (i == 0)
@@ -577,11 +614,11 @@ static void print_virtual_layout(const struct kasld_virt_map *vm) {
      * above. */
     ceiling_drawn = below->end <= r->start;
     if (below->end < r->start)
-      open_top = print_map_boundary(w, r->start, vm, i - 1);
+      open_top = print_map_boundary(col, r->start, vm, i - 1);
   }
 
   if (has_footer)
-    print_virt_floor(w, vm);
+    print_virt_floor(col, vm);
   printf("\n");
 }
 
@@ -618,22 +655,26 @@ static const char *phys_band_label(enum kasld_pband_kind k) {
   return "";
 }
 
+/* One address width for the physical column, as in the virtual one. */
+static int phys_addr_width(const struct kasld_phys_map *pm) {
+  int w = map_addr_w(1, pm->top);
+  for (int i = 0; i < pm->n_points; i++)
+    w = map_addr_w(w, pm->points[i].addr);
+  for (int b = 0; b < pm->n_bands; b++)
+    w = map_addr_w(w, pm->bands[b].footer);
+  return w;
+}
+
 /* Render the physical half of the memory map. */
-static void print_physical_layout(const struct kasld_phys_map *pm) {
+static void print_physical_layout(const struct kasld_phys_map *pm,
+                                  const struct kasld_style *style) {
+  const struct map_column column = {style, phys_addr_width(pm)}, *col = &column;
   const struct kasld_phys_point *ppts = pm->points;
   const struct kasld_phys_band *buckets = pm->bands;
   int nppts = pm->n_points, nbuckets = pm->n_bands;
 
-  printf("%sPhysical address space (not to scale):%s\n\n", c(C_BOLD),
-         c(C_RESET));
-
-  /* One address width for the physical column, as in the virtual one. */
-  int w = 1;
-  w = map_addr_w(w, pm->top);
-  for (int i = 0; i < nppts; i++)
-    w = map_addr_w(w, ppts[i].addr);
-  for (int b = 0; b < nbuckets; b++)
-    w = map_addr_w(w, buckets[b].footer);
+  printf("%sPhysical address space (not to scale):%s\n\n",
+         col_color(col, C_BOLD), col_color(col, C_RESET));
 
   /* The RAM top is either an address something reported or the estimate
    * derived from the target's total memory. "likely (speculative)" is the
@@ -641,10 +682,10 @@ static void print_physical_layout(const struct kasld_phys_map *pm) {
    * thing the same way rather than coining "(estimated)" two blocks further
    * down the same screen. */
   if (pm->top)
-    print_map_addr_j(w, pm->top, RAIL_TOP,
+    print_map_addr_j(col, pm->top, RAIL_TOP(col->style),
                      pm->top_is_estimate ? "  likely" : NULL);
   else
-    printf("  %*s  (end of RAM unknown)\n", w + 2, "0x?");
+    printf("  %*s  (end of RAM unknown)\n", col->w + 2, "0x?");
 
   for (int b = 0; b < nbuckets; b++) {
     const struct kasld_phys_band *bk = &buckets[b];
@@ -655,8 +696,9 @@ static void print_physical_layout(const struct kasld_phys_map *pm) {
       any = 1;
       break;
     }
-    const char *fill = bk->occupied ? RAIL_SOLID : RAIL_BAND;
-    print_rail(w, fill);
+    const char *fill =
+        bk->occupied ? RAIL_SOLID(col->style) : RAIL_BAND(col->style);
+    print_rail(col, fill);
     printf("%s\n", phys_band_label(bk->kind));
     if (any) {
       /* Cap repetitive same-region entries (an MMIO-heavy host can have dozens
@@ -684,21 +726,25 @@ static void print_physical_layout(const struct kasld_phys_map *pm) {
          * column right-aligned to a different width, so two kinds of address
          * could not be read as one axis. */
         phys_point_label(&ppts[i], lb, sizeof(lb));
-        print_map_addr_j(w, ppts[i].addr, RAIL_TICK, lb);
+        print_map_addr_j(col, ppts[i].addr, RAIL_TICK(col->style), lb);
         shown[rg]++;
       }
       for (enum kasld_region rg = 0; rg < REGION__COUNT; rg++)
         if (total[rg] > PHYS_MAP_REGION_CAP) {
-          print_rail(w, fill);
-          printf("  %s... %d more %s region%s%s\n", c(C_DIM),
+          print_rail(col, fill);
+          printf("  %s... %d more %s region%s%s\n", col_color(col, C_DIM),
                  total[rg] - PHYS_MAP_REGION_CAP, kasld_region_wire(rg),
-                 (total[rg] - PHYS_MAP_REGION_CAP) == 1 ? "" : "s", c(C_RESET));
+                 (total[rg] - PHYS_MAP_REGION_CAP) == 1 ? "" : "s",
+                 col_color(col, C_RESET));
         }
     } else {
-      print_rail(w, fill);
-      printf("  %s(no leak)%s\n", c(C_DIM), c(C_RESET));
+      print_rail(col, fill);
+      printf("  %s(no leak)%s\n", col_color(col, C_DIM),
+             col_color(col, C_RESET));
     }
-    print_map_addr_j(w, bk->footer, b == nbuckets - 1 ? RAIL_BOTTOM : RAIL_EDGE,
+    print_map_addr_j(col, bk->footer,
+                     b == nbuckets - 1 ? RAIL_BOTTOM(col->style)
+                                       : RAIL_EDGE(col->style),
                      NULL);
   }
 
@@ -793,13 +839,14 @@ static int bar_marks_likely(const struct kasld_report_quantity *it) {
  * likely window at all, which is backwards. Drawn as a span, the same case
  * reads as what it is -- a bracket nearly as wide as the window, having gained
  * nearly nothing. */
-static int print_placement_bar(const struct kasld_report_quantity *it, int aw) {
+static int print_placement_bar(const struct map_column *col,
+                               const struct kasld_report_quantity *it) {
   const struct kasld_report_window *g = &it->guaranteed;
   unsigned long span = g->hi - g->lo;
   unsigned char cells[BAR_CELLS];
   char a1[40], a2[40];
   char gb[32];
-  const char *dot = kasld_glyph("\xc2\xb7", "-");
+  const char *dot = style_glyph(col->style, "\xc2\xb7", "-");
   int undrawn = 0;
   int lk_a = -1, lk_b = -1;
 
@@ -842,8 +889,8 @@ static int print_placement_bar(const struct kasld_report_quantity *it, int aw) {
    * composition of it is a second chance to assert one by accident. */
   unsigned long top = kasld_entropy_top(it);
   char eb[48], nb[KASLD_DECIMAL_MAX];
-  printf("  %s%s%s  %s", c(C_BOLD), it->label, c(C_RESET),
-         kasld_decimal(g->candidates, nb, sizeof(nb)));
+  printf("  %s%s%s  %s", col_color(col, C_BOLD), it->label,
+         col_color(col, C_RESET), kasld_decimal(g->candidates, nb, sizeof(nb)));
   if (top && g->candidates <= top)
     printf(" of %s", kasld_decimal(top, nb, sizeof(nb)));
   printf(" candidate%s", g->candidates == 1 ? "" : "s");
@@ -859,27 +906,29 @@ static int print_placement_bar(const struct kasld_report_quantity *it, int aw) {
            kasld_decimal(it->likely.candidates, nb, sizeof(nb)));
   printf("\n");
 
-  printf("    %s %s", readout_addr(g->lo, aw, a1, sizeof(a1)),
-         kasld_glyph("\xe2\x94\x82", "|"));
+  printf("    %s %s", readout_addr(g->lo, col->w, a1, sizeof(a1)),
+         style_glyph(col->style, "\xe2\x94\x82", "|"));
   for (int k = 0; k < BAR_CELLS; k++) {
     if (cells[k] == BAR_CARVED)
-      printf("%s%s%s", c(C_DIM), kasld_glyph("\xe2\x96\x91", "."), c(C_RESET));
+      printf("%s%s%s", col_color(col, C_DIM),
+             style_glyph(col->style, "\xe2\x96\x91", "."),
+             col_color(col, C_RESET));
     else
-      printf("%s", kasld_glyph("\xe2\x96\x88", "#"));
+      printf("%s", style_glyph(col->style, "\xe2\x96\x88", "#"));
   }
-  printf("%s %s\n", kasld_glyph("\xe2\x94\x82", "|"),
-         readout_addr(g->hi, aw, a2, sizeof(a2)));
+  printf("%s %s\n", style_glyph(col->style, "\xe2\x94\x82", "|"),
+         readout_addr(g->hi, col->w, a2, sizeof(a2)));
 
   /* The span sits under the cells it names. The bar's first cell starts at
-   * display column `aw + 8`: the four-space indent, the address column (aw hex
+   * display column `w + 8`: the four-space indent, the address column (w hex
    * digits plus its "0x"), the space after it, and the left rail. */
   if (lk_a >= 0) {
-    printf("%*s%s", aw + 8 + lk_a, "", c(C_DIM));
+    printf("%*s%s", col->w + 8 + lk_a, "", col_color(col, C_DIM));
     if (lk_b > lk_a) {
-      printf("%s", kasld_glyph("\xe2\x94\x94", "["));
+      printf("%s", style_glyph(col->style, "\xe2\x94\x94", "["));
       for (int k = lk_a + 1; k < lk_b; k++)
-        printf("%s", kasld_glyph("\xe2\x94\x80", "-"));
-      printf("%s", kasld_glyph("\xe2\x94\x98", "]"));
+        printf("%s", style_glyph(col->style, "\xe2\x94\x80", "-"));
+      printf("%s", style_glyph(col->style, "\xe2\x94\x98", "]"));
     } else {
       printf("^");
     }
@@ -889,7 +938,7 @@ static int print_placement_bar(const struct kasld_report_quantity *it, int aw) {
     printf(" %s", GRADE_LIKELY);
     if (it->likely.lo == it->likely.hi)
       printf(" 0x%lx", it->likely.lo);
-    printf("%s\n", c(C_RESET));
+    printf("%s\n", col_color(col, C_RESET));
   }
   return undrawn;
 }
@@ -897,22 +946,22 @@ static int print_placement_bar(const struct kasld_report_quantity *it, int aw) {
 /* The bars for the quantities the map draws a band of their own for, so no bar
  * describes a region the map never shows. vmalloc and vmemmap are drawn as rows
  * within a shared band and get none. */
-static void print_placement_bars(void) {
+static void print_placement_bars(const struct kasld_report *rep,
+                                 const struct kasld_style *style) {
   static const enum kasld_quantity drawn[] = {
       Q_VIRT_IMAGE_BASE,
       Q_PHYS_IMAGE_BASE,
       Q_PAGE_OFFSET,
       Q_MODULE_BASE,
   };
-  const struct kasld_report *rp = render_report();
+  struct map_column column = {style, 0};
+  const struct map_column *col = &column;
   const struct kasld_report_quantity *found[4];
-  int nf = 0, aw = 0, undrawn = 0, truncated = 0, carved = 0;
+  int nf = 0, undrawn = 0, truncated = 0, carved = 0;
   size_t i;
 
-  if (!rp)
-    return;
   for (i = 0; i < sizeof(drawn) / sizeof(drawn[0]); i++) {
-    const struct kasld_report_quantity *it = kasld_report_find(rp, drawn[i]);
+    const struct kasld_report_quantity *it = kasld_report_find(rep, drawn[i]);
     if (!it || !bar_drawable(&it->guaranteed))
       continue;
     /* Nothing carved and nothing marked is a bar filled from end to end, which
@@ -920,17 +969,17 @@ static void print_placement_bars(void) {
     if (!it->guaranteed.n_excluded && !bar_marks_likely(it))
       continue;
     found[nf++] = it;
-    aw = map_addr_w(aw, it->guaranteed.lo);
-    aw = map_addr_w(aw, it->guaranteed.hi);
+    column.w = map_addr_w(column.w, it->guaranteed.lo);
+    column.w = map_addr_w(column.w, it->guaranteed.hi);
   }
   if (!nf)
     return;
 
   printf("%sCandidates within each resolved window (to scale):%s\n\n",
-         c(C_BOLD), c(C_RESET));
+         col_color(col, C_BOLD), col_color(col, C_RESET));
   for (i = 0; i < (size_t)nf; i++) {
     const struct kasld_report_window *g = &found[i]->guaranteed;
-    undrawn += print_placement_bar(found[i], aw);
+    undrawn += print_placement_bar(col, found[i]);
     carved += g->n_excluded;
     if (g->excluded_listed < g->n_excluded)
       truncated += g->n_excluded - g->excluded_listed;
@@ -956,27 +1005,29 @@ static void print_placement_bars(void) {
     int n = undrawn + truncated;
     printf("\n  %s%d of the %d carved sub-range%s %s not drawn (%s);\n"
            "  the candidate counts above already exclude %s.%s\n",
-           c(C_DIM), n, carved, carved == 1 ? "" : "s", n == 1 ? "is" : "are",
-           why, n == 1 ? "it" : "them", c(C_RESET));
+           col_color(col, C_DIM), n, carved, carved == 1 ? "" : "s",
+           n == 1 ? "is" : "are", why, n == 1 ? "it" : "them",
+           col_color(col, C_RESET));
   }
   printf("\n");
 }
 
 /* What the rail's three weights mean, stated once ahead of the two columns that
  * share them. */
-static void print_map_key(void) {
+static void print_map_key(const struct kasld_style *style) {
   printf("%sKey: %s observed or pinned   %s may lie here   %s unclaimed%s\n\n",
-         c(C_DIM), RAIL_SOLID, RAIL_BAND, RAIL_GAP, c(C_RESET));
+         style_color(style, C_DIM), RAIL_SOLID(style), RAIL_BAND(style),
+         RAIL_GAP(style), style_color(style, C_RESET));
 }
 
 /* Render the kernel memory map: the candidate bars, then the virtual layout
  * and the physical layout. */
-void print_memory_map(void) {
-  const struct kasld_report *rep = render_report();
+void print_memory_map(const struct kasld_report *rep,
+                      const struct kasld_style *style) {
   if (!rep || !rep->map)
     return;
-  print_placement_bars();
-  print_map_key();
-  print_virtual_layout(&rep->map->virt);
-  print_physical_layout(&rep->map->phys);
+  print_placement_bars(rep, style);
+  print_map_key(style);
+  print_virtual_layout(&rep->map->virt, style);
+  print_physical_layout(&rep->map->phys, style);
 }

@@ -426,16 +426,14 @@ void render_markdown(const struct summary *s) {
 
   /* Memory-layout maps (verbose): the same virtual + physical ASCII
    * address-space diagrams the text readout draws, embedded in a fenced code
-   * block so the monospaced alignment survives markdown rendering. Color is
-   * forced off around the call so no ANSI escape leaks into the block (markdown
-   * never colors, but -m -c would otherwise reach the shared c() macro). */
+   * block so the monospaced alignment survives markdown rendering. The block
+   * takes no color whatever the run's own style is: --color -m would put ANSI
+   * escapes inside it. */
   if (verbose || map_mode) {
-    int saved_color = color_output; /* declared in internal.h */
-    color_output = 0;
+    const struct kasld_style plain = {.color = 0, .unicode = out_style.unicode};
     printf("## Address space\n\n```\n");
-    print_memory_map();
+    print_memory_map(render_report(), &plain);
     printf("```\n\n");
-    color_output = saved_color;
   }
 
   /* Component dispositions (verbose): why each component that reported one

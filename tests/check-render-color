@@ -94,8 +94,10 @@ TEXT_MODES="-q
 
 # Formats that must stay free of escapes whatever the environment asks for:
 # markdown and the machine formats are read by tools and pasted into documents,
-# where an escape byte is corruption rather than presentation.
+# where an escape byte is corruption rather than presentation. The address-space
+# map is drawn by the same code in text, in color, so markdown is asked for it.
 PLAIN_FORMATS="-q --markdown
+-q --markdown --map
 -q --json
 -q --oneline"
 
@@ -131,7 +133,8 @@ compare() {
   checked=$((checked + 1))
 }
 
-# One case: a format that must carry no escapes even when colour is forced.
+# One case: a format that must carry no escapes even when colour is forced. The
+# environment turns colour on for text alone, so the option is given as well.
 expect_bare() {
   tag=$1
   runner=$2
@@ -139,7 +142,7 @@ expect_bare() {
   mode=$4
   # shellcheck disable=SC2086
   KASLD_SYSROOT="$EMPTY" KASLD_COMPONENT_DIR="$STUBS" CLICOLOR_FORCE=1 \
-    $runner "$bin" $mode >"$WORK/bare" 2>/dev/null
+    $runner "$bin" $mode --color >"$WORK/bare" 2>/dev/null
   if grep -q "$ESC\[" "$WORK/bare"; then
     note "$tag: escape sequences present in a format that must not carry them"
     fail=1

@@ -19,7 +19,7 @@
 // windows here: it answers only where a resolution admits exactly one address.
 // Testing the windows here would duplicate that judgement and could drift from
 // the one every other format uses. The value printed here is byte-identical to
-// the `text=` field of --oneline for the same run, which the parity test
+// the `text=` field of --oneline for the same run, which tests/test_render.c
 // asserts.
 //
 // Nothing is printed when no single base resolved. An `na` placeholder would
@@ -35,9 +35,9 @@
 
 #include <stdio.h>
 
-int render_base(void) {
+int render_base(const struct kasld_report *rep) {
   const struct kasld_report_quantity *q =
-      kasld_report_find(render_report(), Q_VIRT_IMAGE_BASE);
+      kasld_report_find(rep, Q_VIRT_IMAGE_BASE);
   unsigned long base;
 
   if (!kasld_report_value(q, &base))

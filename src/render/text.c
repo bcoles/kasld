@@ -1193,7 +1193,7 @@ void render_text(const struct summary *s) {
      * that --verbose also turns on. */
     if (map_mode) {
       printf("\n");
-      print_memory_map();
+      print_memory_map(render_report(), &out_style);
     }
     if (hardening_mode)
       render_hardening_text();
@@ -1337,7 +1337,7 @@ void render_text(const struct summary *s) {
 
   printf("%s%s%s\n", c(C_DIM), "----------------------------------------",
          c(C_RESET));
-  print_memory_map();
+  print_memory_map(render_report(), &out_style);
 
   if (hardening_mode)
     render_hardening_text();
@@ -1577,7 +1577,7 @@ void render_banner(void) {
 
   /* ASCII mode (non-UTF-8 locale or --ascii): the box-art is Unicode block
    * characters, so emit a plain-text title instead. */
-  if (!unicode_output) {
+  if (!out_style.unicode) {
     printf("\n  KASLD %s  --  Kernel Address Space Layout Derandomization\n\n",
            VERSION);
     return;

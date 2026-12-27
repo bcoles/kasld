@@ -82,9 +82,9 @@ void render_text(const struct summary *s);
 void render_json(const struct summary *s);
 void render_oneline(const struct kasld_report *rep);
 void render_markdown(const struct summary *s);
-/* Takes no summary: it prints one quantity read from the report, and returns
- * whether it printed, which is what --base's exit status is derived from. */
-int render_base(void);
+/* Prints one quantity read from the report, and returns whether it printed,
+ * which is what --base's exit status is derived from. */
+int render_base(const struct kasld_report *rep);
 
 /* -------------------------------------------------------------------------
  * Hardening assessment model.
@@ -489,9 +489,11 @@ void build_hardening_report(struct hardening_report *r);
 /* Hardening assessment renderers — each consumes a built report. text is
  * appended to text mode under -H; json is embedded under -H -j; markdown is
  * appended to markdown mode under -H -m. Defined in src/render/hardening.c. */
-/* Virtual + physical ASCII memory-layout maps (verbose). Defined in
- * src/render/text.c; also embedded, color-free, in a markdown code block. */
-void print_memory_map(void);
+/* The address-space map: the virtual and physical layout, drawn from the report
+ * in the style given. Defined in src/render/map.c; text prints it in the run's
+ * own style, and markdown embeds it, color-free, in a code block. */
+void print_memory_map(const struct kasld_report *rep,
+                      const struct kasld_style *style);
 
 /* The -v flow's opening blocks, rendered from the environment snapshot: the
  * tool banner, then the hardening settings, confinement and source

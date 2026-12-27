@@ -898,7 +898,7 @@ int render_summary(const struct summary *s, const struct kasld_report *rep) {
     render_markdown(s);
     break;
   case OUT_BASE:
-    return render_base();
+    return render_base(rep);
   case OUT_TEXT:
     render_text(s);
     break;

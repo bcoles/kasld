@@ -885,6 +885,61 @@ static void test_render_vtext_speculative(void) {
   t_base = sb;
 }
 
+static int base_printed;
+static void wrap_render_base(void *arg) {
+  base_printed = render_summary((const struct summary *)arg, &wrap_render_rep);
+}
+
+/* --base prints the address --oneline gives as `text=` and nothing else,
+ * whether it is proven or only likely. Where the run resolves no single base it
+ * prints nothing, and the return value, which becomes the exit status, says so.
+ */
+static void test_render_base_states_the_oneline_base(void) {
+  const unsigned long def = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
+  const unsigned long top = def + 0x3b800000ul;
+  const unsigned long mid = def + 0x27c00000ul;
+  const struct {
+    unsigned long lo, hi, likely;
+  } cases[] = {{def, def, 0}, {def, top, mid}, {def, top, 0}};
+  struct test_bases sb = t_base;
+
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    int resolved = cases[i].lo == cases[i].hi || cases[i].likely;
+    struct summary s;
+    char want[64];
+
+    reset_results();
+    reset_comp_logs();
+    stage_likely_reset();
+    num_scalar_facts = 0;
+    memset(&s, 0, sizeof(s));
+    memset(&t_stage, 0, sizeof(t_stage));
+    t_base.virt_min = cases[i].lo;
+    t_base.virt_max = cases[i].hi;
+    t_stage.vslots = cases[i].lo == cases[i].hi ? 1 : 477;
+    if (cases[i].likely) {
+      t_vlikely_lo = t_vlikely_hi = cases[i].likely;
+      t_vlikely_slots = 1;
+    }
+
+    set_render_mode(OUT_ONELINE);
+    capture_stdout(wrap_render_summary, &s);
+    snprintf(want, sizeof(want), " text=0x%lx ",
+             cases[i].likely ? cases[i].likely : def);
+    TH_CHECK((strstr(render_cap, want) != NULL) == resolved);
+
+    set_render_mode(OUT_BASE);
+    capture_stdout(wrap_render_base, &s);
+    set_render_mode(OUT_TEXT);
+    snprintf(want, sizeof(want), "0x%lx\n",
+             cases[i].likely ? cases[i].likely : def);
+    TH_CHECK(base_printed == resolved);
+    TH_CHECK(strcmp(render_cap, resolved ? want : "") == 0);
+  }
+  t_base = sb;
+  stage_likely_reset();
+}
+
 /* A windowed image base (no concrete text pinned) with a tighter likely window
  * renders, in the default readout, as the "narrowed" headline, then the
  * speculative likely window, then the guaranteed range labelled "guaranteed" —
@@ -2589,13 +2644,14 @@ static int map_boundary_addr(const char *line, unsigned long *out) {
   if (*end != ' ')
     return 0;
   end++;
-  size_t arm = strlen(RAIL_ARM);
-  if (strncmp(end, RAIL_ARM, arm) != 0)
+  size_t arm = strlen(RAIL_ARM(&out_style));
+  if (strncmp(end, RAIL_ARM(&out_style), arm) != 0)
     return 0;
   end += arm;
-  if (strncmp(end, RAIL_EDGE, strlen(RAIL_EDGE)) != 0 &&
-      strncmp(end, RAIL_TOP, strlen(RAIL_TOP)) != 0 &&
-      strncmp(end, RAIL_BOTTOM, strlen(RAIL_BOTTOM)) != 0)
+  if (strncmp(end, RAIL_EDGE(&out_style), strlen(RAIL_EDGE(&out_style))) != 0 &&
+      strncmp(end, RAIL_TOP(&out_style), strlen(RAIL_TOP(&out_style))) != 0 &&
+      strncmp(end, RAIL_BOTTOM(&out_style), strlen(RAIL_BOTTOM(&out_style))) !=
+          0)
     return 0;
   *out = v;
   return 1;
@@ -2809,8 +2865,8 @@ static void test_render_map_bar_likely_is_a_span(void) {
  */
 static void test_render_map_unobserved_band_is_not_solid(void) {
   struct summary s;
-  const char *solid = RAIL_SOLID;
-  const char *light = RAIL_BAND;
+  const char *solid = RAIL_SOLID(&out_style);
+  const char *light = RAIL_BAND(&out_style);
   unsigned long base = t_base.virt_min;
 
   if (!base || t_base.virt_min == t_base.virt_max)
@@ -2950,9 +3006,9 @@ static void test_render_map_module_floor_from_engine(void) {
   capture_stdout(wrap_render_summary, &s);
   map = strstr(render_cap, "Virtual address space");
   TH_CHECK(map != NULL);
-  snprintf(hex, sizeof(hex), "0x%lx %s", base + step * 7, RAIL_ARM);
+  snprintf(hex, sizeof(hex), "0x%lx %s", base + step * 7, RAIL_ARM(&out_style));
   TH_CHECK(strstr(map, hex) != NULL);
-  snprintf(hex, sizeof(hex), "0x%lx %s", base + step * 5, RAIL_ARM);
+  snprintf(hex, sizeof(hex), "0x%lx %s", base + step * 5, RAIL_ARM(&out_style));
   TH_CHECK(strstr(map, hex) == NULL);
 
   /* JSON states the band the map draws. */
@@ -2982,7 +3038,7 @@ static void test_render_map_module_floor_from_engine(void) {
   capture_stdout(wrap_render_summary, &s);
   map = strstr(render_cap, "Virtual address space");
   TH_CHECK(map != NULL);
-  snprintf(hex, sizeof(hex), "0x%lx %s", mods + step, RAIL_ARM);
+  snprintf(hex, sizeof(hex), "0x%lx %s", mods + step, RAIL_ARM(&out_style));
   TH_CHECK(strstr(map, hex) != NULL);
 
   reset_results();
@@ -3171,7 +3227,9 @@ static void test_human_size_units(void) {
 #endif
 }
 
-static void wrap_virtual_layout(void *arg) { print_virtual_layout(arg); }
+static void wrap_virtual_layout(void *arg) {
+  print_virtual_layout(arg, &out_style);
+}
 
 /* Space above a band is a gap only where no lower band reaches into it. A
  * window reaching through it is said to, and a window reaching part of the way
@@ -3412,7 +3470,7 @@ static void test_render_vmalloc_is_not_directmap(void) {
     TH_CHECK(strstr(line, hex) != NULL);
     TH_CHECK(strstr(line, cases[i].band) != NULL);
     TH_CHECK(strstr(line, "pinned") == NULL);
-    TH_CHECK(strstr(line, RAIL_SOLID) != NULL);
+    TH_CHECK(strstr(line, RAIL_SOLID(&out_style)) != NULL);
 
     map_mode = 0;
     set_render_mode(OUT_MARKDOWN);
@@ -3510,13 +3568,13 @@ static void test_render_map_memory_regions_are_ordered(void) {
   t_stage.virt_vmalloc_min = 0;
   capture_stdout(wrap_render_summary, &s);
   map = strstr(render_cap, "Virtual address space");
-  snprintf(hex, sizeof(hex), "0x%lx %s", floor, RAIL_ARM);
+  snprintf(hex, sizeof(hex), "0x%lx %s", floor, RAIL_ARM(&out_style));
   TH_CHECK(strstr(map, hex) != NULL);
   TH_CHECK(strstr(strstr(map, "> direct map"), hex) != NULL);
   /* An unpinned floor is not stated as the base. */
   TH_CHECK(map_line_with(map, "> direct map", line, sizeof(line)));
   TH_CHECK(strstr(line, "base 0x") == NULL);
-  TH_CHECK(strstr(map, RAIL_SOLID) == NULL);
+  TH_CHECK(strstr(map, RAIL_SOLID(&out_style)) == NULL);
 
   TH_CHECK(map_line_with(map, "memory regions", line, sizeof(line)));
   TH_CHECK(strstr(line, "boundaries unknown") != NULL);
@@ -3536,7 +3594,7 @@ static void test_render_map_memory_regions_are_ordered(void) {
   TH_CHECK(map_line_with(map, "> direct map", line, sizeof(line)));
   snprintf(hex, sizeof(hex), "base 0x%lx", floor);
   TH_CHECK(strstr(line, hex) != NULL);
-  TH_CHECK(strstr(line, RAIL_SOLID) != NULL);
+  TH_CHECK(strstr(line, RAIL_SOLID(&out_style)) != NULL);
   snprintf(hex, sizeof(hex), "ends 0x%lx", floor + 0x100000000ul - 1);
   TH_CHECK(strstr(map, hex) != NULL);
   num_scalar_facts = 0;
@@ -3549,9 +3607,9 @@ static void test_render_map_memory_regions_are_ordered(void) {
   map = strstr(render_cap, "Virtual address space");
   snprintf(hex, sizeof(hex), "0x%lx", in_vmm);
   TH_CHECK(map_line_with(map, "> vmemmap", line, sizeof(line)));
-  TH_CHECK(strstr(line, RAIL_SOLID) != NULL);
+  TH_CHECK(strstr(line, RAIL_SOLID(&out_style)) != NULL);
   TH_CHECK(map_line_with(map, "> direct map", line, sizeof(line)));
-  TH_CHECK(strstr(line, RAIL_SOLID) == NULL);
+  TH_CHECK(strstr(line, RAIL_SOLID(&out_style)) == NULL);
   TH_CHECK(strstr(map, hex) > strstr(map, "> vmemmap"));
   TH_CHECK(strstr(map, hex) < strstr(map, "> vmalloc"));
 
@@ -3565,9 +3623,9 @@ static void test_render_map_memory_regions_are_ordered(void) {
   TH_CHECK(strstr(map, hex) != NULL);
   TH_CHECK(strstr(map, hex) < strstr(map, "> vmemmap"));
   TH_CHECK(map_line_with(map, "memory regions", line, sizeof(line)));
-  TH_CHECK(strstr(line, RAIL_SOLID) != NULL);
+  TH_CHECK(strstr(line, RAIL_SOLID(&out_style)) != NULL);
   TH_CHECK(map_line_with(map, "> direct map", line, sizeof(line)));
-  TH_CHECK(strstr(line, RAIL_SOLID) == NULL);
+  TH_CHECK(strstr(line, RAIL_SOLID(&out_style)) == NULL);
 
   reset_results();
   map_mode = 0;
@@ -3847,7 +3905,8 @@ static void test_render_map_phys_buckets_partition(void) {
   char hex[32];
   /* Un-padded (the map right-aligns rather than zero-fills); the two trailing
    * spaces plus `[` still anchor this to a leak row, not a bare bookend. */
-  snprintf(hex, sizeof(hex), "0x%lx %s%s  [", ktext, RAIL_ARM, RAIL_TICK);
+  snprintf(hex, sizeof(hex), "0x%lx %s%s  [", ktext, RAIL_ARM(&out_style),
+           RAIL_TICK(&out_style));
   int seen = 0;
   for (const char *p = strstr(blk, hex); p; p = strstr(p + 1, hex))
     seen++;
@@ -8522,6 +8581,7 @@ int main(void) {
   RUN(test_render_slide_states);
   RUN(test_render_verdict_guaranteed);
   RUN(test_render_verdict_likely);
+  RUN(test_render_base_states_the_oneline_base);
   RUN(test_render_verdict_unresolved);
   RUN(test_render_windowed_base_likely_order);
   RUN(test_render_memory_likely_window);

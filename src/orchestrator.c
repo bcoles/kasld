@@ -63,9 +63,9 @@
 int verbose;
 int quiet;
 enum out_format out_format;
-int color_output;
-int unicode_output = 1; /* Unicode glyphs on by default; main() lowers it for a
-                         * non-UTF-8 locale, --ascii forces it off. */
+/* Unicode glyphs are on by default; main() lowers them for a non-UTF-8 locale,
+ * and --ascii forces them off. */
+struct kasld_style out_style = {.color = 0, .unicode = 1};
 int explain_mode;
 static int fast_mode;
 int hardening_mode;
@@ -1059,8 +1059,8 @@ static int run_component(const struct component *c) {
   if (explain_mode && explain_str && plain_output()) {
     /* `c` names the component parameter in this function, shadowing the c()
      * colour helper, so reference the colour codes directly. */
-    const char *dim = color_output ? C_DIM : "";
-    const char *rst = color_output ? C_RESET : "";
+    const char *dim = out_style.color ? C_DIM : "";
+    const char *rst = out_style.color ? C_RESET : "";
     printf("%s  %s%s\n\n", dim, explain_str, rst);
   }
 
@@ -2861,12 +2861,12 @@ static int set_base(const char *val) {
 }
 static int set_color(const char *val) {
   (void)val;
-  color_output = 1;
+  out_style.color = 1;
   return 0;
 }
 static int set_ascii(const char *val) {
   (void)val;
-  unicode_output = 0;
+  out_style.unicode = 0;
   return 0;
 }
 static int set_quiet(const char *val) {
@@ -3284,7 +3284,7 @@ int main(int argc, char *argv[]) {
   setlocale(LC_CTYPE, "");
   {
     const char *cs = nl_langinfo(CODESET);
-    unicode_output = cs && (strstr(cs, "UTF-8") || strstr(cs, "UTF8"));
+    out_style.unicode = cs && (strstr(cs, "UTF-8") || strstr(cs, "UTF8"));
   }
 
   /* Table-driven option walk. Each match either runs the handler with the
@@ -3361,15 +3361,15 @@ int main(int argc, char *argv[]) {
   if (plain_output()) {
     const char *clicolor_force = getenv("CLICOLOR_FORCE");
     const char *clicolor = getenv("CLICOLOR");
-    if (color_output || (clicolor_force && clicolor_force[0] &&
-                         strcmp(clicolor_force, "0") != 0))
-      color_output = 1;
+    if (out_style.color || (clicolor_force && clicolor_force[0] &&
+                            strcmp(clicolor_force, "0") != 0))
+      out_style.color = 1;
     else if (getenv("NO_COLOR") != NULL)
-      color_output = 0;
+      out_style.color = 0;
     else if (clicolor && strcmp(clicolor, "0") == 0)
-      color_output = 0;
+      out_style.color = 0;
     else
-      color_output = isatty(STDOUT_FILENO);
+      out_style.color = isatty(STDOUT_FILENO);
   }
 
   /* A privilege-gaining exec had its KASLD_* settings dropped before main()
