@@ -7,7 +7,9 @@
 // records, a sampled IP -- but two things do not: the syscall has no libc
 // wrapper, and a record can straddle the end of the ring buffer and has to be
 // read in two halves. Both live here, so a component reading a perf ring
-// answers neither question for itself.
+// answers neither question for itself. So does the one conclusion that three of
+// them draw from what they sampled: how far below the lowest kernel text
+// address the image base can be.
 //
 // What stays with the caller is everything the record type decides: the
 // perf_event_attr, the ring's page count (a power of two, plus the metadata
@@ -19,6 +21,9 @@
 
 #ifndef KASLD_PERF_RING_H
 #define KASLD_PERF_RING_H
+
+#include "api.h"
+#include "constraint.h"
 
 #include <linux/perf_event.h>
 #include <stddef.h>
@@ -54,6 +59,37 @@ static inline void kasld_ring_copy(const char *ring, size_t ring_size,
     memcpy(dst, ring + off_in, first);
     memcpy((char *)dst + first, ring, n - first);
   }
+}
+
+/* Bracket the image base from below, given the lowest kernel text address that
+ * was sampled. The caller reports the address itself, as an interior sample,
+ * which is the sound upper bound on the base.
+ *
+ * Flooring the address to the KASLR grid lands on the base's own slot wherever
+ * the lowest sampled code sits there, which is the common case on a busy
+ * system. It lands one slot high where the sampler caught nothing in that slot,
+ * as on an idle, freshly booted kernel. So the base is the floored slot or the
+ * one below it, and the lower bound is the floor less one slot. That slot is
+ * not slack: sampling on a timer rarely catches the short entry code at the
+ * image head.
+ *
+ * It goes on the constraint channel and not out as a base. The value can lie
+ * below _text, and the anchor rules would read an address there as text; a
+ * constraint is not an address, so they never see it. CONF_HEURISTIC is below
+ * the sound floor, so the bound shapes the likely window and never the
+ * guaranteed one.
+ *
+ * Nothing is emitted on a grid finer than 2 MiB. The lowest sampled address can
+ * be many slots above the base there, so "within one slot" does not hold, and
+ * the interior sample is the only claim. */
+static inline void kasld_perf_bracket_base(unsigned long lowest) {
+#if KASLR_VIRT_ALIGN >= 2 * MB
+  kasld_emit_constraint(Q_VIRT_IMAGE_BASE, C_LOWER_BOUND,
+                        kasld_floor_text_base(lowest) - KASLR_VIRT_ALIGN,
+                        CONF_HEURISTIC);
+#else
+  (void)lowest;
+#endif
 }
 
 #endif /* KASLD_PERF_RING_H */
