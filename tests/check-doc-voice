@@ -1,0 +1,56 @@
+#!/bin/sh
+# This file is part of KASLD - https://github.com/bcoles/kasld
+#
+# check-doc-voice — every committed `.md` and every man page is impersonal: no
+# "you", "we", "our" or "let's" outside code and quotations
+#
+# -- end of published summary (docs/testing.md) --
+#
+# The documentation states facts and behaviour; it does not address a reader or
+# speak for an author. The imperative is fine in an instruction ("Pass -j6 to
+# build in parallel"). "I" and "us" are not looked for: roff spells italics .I,
+# and "us" is a unit of time.
+#
+# Code fences, inline code and double-quoted text on one line are skipped, since
+# what they hold is a sample or somebody else's words.
+#
+# Usage: tests/check-doc-voice [file...]   (also run by `make lint`)
+# ---
+# <bcoles@gmail.com>
+
+set -u
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+# shellcheck source=tests/lib/guard-output.sh
+. "$ROOT/tests/lib/guard-output.sh"
+
+if [ "$#" -eq 0 ]; then
+  cd "$ROOT" || exit 2
+  set -- *.md docs/*.md extra/*.md tests/*/*.md man/*.1
+fi
+
+n=0
+for f in "$@"; do
+  [ -f "$f" ] && n=$((n + 1))
+done
+[ "$n" -gt 0 ] || { guard_fail "no documentation found to read"; exit 1; }
+
+hits=$(awk '
+  FNR == 1 { fence = 0 }
+  /^[ \t]*(```|~~~)/ { fence = !fence; next }
+  fence { next }
+  {
+    line = $0
+    gsub(/`[^`]*`/, "", line)
+    gsub(/"[^"]*"/, "", line)
+    line = " " tolower(line) " "
+    if (match(line, /[^a-z0-9_-](you|your|yours|yourself|we|our|ours|let.s)[^a-z0-9_-]/))
+      printf "  %s:%d: %s\n", FILENAME, FNR, $0
+  }
+' "$@")
+
+if [ -n "$hits" ]; then
+  printf '%s\n' "$hits" >&2
+  guard_fail "documentation addresses the reader or speaks as an author: state the fact, or use the imperative"
+  exit 1
+fi
+guard_ok "$n files address nobody"

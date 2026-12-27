@@ -1406,6 +1406,7 @@ lint :
 	    $(TEST_DIR)/check-render-registry \
 	    $(TEST_DIR)/check-test-checks \
 	    $(TEST_DIR)/check-self-edges \
+	    $(TEST_DIR)/check-rule-purity \
 	    $(TEST_DIR)/check-extent-callers \
 	    $(TEST_DIR)/check-covering-consumers \
 	    $(TEST_DIR)/check-discard-ledger \
@@ -1458,6 +1459,7 @@ lint :
 	    $(TEST_DIR)/check-manpages \
 	    $(TEST_DIR)/check-readout-docs \
 	    $(TEST_DIR)/check-doc-structure \
+	    $(TEST_DIR)/check-doc-voice \
 	    $(TEST_DIR)/check-doc-identifiers \
 	    $(TEST_DIR)/check-diagram-data \
 	    $(TEST_DIR)/check-diagram-palette \
@@ -1496,6 +1498,7 @@ lint :
 	    $(TEST_DIR)/check-wire-text \
 	    $(TEST_DIR)/check-sysroot-containment \
 	    $(TEST_DIR)/check-uname-release \
+	    $(TEST_DIR)/check-version-logic \
 	    $(TEST_DIR)/hardening-fixtures \
 	    $(TEST_DIR)/cli-flags
 

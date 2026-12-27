@@ -1,0 +1,78 @@
+#!/bin/sh
+# This file is part of KASLD - https://github.com/bcoles/kasld
+#
+# check-version-logic — no source under `src/` takes a kernel version apart or
+# compares one, except a reviewed test of the headers a component is built with
+#
+# -- end of published summary (docs/testing.md) --
+#
+# A version number does not say what a kernel contains. Distributions backport
+# fixes and features and number their kernels as they like, so a kernel calling
+# itself 6.8 may lack a fix from 6.3 or carry one from 6.12, and a decision made
+# on the number is wrong in both directions. Probe for the behaviour instead, or
+# match the whole release string exactly where a table is keyed by build.
+#
+# Naming a release is fine: a path such as /boot/config-<release> and an exact
+# match both use the string whole. What is looked for is the number being read
+# out of it, or KERNEL_VERSION() being compared against.
+#
+# Comments are ignored. A release parsed character by character is not seen.
+#
+# Usage: tests/check-version-logic   (also run by `make lint`)
+# ---
+# <bcoles@gmail.com>
+
+set -u
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+# shellcheck source=tests/lib/guard-output.sh
+. "$ROOT/tests/lib/guard-output.sh"
+
+# Files that compare LINUX_VERSION_CODE to learn what the UAPI headers they are
+# compiled against declare. That is a fact about the build, not the target.
+ALLOW='
+src/components/perf_text_poke_leak.c
+'
+
+cd "$ROOT" || exit 2
+hits=$(find src -name '*.[ch]' -exec awk '
+  FNR == 1 { comment = 0; scan = 0 }
+  {
+    line = $0
+    out = ""
+    while (line != "") {
+      if (comment) {
+        i = index(line, "*/")
+        if (!i) { line = ""; break }
+        line = substr(line, i + 2); comment = 0
+      } else {
+        i = index(line, "/*"); j = index(line, "//")
+        if (j && (!i || j < i)) { out = out substr(line, 1, j - 1); line = "" }
+        else if (i) { out = out substr(line, 1, i - 1); line = substr(line, i + 2); comment = 1 }
+        else { out = out line; line = "" }
+      }
+    }
+    # A scanf call may put its format on a later line, so remember being in one.
+    tail = out
+    if (match(out, /scanf[ \t]*\(/)) { scan = 1; tail = substr(out, RSTART) }
+    if (out ~ /(LINUX_VERSION_CODE|KERNEL_VERSION[ \t]*\(|strverscmp[ \t]*\()/ ||
+        (scan && out ~ /%[0-9]*l*[diu]\.%[0-9]*l*[diu]/) ||
+        out ~ /(strto[a-z]+|ato[a-z]+)[ \t]*\([^;]*release/)
+      printf "%s:%d: %s\n", FILENAME, FNR, $0
+    if (tail ~ /;/) scan = 0
+  }' {} +)
+
+fail=0
+for f in $ALLOW; do
+  printf '%s\n' "$hits" | grep -q "^$f:" || {
+    printf '  %s no longer tests a version: take it off the list in this script\n' "$f" >&2
+    fail=1
+  }
+  hits=$(printf '%s\n' "$hits" | grep -v "^$f:")
+done
+if [ -n "$hits" ]; then
+  printf '%s\n' "$hits" | sed 's/^/  /' >&2
+  guard_fail "a kernel version number is not evidence of what the kernel contains: probe for the behaviour, or match the whole release string"
+  exit 1
+fi
+[ "$fail" -eq 0 ] || { guard_fail "the reviewed list is out of date"; exit 1; }
+guard_ok "no version is parsed or compared outside the reviewed header tests"

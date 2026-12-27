@@ -1,0 +1,111 @@
+#!/bin/sh
+# This file is part of KASLD - https://github.com/bcoles/kasld
+#
+# check-rule-purity — an engine rule is a function of its arguments: no rule
+# object holds writable data, and none calls anything but the engine and the
+# string, memory and sorting functions of libc
+#
+# -- end of published summary (docs/testing.md) --
+#
+# The resolver runs every rule again on each pass until the estimates settle,
+# and relies on the same evidence giving the same constraints whatever ran
+# before. A rule that keeps state between calls, or that reads a file, the
+# environment or the clock, gives an answer that depends on the pass or on the
+# machine, and a captured tree no longer resolves as it did where it was taken.
+#
+# Read from the compiled objects, so a call made through a macro or an inline
+# function counts. Which of kasld's own symbols a rule may use is
+# check-layers's question and is not asked again here.
+#
+# WHAT THIS CANNOT SEE. The shared headers put a constructor in every object, so
+# the libc symbols that all rule objects refer to are taken to be the headers'
+# and ignored. A rule that called one of those would not be noticed.
+#
+# Usage: tests/check-rule-purity [objdir]   (also run by `make lint`)
+# Env:   CC (names the build directory), NM (default: nm), SIZE (default: size)
+# ---
+# <bcoles@gmail.com>
+
+set -u
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+# shellcheck source=tests/lib/guard-output.sh
+. "$ROOT/tests/lib/guard-output.sh"
+# shellcheck source=tests/lib/host-build.sh
+. "$ROOT/tests/lib/host-build.sh"
+
+NM=${NM:-nm}
+SIZE=${SIZE:-size}
+for tool in "$NM" "$SIZE"; do
+  command -v "$tool" >/dev/null 2>&1 || {
+    guard_skip "no $tool"
+    exit 0
+  }
+done
+
+if [ "$#" -gt 0 ]; then
+  OBJ=$1
+else
+  triple=$(build_triple) || triple=
+  [ -n "$triple" ] || triple=$(host_triple) || triple=
+  OBJ=$ROOT/build/$triple/obj
+fi
+[ -f "$OBJ/orchestrator.o" ] || {
+  guard_skip "no build under ${OBJ#"$ROOT"/} — run make first"
+  exit 0
+}
+
+# Walk the sources, so that an object whose source is gone is not read.
+set --
+for f in "$ROOT"/src/rules/*.c; do
+  name=${f##*/}
+  o=$OBJ/rule_${name%.c}.o
+  [ -f "$o" ] || {
+    guard_fail "${o#"$ROOT"/} is missing: the build is incomplete"
+    exit 1
+  }
+  set -- "$@" "$o"
+done
+
+# .data.rel.ro holds constant tables of pointers, which only the loader writes.
+state=$("$SIZE" -A -d "$@" 2>/dev/null | awk '
+  / *:$/ { f = $1; sub(/.*\/rule_/, "", f); sub(/\.o$/, "", f) }
+  $1 ~ /^\.data\.rel\.ro/ { next }
+  $1 ~ /^\.(data|bss|sdata|sbss|tdata|tbss)/ && $2 > 0 {
+    printf "  src/rules/%s.c keeps %d bytes of writable data (%s)\n", f, $2, $1
+  }')
+
+calls=$({
+  "$NM" -A -P -g "$OBJ"/*.o 2>/dev/null | awk '$3 !~ /^[Uvw]$/ { print "own", $2 }'
+  "$NM" -A -P -g "$@" 2>/dev/null | awk '$3 == "U" { print "use", $1, $2 }'
+} | awk -v objects="$#" '
+  $1 == "own" { own[$2] = 1; next }
+  { users[$3]++; use[$2 " " $3] = 1 }
+  END {
+    for (u in use) {
+      split(u, part, " ")
+      sym = part[2]
+      if ((sym in own) || users[sym] == objects) continue
+      # A fortified build calls __memcpy_chk where the source says memcpy.
+      base = sym
+      if (base ~ /_chk$/) { sub(/^__/, "", base); sub(/_chk$/, "", base) }
+      # clang may call bcmp for memcmp, and strtok keeps its place between calls.
+      if (base != "strtok" &&
+          base ~ /^((mem|str)[a-z]+|bcmp|snprintf|qsort|bsearch|abs|labs)$/)
+        continue
+      # The compiler supplies these: stack protection and wide arithmetic.
+      if (sym ~ /^__stack_chk/ || sym ~ /^__(aeabi_|[a-z]+[sdt]i[0-9]*$)/ ||
+          sym ~ /^_?_?GLOBAL_OFFSET_TABLE_$/)
+        continue
+      f = part[1]
+      sub(/.*\/rule_/, "", f); sub(/\.o:?$/, "", f)
+      printf "  src/rules/%s.c calls %s\n", f, sym
+    }
+  }' | sort)
+
+if [ -n "$state$calls" ]; then
+  [ -n "$state" ] && printf '%s\n' "$state" >&2
+  [ -n "$calls" ] && printf '%s\n' "$calls" >&2
+  guard_fail "a rule may depend only on the evidence and estimates it is passed: read the fact in a component or the evidence bridge, and hand it to the rule as an observation or a scalar fact"
+  exit 1
+fi
+guard_ok "$# rules hold no state and call only the engine and pure libc functions"

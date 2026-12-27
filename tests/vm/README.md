@@ -28,7 +28,7 @@ real base* on a live kernel, across architectures and attacker profiles.
 
 - The cross toolchains on PATH (see the project docs). `<triple>-gcc` is needed
   both for the static per-arch `build/<triple>/kasld` binaries and for the tiny
-  init staged beside them. The build itself is done for you: every triple the
+  init staged beside them. The build itself is automatic: every triple the
   selected cells need is built once, before the first guest boots, rather than
   per cell — an out-of-date binary would otherwise run, pass every check, and
   yield a matrix describing a tree nobody can identify.
