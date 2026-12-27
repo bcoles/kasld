@@ -56,10 +56,15 @@ void kasld_report_components_build(const struct component_log *logs, int n,
     d->component = logs[i].name;
     d->given = &logs[i].disposition;
   }
-  for (int i = 0; i < n_facts; i++)
-    if (facts[i].fact == SF_VIRT_KASLR_DISABLED && facts[i].value)
-      out->kaslr_off_by[out->n_kaslr_off_by++] =
-          kasld_report_component_name(out, facts[i].origin);
+  for (int i = 0; i < n_facts; i++) {
+    if (!facts[i].value)
+      continue;
+    const char *by = kasld_report_component_name(out, facts[i].origin);
+    if (facts[i].fact == SF_VIRT_KASLR_DISABLED)
+      out->kaslr_off_by[out->n_kaslr_off_by++] = by;
+    else if (facts[i].fact == SF_VIRT_KASLR_RANDOMIZATION_FAILED)
+      out->kaslr_failed_by[out->n_kaslr_failed_by++] = by;
+  }
 }
 
 const char *

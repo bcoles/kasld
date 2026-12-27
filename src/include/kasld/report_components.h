@@ -1,9 +1,9 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
 // The report's components section: how the components that ran fared, what
-// those that found nothing gave as the reason, and which of them saw KASLR off.
-// Built once from the execution log and the facts they stated, so every format
-// counts and selects the same way.
+// those that found nothing gave as the reason, and which of them saw KASLR off
+// or failing. Built once from the execution log and the facts they stated, so
+// every format counts and selects the same way.
 //
 // ---
 // <bcoles@gmail.com>
@@ -48,6 +48,11 @@ struct kasld_report_components {
    * facts. "" stands for a statement no component is credited with. */
   const char *kaslr_off_by[MAX_SCALAR_FACTS];
   int n_kaslr_off_by;
+  /* Likewise, those that stated the boot stub placed the image without
+   * randomness. Evidence can name both states: which one the run settles on is
+   * the report's posture. */
+  const char *kaslr_failed_by[MAX_SCALAR_FACTS];
+  int n_kaslr_failed_by;
 };
 
 /* Build the section from the first `n` slots of the execution log and the

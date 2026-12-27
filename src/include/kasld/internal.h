@@ -992,14 +992,14 @@ void compute_kaslr_info(struct summary *s, const struct engine *auth,
 /* =========================================================================
  * Rendering (defined in render.c)
  * ========================================================================= */
-/* Pure consumer: render an already-resolved summary. The orchestrator runs
+/* Pure consumer: render an already-built report. The orchestrator runs
  * the engine (compute_kaslr_info) before calling this, so the renderer never
  * triggers inference. */
 /* Renders in the format `view` names. Returns 1 only in OUT_BASE mode and only
  * when an address was printed, so --base's exit status comes from the same act
  * that produced the output rather than from a second test of the model. Every
  * other format returns 0, having nothing to say about the status. */
-int render_summary(const struct summary *s, const struct kasld_report *rep,
+int render_summary(const struct kasld_report *rep,
                    const struct kasld_view *view);
 
 #endif /* KASLD_INTERNAL_H */

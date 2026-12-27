@@ -1,6 +1,6 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// JSON renderer (--json) for the engine-resolved summary, plus the JSON
+// JSON renderer (--json) for the finished report, plus the JSON
 // helper json_print_escaped() used by both this file and hardening.c.
 //
 // Cross-file helpers (section_consensus, in_bounds, result_*, etc.) are
@@ -338,9 +338,7 @@ static void json_excluded(const struct kasld_report_window *w,
   printf("%s]", lead);
 }
 
-static void render_environment_json(void) {
-  const struct kasld_vantage *v = &kasld_env.vantage;
-
+static void render_environment_json(const struct kasld_vantage *v) {
   printf("  \"environment\": {\n");
 
   printf("    \"container\": ");
@@ -406,32 +404,16 @@ static void render_environment_json(void) {
   {
     int first = 1;
     for (int i = 0; i < v->ngroups; i++) {
-      const char *nm = kasld_group_name(v, i);
-      for (int g = 0; g < KASLD_N_GROUP_GATES; g++) {
-        if (kasld_group_gates[g].gid != v->groups[i])
-          continue;
-        /* A matching gid does not make this the group that gates the source.
-         * The Android ids sit in the range a distro hands to its first user
-         * accounts, so a tree whose /etc/group calls 1001 `user` holds no
-         * `radio` membership and gates nothing.
-         *
-         * resolve_group_names() has already answered what the gid is called:
-         * the analysed tree's own name, falling back to this table only where
-         * nothing named it -- which is how an Android tree, whose /etc/group is
-         * empty, still resolves 1001 to `radio`. Claiming the gate only where
-         * that answer agrees is what keeps this array from contradicting the
-         * readout beside it, which names the same group from the same source.
-         */
-        if (!nm || strcmp(nm, kasld_group_gates[g].name) != 0)
-          continue;
-        printf("%s\n      {\"gid\": %lu, \"name\": ", first ? "" : ",",
-               kasld_group_gates[g].gid);
-        json_print_escaped(nm);
-        printf(", \"gates\": ");
-        json_print_escaped(kasld_group_gates[g].gates);
-        printf("}");
-        first = 0;
-      }
+      const struct kasld_group_gate *gate = kasld_vantage_group_gate(v, i);
+      if (!gate)
+        continue;
+      printf("%s\n      {\"gid\": %lu, \"name\": ", first ? "" : ",",
+             gate->gid);
+      json_print_escaped(gate->name);
+      printf(", \"gates\": ");
+      json_print_escaped(gate->gates);
+      printf("}");
+      first = 0;
     }
     printf("%s]", first ? "" : "\n    ");
   }
@@ -495,8 +477,8 @@ static void render_environment_json(void) {
  * Every field is unconditional. A key that appears only sometimes is the thing
  * an ingesting consumer has to write defensive code around, which is what
  * publishing an envelope at all is meant to spare it. */
-static void render_envelope_json(void) {
-  const struct kasld_report *rep = render_report();
+static void render_envelope_json(const struct kasld_report *rep) {
+  const struct kasld_environment *env = rep->environment;
 
   /* Format version first, so a consumer that dispatches on it can do so
    * without parsing the rest. Distinct from the tool's own version, which
@@ -506,7 +488,7 @@ static void render_envelope_json(void) {
   printf("  \"version\": \"%s\",\n", VERSION);
   /* Provenance, always present: a replay names the captured kernel throughout,
    * so nothing else in the document distinguishes it from a live snapshot. */
-  printf("  \"replay\": %s,\n", (rep && rep->replay) ? "true" : "false");
+  printf("  \"replay\": %s,\n", rep->replay ? "true" : "false");
 
   /* The machine the facts describe, as it names itself -- inside a UTS
    * namespace that is the container's name, which is the right answer: the
@@ -514,8 +496,8 @@ static void render_envelope_json(void) {
    * kasld_uname() leaves it empty there and this is null; the analysing host's
    * name would name a machine that was never measured. */
   printf("  \"host\": ");
-  if (kasld_env.have_uts && kasld_env.uts.nodename[0])
-    json_print_escaped(kasld_env.uts.nodename);
+  if (env->have_uts && env->uts.nodename[0])
+    json_print_escaped(env->uts.nodename);
   else
     printf("null");
 
@@ -538,34 +520,35 @@ static void render_envelope_json(void) {
   printf(",\n");
 }
 
-void render_json(const struct summary *s) {
-  struct utsname u = kasld_env.uts;
-  int have_uname = kasld_env.have_uts;
-  const struct kasld_report *rep = render_report();
+void render_json(const struct kasld_report *rep,
+                 const struct kasld_view *view) {
+  const struct kasld_environment *env = rep->environment;
+  const struct utsname *u = &env->uts;
 
   printf("{\n");
-  render_envelope_json();
-  printf("  \"arch\": \"%s\",\n", have_uname ? u.machine : "unknown");
+  render_envelope_json(rep);
+  printf("  \"arch\": \"%s\",\n",
+         rep->facts.machine ? rep->facts.machine : "unknown");
 
   /* kernel */
   printf("  \"kernel\": {\n");
-  if (have_uname) {
+  if (env->have_uts) {
     printf("    \"release\": ");
-    json_print_escaped(u.release);
+    json_print_escaped(u->release);
     printf(",\n    \"version\": ");
     /* A capture that states no version leaves it unknown; null says so, where
      * an empty string would read as a version that is genuinely empty. */
-    if (u.version[0])
-      json_print_escaped(u.version);
+    if (u->version[0])
+      json_print_escaped(u->version);
     else
       printf("null");
     printf(",\n    \"machine\": ");
-    json_print_escaped(u.machine);
+    json_print_escaped(u->machine);
     printf("\n");
   }
   printf("  },\n");
 
-  render_environment_json();
+  render_environment_json(&env->vantage);
 
   /* What this run threw away. Present unconditionally, empty array included, so
    * a consumer can tell "nothing was discarded" from "this build does not
@@ -705,8 +688,10 @@ void render_json(const struct summary *s) {
    * base. memory_kaslr regions carry the same guaranteed min/max + optional
    * nested "likely" (see below). */
   printf("  \"kaslr\": {\n");
-  printf("    \"disabled\": %s,\n", s->kaslr.disabled ? "true" : "false");
-  printf("    \"unsupported\": %s,\n", s->kaslr.unsupported ? "true" : "false");
+  printf("    \"disabled\": %s,\n",
+         rep->components->n_kaslr_off_by ? "true" : "false");
+  printf("    \"unsupported\": %s,\n",
+         rep->posture == RPOSTURE_UNSUPPORTED ? "true" : "false");
   /* Distinct from `disabled`: the boot stub ran and relocated the image, only
    * the randomness was missing. Placement is firmware-determined, so it is
    * neither randomized nor at the link-time default — a consumer that treats
@@ -714,19 +699,19 @@ void render_json(const struct summary *s) {
    * than only in the `-H` posture block, so the default JSON can tell a failed
    * kernel from an active one. */
   printf("    \"randomization_failed\": %s",
-         s->kaslr.randomization_failed ? "true" : "false");
+         rep->components->n_kaslr_failed_by ? "true" : "false");
 
   /* A concrete vtext while the guaranteed window is still a RANGE means the
    * base came from a sub-sound-floor leak: it is a speculative best-guess, not
    * proven. Mark it, and ALSO emit the guaranteed range (inferred) so consumers
    * still get the sound window. */
   /* The concrete base comes from the MODEL, which records one only where a
-   * resolution admits exactly that address. Read from the summary it was a bare
-   * pick from the observations, so an interior sample -- an address proven to
-   * lie inside the image, hence an upper bound on its base -- was published
-   * here as `image_base`, with a slide measured from it. Marking it speculative
-   * did not make it a base. Where the model withholds a point the block is
-   * omitted and `inferred` carries the window, which is the honest answer. */
+   * resolution admits exactly that address. A bare pick from the observations
+   * would publish an interior sample -- an address proven to lie inside the
+   * image, hence an upper bound on its base -- as `image_base`, with a slide
+   * measured from it, and marking it speculative would not make it a base.
+   * Where the model withholds a point the block is omitted and `inferred`
+   * carries the window, which is the honest answer. */
   const struct kasld_report_quantity *rv =
       kasld_report_find(rep, Q_VIRT_IMAGE_BASE);
   /* A concrete base shown while the proven window is still a range is a guess,
@@ -1216,7 +1201,7 @@ void render_json(const struct summary *s) {
         }
         printf("\n      }");
       }
-      if (verbose && cl->num_lines > 0) {
+      if (view->verbose && cl->num_lines > 0) {
         printf(",\n      \"output\": [\n");
         for (int j = 0; j < cl->num_lines; j++) {
           printf("        ");

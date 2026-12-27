@@ -18,6 +18,18 @@ const char *kasld_group_name(const struct kasld_vantage *v, int i) {
   return v->group_names[i];
 }
 
+const struct kasld_group_gate *
+kasld_vantage_group_gate(const struct kasld_vantage *v, int i) {
+  const char *name = kasld_group_name(v, i);
+  if (!name)
+    return NULL;
+  for (int g = 0; g < KASLD_N_GROUP_GATES; g++)
+    if (kasld_group_gates[g].gid == v->groups[i] &&
+        strcmp(name, kasld_group_gates[g].name) == 0)
+      return &kasld_group_gates[g];
+  return NULL;
+}
+
 /* Bit numbers are the stable capability ABI (linux/capability.h):
  * CAP_SYS_RAWIO=17, CAP_SYS_ADMIN=21, CAP_SYSLOG=34, CAP_PERFMON=38,
  * CAP_BPF=39. Each source is a real component's. */

@@ -81,7 +81,7 @@ extern const char *const kasld_render_sections[];
  * -------------------------------------------------------------------------
  */
 void render_text(const struct kasld_report *rep, const struct kasld_view *view);
-void render_json(const struct summary *s);
+void render_json(const struct kasld_report *rep, const struct kasld_view *view);
 void render_oneline(const struct kasld_report *rep);
 void render_markdown(const struct kasld_report *rep,
                      const struct kasld_view *view);

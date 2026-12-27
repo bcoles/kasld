@@ -487,7 +487,7 @@ static struct kasld_memmap wrap_render_map;
 
 /* Add the sections built from the collected records, as the orchestrator does
  * once the quantities are in, and draw the result. */
-static void render_staged_report(const struct summary *s) {
+static void render_staged_report(void) {
   kasld_report_facts_build(kasld_env.have_uts ? kasld_env.uts.machine : NULL,
                            &wrap_render_rep.facts);
   if (t_stage.default_base)
@@ -499,13 +499,13 @@ static void render_staged_report(const struct summary *s) {
   kasld_memmap_build(&wrap_render_rep, &wrap_render_map);
   wrap_render_rep.map = &wrap_render_map;
   const struct kasld_view view = run_view();
-  render_summary(s, &wrap_render_rep, &view);
+  render_summary(&wrap_render_rep, &view);
 }
 
 static void wrap_render_summary(void *arg) {
   memset(&wrap_render_rep, 0, sizeof(wrap_render_rep));
   test_build_report((const struct summary *)arg, &wrap_render_rep);
-  render_staged_report((const struct summary *)arg);
+  render_staged_report();
 }
 
 static void set_render_mode(enum out_format f) { out_format = f; }
@@ -899,8 +899,8 @@ static void test_render_vtext_speculative(void) {
 static int base_printed;
 static void wrap_render_base(void *arg) {
   const struct kasld_view view = run_view();
-  base_printed =
-      render_summary((const struct summary *)arg, &wrap_render_rep, &view);
+  (void)arg;
+  base_printed = render_summary(&wrap_render_rep, &view);
 }
 
 /* --base prints the address --oneline gives as `text=` and nothing else,
@@ -1475,7 +1475,7 @@ static void wrap_render_exact_windows(void *arg) {
       wrap_render_rep.quantities[i].guaranteed = t_exact_proven;
       wrap_render_rep.quantities[i].likely = t_exact_likely;
     }
-  render_staged_report((const struct summary *)arg);
+  render_staged_report();
 }
 
 /* JSON's layout.virt_page_offset is the direct map's base or null. A consumer
@@ -4566,54 +4566,46 @@ static void test_render_markdown_counts_components_never_started(void) {
            NULL);
 }
 
-struct render_with {
-  const struct summary *s;
-  struct kasld_view view;
-};
-
 /* Draw the report the last render left staged, under a view of the test's own.
  */
 static void wrap_render_with(void *arg) {
-  const struct render_with *with = (const struct render_with *)arg;
-  render_summary(with->s, &wrap_render_rep, &with->view);
+  render_summary(&wrap_render_rep, (const struct kasld_view *)arg);
 }
 
 /* Text draws what the view it is handed asks for. The run's own options and
  * style stay as they were throughout, so none of this can come from them. */
 static void test_render_text_follows_the_view(void) {
   struct summary s;
-  struct render_with with;
 
   set_rich_render_state(&s);
   capture_stdout(wrap_render_summary, &s);
-  with.s = &s;
-  with.view = run_view();
-  TH_CHECK(!with.view.verbose && !with.view.style.color);
+  struct kasld_view view = run_view();
+  TH_CHECK(!view.verbose && !view.style.color);
 
-  capture_stdout(wrap_render_with, &with);
+  capture_stdout(wrap_render_with, &view);
   TH_CHECK(strstr(render_cap, "\033[") == NULL);
   TH_CHECK(strstr(render_cap, "[-v: detailed results, memory map,") != NULL);
   TH_CHECK(strstr(render_cap, "[-H: hardening assessment]") != NULL);
-  with.view.style.color = 1;
-  capture_stdout(wrap_render_with, &with);
+  view.style.color = 1;
+  capture_stdout(wrap_render_with, &view);
   TH_CHECK(strstr(render_cap, C_BOLD "Evidence" C_RESET) != NULL);
-  with.view.style.color = 0;
+  view.style.color = 0;
 
   /* What was drawn is not offered again. */
-  with.view.map = with.view.hardening = 1;
-  capture_stdout(wrap_render_with, &with);
+  view.map = view.hardening = 1;
+  capture_stdout(wrap_render_with, &view);
   TH_CHECK(strstr(render_cap, "[-v: detailed results, system info]") != NULL);
   TH_CHECK(strstr(render_cap, "[-H: hardening assessment]") == NULL);
-  with.view.map = with.view.hardening = 0;
+  view.map = view.hardening = 0;
 
-  with.view.verbose = 1;
-  capture_stdout(wrap_render_with, &with);
+  view.verbose = 1;
+  capture_stdout(wrap_render_with, &view);
   TH_CHECK(strstr(render_cap, "Components: 1 total") != NULL);
   TH_CHECK(strstr(render_cap, "[-v:") == NULL);
   TH_CHECK(strstr(render_cap, "physical leaks do not reveal") == NULL);
-  with.view.quiet = 1;
+  view.quiet = 1;
   wrap_render_rep.phys_only = 1;
-  capture_stdout(wrap_render_with, &with);
+  capture_stdout(wrap_render_with, &view);
   TH_CHECK(strstr(render_cap, " Results\n") != NULL);
   TH_CHECK(strstr(render_cap, "Components: 1 total") == NULL);
   TH_CHECK(strstr(render_cap, "physical leaks do not reveal") != NULL);
@@ -5217,7 +5209,7 @@ static void test_report_components(void) {
   memset(logs, 0, sizeof(logs));
   kasld_report_components_build(logs, 10, NULL, 0, &c);
   TH_CHECK(c.stats.total == 0 && c.n_dispositions == 0);
-  TH_CHECK(c.n_kaslr_off_by == 0);
+  TH_CHECK(c.n_kaslr_off_by == 0 && c.n_kaslr_failed_by == 0);
 
   /* Slot 0 never ran, and what it holds is not a component's word. */
   logs[0].outcome = OUTCOME_CRASHED;
@@ -5239,8 +5231,11 @@ static void test_report_components(void) {
       {SF_VIRT_KASLR_DISABLED, 1, CONF_HEURISTIC, ORIGIN_NONE},
       {SF_VIRT_KASLR_DISABLED, 0, CONF_PARSED, 4},
       {SF_PHYS_KASLR_DISABLED, 1, CONF_PARSED, 5},
+      {SF_VIRT_KASLR_RANDOMIZATION_FAILED, 0, CONF_PARSED, 1},
+      {SF_VIRT_KASLR_RANDOMIZATION_FAILED, 1, CONF_PARSED, 6},
+      {SF_PHYS_KASLR_RANDOMIZATION_FAILED, 1, CONF_PARSED, 2},
   };
-  kasld_report_components_build(logs, 9, said, 5, &c);
+  kasld_report_components_build(logs, 9, said, 8, &c);
 
   TH_CHECK(c.stats.total == 8);
   TH_CHECK(c.stats.succeeded == 1 && c.stats.no_result == 2);
@@ -5257,6 +5252,8 @@ static void test_report_components(void) {
   TH_CHECK(strcmp(c.kaslr_off_by[0], "probe6") == 0);
   TH_CHECK(strcmp(c.kaslr_off_by[1], "probe2") == 0);
   TH_CHECK(strcmp(c.kaslr_off_by[2], "") == 0);
+  TH_CHECK(c.n_kaslr_failed_by == 1);
+  TH_CHECK(strcmp(c.kaslr_failed_by[0], "probe5") == 0);
 
   TH_CHECK(strcmp(kasld_report_component_name(&c, 8), "probe7") == 0);
   TH_CHECK(strcmp(kasld_report_component_name(&c, 9), "") == 0);
@@ -5641,6 +5638,10 @@ static void test_render_randomization_failed_posture(void) {
     memset(&s, 0, sizeof(s));
     memset(&t_stage, 0, sizeof(t_stage));
     s.kaslr.randomization_failed = 1;
+    scalar_facts[0].fact = SF_VIRT_KASLR_RANDOMIZATION_FAILED;
+    scalar_facts[0].value = 1;
+    scalar_facts[0].origin = test_origin("dmesg_kaslr");
+    num_scalar_facts = 1;
     t_stage.vslots = 7;
 
     verbose = modes[i].verb;
@@ -7713,6 +7714,98 @@ static void test_render_text_names_who_saw_kaslr_off(void) {
   num_scalar_facts = 0;
 }
 
+/* JSON describes the environment the report names and prints what the view asks
+ * for. The run's own of each stay as they were, so neither can come from them.
+ */
+static void test_render_json_follows_the_report_and_the_view(void) {
+  struct kasld_environment saved = kasld_env;
+  static struct kasld_environment other;
+  static char line[] = "raw line";
+  char *lines[] = {line};
+  struct summary s;
+
+  set_rich_render_state(&s);
+  kasld_env.have_uts = 0;
+  struct component_log *cl = seed_comp_log("probe_talks");
+  cl->outcome = OUTCOME_SUCCESS;
+  cl->lines = lines;
+  cl->num_lines = 1;
+  set_render_mode(OUT_JSON);
+  capture_stdout(wrap_render_summary, &s);
+  TH_CHECK(strstr(render_cap, "\"arch\": \"unknown\"") != NULL);
+  TH_CHECK(strstr(render_cap, "\"host\": null") != NULL);
+  TH_CHECK(strstr(render_cap, "\"container\": null") != NULL);
+  TH_CHECK(strstr(render_cap, "\"output\": [") == NULL);
+
+  other = kasld_env;
+  other.have_uts = 1;
+  memset(&other.uts, 0, sizeof(other.uts));
+  snprintf(other.uts.nodename, sizeof(other.uts.nodename), "otherhost");
+  snprintf(other.uts.release, sizeof(other.uts.release), "9.9.9-test");
+  snprintf(other.uts.machine, sizeof(other.uts.machine), "testarch");
+  other.vantage.container = "podman";
+  wrap_render_rep.environment = &other;
+  wrap_render_rep.facts.machine = other.uts.machine;
+  struct kasld_view view = run_view();
+  view.verbose = 1;
+  capture_stdout(wrap_render_with, &view);
+  set_render_mode(OUT_TEXT);
+  TH_CHECK(!verbose);
+  TH_CHECK(strstr(render_cap, "\"arch\": \"testarch\"") != NULL);
+  TH_CHECK(strstr(render_cap, "\"host\": \"otherhost\"") != NULL);
+  TH_CHECK(strstr(render_cap, "\"release\": \"9.9.9-test\",\n"
+                              "    \"version\": null,\n"
+                              "    \"machine\": \"testarch\"\n") != NULL);
+  TH_CHECK(strstr(render_cap, "\"container\": \"podman\"") != NULL);
+  TH_CHECK(strstr(render_cap, "\"output\": [\n        \"raw line\"\n") != NULL);
+
+  cl->num_lines = 0;
+  cl->lines = NULL;
+  wrap_render_rep.environment = &kasld_env;
+  kasld_env = saved;
+}
+
+/* JSON's KASLR flags state what the evidence says, each by itself: a log that
+ * spans two boots can show KASLR off in one and failing in the other. */
+static void test_render_json_states_each_kaslr_flag(void) {
+  static const struct {
+    int off, failed, unsupported;
+    const char *want;
+  } cases[] = {
+      {0, 0, 0,
+       "\"disabled\": false,\n    \"unsupported\": false,\n"
+       "    \"randomization_failed\": false"},
+      {1, 0, 0,
+       "\"disabled\": true,\n    \"unsupported\": false,\n"
+       "    \"randomization_failed\": false"},
+      {0, 1, 0,
+       "\"disabled\": false,\n    \"unsupported\": false,\n"
+       "    \"randomization_failed\": true"},
+      {1, 1, 0,
+       "\"disabled\": true,\n    \"unsupported\": false,\n"
+       "    \"randomization_failed\": true"},
+      {1, 0, 1,
+       "\"disabled\": true,\n    \"unsupported\": true,\n"
+       "    \"randomization_failed\": false"},
+  };
+  struct summary s;
+
+  set_render_mode(OUT_JSON);
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    set_rich_render_state(&s);
+    num_scalar_facts = 0;
+    if (cases[i].off)
+      hr_seed_fact(SF_VIRT_KASLR_DISABLED, 1, "probe_off");
+    if (cases[i].failed)
+      hr_seed_fact(SF_VIRT_KASLR_RANDOMIZATION_FAILED, 1, "probe_failed");
+    s.kaslr.unsupported = cases[i].unsupported;
+    capture_stdout(wrap_render_summary, &s);
+    TH_CHECK(strstr(render_cap, cases[i].want) != NULL);
+  }
+  set_render_mode(OUT_TEXT);
+  num_scalar_facts = 0;
+}
+
 static const struct hr_gate *hr_dmesg_gate(const struct hardening_report *r) {
   for (int i = 0; i < r->n_gates; i++)
     if (strcmp(r->gates[i].display, "kernel.dmesg_restrict") == 0)
@@ -9114,6 +9207,8 @@ int main(void) {
   RUN(test_render_environment_in_every_format);
   RUN(test_render_system_config_names_each_source);
   RUN(test_render_text_names_who_saw_kaslr_off);
+  RUN(test_render_json_follows_the_report_and_the_view);
+  RUN(test_render_json_states_each_kaslr_flag);
   RUN(test_hardening_posture_kaslr_disabled);
   RUN(test_hardening_zero_valued_fact_is_not_an_opt_out);
   RUN(test_hardening_disabled_outranks_randomization_failed);

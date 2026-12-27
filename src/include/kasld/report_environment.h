@@ -40,6 +40,17 @@ const char *kasld_vantage_seccomp_str(int seccomp);
  * markdown documents cannot drift apart on what they name. */
 const char *kasld_group_name(const struct kasld_vantage *v, int i);
 
+/* The source the vantage's `i`th supplementary group gates, or NULL where it
+ * gates none kasld knows.
+ *
+ * A matching number does not make a group the one that gates the source. The
+ * Android ids sit in the range a distro hands to its first user accounts, so a
+ * tree whose /etc/group calls 1001 `user` holds no `radio` membership and gates
+ * nothing. The gate is claimed only where the group's resolved name agrees,
+ * which keeps it from contradicting a format that names the same group. */
+const struct kasld_group_gate *
+kasld_vantage_group_gate(const struct kasld_vantage *v, int i);
+
 /* A short name for the `i`th source of the vantage's oracle rows, to head a
  * field where a path may not fit. It is the path the row reports on, so that it
  * cannot come to name one source while answering for another, except where the

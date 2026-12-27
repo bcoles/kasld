@@ -36,6 +36,7 @@
 set -u
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 ENVSRC="$ROOT/src/environment.c"
+ENVHDR="$ROOT/src/include/kasld/internal.h"
 TESTS="$ROOT/tests/test_kasld.c"
 
 if [ -t 1 ] || [ -n "${KASLD_COLOR:-}" ]; then
@@ -54,7 +55,7 @@ note() {
   fail=1
 }
 
-for f in "$ENVSRC" "$TESTS"; do
+for f in "$ENVSRC" "$ENVHDR" "$TESTS"; do
   [ -f "$f" ] || {
     note "$(basename "$f") is missing"
     exit 1
@@ -72,9 +73,10 @@ span=$(awk '/^static const char \*detect_container/ { inspan = 1 }
 
 # The oracle table lives apart from the gatherer and is read by index, never
 # named at the call, so it is collected separately and allowed a different
-# proof below.
-oracles=$(sed -n '/^const char \*const kasld_oracle_paths\[/,/};/p' "$ENVSRC" |
-  grep -oE '"/[a-z0-9_./]+"' | tr -d '"' | sort -u)
+# proof below. A row opens with its path; the label some rows carry can look
+# like one and is not.
+oracles=$(sed -n '/^const struct kasld_oracle kasld_oracles\[/,/^};/p' "$ENVSRC" |
+  sed -n 's/^ *{"\(\/[^"]*\)".*/\1/p' | sort -u)
 literals=$(printf '%s\n' "$span" | grep -oE '"/[a-z0-9_./]+"' | tr -d '"' |
   sort -u)
 paths=$(printf '%s\n%s\n' "$literals" "$oracles" | sort -u | sed '/^$/d')
@@ -84,12 +86,22 @@ paths=$(printf '%s\n%s\n' "$literals" "$oracles" | sort -u | sed '/^$/d')
   exit 1
 }
 
-# Staged by walking kasld_oracle_paths[], which is how a test covers all four
-# without naming any. Accepted ONLY for members of that table -- allowing it for
-# every path would make the whole check below vacuous, which is exactly what an
-# earlier draft of this guard did.
+# The table states its own length, so a row the extraction cannot read, or a
+# table it no longer finds, is an error here and not a shorter list to check.
+want=$(sed -n 's/^#define KASLD_N_ORACLES \([0-9]*\)$/\1/p' "$ENVHDR")
+got=$(printf '%s\n' "$oracles" | grep -c .)
+[ -n "$want" ] && [ "$got" -eq "$want" ] || {
+  note "read $got paths out of kasld_oracles[], which has ${want:-an unknown number of} rows; the extraction is broken"
+  exit 1
+}
+
+# Staged by walking the rows, which is how a test covers them all without naming
+# any: it takes the path the gatherer resolved for each and writes that file.
+# Accepted ONLY for members of the table -- allowing it for every path would make
+# the whole check below vacuous.
 oracle_loop=0
-if grep -q 'kasld_oracle_paths\[i\]' "$TESTS"; then
+if grep -q 'probed\[i\], "%s", v\.oracle_probe\[i\]);' "$TESTS" &&
+  grep -q 'th_sysroot_write(probed\[i\],' "$TESTS"; then
   oracle_loop=1
 fi
 

@@ -1,8 +1,8 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
 // Rendering layer entry point: shared helpers used across the per-mode
-// renderers, plus the render_summary() dispatcher that routes a fully-
-// resolved struct summary to the chosen output mode.
+// renderers, plus the render_summary() dispatcher that routes a finished
+// report to the chosen output mode.
 //
 // The output modes themselves live in src/render/*.c:
 //   render/text.c      — default and verbose (-v) text, readout, layout maps
@@ -895,12 +895,12 @@ static const struct kasld_report *g_render_report;
 
 const struct kasld_report *render_report(void) { return g_render_report; }
 
-int render_summary(const struct summary *s, const struct kasld_report *rep,
+int render_summary(const struct kasld_report *rep,
                    const struct kasld_view *view) {
   g_render_report = rep;
   switch (view->format) {
   case OUT_JSON:
-    render_json(s);
+    render_json(rep, view);
     break;
   case OUT_ONELINE:
     render_oneline(rep);

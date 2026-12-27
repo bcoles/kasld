@@ -3179,7 +3179,7 @@ static int report_not_started_components(void) {
 
 /* Orchestration-layer summary emit: build the summary, run resolution (stats,
  * defaults, then the engine via compute_kaslr_info), and hand the finished
- * summary to the renderer. Resolution lives here, not in render.c — the
+ * report to the renderer. Resolution lives here, not in render.c — the
  * renderer is a pure consumer. */
 static int emit_summary(void) {
   const struct kasld_view view = run_view();
@@ -3210,9 +3210,9 @@ static int emit_summary(void) {
   /* cross-region derivations arrive as ordinary CONF_DERIVED component results;
    * there is no separate derive pass. */
 #ifndef KASLD_TESTING
-  return render_summary(&s, &g_report, &view);
+  return render_summary(&g_report, &view);
 #else
-  return render_summary(&s, NULL, &view);
+  return render_summary(NULL, &view);
 #endif
 }
 
