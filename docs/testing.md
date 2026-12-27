@@ -15,8 +15,8 @@ KASLD has eight test layers, in increasing order of setup cost:
    contains the live kernel's true base, across arches and privilege profiles.
 6. **Parser fuzz harnesses** (`tests/fuzz/`) — libFuzzer harnesses for the pure
    string→struct parsers that read component output (`src/capture.c`,
-   `src/meta.c`, `src/orchestrator.c`), the BTF binary parser, and the report
-   model. Opt-in (`make fuzz`), not part of CI.
+   `src/meta.c`), the BTF binary parser, and the report model. Opt-in
+   (`make fuzz`), not part of CI.
 7. **Container / cgroup execution** (`make test-container`) — runs kasld under a
    masked `/proc`, a seccomp filter, and cpu/memory/pids caps. Opt-in; snapshots
    the live host, so it is not part of the hermetic `make test`.
@@ -1207,9 +1207,9 @@ build/fuzz/fuzz_capture_result \
 ```
 
 Every harness is built with AddressSanitizer and UndefinedBehaviorSanitizer.
-Five cover the pure string→struct parsers the orchestrator runs against
-attacker-influenced input: `parse_hex`, `capture_result`, `capture_scalar`,
-`parse_meta` and `parse_disposition`. `fuzz_btf` walks the binary BTF type info
+Five cover the pure string→struct parsers run against attacker-influenced
+input: `parse_hex`, `capture_result`, `capture_scalar`, `parse_meta` and
+`parse_disposition`. `fuzz_btf` walks the binary BTF type info
 in `btf_facts.c` — kernel-provided input rather than an attacker surface, but
 the most intricate binary parser in the tree. `fuzz_render` drives the report
 model built from a resolved engine state the way a format reads it. The Makefile

@@ -1,4 +1,4 @@
-// libFuzzer harness for orchestrator's capture_scalar() — the scalar-fact
+// libFuzzer harness for capture_scalar() — the scalar-fact
 // wire parser. Sibling of fuzz_capture_result; same input-conditioning and
 // reset discipline.
 //

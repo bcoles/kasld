@@ -1,4 +1,4 @@
-// libFuzzer harness for orchestrator's capture_result() — the tagged-line
+// libFuzzer harness for capture_result() — the tagged-line
 // parser that consumes attacker-influenced bytes from component stdout.
 //
 // Wire format reference (see src/include/kasld/api.h):
@@ -47,7 +47,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
   num_scalar_facts = 0;
   kasld_discard_reset();
 
-  capture_result(buf, &(struct capture_source){0, "", "fuzz"}, NULL);
+  struct capture_refusal why;
+  capture_result(buf, &(struct capture_source){0, "", "fuzz"}, &why);
 
   free(buf);
   return 0;

@@ -758,115 +758,9 @@ static void exclusion_summary(char *buf, size_t n) {
 }
 #endif /* !KASLD_TESTING */
 
-/* Parse the body of an `R` line (everything after "R ") into a disposition.
- * Grammar: `cat=<category> [gate=<token>] [msg="<text>"]`, emitted in that
- * order by kasld_disposition() (api.h). gate is a space-delimited token; msg is
- * quoted and always last, so a `gate=`/`cat=` substring inside the message text
- * cannot be mistaken for a real field (each field is only sought before msg).
- * An unknown category, or a mitigation with no gate, is malformed and leaves
- * the disposition at DISP_NONE. */
-/* Parse one `cat=<category> [gate=<token>] [msg="<text>"]` disposition body —
- * the bytes after the leading "R ". Returns 1 and fills *d on a well-formed
- * record; returns 0 leaving *d untouched otherwise.
- *
- * Validate-then-commit, matching the address and scalar parsers. A component
- * is contracted to emit at most one R line, but the record already captured
- * must not depend on every component honouring that: a second line that fails
- * to parse leaves the first standing rather than erasing it.
- *
- * Strict for the same reasons those two are: an unknown key, a repeated key, an
- * over-length token or an unterminated quote rejects the line rather than being
- * silently ignored or truncated. The category comes from a parsed key rather
- * than a search, so no text inside a message can supply one. */
-static int parse_disposition(const char *s, struct component_disposition *d) {
-  struct component_disposition tmp;
-  int seen_cat = 0, seen_gate = 0, seen_msg = 0;
-
-  memset(&tmp, 0, sizeof(tmp));
-
-  while (*s) {
-    while (*s == ' ' || *s == '\t')
-      s++;
-    if (!*s)
-      break;
-
-    const char *key = s;
-    while (*s && *s != '=' && *s != ' ' && *s != '\t')
-      s++;
-    if (*s != '=')
-      return 0; /* a bare token is not a key=value field */
-    size_t klen = (size_t)(s - key);
-    s++;
-
-    if (klen == 3 && memcmp(key, "cat", 3) == 0) {
-      char tok[32];
-      size_t n = 0;
-      if (seen_cat)
-        return 0;
-      seen_cat = 1;
-      while (*s && *s != ' ' && *s != '\t') {
-        if (n >= sizeof(tok) - 1)
-          return 0;
-        tok[n++] = *s++;
-      }
-      tok[n] = '\0';
-      tmp.category = kasld_disp_parse(tok);
-      if (tmp.category == DISP_NONE)
-        return 0;
-    } else if (klen == 4 && memcmp(key, "gate", 4) == 0) {
-      size_t n = 0;
-      if (seen_gate)
-        return 0;
-      seen_gate = 1;
-      while (*s && *s != ' ' && *s != '\t') {
-        if (n >= sizeof(tmp.gate) - 1)
-          return 0;
-        tmp.gate[n++] = *s++;
-      }
-      tmp.gate[n] = '\0';
-      if (n == 0)
-        return 0; /* gate= naming nothing */
-      if (!wire_text_ok(tmp.gate, 0))
-        return 0; /* control bytes reach the hardening report */
-    } else if (klen == 3 && memcmp(key, "msg", 3) == 0) {
-      size_t n = 0;
-      if (seen_msg)
-        return 0;
-      seen_msg = 1;
-      if (*s != '"')
-        return 0; /* the message is always quoted */
-      s++;
-      while (*s && *s != '"') {
-        if (n >= sizeof(tmp.message) - 1)
-          return 0;
-        tmp.message[n++] = *s++;
-      }
-      if (*s != '"')
-        return 0; /* unterminated */
-      s++;
-      tmp.message[n] = '\0';
-      if (!wire_text_ok(tmp.message, 1))
-        return 0; /* quoted prose, but still no control bytes */
-    } else {
-      return 0; /* unknown key (spec: no forward-compat silence) */
-    }
-  }
-
-  if (!seen_cat)
-    return 0;
-  /* A mitigation names the control that fired; without a gate the claim is
-   * unusable to the hardening report, so drop it rather than record a
-   * gate-less mitigation. */
-  if (tmp.category == DISP_MITIGATION && tmp.gate[0] == '\0')
-    return 0;
-
-  *d = tmp;
-  return 1;
-}
-
-/* Say what capture refused as it happens, where this run shows it: an address
- * out of range under --verbose, and a full store once, since every record after
- * the first meets it too. */
+/* Say what capture refused as it happens, where this run shows it. A full store
+ * is said once, since every record after the first meets it too. Anything else
+ * is said under --verbose. */
 static void note_refusal(const struct capture_refusal *why,
                          const struct capture_source *src) {
   if (!why->detail[0] || quiet)
@@ -979,32 +873,9 @@ static int handle_component_line(struct component_log *clog,
   if (part != LINE_WHOLE)
     return 0;
 
-  /* `R` lines are a disposition (why the component produced no result). They
-   * carry no address, so they are stored on the per-component log — always, not
-   * only under --verbose — and never reach the address/scalar parsers. */
-  if (line[0] == 'R') {
-    if (clog && line[1] == ' ' && line[2] &&
-        !parse_disposition(line + 2, &clog->disposition) && verbose && !quiet)
-      fprintf(stderr, "[parser] dropped malformed R line (origin=%s)\n",
-              src->name);
-    return 0;
-  }
-
-  /* `S` lines are scalar system facts and `C` lines direct constraints;
-   * everything else is an address record. */
-  /* Rejections are recorded by whichever site decides them, not here. stdout
-   * and stderr share one pipe, so most lines reaching this point are a
-   * component's human-readable output and are turned away by a prefix filter
-   * inside the capture functions — prose is not discarded evidence and must not
-   * be counted as any. Only a line past that filter can be rejected in the
-   * sense that matters, and only the rejecting site knows whether it was
-   * malformed, out of bounds, or refused by a full table. */
-  if (line[0] == 'S')
-    return capture_scalar(line, src);
-  if (line[0] == 'C')
-    return capture_constraint(line, src);
+  /* The disposition is kept always, not only under --verbose. */
   struct capture_refusal why;
-  int filed = capture_result(line, src, &why);
+  int filed = capture_line(line, src, clog ? &clog->disposition : NULL, &why);
   note_refusal(&why, src);
   return filed;
 }
@@ -1377,7 +1248,7 @@ static void *inference_worker(void *arg) {
  *
  * Parallel phases (p->parallel): real worker pool when parallel_workers > 1
  *   and not verbose. Layout is read-only during parallel execution so
- *   align/validate calls inside capture_result() are safe without
+ *   align/validate calls inside capture_line() are safe without
  *   additional locking. Falls back to a sequential loop when workers <= 1
  *   or verbose (verbose forces sequential to avoid interleaved output).
  *

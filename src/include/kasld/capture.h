@@ -14,6 +14,9 @@
 //   constraint_facts[]  `C` records: a bound on a quantity a component cannot
 //                       state as an address
 //
+// An `R` record says why a component found nothing. It carries no address and
+// goes to no store: the caller is handed it, and keeps it with the component.
+//
 // merge_results() is the store's normal form rather than a step of analysis:
 // it sorts into canonical content order and collapses duplicate records, so
 // what survives is a function of the record SET and not of the order components
@@ -136,10 +139,25 @@ struct capture_source {
   const char *method;
 };
 
+/* A component's self-reported disposition, parsed from an `R` wire line (see
+ * kasld_disposition in api.h): why it produced no tagged result, as a closed
+ * category plus, for a mitigation, the specific control that fired and an
+ * optional human string. Short by design — a triage hint, not prose. `gate`
+ * and `message` are empty unless the wire line carried them; `category` is
+ * DISP_NONE when no `R` line was emitted. */
+#define DISP_GATE_LEN 64
+#define DISP_MSG_LEN 192
+struct component_disposition {
+  enum kasld_disp category;
+  char gate[DISP_GATE_LEN];
+  char message[DISP_MSG_LEN];
+};
+
 /* What to say about a refused line, for a caller that reports refusals as they
- * happen. The ledger has counted the refusal either way. `detail` is empty
- * where the line was filed, was no record, or was refused for a reason that
- * needs nothing added, and `reason` is meaningful only where it is not. */
+ * happen. The ledger has counted a refused record of evidence either way; an
+ * `R` line is no evidence, and is only described here. `detail` is empty where
+ * the line was filed, was no record, or was refused for a reason that needs
+ * nothing added, and `reason` is meaningful only where it is not. */
 #define CAPTURE_DETAIL_LEN 192
 struct capture_refusal {
   enum kasld_discard_reason reason;
@@ -149,19 +167,16 @@ struct capture_refusal {
 /* Run the merge pass over results[]. Idempotent on its own output; called
  * after each collection state to deduplicate before the engine reads them. */
 void merge_results(void);
-/* Is this wire-carried text safe to keep? Rejects control characters and
- * over-long fields. Exported because the component-log side parses disposition
- * records off the same pipe and holds their text to the same rule. */
-int wire_text_ok(const char *s, int allow_spaces);
 
-/* Capture one component wire line into the store it belongs to. Safe to call
- * from several threads at once. Each returns non-zero when the line was filed,
- * zero when it was rejected -- a rejection is counted in the discard ledger,
- * never dropped silently. `why` may be NULL. */
-int capture_result(const char *line, const struct capture_source *src,
-                   struct capture_refusal *why);
-int capture_scalar(const char *line, const struct capture_source *src);
-int capture_constraint(const char *line, const struct capture_source *src);
+/* Capture one whole line of a component's output, by the kind its first letter
+ * names. A record of evidence goes to its store, and a rejected one is counted
+ * in the discard ledger, never dropped silently. An `R` record goes to `disp`,
+ * which a malformed one leaves as it was. A line that is no record is passed
+ * over. Returns non-zero when evidence was filed. Safe to call from several
+ * threads at once. `disp` and `why` may be NULL. */
+int capture_line(const char *line, const struct capture_source *src,
+                 struct component_disposition *disp,
+                 struct capture_refusal *why);
 
 /* Count a line whose end is missing, where it claims to be a record. None of it
  * is filed: a value cut short still reads as a value, and a wrong one. */

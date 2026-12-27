@@ -1,4 +1,4 @@
-// libFuzzer harness for orchestrator's parse_hex() — the 0x-prefixed
+// libFuzzer harness for parse_hex() — the 0x-prefixed
 // hex-integer parser used by capture_result and capture_scalar.
 //
 // Contract: returns 1 + writes the parsed value to *out on success,

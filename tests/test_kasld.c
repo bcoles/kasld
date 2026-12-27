@@ -79,7 +79,7 @@
  * real run's does. */
 static int parse_line(const char *line, const char *method,
                       const char *origin) {
-  return capture_result(line, test_source(origin, method), NULL);
+  return capture_line(line, test_source(origin, method), NULL, NULL);
 }
 
 /* =========================================================================
@@ -1056,7 +1056,7 @@ static void test_roundtrip_base(void) {
   char buf[512];
   reset_results();
   TH_CHECK(capture_helper(emit_base_helper, buf, sizeof(buf)) == 1);
-  TH_CHECK(capture_result(buf, test_source("test", "parsed"), NULL) == 1);
+  TH_CHECK(capture_line(buf, test_source("test", "parsed"), NULL, NULL) == 1);
   struct result *r = &results[0];
   TH_CHECK(r->type == KASLD_TYPE_VIRT);
   TH_CHECK(r->region == REGION_KERNEL_TEXT);
@@ -1070,7 +1070,7 @@ static void test_roundtrip_range(void) {
   char buf[512];
   reset_results();
   TH_CHECK(capture_helper(emit_range_helper, buf, sizeof(buf)) == 1);
-  TH_CHECK(capture_result(buf, test_source("test", "parsed"), NULL) == 1);
+  TH_CHECK(capture_line(buf, test_source("test", "parsed"), NULL, NULL) == 1);
   struct result *r = &results[0];
   TH_CHECK(r->type == KASLD_TYPE_PHYS);
   TH_CHECK(r->region == REGION_INITRD);
@@ -1083,7 +1083,7 @@ static void test_roundtrip_top(void) {
   char buf[512];
   reset_results();
   TH_CHECK(capture_helper(emit_top_helper, buf, sizeof(buf)) == 1);
-  TH_CHECK(capture_result(buf, test_source("test", "parsed"), NULL) == 1);
+  TH_CHECK(capture_line(buf, test_source("test", "parsed"), NULL, NULL) == 1);
   struct result *r = &results[0];
   TH_CHECK(r->type == KASLD_TYPE_PHYS);
   TH_CHECK(r->region == REGION_RAM);
@@ -1096,7 +1096,8 @@ static void test_roundtrip_sample(void) {
   char buf[512];
   reset_results();
   TH_CHECK(capture_helper(emit_sample_helper, buf, sizeof(buf)) == 1);
-  TH_CHECK(capture_result(buf, test_source("test", "heuristic"), NULL) == 1);
+  TH_CHECK(capture_line(buf, test_source("test", "heuristic"), NULL, NULL) ==
+           1);
   struct result *r = &results[0];
   TH_CHECK(r->type == KASLD_TYPE_VIRT);
   TH_CHECK(r->region == REGION_VMALLOC);
@@ -1109,7 +1110,7 @@ static void test_roundtrip_sized(void) {
   char buf[512];
   reset_results();
   TH_CHECK(capture_helper(emit_sized_helper, buf, sizeof(buf)) == 1);
-  TH_CHECK(capture_result(buf, test_source("test", "parsed"), NULL) == 1);
+  TH_CHECK(capture_line(buf, test_source("test", "parsed"), NULL, NULL) == 1);
   struct result *r = &results[0];
   TH_CHECK(HAS_LO(r) && HAS_HI(r));
   TH_CHECK(r->lo == 0x100000ul);
@@ -3922,7 +3923,8 @@ static void test_records_keep_their_source(void) {
   const struct capture_source *src = test_source("second", "timing");
   TH_CHECK(src->slot > 0);
   num_results = num_scalar_facts = num_constraint_facts = 0;
-  TH_CHECK(capture_result("P ram pos=base conf=parsed lo=0x100000", src, NULL));
+  TH_CHECK(
+      capture_line("P ram pos=base conf=parsed lo=0x100000", src, NULL, NULL));
   TH_CHECK(capture_scalar("S phys_memtotal conf=parsed value=0x1000", src));
   TH_CHECK(capture_constraint("C virt_page_offset >= conf=parsed value=0x1000",
                               src));
@@ -3940,12 +3942,74 @@ static void test_refusal_describes_one_line(void) {
   const struct capture_source *src = test_source("one", NULL);
   num_results = MAX_RESULTS;
   TH_CHECK(
-      !capture_result("P ram pos=base conf=parsed lo=0x100000", src, &why));
+      !capture_line("P ram pos=base conf=parsed lo=0x100000", src, NULL, &why));
   TH_CHECK(why.reason == DISCARD_CAPACITY && why.detail[0] != '\0');
   num_results = 0;
-  TH_CHECK(!capture_result("Reading /proc/iomem", src, &why));
+  TH_CHECK(!capture_line("Reading /proc/iomem", src, NULL, &why));
   TH_CHECK(why.detail[0] == '\0');
   kasld_discard_reset();
+}
+
+/* The letter a record starts with decides where it goes, and it goes nowhere
+ * else. */
+static void test_each_kind_of_record_has_one_place(void) {
+  static const struct {
+    const char *line;
+    int addresses, facts, constraints;
+    enum kasld_disp category;
+  } kinds[] = {
+      {"P ram:a pos=base conf=parsed lo=0x100000", 1, 0, 0, DISP_NONE},
+      {"S phys_memtotal conf=parsed value=0x1000", 0, 1, 0, DISP_NONE},
+      {"C virt_page_offset >= conf=parsed value=0x1000", 0, 0, 1, DISP_NONE},
+      {"R cat=absent msg=\"none here\"", 0, 0, 0, DISP_ABSENT},
+      /* Prose, whatever letter it starts with. */
+      {"Reading /proc/iomem", 0, 0, 0, DISP_NONE},
+      {"Segments: 4", 0, 0, 0, DISP_NONE},
+      {"Could not open it", 0, 0, 0, DISP_NONE},
+      {"Physical RAM found", 0, 0, 0, DISP_NONE},
+      {"R ", 0, 0, 0, DISP_NONE},
+      {"", 0, 0, 0, DISP_NONE},
+  };
+  const struct capture_source *src = test_source("kinds", "parsed");
+  for (size_t i = 0; i < sizeof(kinds) / sizeof(kinds[0]); i++) {
+    struct component_disposition disp;
+    struct capture_refusal why;
+    memset(&disp, 0, sizeof(disp));
+    num_results = num_scalar_facts = num_constraint_facts = 0;
+    kasld_discard_reset();
+    TH_CHECK(capture_line(kinds[i].line, src, &disp, &why) ==
+             kinds[i].addresses + kinds[i].facts + kinds[i].constraints);
+    TH_CHECK(num_results == kinds[i].addresses);
+    TH_CHECK(num_scalar_facts == kinds[i].facts);
+    TH_CHECK(num_constraint_facts == kinds[i].constraints);
+    TH_CHECK(disp.category == kinds[i].category);
+    TH_CHECK(why.detail[0] == '\0');
+    TH_CHECK(kasld_discard_total() == 0);
+  }
+  num_results = num_scalar_facts = num_constraint_facts = 0;
+}
+
+/* A malformed disposition is described but not counted, having been no evidence
+ * of an address, and one read earlier stands. */
+static void test_malformed_disposition_is_described(void) {
+  const struct capture_source *src = test_source("disp", NULL);
+  struct component_disposition disp;
+  struct capture_refusal why;
+  memset(&disp, 0, sizeof(disp));
+  kasld_discard_reset();
+  TH_CHECK(!capture_line("R cat=absent", src, &disp, &why));
+  TH_CHECK(!capture_line("R cat=nosuch", src, &disp, &why));
+  TH_CHECK(why.reason == DISCARD_PARSE);
+  TH_CHECK(strcmp(why.detail, "malformed R line") == 0);
+  TH_CHECK(disp.category == DISP_ABSENT);
+  TH_CHECK(!capture_line("R msg=\"no category\"", src, &disp, &why));
+  TH_CHECK(why.detail[0] != '\0');
+  TH_CHECK(disp.category == DISP_ABSENT && disp.message[0] == '\0');
+  TH_CHECK(kasld_discard_total() == 0);
+  /* Neither has to be wanted. */
+  TH_CHECK(!capture_line("R cat=nosuch", src, NULL, &why));
+  TH_CHECK(why.detail[0] == '\0');
+  TH_CHECK(!capture_line("R cat=nosuch", src, &disp, NULL));
 }
 
 /* Hand `n` bytes of component output to a reader, `step` at a time as reads
@@ -4111,10 +4175,37 @@ static void test_pieces_of_a_line_are_logged(void) {
 }
 
 static const struct capture_source *refused_src;
+static struct component_log *refused_log;
 static char refused_line[MAX_LINE_LEN];
 static void capture_refused_line(void) {
-  TH_CHECK(handle_component_line(NULL, refused_src, LINE_WHOLE, refused_line,
-                                 strlen(refused_line)) == 0);
+  TH_CHECK(handle_component_line(refused_log, refused_src, LINE_WHOLE,
+                                 refused_line, strlen(refused_line)) == 0);
+}
+
+static void test_malformed_disposition_is_shown_under_verbose(void) {
+  const int saved_v = verbose, saved_q = quiet;
+  const enum out_format saved_f = out_format;
+  out_format = OUT_ONELINE; /* the echo of each line belongs to text */
+  struct component_log cl;
+  memset(&cl, 0, sizeof(cl));
+  refused_log = &cl;
+  refused_src = test_source("disp", NULL);
+  snprintf(refused_line, sizeof(refused_line), "R cat=nosuch");
+  char err[512];
+  verbose = 1, quiet = 0;
+  capture_stderr(capture_refused_line, err, sizeof(err));
+  TH_CHECK(strcmp(err, "[parser] dropped malformed R line (origin=disp)\n") ==
+           0);
+  verbose = 0;
+  capture_stderr(capture_refused_line, err, sizeof(err));
+  TH_CHECK(err[0] == '\0');
+  for (int i = 0; i < cl.num_lines; i++)
+    free(cl.lines[i]);
+  free(cl.lines);
+  refused_log = NULL;
+  verbose = saved_v;
+  quiet = saved_q;
+  out_format = saved_f;
 }
 
 /* A refusal is counted against the component whether or not it is shown, and
@@ -4192,7 +4283,7 @@ static void *file_records(void *arg) {
     char line[96];
     snprintf(line, sizeof(line), "P ram pos=base conf=parsed lo=%#x",
              (unsigned int)(id * FILED_EACH + i + 1) * 0x1000);
-    if (!capture_result(line, &src, NULL))
+    if (!capture_line(line, &src, NULL, NULL))
       return arg;
   }
   return NULL;
@@ -4344,6 +4435,9 @@ int main(void) {
   RUN(test_pieces_of_a_line_are_logged);
   RUN(test_records_keep_their_source);
   RUN(test_refusal_describes_one_line);
+  RUN(test_each_kind_of_record_has_one_place);
+  RUN(test_malformed_disposition_is_described);
+  RUN(test_malformed_disposition_is_shown_under_verbose);
   RUN(test_out_of_range_refusal_is_shown_under_verbose);
   RUN(test_full_result_store_is_said_once);
 #ifdef HAVE_PTHREAD

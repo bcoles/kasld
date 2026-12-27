@@ -402,20 +402,6 @@ enum component_outcome {
  * metadata, so every user of struct component_log needs these types. */
 #include "meta.h"
 
-/* A component's self-reported disposition, parsed from an `R` wire line (see
- * kasld_disposition in api.h): why it produced no tagged result, as a closed
- * category plus, for a mitigation, the specific control that fired and an
- * optional human string. Short by design — a triage hint, not prose. `gate`
- * and `message` are empty unless the wire line carried them; `category` is
- * DISP_NONE when no `R` line was emitted. */
-#define DISP_GATE_LEN 64
-#define DISP_MSG_LEN 192
-struct component_disposition {
-  enum kasld_disp category;
-  char gate[DISP_GATE_LEN];
-  char message[DISP_MSG_LEN];
-};
-
 /* Per-component execution record, indexed by the component's discovery slot —
  * comp_logs[i] describes components[i]. The array is therefore sparse: a
  * component that was filtered out, or that belongs to a phase that did not run,

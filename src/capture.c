@@ -5,9 +5,10 @@
 // A component is a separate process that prints tagged lines on a pipe. This
 // file reads one line at a time, validates it, and files it into the store its
 // record kind belongs to -- `V`/`P` to results[], `S` to scalar_facts[], `C` to
-// constraint_facts[]. The wire is the whole interface: nothing structured
-// crosses from a component, which is what lets one be any executable in any
-// language and lets a fuzzer drive these parsers with raw bytes.
+// constraint_facts[] -- or, for an `R`, hands it back to the caller. The wire
+// is the whole interface: nothing structured crosses from a component, which is
+// what lets one be any executable in any language and lets a fuzzer drive these
+// parsers with raw bytes.
 //
 // It records what a component said. It does not interpret what the value means:
 // deciding that a KERNEL_TEXT base is _stext and normalising it to the image
@@ -193,7 +194,7 @@ static int parse_hex(const char *s, unsigned long *out) {
  * has a reason to carry. Note the range cannot be split byte-wise: 0x80..0x9F
  * is also the UTF-8 continuation range, so banning C1 alone would corrupt any
  * multi-byte sequence, and permitting it would leave the controls intact. */
-int wire_text_ok(const char *s, int allow_space) {
+static int wire_text_ok(const char *s, int allow_space) {
   for (; *s; s++) {
     unsigned char c = (unsigned char)*s;
     if (c >= 0x21 && c <= 0x7e)
@@ -484,13 +485,8 @@ static int append_result(enum kasld_addr_type type, enum kasld_region region,
  *
  * Returns 1 on accept (record appended to results[]), 0 on reject.
  */
-int capture_result(const char *line, const struct capture_source *src,
-                   struct capture_refusal *why) {
-  struct capture_refusal unread;
-  if (!why)
-    why = &unread;
-  why->detail[0] = '\0';
-
+static int capture_result(const char *line, const struct capture_source *src,
+                          struct capture_refusal *why) {
   /* Quick prefix filter. */
   if (line[0] != 'P' && line[0] != 'V')
     return 0;
@@ -554,7 +550,7 @@ reject:
 /* Parse one `S <fact> conf=<c> value=0x<hex>` scalar-fact wire record into
  * scalar_facts[]. Returns 1 on capture, 0 on reject (unknown fact, bad conf or
  * value). Sibling of capture_result(); same validate-or-reject discipline. */
-int capture_scalar(const char *line, const struct capture_source *src) {
+static int capture_scalar(const char *line, const struct capture_source *src) {
   /* Not an `S` record at all — prose off the shared pipe. Not a rejection, and
    * deliberately ahead of the reject label below. */
   if (line[0] != 'S' || line[1] != ' ')
@@ -592,9 +588,104 @@ reject:
   return 0;
 }
 
-void capture_cut_line(const char *line, const struct capture_source *src) {
-  if (line[0] && strchr("PVSC", line[0]) && line[1] == ' ')
-    kasld_discard_record(DISCARD_PARSE, src->name);
+/* Parse the body of an `R` line, `cat=<category> [gate=<token>]
+ * [msg="<text>"]` after the leading "R ", into *d. Returns 1 and fills *d on a
+ * well-formed record; returns 0 leaving *d untouched otherwise.
+ *
+ * Validate-then-commit, matching the address and scalar parsers. A component
+ * is contracted to emit at most one R line, but the record already captured
+ * must not depend on every component honouring that: a second line that fails
+ * to parse leaves the first standing rather than erasing it.
+ *
+ * Strict for the same reasons those two are: an unknown key, a repeated key, an
+ * over-length token or an unterminated quote rejects the line rather than being
+ * silently ignored or truncated. So does an unknown category, or a mitigation
+ * that names no gate. The category comes from a parsed key rather than a
+ * search, so no text inside a message can supply one. */
+static int parse_disposition(const char *s, struct component_disposition *d) {
+  struct component_disposition tmp;
+  int seen_cat = 0, seen_gate = 0, seen_msg = 0;
+
+  memset(&tmp, 0, sizeof(tmp));
+
+  while (*s) {
+    while (*s == ' ' || *s == '\t')
+      s++;
+    if (!*s)
+      break;
+
+    const char *key = s;
+    while (*s && *s != '=' && *s != ' ' && *s != '\t')
+      s++;
+    if (*s != '=')
+      return 0; /* a bare token is not a key=value field */
+    size_t klen = (size_t)(s - key);
+    s++;
+
+    if (klen == 3 && memcmp(key, "cat", 3) == 0) {
+      char tok[32];
+      size_t n = 0;
+      if (seen_cat)
+        return 0;
+      seen_cat = 1;
+      while (*s && *s != ' ' && *s != '\t') {
+        if (n >= sizeof(tok) - 1)
+          return 0;
+        tok[n++] = *s++;
+      }
+      tok[n] = '\0';
+      tmp.category = kasld_disp_parse(tok);
+      if (tmp.category == DISP_NONE)
+        return 0;
+    } else if (klen == 4 && memcmp(key, "gate", 4) == 0) {
+      size_t n = 0;
+      if (seen_gate)
+        return 0;
+      seen_gate = 1;
+      while (*s && *s != ' ' && *s != '\t') {
+        if (n >= sizeof(tmp.gate) - 1)
+          return 0;
+        tmp.gate[n++] = *s++;
+      }
+      tmp.gate[n] = '\0';
+      if (n == 0)
+        return 0; /* gate= naming nothing */
+      if (!wire_text_ok(tmp.gate, 0))
+        return 0; /* control bytes reach the hardening report */
+    } else if (klen == 3 && memcmp(key, "msg", 3) == 0) {
+      size_t n = 0;
+      if (seen_msg)
+        return 0;
+      seen_msg = 1;
+      if (*s != '"')
+        return 0; /* the message is always quoted */
+      s++;
+      while (*s && *s != '"') {
+        if (n >= sizeof(tmp.message) - 1)
+          return 0;
+        tmp.message[n++] = *s++;
+      }
+      if (*s != '"')
+        return 0; /* unterminated */
+      s++;
+      tmp.message[n] = '\0';
+      if (!wire_text_ok(tmp.message, 1))
+        return 0; /* quoted prose, but still no control bytes */
+    } else {
+      return 0; /* unknown key (spec: no forward-compat silence) */
+    }
+  }
+
+  if (!seen_cat)
+    return 0;
+  /* A mitigation names the control that fired; without a gate the claim is
+   * unusable to the hardening report, so drop it rather than record a
+   * gate-less mitigation. */
+  if (tmp.category == DISP_MITIGATION && tmp.gate[0] == '\0')
+    return 0;
+
+  *d = tmp;
+  return 1;
 }
 
 /* Total order over scalar facts: by fact, most trusted first, then by value and
@@ -626,7 +717,8 @@ void order_scalar_facts(void) {
  * constraint_facts[]. Returns 1 on capture, 0 on reject (unknown quantity,
  * unsupported/unknown op, bad conf or value, full table). Mirrors
  * capture_scalar; the channel carries inequality bounds only (>=, <=). */
-int capture_constraint(const char *line, const struct capture_source *src) {
+static int capture_constraint(const char *line,
+                              const struct capture_source *src) {
   if (line[0] != 'C' || line[1] != ' ')
     return 0;
   char qname[32], opname[16], conf_str[16], val_str[40];
@@ -667,6 +759,43 @@ reject:
   kasld_discard_record(DISCARD_PARSE, src->name);
   return 0;
 }
+
+/* A component's stdout and stderr share one pipe, so most lines are its own
+ * prose. Each parser turns those away by their prefix before it rejects
+ * anything: prose is not discarded evidence and must not be counted as any.
+ * Past the prefix, only the site that rejects knows whether the record was
+ * malformed, out of bounds, or refused by a full table, so each records its
+ * own. */
+int capture_line(const char *line, const struct capture_source *src,
+                 struct component_disposition *disp,
+                 struct capture_refusal *why) {
+  struct capture_refusal unread;
+  if (!why)
+    why = &unread;
+  why->detail[0] = '\0';
+
+  switch (line[0]) {
+  case 'R':
+    if (disp && line[1] == ' ' && line[2] &&
+        !parse_disposition(line + 2, disp)) {
+      why->reason = DISCARD_PARSE;
+      snprintf(why->detail, sizeof(why->detail), "malformed R line");
+    }
+    return 0;
+  case 'S':
+    return capture_scalar(line, src);
+  case 'C':
+    return capture_constraint(line, src);
+  default:
+    return capture_result(line, src, why);
+  }
+}
+
+void capture_cut_line(const char *line, const struct capture_source *src) {
+  if (line[0] && strchr("PVSC", line[0]) && line[1] == ' ')
+    kasld_discard_record(DISCARD_PARSE, src->name);
+}
+
 /* ---------------------------------------------------------------------------
  * The store's normal form.
  *

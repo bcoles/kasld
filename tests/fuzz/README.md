@@ -2,10 +2,10 @@
 
 libFuzzer harnesses for the parsers that consume external input. Most target the
 pure string→struct parsers that read what a component produced — `src/capture.c`
-for the tagged wire records, `src/meta.c` for the metadata a component declares
-about itself, `src/orchestrator.c` for the disposition line. Each consumes
-attacker-influenced input (component stdout, ELF section payload, dmesg) in the
-privileged orchestrator process, so a bug there is a real exposure surface.
+for the tagged wire records, dispositions included, and `src/meta.c` for the
+metadata a component declares about itself. Each consumes attacker-influenced
+input (component stdout, ELF section payload, dmesg) in the privileged
+orchestrator process, so a bug there is a real exposure surface.
 
 `fuzz_btf` walks the binary BTF type info in
 `src/components/btf_facts.c`: kernel-provided input rather than an
@@ -18,8 +18,8 @@ from.
 | Harness | Target | Wire format |
 |---|---|---|
 | `fuzz_parse_hex` | `parse_hex(s, *out)` | `0x` + hex digits |
-| `fuzz_capture_result` | `capture_result(line, method, origin)` | `<P\|V> <region>[:<name>] pos=<pos> conf=<conf> [lo=...] [hi=...\|sz=...] [sample=...] [base_align=...]` |
-| `fuzz_capture_scalar` | `capture_scalar(line, origin)` | `S <fact> conf=<c> value=0x<hex>` |
+| `fuzz_capture_result` | `capture_result(line, src, *why)` | `<P\|V> <region>[:<name>] pos=<pos> conf=<conf> [lo=...] [hi=...\|sz=...] [sample=...] [base_align=...]` |
+| `fuzz_capture_scalar` | `capture_scalar(line, src)` | `S <fact> conf=<c> value=0x<hex>` |
 | `fuzz_parse_meta` | `parse_meta(raw, *m)` | newline-delimited `key:value` pairs |
 | `fuzz_parse_disposition` | `parse_disposition(s, *d)` | `cat=<category> [gate=<token>] [msg="<text>"]` (the `R`-line body) |
 | `fuzz_btf` | `btf_struct_size(buf, len, name)` | BTF blob: header + type / string sections |
