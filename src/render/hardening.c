@@ -1,8 +1,8 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Hardening assessment renderer (--hardening / -H), text and JSON flavours.
-// Reads the same component metadata in both flavours, so they live together
-// rather than be split across the text/json mode files.
+// Hardening assessment renderer (--hardening / -H), in its text, JSON and
+// markdown flavours. All three draw one assessment, so they live together
+// rather than be split across the mode files.
 //
 // json_print_escaped() and the cross-file helpers are declared in
 // include/kasld/render_internal.h.
@@ -12,8 +12,10 @@
 #include "include/kasld/internal.h"
 #include "include/kasld/render_internal.h"
 #include "include/kasld/report.h"
+#include "include/kasld/report_components.h"
 #include "include/kasld/report_environment.h"
 
+#include <stddef.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -43,8 +45,7 @@
  * established is not shown to be the initial one. Declining here reports a
  * bypass, which overstates exposure, where crediting would claim an exemption
  * the kernel refused. */
-static int hr_caps_count(void) {
-  const struct kasld_vantage *v = &kasld_env.vantage;
+static int hr_caps_count(const struct kasld_vantage *v) {
   return v->have_caps && v->userns == KASLD_USERNS_INITIAL;
 }
 
@@ -66,8 +67,8 @@ static int hr_oracle_index(const char *path) {
 /* The name the vantage resolved for `gid`, or NULL where nothing named it --
  * as for a group served by a directory service rather than /etc/group, or a
  * tree with no group database. */
-static const char *hr_group_name(unsigned long gid) {
-  const struct kasld_vantage *v = &kasld_env.vantage;
+static const char *hr_group_name(const struct kasld_vantage *v,
+                                 unsigned long gid) {
   for (int i = 0; i < v->ngroups; i++)
     if (v->groups[i] == gid)
       return kasld_group_name(v, i);
@@ -77,10 +78,10 @@ static const char *hr_group_name(unsigned long gid) {
 /* Append "adm", "adm and wheel" or "adm, wheel and gid 1234" for these gids:
  * each by the name the vantage resolved for it, by number where nothing named
  * it. */
-static void hr_append_groups(char *out, size_t sz, const unsigned long *gid,
-                             int n) {
+static void hr_append_groups(const struct kasld_vantage *v, char *out,
+                             size_t sz, const unsigned long *gid, int n) {
   for (int k = 0; k < n; k++) {
-    const char *name = hr_group_name(gid[k]);
+    const char *name = hr_group_name(v, gid[k]);
     size_t len = strlen(out);
     const char *sep = k == 0 ? "" : k == n - 1 ? " and " : ", ";
     if (name)
@@ -104,12 +105,12 @@ static void hr_append_groups(char *out, size_t sz, const unsigned long *gid,
  * credited only where the file was not readable, leaving the buffer as the one
  * way the reads could have gone; elsewhere the kernel decides whether it still
  * counts, and the file's reach is what can be observed. */
-static void hr_settle_log_route(struct hardening_report *r) {
-  const struct kasld_vantage *v = &kasld_env.vantage;
+static void hr_settle_log_route(const struct kasld_vantage *v,
+                                struct hardening_report *r) {
   int f = hr_oracle_index(HR_DMESG_FALLBACK_PATH);
 
   r->log_route = HR_LOG_UNSETTLED;
-  if (hr_caps_count() && (v->cap_eff >> HR_CAP_SYSLOG & 1)) {
+  if (hr_caps_count(v) && (v->cap_eff >> HR_CAP_SYSLOG & 1)) {
     r->log_route = HR_LOG_CAPABILITY;
     r->log_route_cap = "CAP_SYSLOG";
     return;
@@ -128,7 +129,7 @@ static void hr_settle_log_route(struct hardening_report *r) {
     }
     return;
   }
-  if (hr_caps_count() && (v->cap_eff >> HR_CAP_SYS_ADMIN & 1)) {
+  if (hr_caps_count(v) && (v->cap_eff >> HR_CAP_SYS_ADMIN & 1)) {
     r->log_route = HR_LOG_CAPABILITY;
     r->log_route_cap = "CAP_SYS_ADMIN";
   }
@@ -199,7 +200,7 @@ struct sysctl_gate {
   const char *name;    /* meta value prefix, e.g. "dmesg_restrict" */
   const char *display; /* display string, e.g. "kernel.dmesg_restrict" */
   const char *surface; /* enforcement lever, e.g. "sysctl" / "boot_param" */
-  int *value_ptr;      /* pointer to stored runtime value */
+  size_t value_at;     /* where the settings hold its value */
   int threshold;       /* blocking threshold (value >= threshold blocks) */
   /* What the gate's own check lets past, which is not what it restricts: a
    * holder of one of these capabilities was never subject to it. `max_value` is
@@ -237,7 +238,7 @@ static const struct sysctl_gate gates[GATE__COUNT] = {
     [GATE_KPTR_RESTRICT] = {"kptr_restrict",
                             "kernel.kptr_restrict",
                             "sysctl",
-                            &kasld_env.hardening.kptr_restrict,
+                            offsetof(struct kasld_hardening, kptr_restrict),
                             1,
                             {{{HR_CAP_SYSLOG, "CAP_SYSLOG"}, {0, NULL}}, 1, 1}},
     /* The kernel log is the one gated source with copies on disk, so its
@@ -247,7 +248,7 @@ static const struct sysctl_gate gates[GATE__COUNT] = {
     [GATE_DMESG_RESTRICT] = {"dmesg_restrict",
                              "kernel.dmesg_restrict",
                              "sysctl",
-                             &kasld_env.hardening.dmesg_restrict,
+                             offsetof(struct kasld_hardening, dmesg_restrict),
                              1,
                              {{{0, NULL}, {0, NULL}}, 0, 0}},
     /* perf_allow_kernel() (include/linux/perf_event.h) is
@@ -259,7 +260,8 @@ static const struct sysctl_gate gates[GATE__COUNT] = {
     [GATE_PERF_EVENT_PARANOID] = {"perf_event_paranoid",
                                   "kernel.perf_event_paranoid",
                                   "sysctl",
-                                  &kasld_env.hardening.perf_event_paranoid,
+                                  offsetof(struct kasld_hardening,
+                                           perf_event_paranoid),
                                   2,
                                   {{{HR_CAP_PERFMON, "CAP_PERFMON"},
                                     {HR_CAP_SYS_ADMIN, "CAP_SYS_ADMIN"}},
@@ -275,7 +277,8 @@ static const struct sysctl_gate gates[GATE__COUNT] = {
     [GATE_UNPRIVILEGED_BPF] = {"unprivileged_bpf_disabled",
                                "kernel.unprivileged_bpf_disabled",
                                "sysctl",
-                               &kasld_env.hardening.unprivileged_bpf_disabled,
+                               offsetof(struct kasld_hardening,
+                                        unprivileged_bpf_disabled),
                                1,
                                {{{HR_CAP_BPF, "CAP_BPF"},
                                  {HR_CAP_SYS_ADMIN, "CAP_SYS_ADMIN"}},
@@ -288,10 +291,18 @@ static const struct sysctl_gate gates[GATE__COUNT] = {
     [GATE_HASHED_POINTERS] = {"hashed_pointers",
                               "kernel pointer hashing (%pK)",
                               "boot_param",
-                              &kasld_env.hardening.hashed_pointers,
+                              offsetof(struct kasld_hardening, hashed_pointers),
                               1,
                               {{{0, NULL}, {0, NULL}}, 0, 0}},
 };
+
+/* The value a gate was read at, or one of the unread markers. */
+static int gate_value(const struct kasld_hardening *h,
+                      const struct sysctl_gate *g) {
+  int value;
+  memcpy(&value, (const char *)h + g->value_at, sizeof value);
+  return value;
+}
 
 /* The capability this account holds that the gate's own check accepts at its
  * observed value, or NULL where the gate restricts this account after all.
@@ -299,10 +310,9 @@ static const struct sysctl_gate gates[GATE__COUNT] = {
  * A gate asking for unelevated ids is answered only where the identity was
  * read: an account whose real and effective ids cannot be compared is not one
  * the check can be shown to pass. */
-static const char *hr_gate_cap(const struct sysctl_gate *g, int value) {
-  const struct kasld_vantage *v = &kasld_env.vantage;
-
-  if (!hr_caps_count())
+static const char *hr_gate_cap(const struct kasld_vantage *v,
+                               const struct sysctl_gate *g, int value) {
+  if (!hr_caps_count(v))
     return NULL;
   if (g->exempt.max_value != HR_EXEMPT_ANY_VALUE && value > g->exempt.max_value)
     return NULL;
@@ -327,7 +337,8 @@ static const char *hr_gate_cap(const struct sysctl_gate *g, int value) {
  * from one that reached the same data another way: pppd_kallsyms leaks through
  * a set-uid helper rather than through anything the account holds, declares no
  * bypass, and must not be credited to a capability it never needed. */
-static int hr_gate_exempt(const struct hardening_report *r, int g,
+static int hr_gate_exempt(const struct kasld_vantage *v,
+                          const struct hardening_report *r, int g,
                           struct hr_gate *hg, const struct component_log *cl) {
   if (g == GATE_DMESG_RESTRICT) {
     switch (r->log_route) {
@@ -359,7 +370,7 @@ static int hr_gate_exempt(const struct hardening_report *r, int g,
     }
   }
 
-  const char *cap = hr_gate_cap(&gates[g], *gates[g].value_ptr);
+  const char *cap = hr_gate_cap(v, &gates[g], hg->value);
   if (!cap || !meta_get(&cl->meta, "bypass"))
     return 0;
   hg->exempt_kind = HR_EXEMPT_CAPABILITY;
@@ -373,7 +384,8 @@ static int hr_gate_exempt(const struct hardening_report *r, int g,
 /* Why a gate exempted the components it did: "read the ring buffer with
  * CAP_SYSLOG", "read /var/log/dmesg as a member of adm", "this account holds
  * CAP_PERFMON". */
-static void hr_exemption_text(const struct hr_gate *hg, char *out, size_t sz) {
+static void hr_exemption_text(const struct kasld_vantage *v,
+                              const struct hr_gate *hg, char *out, size_t sz) {
   out[0] = '\0';
   switch (hg->exempt_kind) {
   case HR_EXEMPT_CAPABILITY:
@@ -384,7 +396,7 @@ static void hr_exemption_text(const struct hr_gate *hg, char *out, size_t sz) {
     break;
   case HR_EXEMPT_GROUP:
     snprintf(out, sz, "read %s as a member of ", hg->exempt_source);
-    hr_append_groups(out, sz, hg->exempt_gid, hg->n_exempt_gid);
+    hr_append_groups(v, out, sz, hg->exempt_gid, hg->n_exempt_gid);
     break;
   case HR_EXEMPT_ACCOUNT:
     snprintf(out, sz, "read %s by this account's own access",
@@ -396,13 +408,6 @@ static void hr_exemption_text(const struct hr_gate *hg, char *out, size_t sz) {
 }
 
 static const int ngates = GATE__COUNT;
-
-static int sysctl_gate_active(const struct sysctl_gate *g) {
-  /* value_ptr can be NULL if its load-time relocation was not applied; treat an
-   * unreadable gate as inactive rather than dereferencing it. */
-  return g->value_ptr && kasld_hardening_known(*g->value_ptr) &&
-         *g->value_ptr >= g->threshold;
-}
 
 /* Check if a component's sysctl meta matches a given gate */
 static int component_has_gate(const struct component_log *cl,
@@ -444,10 +449,10 @@ static int has_mitigation_keys(const struct component_meta *m) {
   return 0;
 }
 
-/* Walk the component logs / scalar facts / sysctl gates once and populate the
+/* Walk the report's components and the sysctl gates once and populate the
  * hardening model. The text/json/markdown renderers below all consume this, so
  * the section-derivation logic lives here only. The collection order matches
- * the source arrays (comp_logs order, gate order) so each renderer's output
+ * the source arrays (discovery order, gate order) so each renderer's output
  * order is preserved. */
 /* Attribute a perf denial to a seccomp filter rather than perf_event_paranoid:
  * the component was access-denied and declares a `perf_event_paranoid>=N` gate,
@@ -478,7 +483,8 @@ static int seccomp_blocked_perf(const struct component_log *cl, int seccomp,
  * have gated it, so its denial is not attributable. That exclusion keeps an
  * ordinary DAC denial — a file whose mode or group excludes this uid — from
  * being credited to a policy. */
-static int declared_sysctl_gates_permit(const struct component_log *cl) {
+static int declared_sysctl_gates_permit(const struct kasld_hardening *h,
+                                        const struct component_log *cl) {
   const char *vals[8];
   int n = meta_get_all(&cl->meta, "sysctl", vals, 8);
   if (n == 0)
@@ -492,20 +498,19 @@ static int declared_sysctl_gates_permit(const struct component_log *cl) {
       int thr;
       if (sscanf(vals[i] + nlen, ">=%d", &thr) != 1)
         continue;
-      if (!gates[g].value_ptr)
-        return 0;
+      const int value = gate_value(h, &gates[g]);
       /* A knob that is merely absent leaves the denial unexplained, so nothing
        * can be attributed. A knob whose read was REFUSED is different: these
        * files are world-readable, so the refusal is itself the policy acting on
        * this vantage — the knob's value stays unknown, but the mechanism no
        * longer is. */
-      if (*gates[g].value_ptr == KASLD_SYSCTL_DENIED) {
+      if (value == KASLD_SYSCTL_DENIED) {
         checked++;
         continue;
       }
-      if (!kasld_hardening_known(*gates[g].value_ptr))
+      if (!kasld_hardening_known(value))
         return 0;
-      if (*gates[g].value_ptr >= thr)
+      if (value >= thr)
         return 0; /* this knob was blocking — it explains the denial */
       checked++;
     }
@@ -520,11 +525,12 @@ static int declared_sysctl_gates_permit(const struct component_log *cl) {
  * when nothing the component declares explains it; an unobservable LSM is
  * never credited. */
 static int mac_blocked(const struct component_log *cl,
-                       const struct kasld_vantage *v, int host_paranoid) {
+                       const struct kasld_environment *env) {
   return cl->outcome == OUTCOME_ACCESS_DENIED &&
-         kasld_vantage_mac_enforcing(v) &&
-         !seccomp_blocked_perf(cl, v->seccomp, host_paranoid) &&
-         declared_sysctl_gates_permit(cl);
+         kasld_vantage_mac_enforcing(&env->vantage) &&
+         !seccomp_blocked_perf(cl, env->vantage.seccomp,
+                               env->hardening.perf_event_paranoid) &&
+         declared_sysctl_gates_permit(&env->hardening, cl);
 }
 
 /* Leave-one-out projection: re-resolve the guaranteed window with every
@@ -549,47 +555,43 @@ static void project_skipping(const char *const *all, int nall,
   kasld_project_posture(ex, n, out);
 }
 
-void build_hardening_report(struct hardening_report *r) {
-  memset(r, 0, sizeof(*r));
-  hr_settle_log_route(r);
+void build_hardening_report(const struct kasld_report *rep,
+                            struct hardening_report *r) {
+  /* The snapshot was taken before the components ran, so the settings and the
+   * confinement weighed here are those they ran under. */
+  const struct kasld_environment *env = rep->environment;
+  const struct kasld_vantage *vant = &env->vantage;
+  const int host_paranoid = env->hardening.perf_event_paranoid;
+  const struct component_log *logs = rep->components->slots;
+  const int n_logs = rep->components->n_slots;
 
-  /* Container confinement, for attributing perf denials to seccomp (below).
-   * From the snapshot taken before the components ran, so the confinement
-   * weighed here is the confinement they ran under. */
-  const struct kasld_vantage *vant = &kasld_env.vantage;
-  int host_paranoid = kasld_env.hardening.perf_event_paranoid;
+  memset(r, 0, sizeof(*r));
+  hr_settle_log_route(vant, r);
 
   /* Exposure: the components the report's counts are shares of. */
-  for (int i = 0; i < num_components; i++) {
-    if (!comp_logs[i].ran)
+  for (int i = 0; i < n_logs; i++) {
+    if (!logs[i].ran)
       continue;
-    if (!hr_in_exposure(&comp_logs[i]))
+    if (!hr_in_exposure(&logs[i]))
       continue;
     r->total++;
-    if (comp_logs[i].outcome == OUTCOME_SUCCESS)
+    if (logs[i].outcome == OUTCOME_SUCCESS)
       r->succeeded++;
   }
 
-  /* KASLR posture: collect randomization-failure witnesses (raw origins) and
-   * note a deliberate virt opt-out, then resolve the prioritised state
-   * (unsupported > disabled > randomization_failed > active). */
-  int opt_out = 0;
-  for (int i = 0; i < num_scalar_facts; i++) {
-    if (scalar_facts[i].value == 0)
-      continue;
-    if (scalar_facts[i].fact == SF_VIRT_KASLR_RANDOMIZATION_FAILED) {
-      if (r->n_rand_detectors < HR_NAME_MAX)
-        r->rand_detectors[r->n_rand_detectors++] =
-            kasld_origin_name(scalar_facts[i].origin);
-    } else if (scalar_facts[i].fact == SF_VIRT_KASLR_DISABLED) {
-      opt_out = 1;
-    }
-  }
+  /* KASLR posture: the witnesses to a failed randomization, then the
+   * prioritised state (unsupported > disabled > randomization_failed >
+   * active). */
+  for (int i = 0; i < rep->components->n_kaslr_failed_by &&
+                  r->n_rand_detectors < HR_NAME_MAX;
+       i++)
+    r->rand_detectors[r->n_rand_detectors++] =
+        rep->components->kaslr_failed_by[i];
   if (!KASLR_SUPPORTED) {
     r->posture = HR_POSTURE_UNSUPPORTED;
     r->slot_entropy_zero = 1;
     r->kernel_at_default = 0;
-  } else if (opt_out) {
+  } else if (rep->components->n_kaslr_off_by > 0) {
     r->posture = HR_POSTURE_DISABLED;
     r->slot_entropy_zero = 1;
     r->kernel_at_default = 1;
@@ -603,20 +605,17 @@ void build_hardening_report(struct hardening_report *r) {
     r->kernel_at_default = 0;
   }
 
-  if (render_report()) {
-    r->text_order = render_report()->facts.text_order;
-    r->text_order_conf = render_report()->facts.text_order_conf;
-  }
+  r->text_order = rep->facts.text_order;
+  r->text_order_conf = rep->facts.text_order_conf;
 
   /* Active defenses: one row per readable gate with >= 1 gated component.
    * Full counts and the (capped) name lists are kept separately so text can
    * say "blocked N of M" while json dumps the arrays. */
   for (int g = 0; g < ngates; g++) {
-    if (!gates[g].value_ptr)
-      continue;
-    if (!kasld_hardening_known(*gates[g].value_ptr)) {
-      for (int i = 0; i < num_components && r->n_unread < HR_GATES_MAX; i++) {
-        if (comp_logs[i].ran && component_has_gate(&comp_logs[i], &gates[g])) {
+    const int value = gate_value(&env->hardening, &gates[g]);
+    if (!kasld_hardening_known(value)) {
+      for (int i = 0; i < n_logs && r->n_unread < HR_GATES_MAX; i++) {
+        if (logs[i].ran && component_has_gate(&logs[i], &gates[g])) {
           r->unread[r->n_unread++] = gates[g].display;
           break;
         }
@@ -627,34 +626,33 @@ void build_hardening_report(struct hardening_report *r) {
     memset(&hg, 0, sizeof(hg));
     hg.display = gates[g].display;
     hg.surface = gates[g].surface;
-    hg.value = *gates[g].value_ptr;
+    hg.value = value;
     hg.threshold = gates[g].threshold;
-    hg.active = sysctl_gate_active(&gates[g]);
-    for (int i = 0; i < num_components; i++) {
-      if (!comp_logs[i].ran)
+    hg.active = value >= gates[g].threshold;
+    for (int i = 0; i < n_logs; i++) {
+      if (!logs[i].ran)
         continue;
-      if (!component_has_gate(&comp_logs[i], &gates[g]))
+      if (!component_has_gate(&logs[i], &gates[g]))
         continue;
       hg.gated++;
       if (hg.n_gated_names < HR_NAME_MAX)
-        hg.gated_names[hg.n_gated_names++] = comp_logs[i].name;
-      if (comp_logs[i].outcome == OUTCOME_ACCESS_DENIED &&
+        hg.gated_names[hg.n_gated_names++] = logs[i].name;
+      if (logs[i].outcome == OUTCOME_ACCESS_DENIED &&
           !(g == GATE_PERF_EVENT_PARANOID &&
-            seccomp_blocked_perf(&comp_logs[i], vant->seccomp,
-                                 host_paranoid)) &&
-          !mac_blocked(&comp_logs[i], vant, host_paranoid)) {
+            seccomp_blocked_perf(&logs[i], vant->seccomp, host_paranoid)) &&
+          !mac_blocked(&logs[i], env)) {
         /* Credit a knob only when it actually blocked the component. A
          * seccomp-blocked perf denial goes to the seccomp gate below, and a
          * denial no declared knob explains goes to the MAC gate, rather than
          * either being blamed on a knob that was not at a blocking level. */
         hg.blocked++;
         if (hg.n_blocked_names < HR_NAME_MAX)
-          hg.blocked_names[hg.n_blocked_names++] = comp_logs[i].name;
-      } else if (comp_logs[i].outcome == OUTCOME_SUCCESS) {
-        if (hg.active && hr_gate_exempt(r, g, &hg, &comp_logs[i])) {
+          hg.blocked_names[hg.n_blocked_names++] = logs[i].name;
+      } else if (logs[i].outcome == OUTCOME_SUCCESS) {
+        if (hg.active && hr_gate_exempt(vant, r, g, &hg, &logs[i])) {
           hg.exempt++;
           if (hg.n_exempt_names < HR_NAME_MAX)
-            hg.exempt_names[hg.n_exempt_names++] = comp_logs[i].name;
+            hg.exempt_names[hg.n_exempt_names++] = logs[i].name;
           /* The gate's own row counts every component it gates, as its gated,
            * blocked and bypassed totals do. The report-level figure is a share
            * of the exposure instead, since that is what the headline states it
@@ -662,20 +660,19 @@ void build_hardening_report(struct hardening_report *r) {
            * afterwards, which could not tell which of them to leave out; only
            * this gate credits an exemption, so no component is counted twice.
            */
-          if (hr_in_exposure(&comp_logs[i]))
+          if (hr_in_exposure(&logs[i]))
             r->exempt++;
           continue;
         }
         hg.bypassed++;
         if (hg.n_bypassed_names < HR_NAME_MAX)
-          hg.bypassed_names[hg.n_bypassed_names++] = comp_logs[i].name;
-        if (meta_get(&comp_logs[i].meta, "fallback")) {
+          hg.bypassed_names[hg.n_bypassed_names++] = logs[i].name;
+        if (meta_get(&logs[i].meta, "fallback")) {
           hg.fallback++;
-        } else if (hg.n_silenced < HR_NAME_MAX &&
-                   hr_in_exposure(&comp_logs[i])) {
+        } else if (hg.n_silenced < HR_NAME_MAX && hr_in_exposure(&logs[i])) {
           /* No fallback source, so enabling the gate actually removes this leak
            * — the exclude set for the counterfactual projection. */
-          hg.silenced_names[hg.n_silenced++] = comp_logs[i].name;
+          hg.silenced_names[hg.n_silenced++] = logs[i].name;
         }
       }
     }
@@ -701,17 +698,17 @@ void build_hardening_report(struct hardening_report *r) {
     sg.surface = "seccomp";
     sg.active = 1;
     sg.value = vant->seccomp;
-    for (int i = 0; i < num_components; i++) {
-      if (!comp_logs[i].ran)
+    for (int i = 0; i < n_logs; i++) {
+      if (!logs[i].ran)
         continue;
-      if (!seccomp_blocked_perf(&comp_logs[i], vant->seccomp, host_paranoid))
+      if (!seccomp_blocked_perf(&logs[i], vant->seccomp, host_paranoid))
         continue;
       sg.gated++;
       sg.blocked++;
       if (sg.n_gated_names < HR_NAME_MAX)
-        sg.gated_names[sg.n_gated_names++] = comp_logs[i].name;
+        sg.gated_names[sg.n_gated_names++] = logs[i].name;
       if (sg.n_blocked_names < HR_NAME_MAX)
-        sg.blocked_names[sg.n_blocked_names++] = comp_logs[i].name;
+        sg.blocked_names[sg.n_blocked_names++] = logs[i].name;
     }
     if (sg.gated > 0 && r->n_gates < HR_GATES_MAX)
       r->gates[r->n_gates++] = sg;
@@ -729,23 +726,23 @@ void build_hardening_report(struct hardening_report *r) {
     mg.surface = HR_SURFACE_MAC;
     mg.active = 1;
     mg.value = 1;
-    for (int i = 0; i < num_components; i++) {
-      if (!comp_logs[i].ran)
+    for (int i = 0; i < n_logs; i++) {
+      if (!logs[i].ran)
         continue;
-      if (!mac_blocked(&comp_logs[i], vant, host_paranoid))
+      if (!mac_blocked(&logs[i], env))
         continue;
       mg.gated++;
       mg.blocked++;
       if (mg.n_gated_names < HR_NAME_MAX)
-        mg.gated_names[mg.n_gated_names++] = comp_logs[i].name;
+        mg.gated_names[mg.n_gated_names++] = logs[i].name;
       if (mg.n_blocked_names < HR_NAME_MAX)
-        mg.blocked_names[mg.n_blocked_names++] = comp_logs[i].name;
+        mg.blocked_names[mg.n_blocked_names++] = logs[i].name;
     }
     if (mg.gated > 0 && r->n_gates < HR_GATES_MAX)
       r->gates[r->n_gates++] = mg;
   }
 
-  r->lockdown = kasld_env.hardening.lockdown;
+  r->lockdown = env->hardening.lockdown;
 
   /* Available hardening. Gate suggestions (inactive gate with gated
    * components), the lockdown suggestion, and the world-readable-log
@@ -804,22 +801,22 @@ void build_hardening_report(struct hardening_report *r) {
    * leaks require, from the level each declares -- so the mode and the impact
    * count below rest on the same set, and a gated leak that ran without
    * succeeding still names the mode that would close it. */
-  if (kasld_env.hardening.lockdown < LOCKDOWN_INTEGRITY) {
+  if (env->hardening.lockdown < LOCKDOWN_INTEGRITY) {
     int lockdown_gated = 0;
     int suggest_mode = LOCKDOWN_INTEGRITY;
-    for (int i = 0; i < num_components; i++) {
-      if (!comp_logs[i].ran)
+    for (int i = 0; i < n_logs; i++) {
+      if (!logs[i].ran)
         continue;
-      const char *ld = meta_get(&comp_logs[i].meta, "lockdown");
+      const char *ld = meta_get(&logs[i].meta, "lockdown");
       if (!ld)
         continue;
       lockdown_gated++;
       if (strcmp(ld, "confidentiality") == 0)
         suggest_mode = LOCKDOWN_CONFIDENTIALITY;
-      if (comp_logs[i].outcome == OUTCOME_SUCCESS &&
-          !meta_get(&comp_logs[i].meta, "fallback") && n_ld < MAX_COMPONENTS &&
-          hr_in_exposure(&comp_logs[i]))
-        ld_sil[n_ld++] = comp_logs[i].name;
+      if (logs[i].outcome == OUTCOME_SUCCESS &&
+          !meta_get(&logs[i].meta, "fallback") && n_ld < MAX_COMPONENTS &&
+          hr_in_exposure(&logs[i]))
+        ld_sil[n_ld++] = logs[i].name;
     }
     if (lockdown_gated > 0) {
       r->suggest_lockdown = 1;
@@ -839,23 +836,22 @@ void build_hardening_report(struct hardening_report *r) {
    * this run took through such a copy; a run that read the log some other way
    * forfeits nothing by it, and says so by carrying no projection. */
   for (int i = 0; i < KASLD_N_ORACLES; i++)
-    if (kasld_oracles[i].kernel_log && kasld_env.vantage.oracle_reach[i].world)
+    if (kasld_oracles[i].kernel_log && env->vantage.oracle_reach[i].world)
       r->world_log_copy[r->n_world_log_copies++] = i;
   if (r->n_world_log_copies > 0) {
     r->suggest_world_log = 1;
-    if (kasld_env.hardening.dmesg_restrict >= 1 &&
-        r->log_route == HR_LOG_WORLD) {
-      for (int i = 0; i < num_components; i++) {
-        if (!comp_logs[i].ran || comp_logs[i].outcome != OUTCOME_SUCCESS)
+    if (env->hardening.dmesg_restrict >= 1 && r->log_route == HR_LOG_WORLD) {
+      for (int i = 0; i < n_logs; i++) {
+        if (!logs[i].ran || logs[i].outcome != OUTCOME_SUCCESS)
           continue;
-        if (!component_has_gate(&comp_logs[i], &gates[GATE_DMESG_RESTRICT]))
+        if (!component_has_gate(&logs[i], &gates[GATE_DMESG_RESTRICT]))
           continue;
-        if (!meta_get(&comp_logs[i].meta, "fallback"))
+        if (!meta_get(&logs[i].meta, "fallback"))
           continue;
-        if (!hr_in_exposure(&comp_logs[i]))
+        if (!hr_in_exposure(&logs[i]))
           continue;
         if (n_dm < MAX_COMPONENTS)
-          dm_sil[n_dm++] = comp_logs[i].name;
+          dm_sil[n_dm++] = logs[i].name;
       }
     }
     r->world_log_silences = n_dm;
@@ -952,41 +948,41 @@ void build_hardening_report(struct hardening_report *r) {
    * "or blocked" covers; it arrives as either exit class depending on whether
    * the control denied the source or defeated the technique, so the
    * disposition decides it rather than the outcome. */
-  for (int i = 0; i < num_components; i++) {
-    if (!comp_logs[i].ran)
+  for (int i = 0; i < n_logs; i++) {
+    if (!logs[i].ran)
       continue;
-    const char *patch = meta_get(&comp_logs[i].meta, "patch");
-    const char *cve = meta_get(&comp_logs[i].meta, "cve");
+    const char *patch = meta_get(&logs[i].meta, "patch");
+    const char *cve = meta_get(&logs[i].meta, "cve");
     if (!patch && !cve)
       continue;
     r->vuln_total++;
-    if (comp_logs[i].outcome == OUTCOME_SUCCESS) {
+    if (logs[i].outcome == OUTCOME_SUCCESS) {
       r->vuln_succeeded++;
       if (r->n_vulns < HR_VULNS_MAX) {
-        r->vulns[r->n_vulns].name = comp_logs[i].name;
+        r->vulns[r->n_vulns].name = logs[i].name;
         r->vulns[r->n_vulns].cve = cve;
         r->vulns[r->n_vulns].patch = patch;
         r->n_vulns++;
       }
       continue;
     }
-    if (comp_logs[i].disposition.category == DISP_MITIGATION)
+    if (logs[i].disposition.category == DISP_MITIGATION)
       r->vuln_quiet++;
-    else if (comp_logs[i].outcome == OUTCOME_NO_RESULT &&
-             comp_logs[i].disposition.category != DISP_INCONCLUSIVE)
+    else if (logs[i].outcome == OUTCOME_NO_RESULT &&
+             logs[i].disposition.category != DISP_INCONCLUSIVE)
       r->vuln_quiet++;
     else
       r->vuln_na++;
   }
 
   /* Compile-time attack surface: succeeded components with config= keys. */
-  for (int i = 0; i < num_components; i++) {
-    if (!comp_logs[i].ran)
+  for (int i = 0; i < n_logs; i++) {
+    if (!logs[i].ran)
       continue;
-    if (comp_logs[i].outcome != OUTCOME_SUCCESS)
+    if (logs[i].outcome != OUTCOME_SUCCESS)
       continue;
     const char *configs[4];
-    int ncfg = meta_get_all(&comp_logs[i].meta, "config", configs, 4);
+    int ncfg = meta_get_all(&logs[i].meta, "config", configs, 4);
     if (ncfg == 0)
       continue;
     /* Observed only. The loop above already skipped everything that is not
@@ -997,7 +993,7 @@ void build_hardening_report(struct hardening_report *r) {
      * depending on two loops agreeing forever. */
     const char *d = component_disclosed(i);
     for (int j = 0; j < ncfg && r->n_surface < HR_SURFACE_MAX; j++) {
-      r->surface[r->n_surface].name = comp_logs[i].name;
+      r->surface[r->n_surface].name = logs[i].name;
       r->surface[r->n_surface].config = configs[j];
       r->surface[r->n_surface].discloses = d;
       r->n_surface++;
@@ -1008,44 +1004,44 @@ void build_hardening_report(struct hardening_report *r) {
    * Scoped by method on purpose, NOT by the exposure: this section is about
    * techniques that need a hardware feature, so one that reports only a fact
    * about the CPU belongs in it and carries its declared disclosure. */
-  for (int i = 0; i < num_components; i++) {
-    if (!comp_logs[i].ran)
+  for (int i = 0; i < n_logs; i++) {
+    if (!logs[i].ran)
       continue;
-    const char *hw = meta_get(&comp_logs[i].meta, "hardware");
+    const char *hw = meta_get(&logs[i].meta, "hardware");
     if (!hw)
       continue;
-    const char *method = meta_get(&comp_logs[i].meta, "method");
+    const char *method = meta_get(&logs[i].meta, "method");
     if (!method || strcmp(method, "detection") == 0)
       continue;
     if (r->n_hw < HR_HW_MAX) {
-      r->hw[r->n_hw].name = comp_logs[i].name;
+      r->hw[r->n_hw].name = logs[i].name;
       r->hw[r->n_hw].hardware = hw;
       {
         const char *hd = component_disclosed(i);
         if (!hd)
-          hd = disclosure_descr(meta_get(&comp_logs[i].meta, "discloses"));
+          hd = disclosure_descr(meta_get(&logs[i].meta, "discloses"));
         r->hw[r->n_hw].discloses = hd;
       }
-      r->hw[r->n_hw].succeeded = (comp_logs[i].outcome == OUTCOME_SUCCESS);
+      r->hw[r->n_hw].succeeded = (logs[i].outcome == OUTCOME_SUCCESS);
       r->n_hw++;
-      if (comp_logs[i].outcome == OUTCOME_SUCCESS)
+      if (logs[i].outcome == OUTCOME_SUCCESS)
         r->hw_succeeded++;
     }
   }
 
   /* No known mitigation: succeeded components in the exposure with no
    * mitigation key. */
-  for (int i = 0; i < num_components; i++) {
-    if (!comp_logs[i].ran)
+  for (int i = 0; i < n_logs; i++) {
+    if (!logs[i].ran)
       continue;
-    if (comp_logs[i].outcome != OUTCOME_SUCCESS)
+    if (logs[i].outcome != OUTCOME_SUCCESS)
       continue;
-    if (!hr_in_exposure(&comp_logs[i]))
+    if (!hr_in_exposure(&logs[i]))
       continue;
-    if (has_mitigation_keys(&comp_logs[i].meta))
+    if (has_mitigation_keys(&logs[i].meta))
       continue;
     if (r->n_nomit < HR_NOMIT_MAX) {
-      r->nomit[r->n_nomit].name = comp_logs[i].name;
+      r->nomit[r->n_nomit].name = logs[i].name;
       /* Every component reaching here is OUTCOME_SUCCESS, so it disclosed
        * something the orchestrator parsed and attributed. Read the kind off
        * those records rather than off the component's own `addr:` claim, which
@@ -1061,13 +1057,13 @@ void build_hardening_report(struct hardening_report *r) {
    * leak this run (a `mitigation` disposition). Runtime observation, not the
    * static "this leak could be gated by X" inference the sysctl gates and meta
    * carry. */
-  for (int i = 0; i < num_components && r->n_confirmed < HR_NAME_MAX; i++) {
-    if (!comp_logs[i].ran)
+  for (int i = 0; i < n_logs && r->n_confirmed < HR_NAME_MAX; i++) {
+    if (!logs[i].ran)
       continue;
-    const struct component_disposition *d = &comp_logs[i].disposition;
+    const struct component_disposition *d = &logs[i].disposition;
     if (d->category != DISP_MITIGATION)
       continue;
-    r->confirmed[r->n_confirmed].component = comp_logs[i].name;
+    r->confirmed[r->n_confirmed].component = logs[i].name;
     r->confirmed[r->n_confirmed].gate = d->gate;
     r->confirmed[r->n_confirmed].message = d->message[0] ? d->message : NULL;
     r->n_confirmed++;
@@ -1197,7 +1193,8 @@ static void print_necessity(int silences, int exposure, int all_v, int skip_v,
  * shape per kind: {"kind": "capability", "capability": "CAP_SYSLOG"};
  * {"kind": "group", "groups": [{"gid": 4, "name": "adm"}]}, `name` null where
  * nothing named the gid; {"kind": "account"} for the account's own access. */
-static void json_print_exemption(const struct hr_gate *hg) {
+static void json_print_exemption(const struct kasld_vantage *v,
+                                 const struct hr_gate *hg) {
   switch (hg->exempt_kind) {
   case HR_EXEMPT_CAPABILITY:
     printf("{\"kind\": \"capability\", \"capability\": ");
@@ -1207,7 +1204,7 @@ static void json_print_exemption(const struct hr_gate *hg) {
   case HR_EXEMPT_GROUP:
     printf("{\"kind\": \"group\", \"groups\": [");
     for (int k = 0; k < hg->n_exempt_gid; k++) {
-      const char *name = hr_group_name(hg->exempt_gid[k]);
+      const char *name = hr_group_name(v, hg->exempt_gid[k]);
       printf("%s{\"gid\": %lu, \"name\": ", k ? ", " : "", hg->exempt_gid[k]);
       if (name)
         json_print_escaped(name);
@@ -1332,13 +1329,14 @@ static void print_surface_configs(const struct hardening_report *rep, int i,
  * lead and wrapped under the first rather than truncated, for the reason the
  * config listing wraps -- a copy dropped for width is one the reader leaves
  * open. */
-static void print_world_log_copies(const struct hardening_report *r) {
+static void print_world_log_copies(const struct kasld_vantage *v,
+                                   const struct hardening_report *r) {
   static const char lead[] = "    readable by any account: ";
   const int indent = (int)sizeof lead - 1;
   int col = indent;
   printf("%s", lead);
   for (int k = 0; k < r->n_world_log_copies; k++) {
-    const char *p = kasld_env.vantage.oracle_path[r->world_log_copy[k]];
+    const char *p = v->oracle_path[r->world_log_copy[k]];
     int w = (int)strlen(p) + (k ? 2 : 0);
     if (k && col + w > KASLD_READOUT_COLS) {
       printf(",\n%*s%s", indent, "", p);
@@ -1353,13 +1351,13 @@ static void print_world_log_copies(const struct hardening_report *r) {
 
 /* The same copies as one run of prose, for the formats that carry the
  * suggestion's detail as a single string, each path wrapped in `quote`. */
-static void append_world_log_copies(char *out, size_t sz,
-                                    const struct hardening_report *r,
+static void append_world_log_copies(const struct kasld_vantage *v, char *out,
+                                    size_t sz, const struct hardening_report *r,
                                     const char *quote) {
   for (int k = 0; k < r->n_world_log_copies; k++) {
     size_t len = strlen(out);
     snprintf(out + len, sz - len, "%s%s%s%s", k ? ", " : "", quote,
-             kasld_env.vantage.oracle_path[r->world_log_copy[k]], quote);
+             v->oracle_path[r->world_log_copy[k]], quote);
   }
 }
 
@@ -1371,11 +1369,11 @@ static void append_world_log_copies(char *out, size_t sz,
 /* The world-readable-log detail as one string, the same in every format that
  * carries it as one: the copies, why they matter, and how many of this run's
  * leaks went through them. */
-static void hr_world_log_detail(char *out, size_t sz,
-                                const struct hardening_report *r,
+static void hr_world_log_detail(const struct kasld_vantage *v, char *out,
+                                size_t sz, const struct hardening_report *r,
                                 const char *quote) {
   snprintf(out, sz, "readable by any account: ");
-  append_world_log_copies(out, sz, r, quote);
+  append_world_log_copies(v, out, sz, r, quote);
   size_t len = strlen(out);
   snprintf(out + len, sz - len, "; %s", HR_WORLD_LOG_WHY);
   if (r->world_log_silences > 0) {
@@ -1386,22 +1384,27 @@ static void hr_world_log_detail(char *out, size_t sz,
   }
 }
 
-void render_hardening_text(void) {
-  printf("\n%s========================================%s\n", c(C_BOLD),
-         c(C_RESET));
-  printf("%s Hardening Assessment%s\n", c(C_BOLD), c(C_RESET));
-  printf("%s========================================%s\n\n", c(C_BOLD),
-         c(C_RESET));
+void render_hardening_text(const struct kasld_report *report,
+                           const struct kasld_style *st) {
+  const struct kasld_vantage *vant = &report->environment->vantage;
+
+  printf("\n%s========================================%s\n",
+         style_color(st, C_BOLD), style_color(st, C_RESET));
+  printf("%s Hardening Assessment%s\n", style_color(st, C_BOLD),
+         style_color(st, C_RESET));
+  printf("%s========================================%s\n\n",
+         style_color(st, C_BOLD), style_color(st, C_RESET));
 
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  build_hardening_report(report, &rep);
 
   /* A leak taken through the account's own privilege did not get past a
    * defense, so where there are any the headline says how many rather than
    * calling every success one against the defenses. */
   printf("Hardening assessment: %s%d of %d%s leak techniques succeeded",
-         rep.succeeded > 0 ? c(C_YELLOW) : c(C_GREEN), rep.succeeded, rep.total,
-         c(C_RESET));
+         rep.succeeded > 0 ? style_color(st, C_YELLOW)
+                           : style_color(st, C_GREEN),
+         rep.succeeded, rep.total, style_color(st, C_RESET));
   if (rep.exempt > 0)
     printf(", %d of them through this account's own privileges.\n\n",
            rep.exempt);
@@ -1417,14 +1420,15 @@ void render_hardening_text(void) {
    * blank space, and a host whose every technique was denied before reaching a
    * control renders identically to one that defended nothing. */
   printf("%sConfirmed active mitigations%s (observed to defeat a leak):\n",
-         c(C_BOLD), c(C_RESET));
+         style_color(st, C_BOLD), style_color(st, C_RESET));
   if (rep.n_confirmed == 0)
     printf("  %sNone observed - not evidence that no mitigation is active.%s\n",
-           c(C_DIM), c(C_RESET));
+           style_color(st, C_DIM), style_color(st, C_RESET));
   for (int i = 0; i < rep.n_confirmed; i++) {
     printf("  %s — %s", rep.confirmed[i].gate, rep.confirmed[i].component);
     if (rep.confirmed[i].message)
-      printf(" %s(%s)%s", c(C_DIM), rep.confirmed[i].message, c(C_RESET));
+      printf(" %s(%s)%s", style_color(st, C_DIM), rep.confirmed[i].message,
+             style_color(st, C_RESET));
     printf("\n");
   }
   printf("\n");
@@ -1446,30 +1450,32 @@ void render_hardening_text(void) {
    * failure and also runs unmoved -- and disabled outranks failed, so there the
    * statements below would be false. */
   if (rep.posture == HR_POSTURE_RANDOMIZATION_FAILED) {
-    printf("%sKASLR posture:%s\n", c(C_BOLD), c(C_RESET));
+    printf("%sKASLR posture:%s\n", style_color(st, C_BOLD),
+           style_color(st, C_RESET));
     printf("  %s** KASLR randomization failed - random offset not applied "
            "at boot **%s\n",
-           c(C_YELLOW), c(C_RESET));
+           style_color(st, C_YELLOW), style_color(st, C_RESET));
     printf("  Detected by:\n");
     for (int i = 0; i < rep.n_rand_detectors; i++)
       printf("    %s\n",
              rep.rand_detectors[i][0] ? rep.rand_detectors[i] : "(unknown)");
     printf("  Effective KASLR slot entropy: %s0 bits%s "
            "(kernel at firmware-determined position).\n",
-           c(C_YELLOW), c(C_RESET));
+           style_color(st, C_YELLOW), style_color(st, C_RESET));
     printf("  %sNote: the kernel is NOT at the link-time default. The "
            "position is deterministic per (firmware, kernel build, "
            "hardware) - an operator with a previously-captured slide on "
            "this machine can re-use it on subsequent boots without "
            "re-leaking.%s\n",
-           c(C_DIM), c(C_RESET));
+           style_color(st, C_DIM), style_color(st, C_RESET));
     printf("\n");
   }
 
   /* Kernel-text function ordering + what it means for symbol resolution.
    * Shown only when determined; absence means "be conservative". */
   if (rep.text_order) {
-    printf("%sFunction layout:%s\n", c(C_BOLD), c(C_RESET));
+    printf("%sFunction layout:%s\n", style_color(st, C_BOLD),
+           style_color(st, C_RESET));
     printf("  text ordering:      %-30s [%s]\n",
            text_order_label(rep.text_order),
            text_order_source(rep.text_order_conf));
@@ -1479,7 +1485,8 @@ void render_hardening_text(void) {
   }
 
   /* ---- Section 1: Active Defenses ---- */
-  printf("%sActive defenses:%s\n", c(C_BOLD), c(C_RESET));
+  printf("%sActive defenses:%s\n", style_color(st, C_BOLD),
+         style_color(st, C_RESET));
 
   int any_active = 0;
 
@@ -1504,8 +1511,10 @@ void render_hardening_text(void) {
       else
         snprintf(vcol, sizeof(vcol), "%-6s", "");
       printf("  %-34s %s %s%s%s  ", hg->display, vcol,
-             circumvented ? c(C_YELLOW) : c(C_GREEN),
-             circumvented ? GLYPH_WARN : GLYPH_OK, c(C_RESET));
+             circumvented ? style_color(st, C_YELLOW)
+                          : style_color(st, C_GREEN),
+             circumvented ? STYLE_WARN(st) : STYLE_OK(st),
+             style_color(st, C_RESET));
       if (blocked > 0 && blocked <= 5) {
         printf("blocked ");
         for (int n = 0; n < hg->n_blocked_names; n++) {
@@ -1523,7 +1532,7 @@ void render_hardening_text(void) {
       }
       if (hg->exempt > 0) {
         char why[HR_GROUPS_TEXT_MAX + 64];
-        hr_exemption_text(hg, why, sizeof why);
+        hr_exemption_text(vant, hg, why, sizeof why);
         printf("%s%d exempt: %s", blocked > 0 || bypassed > 0 ? "; " : "",
                hg->exempt, why);
       }
@@ -1536,7 +1545,8 @@ void render_hardening_text(void) {
        * silently omit it. */
       any_active = 1;
       printf("  %-34s = %-4d %s%s%s  permissive - ", hg->display, hg->value,
-             c(C_YELLOW), GLYPH_FAIL, c(C_RESET));
+             style_color(st, C_YELLOW), STYLE_FAIL(st),
+             style_color(st, C_RESET));
       if (hg->n_bypassed_names > 0 && bypassed <= 5) {
         for (int n = 0; n < hg->n_bypassed_names; n++) {
           if (n > 0)
@@ -1571,17 +1581,20 @@ void render_hardening_text(void) {
    * nothing here is the only record of the state. */
   if (lockdown_str) {
     any_active = 1;
-    printf("  %-34s        %s%s%s  %s mode\n", "Kernel lockdown", c(C_GREEN),
-           GLYPH_OK, c(C_RESET), lockdown_str);
+    printf("  %-34s        %s%s%s  %s mode\n", "Kernel lockdown",
+           style_color(st, C_GREEN), STYLE_OK(st), style_color(st, C_RESET),
+           lockdown_str);
   }
 
   if (!any_active)
-    printf("  %s(no active runtime defenses)%s\n", c(C_DIM), c(C_RESET));
+    printf("  %s(no active runtime defenses)%s\n", style_color(st, C_DIM),
+           style_color(st, C_RESET));
 
   printf("\n");
 
   /* ---- Section 2: Available Hardening ---- */
-  printf("%sAvailable hardening:%s\n", c(C_BOLD), c(C_RESET));
+  printf("%sAvailable hardening:%s\n", style_color(st, C_BOLD),
+         style_color(st, C_RESET));
 
   /* Anchor: the current vs fully-hardened guaranteed posture. Each suggestion
    * below is then scored by how much of that gap it is load-bearing for (its
@@ -1600,19 +1613,22 @@ void render_hardening_text(void) {
     printf("  %sbase recoverable: %d bits now %s %d bits with all of "
            "the "
            "below applied%s\n",
-           c(C_DIM), rep.cur_vbits, GLYPH_ARROW, rep.all_vbits, c(C_RESET));
+           style_color(st, C_DIM), rep.cur_vbits, STYLE_ARROW(st),
+           rep.all_vbits, style_color(st, C_RESET));
   else if (vstated)
-    printf(
-        "  %sguaranteed base already at %d bits%s%s\n", c(C_DIM), rep.cur_vbits,
-        hr_has_suggestions(&rep) ? "; the below silence speculative-only leaks"
-                                 : "",
-        c(C_RESET));
+    printf("  %sguaranteed base already at %d bits%s%s\n",
+           style_color(st, C_DIM), rep.cur_vbits,
+           hr_has_suggestions(&rep)
+               ? "; the below silence speculative-only leaks"
+               : "",
+           style_color(st, C_RESET));
 
   for (int i = 0; i < rep.n_gate_suggestions; i++) {
     /* Enforcement surface trails the action, so a reader routes the change to
      * the lever it lives on (a sysctl differs from a boot parameter). */
-    printf("  %s%s%s Set %s = %d", c(C_CYAN), GLYPH_ARROW, c(C_RESET),
-           rep.gate_suggestions[i].display, rep.gate_suggestions[i].threshold);
+    printf("  %s%s%s Set %s = %d", style_color(st, C_CYAN), STYLE_ARROW(st),
+           style_color(st, C_RESET), rep.gate_suggestions[i].display,
+           rep.gate_suggestions[i].threshold);
     if (rep.gate_suggestions[i].surface)
       printf("  [%s]", rep.gate_suggestions[i].surface);
     printf("\n");
@@ -1625,8 +1641,8 @@ void render_hardening_text(void) {
   }
 
   if (rep.suggest_lockdown) {
-    printf("  %s%s%s Enable kernel lockdown (%s mode)  [%s]\n", c(C_CYAN),
-           GLYPH_ARROW, c(C_RESET),
+    printf("  %s%s%s Enable kernel lockdown (%s mode)  [%s]\n",
+           style_color(st, C_CYAN), STYLE_ARROW(st), style_color(st, C_RESET),
            rep.lockdown_suggest_mode >= LOCKDOWN_CONFIDENTIALITY
                ? "confidentiality"
                : "integrity",
@@ -1639,9 +1655,9 @@ void render_hardening_text(void) {
   }
 
   if (rep.suggest_world_log) {
-    printf("  %s%s%s %s  [%s]\n", c(C_CYAN), GLYPH_ARROW, c(C_RESET),
-           HR_ACTION_WORLD_LOG, HR_SURFACE_WORLD_LOG);
-    print_world_log_copies(&rep);
+    printf("  %s%s%s %s  [%s]\n", style_color(st, C_CYAN), STYLE_ARROW(st),
+           style_color(st, C_RESET), HR_ACTION_WORLD_LOG, HR_SURFACE_WORLD_LOG);
+    print_world_log_copies(vant, &rep);
     printf("    %s; set each mode where the file is written\n",
            HR_WORLD_LOG_WHY);
     if (rep.world_log_silences > 0)
@@ -1659,7 +1675,8 @@ void render_hardening_text(void) {
   printf("\n");
 
   /* ---- Section 3: Patched Vulnerabilities ---- */
-  printf("%sPatched vulnerabilities:%s\n", c(C_BOLD), c(C_RESET));
+  printf("%sPatched vulnerabilities:%s\n", style_color(st, C_BOLD),
+         style_color(st, C_RESET));
 
   if (rep.vuln_total == 0) {
     printf("  No vulnerability-based components in metadata.\n");
@@ -1673,8 +1690,8 @@ void render_hardening_text(void) {
              rep.vuln_na, rep.vuln_na == 1 ? "it" : "them");
     if (rep.vuln_succeeded > 0) {
       printf("  %s%d component%s succeeded%s - kernel may lack fixes for:\n",
-             c(C_YELLOW), rep.vuln_succeeded,
-             rep.vuln_succeeded == 1 ? "" : "s", c(C_RESET));
+             style_color(st, C_YELLOW), rep.vuln_succeeded,
+             rep.vuln_succeeded == 1 ? "" : "s", style_color(st, C_RESET));
       for (int i = 0; i < rep.n_vulns; i++) {
         printf("    %s", rep.vulns[i].name);
         if (rep.vulns[i].cve)
@@ -1694,7 +1711,8 @@ void render_hardening_text(void) {
   printf("\n");
 
   /* ---- Section 4: Compile-Time Attack Surface ---- */
-  printf("%sCompile-time attack surface:%s\n", c(C_BOLD), c(C_RESET));
+  printf("%sCompile-time attack surface:%s\n", style_color(st, C_BOLD),
+         style_color(st, C_RESET));
 
   if (rep.n_surface == 0) {
     printf("  No compile-time surface exposed.\n");
@@ -1757,13 +1775,14 @@ void render_hardening_text(void) {
       printf("  %sNote: on 64-bit architectures with decoupled KASLR, "
              "physical addresses alone cannot derive the kernel virtual text "
              "base.%s\n",
-             c(C_DIM), c(C_RESET));
+             style_color(st, C_DIM), style_color(st, C_RESET));
   }
 
   printf("\n");
 
   /* ---- Section 5: Hardware Side-Channels ---- */
-  printf("%sHardware side-channels:%s\n", c(C_BOLD), c(C_RESET));
+  printf("%sHardware side-channels:%s\n", style_color(st, C_BOLD),
+         style_color(st, C_RESET));
 
   if (rep.n_hw == 0) {
     printf("  No hardware-mitigated components.\n");
@@ -1772,8 +1791,9 @@ void render_hardening_text(void) {
            "active or attack not applicable).\n",
            rep.n_hw, rep.n_hw == 1 ? "" : "s");
   } else {
-    printf("  %s%d of %d%s hardware-gated components succeeded:\n", c(C_YELLOW),
-           rep.hw_succeeded, rep.n_hw, c(C_RESET));
+    printf("  %s%d of %d%s hardware-gated components succeeded:\n",
+           style_color(st, C_YELLOW), rep.hw_succeeded, rep.n_hw,
+           style_color(st, C_RESET));
     for (int i = 0; i < rep.n_hw; i++) {
       if (!rep.hw[i].succeeded)
         continue;
@@ -1795,7 +1815,8 @@ void render_hardening_text(void) {
   printf("\n");
 
   /* ---- Section 6: No Known Mitigation ---- */
-  printf("%sNo known mitigation:%s\n", c(C_BOLD), c(C_RESET));
+  printf("%sNo known mitigation:%s\n", style_color(st, C_BOLD),
+         style_color(st, C_RESET));
 
   if (rep.n_nomit == 0) {
     printf("  All components have at least one mitigation key.\n");
@@ -1837,11 +1858,13 @@ void render_hardening_text(void) {
   printf("\n");
 }
 
-void render_hardening_json(void) {
+void render_hardening_json(const struct kasld_report *report) {
+  const struct kasld_vantage *vant = &report->environment->vantage;
+
   printf("  \"hardening\": {\n");
 
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  build_hardening_report(report, &rep);
 
   /* Exposure summary */
   printf("    \"exposure\": {\n");
@@ -1963,7 +1986,7 @@ void render_hardening_json(void) {
     }
     printf("],\n");
     printf("        \"exemption\": ");
-    json_print_exemption(hg);
+    json_print_exemption(vant, hg);
     printf("\n      }");
   }
   printf("\n    ],\n");
@@ -2048,7 +2071,7 @@ void render_hardening_json(void) {
     /* Composed whole and escaped like every other oracle path the document
      * names. */
     char detail[HR_WORLD_LOG_DETAIL_MAX];
-    hr_world_log_detail(detail, sizeof detail, &rep, "");
+    hr_world_log_detail(vant, detail, sizeof detail, &rep, "");
     printf("        \"detail\": ");
     json_print_escaped(detail);
     printf("%s\n", rep.world_log_has_projection ? "," : "");
@@ -2169,9 +2192,11 @@ void render_hardening_json(void) {
  * model as the text/json renderers; presents each section as a markdown
  * heading with a table or list. No ANSI colour (markdown is plain text);
  * status uses ✓ / ⚠ / ✗ glyphs as the text renderer does. */
-void render_hardening_markdown(void) {
+void render_hardening_markdown(const struct kasld_report *report,
+                               const struct kasld_style *st) {
+  const struct kasld_vantage *vant = &report->environment->vantage;
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  build_hardening_report(report, &rep);
 
   printf("## Hardening Assessment\n\n");
   printf("**%d of %d** leak techniques succeeded", rep.succeeded, rep.total);
@@ -2237,7 +2262,7 @@ void render_hardening_markdown(void) {
       else
         snprintf(vcol, sizeof(vcol), "-");
       printf("| `%s` | %s | %s | ", hg->display, vcol,
-             circumvented ? GLYPH_WARN : GLYPH_OK);
+             circumvented ? STYLE_WARN(st) : STYLE_OK(st));
       int wrote = 0;
       if (hg->blocked > 0 && hg->blocked <= 5) {
         printf("blocked ");
@@ -2256,7 +2281,7 @@ void render_hardening_markdown(void) {
       }
       if (hg->exempt > 0) {
         char why[HR_GROUPS_TEXT_MAX + 64];
-        hr_exemption_text(hg, why, sizeof why);
+        hr_exemption_text(vant, hg, why, sizeof why);
         printf("%s%d exempt: %s", wrote ? "; " : "", hg->exempt, why);
         wrote = 1;
       }
@@ -2265,7 +2290,7 @@ void render_hardening_markdown(void) {
       printf(" |\n");
     } else if (hg->bypassed > 0) {
       printf("| `%s` | %d | %s | permissive - ", hg->display, hg->value,
-             GLYPH_FAIL);
+             STYLE_FAIL(st));
       if (hg->n_bypassed_names > 0 && hg->bypassed <= 5) {
         for (int n = 0; n < hg->n_bypassed_names; n++)
           printf("%s%s", n ? ", " : "", hg->bypassed_names[n]);
@@ -2289,11 +2314,12 @@ void render_hardening_markdown(void) {
     break;
   }
   if (lockdown_str)
-    printf("| Kernel lockdown | | %s | %s mode |\n", GLYPH_OK, lockdown_str);
+    printf("| Kernel lockdown | | %s | %s mode |\n", STYLE_OK(st),
+           lockdown_str);
   else if (rep.lockdown == LOCKDOWN_UNAVAILABLE)
     printf("| Kernel lockdown | | - | unavailable |\n");
   else
-    printf("| Kernel lockdown | | %s | inactive |\n", GLYPH_FAIL);
+    printf("| Kernel lockdown | | %s | inactive |\n", STYLE_FAIL(st));
   printf("\n");
 
   /* Available hardening */
@@ -2306,7 +2332,7 @@ void render_hardening_markdown(void) {
   if (vstated && exposure)
     printf("Base recoverable: %d bits now %s %d bits with all of the "
            "below applied.\n\n",
-           rep.cur_vbits, GLYPH_ARROW, rep.all_vbits);
+           rep.cur_vbits, STYLE_ARROW(st), rep.all_vbits);
   else if (vstated)
     printf("Guaranteed base already at %d bits%s.\n\n", rep.cur_vbits,
            hr_has_suggestions(&rep)
@@ -2343,7 +2369,7 @@ void render_hardening_markdown(void) {
   }
   if (rep.suggest_world_log) {
     char detail[HR_WORLD_LOG_DETAIL_MAX];
-    hr_world_log_detail(detail, sizeof detail, &rep, "`");
+    hr_world_log_detail(vant, detail, sizeof detail, &rep, "`");
     printf("- %s - %s", HR_ACTION_WORLD_LOG, detail);
     if (rep.world_log_has_projection)
       md_print_necessity(rep.world_log_silences, exposure, rep.all_vbits,

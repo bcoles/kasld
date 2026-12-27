@@ -487,9 +487,8 @@ static struct kasld_report_components wrap_render_components;
 static struct kasld_report_discards wrap_render_discards;
 static struct kasld_memmap wrap_render_map;
 
-/* Add the sections built from the collected records, as the orchestrator does
- * once the quantities are in, and draw the result. */
-static void render_staged_report(void) {
+/* Add the sections built from the collected records and the environment. */
+static const struct kasld_report *stage_report_sections(void) {
   kasld_report_facts_build(kasld_env.have_uts ? kasld_env.uts.machine : NULL,
                            &wrap_render_rep.facts);
   if (t_stage.default_base)
@@ -500,6 +499,18 @@ static void render_staged_report(void) {
   kasld_report_discards_build(&wrap_render_discards);
   wrap_render_rep.discards = &wrap_render_discards;
   wrap_render_rep.environment = &kasld_env;
+  return &wrap_render_rep;
+}
+
+/* The hardening assessment of what the test staged. */
+static void stage_hardening_report(struct hardening_report *r) {
+  build_hardening_report(stage_report_sections(), r);
+}
+
+/* Add the sections, as the orchestrator does once the quantities are in, and
+ * draw the result. */
+static void render_staged_report(void) {
+  stage_report_sections();
   kasld_memmap_build(&wrap_render_rep, &wrap_render_map);
   wrap_render_rep.map = &wrap_render_map;
   const struct kasld_view view = run_view();
@@ -6817,7 +6828,7 @@ static void test_hardening_posture_kaslr_disabled(void) {
   hr_reset_state();
   hr_seed_fact(SF_VIRT_KASLR_DISABLED, 1, "proc_cmdline");
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   TH_CHECK(rep.posture == HR_POSTURE_DISABLED);
   TH_CHECK(rep.slot_entropy_zero == 1);
   TH_CHECK(rep.kernel_at_default == 1);
@@ -6832,7 +6843,7 @@ static void test_hardening_zero_valued_fact_is_not_an_opt_out(void) {
   hr_reset_state();
   hr_seed_fact(SF_VIRT_KASLR_DISABLED, 0, "proc_cmdline");
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   TH_CHECK(rep.posture != HR_POSTURE_DISABLED);
   TH_CHECK(rep.kernel_at_default == 0);
 }
@@ -6847,7 +6858,7 @@ static void test_hardening_disabled_outranks_randomization_failed(void) {
   hr_seed_fact(SF_VIRT_KASLR_RANDOMIZATION_FAILED, 1, "dmesg_kaslr");
   hr_seed_fact(SF_VIRT_KASLR_DISABLED, 1, "proc_cmdline");
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   TH_CHECK(rep.posture == HR_POSTURE_DISABLED);
   /* The failure witness is still recorded — the report drops the state, not
    * the evidence. */
@@ -6868,7 +6879,7 @@ static void test_hardening_synthesises_a_seccomp_gate(void) {
   hr_seed_meta(c, "sysctl", "perf_event_paranoid>=2");
 
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
 
   int found = 0;
   for (int i = 0; i < rep.n_gates; i++) {
@@ -6902,7 +6913,7 @@ static void test_hardening_no_seccomp_gate_without_a_filter(void) {
   hr_seed_meta(c, "sysctl", "perf_event_paranoid>=2");
 
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   for (int i = 0; i < rep.n_gates; i++)
     TH_CHECK(strcmp(rep.gates[i].surface, "seccomp") != 0);
 }
@@ -6919,7 +6930,7 @@ static void test_hardening_attributes_a_denial_to_selinux(void) {
   hr_seed_meta(c, "sysctl", "kptr_restrict>=1");
 
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
 
   int found = 0;
   for (int i = 0; i < rep.n_gates; i++) {
@@ -6947,7 +6958,7 @@ static void test_hardening_names_apparmor_when_it_is_the_enforcer(void) {
   hr_seed_meta(c, "sysctl", "kptr_restrict>=1");
 
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
 
   int found = 0;
   for (int i = 0; i < rep.n_gates; i++) {
@@ -6976,7 +6987,7 @@ static void test_hardening_inconclusive_is_not_likely_patched(void) {
   dropped->disposition.category = DISP_INCONCLUSIVE;
 
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   TH_CHECK(rep.vuln_total == 2);
   TH_CHECK(rep.vuln_succeeded == 0);
   TH_CHECK(rep.vuln_quiet == 1);
@@ -7062,7 +7073,7 @@ static void test_build_hardening_report(void) {
   num_scalar_facts++;
 
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
 
   /* Exposure: the 9 address-disclosing components, 7 succeeded (the blocked
    * one and the one with no result did not); the fact-only component is
@@ -7197,7 +7208,7 @@ static void test_hardening_disclosure_is_observed(void) {
   hr_seed_meta(u, "hardware", "some CPU feature");
 
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
 
   int seen_obs = 0, seen_unstated = 0;
   for (int i = 0; i < rep.n_surface; i++)
@@ -7225,7 +7236,7 @@ static void test_hardening_disclosure_declared_fallback(void) {
   hr_seed_meta(c, "discloses", "facts");
 
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
 
   int seen = 0;
   for (int i = 0; i < rep.n_hw; i++)
@@ -7256,7 +7267,7 @@ static void test_render_hardening_confirmed_mitigations(void) {
   /* Report model: only the mitigation is confirmed; its gate/component/message
    * carry through, and absent/inconclusive are excluded. */
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   TH_CHECK(rep.n_confirmed == 1);
   TH_CHECK(strcmp(rep.confirmed[0].gate, "kpti") == 0);
   TH_CHECK(strcmp(rep.confirmed[0].component, "prefetch") == 0);
@@ -7327,7 +7338,7 @@ static void test_render_hardening_surface_multi_config(void) {
 
   /* The report model keeps the pair: three rows over two components. */
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   int rows_two = 0;
   for (int i = 0; i < rep.n_surface; i++)
     if (strcmp(rep.surface[i].name, "c_two_opts") == 0)
@@ -7421,7 +7432,7 @@ static void test_render_hardening_no_confirmed_mitigations(void) {
   ic->disposition.category = DISP_INCONCLUSIVE;
 
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   TH_CHECK(rep.n_confirmed == 0);
 
   hardening_mode = 1;
@@ -7558,7 +7569,7 @@ static void test_hardening_unprivileged_bpf_gate(void) {
   hr_seed_meta(c, "sysctl", "unprivileged_bpf_disabled>=1");
   hr_seed_meta(c, "discloses", "virtual");
 
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   gb = NULL;
   for (int i = 0; i < rep.n_gates; i++)
     if (strcmp(rep.gates[i].display, "kernel.unprivileged_bpf_disabled") == 0)
@@ -7584,7 +7595,7 @@ static void test_hardening_unprivileged_bpf_gate(void) {
   hr_seed_meta(c, "method", "parsed");
   hr_seed_meta(c, "sysctl", "unprivileged_bpf_disabled>=1");
 
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   gb = NULL;
   for (int i = 0; i < rep.n_gates; i++)
     if (strcmp(rep.gates[i].display, "kernel.unprivileged_bpf_disabled") == 0)
@@ -7636,15 +7647,15 @@ static void test_render_hardening_value_states(void) {
 
 static void wrap_render_hardening_text(void *a) {
   (void)a;
-  render_hardening_text();
+  render_hardening_text(stage_report_sections(), &out_style);
 }
 static void wrap_render_hardening_json(void *a) {
   (void)a;
-  render_hardening_json();
+  render_hardening_json(stage_report_sections());
 }
 static void wrap_render_hardening_markdown(void *a) {
   (void)a;
-  render_hardening_markdown();
+  render_hardening_markdown(stage_report_sections(), &out_style);
 }
 
 /* The posture section describes the state the report resolved. A device-tree
@@ -7670,6 +7681,66 @@ static void test_render_posture_section_follows_the_state(void) {
     capture_stdout(wrap_render_hardening_markdown, NULL);
     TH_CHECK((strstr(render_cap, "andomization failed") != NULL) == !opted_out);
   }
+}
+
+struct hardening_draw {
+  const struct kasld_report *report;
+  struct kasld_style style;
+  void (*render)(const struct kasld_report *, const struct kasld_style *);
+};
+
+static void wrap_draw_hardening(void *arg) {
+  const struct hardening_draw *d = arg;
+  d->render(d->report, &d->style);
+}
+
+/* The assessment weighs the environment of the report it is given, and is drawn
+ * in the style asked for. The run's own environment and style stay as they were
+ * throughout, so neither can come from them. */
+static void test_render_hardening_reads_what_it_is_handed(void) {
+  hr_reset_state();
+  struct component_log *cl = hr_seed_comp("c_gated", OUTCOME_ACCESS_DENIED);
+  hr_seed_meta(cl, "method", "parsed");
+  hr_seed_meta(cl, "sysctl", "kptr_restrict>=1");
+  struct component_log *perf = hr_seed_comp("c_perf", OUTCOME_ACCESS_DENIED);
+  hr_seed_meta(perf, "method", "parsed");
+  hr_seed_meta(perf, "sysctl", "perf_event_paranoid>=1");
+  struct kasld_environment other = kasld_env;
+  other.hardening.kptr_restrict = 1;
+  other.hardening.lockdown = LOCKDOWN_INTEGRITY;
+  other.vantage.seccomp = 2;
+  struct kasld_report report = *stage_report_sections();
+  report.environment = &other;
+  report.facts.text_order = TEXT_ORDER_STATIC;
+  report.facts.text_order_conf = CONF_HEURISTIC;
+
+  struct hardening_report rep;
+  build_hardening_report(&report, &rep);
+  TH_CHECK(rep.lockdown == LOCKDOWN_INTEGRITY);
+  TH_CHECK(rep.text_order == TEXT_ORDER_STATIC);
+  TH_CHECK(rep.text_order_conf == CONF_HEURISTIC);
+  /* The filter refused perf, whose own setting was open. */
+  TH_CHECK(rep.n_gates == 3);
+  TH_CHECK(rep.gates[0].value == 1 && rep.gates[0].active);
+  TH_CHECK(rep.gates[0].blocked == 1 && rep.gates[1].blocked == 0);
+  TH_CHECK(rep.gates[2].value == 2 && rep.gates[2].blocked == 1);
+
+  struct hardening_draw d = {&report, {1, 0}, render_hardening_text};
+  capture_stdout(wrap_draw_hardening, &d);
+  TH_CHECK(strstr(render_cap, C_GREEN "[ok]" C_RESET) != NULL);
+  d.style = (struct kasld_style){0, 1};
+  capture_stdout(wrap_draw_hardening, &d);
+  TH_CHECK(strstr(render_cap, "\033[") == NULL);
+  TH_CHECK(strstr(render_cap, "[ok]") == NULL);
+  TH_CHECK(strstr(render_cap, "\xe2\x9c\x93") != NULL);
+
+  d.render = render_hardening_markdown;
+  capture_stdout(wrap_draw_hardening, &d);
+  TH_CHECK(strstr(render_cap, "[ok]") == NULL);
+  d.style = (struct kasld_style){1, 0};
+  capture_stdout(wrap_draw_hardening, &d);
+  TH_CHECK(strstr(render_cap, "| [ok]") != NULL);
+  TH_CHECK(strstr(render_cap, "\033[") == NULL);
 }
 
 /* A lockdown state that could not be read is not an inactive one. The file is
@@ -8038,7 +8109,7 @@ static void test_hardening_dmesg_restrict_attribution(void) {
 
   /* Nothing established: all stay bypasses, credited to nothing. */
   hr_stage_vantage(0, 0);
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   g = hr_dmesg_gate(&rep);
   TH_CHECK(g && g->bypassed == 3 && g->fallback == 1 && g->exempt == 0);
   set_render_mode(OUT_TEXT);
@@ -8052,7 +8123,7 @@ static void test_hardening_dmesg_restrict_attribution(void) {
   /* CAP_SYSLOG: the ring buffer answers, so every success is exempt. */
   hr_stage_vantage(1, 1ull << 34);
   hr_set_reach(dm, ORACLE_ROUTE_GROUP, 0, 4);
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   g = hr_dmesg_gate(&rep);
   TH_CHECK(rep.log_route == HR_LOG_CAPABILITY);
   TH_CHECK(g && g->exempt == 2 && g->bypassed == 1);
@@ -8076,7 +8147,7 @@ static void test_hardening_dmesg_restrict_attribution(void) {
    * that reads the file is exempt. */
   hr_stage_vantage(1, 0);
   hr_set_reach(dm, ORACLE_ROUTE_GROUP, 0, 4);
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   g = hr_dmesg_gate(&rep);
   TH_CHECK(rep.log_route == HR_LOG_GROUP);
   TH_CHECK(g && g->exempt == 1 && g->bypassed == 2 && g->fallback == 0);
@@ -8099,7 +8170,7 @@ static void test_hardening_dmesg_restrict_attribution(void) {
   kasld_env.vantage.ngroups = 2;
   kasld_env.vantage.groups[1] = 4242;
   hr_set_reach(dm, ORACLE_ROUTE_GROUP, 0, 4242);
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
   TH_CHECK(strstr(render_cap, "1 exempt: read /var/log/dmesg as a member of "
@@ -8111,7 +8182,7 @@ static void test_hardening_dmesg_restrict_attribution(void) {
 
   /* The account's own access to the file. */
   hr_set_reach(dm, ORACLE_ROUTE_SELF, 0, 0);
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   TH_CHECK(rep.log_route == HR_LOG_SELF);
   set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
@@ -8124,7 +8195,7 @@ static void test_hardening_dmesg_restrict_attribution(void) {
 
   /* Readable by every account, even though adm grants it too: a bypass. */
   hr_set_reach(dm, ORACLE_ROUTE_GROUP, 1, 4);
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   g = hr_dmesg_gate(&rep);
   TH_CHECK(rep.log_route == HR_LOG_WORLD);
   TH_CHECK(g && g->exempt == 0 && g->bypassed == 3 && g->fallback == 1);
@@ -8153,17 +8224,17 @@ static void test_hardening_dmesg_restrict_attribution(void) {
    * the buffer as the one way the reads could have gone. */
   hr_stage_vantage(1, 1ull << 21);
   kasld_env.vantage.oracle_access[dm] = ORACLE_DENIED;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   TH_CHECK(rep.log_route == HR_LOG_CAPABILITY &&
            strcmp(rep.log_route_cap, "CAP_SYS_ADMIN") == 0);
   hr_set_reach(dm, ORACLE_ROUTE_GROUP, 0, 4);
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   TH_CHECK(rep.log_route == HR_LOG_GROUP);
 
   /* An inactive sysctl exempts nothing: there is nothing to be exempt from. */
   kasld_env.hardening.dmesg_restrict = 0;
   hr_stage_vantage(1, 1ull << 34);
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   g = hr_dmesg_gate(&rep);
   TH_CHECK(g && !g->active && g->exempt == 0 && g->bypassed == 3);
 
@@ -8227,7 +8298,7 @@ static void test_hardening_capability_exemption_per_gate(void) {
   /* Holding every one of them: three gates exempt through three different
    * capabilities, which is why the reason is held per gate. */
   hr_stage_vantage(1, (1ull << 34) | (1ull << 38) | (1ull << 39));
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
 
   g = hr_named_gate(&rep, "kernel.kptr_restrict");
   TH_CHECK(g && g->exempt == 1 && g->bypassed == 1);
@@ -8272,7 +8343,7 @@ static void test_hardening_capability_exemption_per_gate(void) {
   /* CAP_SYS_ADMIN alone lifts perf and bpf, whose checks accept it, and not
    * kptr_restrict, whose check does not. */
   hr_stage_vantage(1, 1ull << 21);
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   g = hr_named_gate(&rep, "kernel.perf_event_paranoid");
   TH_CHECK(g && g->exempt == 1 && strcmp(g->exempt_cap, "CAP_SYS_ADMIN") == 0);
   g = hr_named_gate(&rep, "kernel.unprivileged_bpf_disabled");
@@ -8285,7 +8356,7 @@ static void test_hardening_capability_exemption_per_gate(void) {
   hr_stage_vantage(1, (1ull << 34) | (1ull << 38));
   kasld_env.hardening.kptr_restrict = 2;
   kasld_env.hardening.perf_event_paranoid = 3;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   g = hr_named_gate(&rep, "kernel.kptr_restrict");
   TH_CHECK(g && g->exempt == 0 && g->bypassed == 2);
   g = hr_named_gate(&rep, "kernel.perf_event_paranoid");
@@ -8299,7 +8370,7 @@ static void test_hardening_capability_exemption_per_gate(void) {
   hr_stage_vantage(1, (1ull << 34) | (1ull << 38));
   kasld_env.vantage.uid = 1000;
   kasld_env.vantage.euid = 0;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   g = hr_named_gate(&rep, "kernel.kptr_restrict");
   TH_CHECK(g && g->exempt == 0 && g->bypassed == 2);
   g = hr_named_gate(&rep, "kernel.perf_event_paranoid");
@@ -8308,7 +8379,7 @@ static void test_hardening_capability_exemption_per_gate(void) {
   /* An identity that was never read cannot be shown to pass that comparison. */
   hr_stage_vantage(1, 1ull << 34);
   kasld_env.vantage.have_ids = 0;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   g = hr_named_gate(&rep, "kernel.kptr_restrict");
   TH_CHECK(g && g->exempt == 0);
 
@@ -8317,7 +8388,7 @@ static void test_hardening_capability_exemption_per_gate(void) {
    * gate reports a bypass. */
   hr_stage_vantage(1, (1ull << 34) | (1ull << 38) | (1ull << 39));
   kasld_env.vantage.userns = KASLD_USERNS_NESTED;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   TH_CHECK(rep.exempt == 0);
   g = hr_named_gate(&rep, "kernel.kptr_restrict");
   TH_CHECK(g && g->exempt == 0 && g->bypassed == 2);
@@ -8327,12 +8398,12 @@ static void test_hardening_capability_exemption_per_gate(void) {
   TH_CHECK(g && g->exempt == 0 && g->bypassed == 1);
   /* A namespace that could not be established is read the same way. */
   kasld_env.vantage.userns = KASLD_USERNS_UNKNOWN;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   TH_CHECK(rep.exempt == 0);
 
   /* Holding nothing: every gate reports what it always did. */
   hr_stage_vantage(0, 0);
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   TH_CHECK(rep.exempt == 0);
   g = hr_named_gate(&rep, "kernel.kptr_restrict");
   TH_CHECK(g && g->exempt == 0 && g->bypassed == 2);
@@ -8375,7 +8446,7 @@ static void test_hardening_world_log_suggestion(void) {
   hr_stage_vantage(1, 0);
   hr_set_reach(dm, ORACLE_ROUTE_GROUP, 0, 4);
   hr_set_reach(ks, ORACLE_ROUTE_WORLD, 1, 0);
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   TH_CHECK(rep.suggest_world_log == 0);
 
   /* Root, which reads the ring buffer itself, still sees kern.log open to
@@ -8383,7 +8454,7 @@ static void test_hardening_world_log_suggestion(void) {
   hr_stage_vantage(1, 1ull << 34);
   hr_set_reach(dm, ORACLE_ROUTE_SELF, 0, 0);
   hr_set_reach(kl, ORACLE_ROUTE_SELF, 1, 0);
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   TH_CHECK(rep.suggest_world_log == 1 && rep.n_world_log_copies == 1 &&
            rep.world_log_copy[0] == kl && rep.world_log_silences == 0);
   set_render_mode(OUT_TEXT);
@@ -8404,7 +8475,7 @@ static void test_hardening_world_log_suggestion(void) {
   hr_stage_vantage(1, 0);
   hr_set_reach(dm, ORACLE_ROUTE_WORLD, 1, 0);
   hr_set_reach(jv, ORACLE_ROUTE_WORLD, 1, 0);
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   TH_CHECK(rep.n_world_log_copies == 2 && rep.world_log_copy[0] == dm &&
            rep.world_log_copy[1] == jv && rep.world_log_silences == 1);
   set_render_mode(OUT_TEXT);
@@ -8431,7 +8502,7 @@ static void test_hardening_world_log_suggestion(void) {
   /* With the sysctl off the copy is still flagged: it is what would keep
    * turning it on from closing anything. */
   kasld_env.hardening.dmesg_restrict = 0;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   TH_CHECK(rep.suggest_world_log == 1 && rep.world_log_silences == 0);
 
   set_render_mode(OUT_TEXT);
@@ -8483,7 +8554,7 @@ static void test_render_hardening_headline_and_vuln_lines(void) {
   /* Both dmesg components are exempt: this account holds CAP_SYSLOG. */
   hr_stage_vantage(1, 1ull << 34);
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   /* Three successes in the exposure, of which one is exempt; the gate's own
    * row counts both components it exempted. */
   TH_CHECK(rep.succeeded == 3 && rep.total == 3 && rep.exempt == 1);
@@ -8585,7 +8656,7 @@ static void test_hardening_projection(void) {
   kasld_test_projection = 1;
 
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
 
   /* Current posture (stub: 4 + 0 excluded). Ceiling excludes the union of the
    * three size-1 silenced sets (stub: 4 + 3 = 7). Each suggestion's
@@ -8634,7 +8705,7 @@ static void test_hardening_projection(void) {
   /* Suppressed path: the default (unavailable) stub drops every projected row.
    */
   kasld_test_projection = 0;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
   TH_CHECK(rep.has_projection == 0 && rep.lockdown_has_projection == 0 &&
            rep.world_log_has_projection == 0);
   set_render_mode(OUT_TEXT);
@@ -8677,7 +8748,7 @@ static void test_hardening_projection_no_exposure(void) {
   kasld_test_projection = 2;
 
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
 
   /* Constant stub: current == ceiling == 9, so no recoverable exposure; the
    * lockdown suggestion silences its leak but forfeits nothing. */
@@ -8747,7 +8818,7 @@ static void test_hardening_projection_redundant(void) {
   kasld_test_projection = 3;
 
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
 
   /* Base recoverable (stub: 0 with c_critical present, 9 once excluded). */
   TH_CHECK(rep.has_projection && rep.cur_vbits == 0 && rep.all_vbits == 9);
@@ -8830,7 +8901,7 @@ static void test_hardening_projection_uncounted(void) {
   kasld_test_projection = 4;
 
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
 
   /* Available, but neither axis states a figure. */
   TH_CHECK(rep.has_projection);
@@ -8893,7 +8964,7 @@ static void test_render_hardening_pointer_hashing_gate(void) {
   hr_seed_meta(c, "sysctl", "hashed_pointers>=1");
 
   struct hardening_report rep;
-  build_hardening_report(&rep);
+  stage_hardening_report(&rep);
 
   /* The leak ran but pointer hashing blocked it: counted, did not succeed. */
   TH_CHECK(rep.total == 1 && rep.succeeded == 0);
@@ -9035,15 +9106,15 @@ static void test_hardening_mac_attribution_scope(void) {
 
   /* readable and permissive => attributable */
   kasld_env.hardening.dmesg_restrict = 0;
-  TH_CHECK(declared_sysctl_gates_permit(c) == 1);
+  TH_CHECK(declared_sysctl_gates_permit(&kasld_env.hardening, c) == 1);
 
   /* the knob was blocking => it explains it */
   kasld_env.hardening.dmesg_restrict = 1;
-  TH_CHECK(declared_sysctl_gates_permit(c) == 0);
+  TH_CHECK(declared_sysctl_gates_permit(&kasld_env.hardening, c) == 0);
 
   /* Absent => unexplained, so attribute nothing. */
   kasld_env.hardening.dmesg_restrict = KASLD_SYSCTL_UNREAD;
-  TH_CHECK(declared_sysctl_gates_permit(c) == 0);
+  TH_CHECK(declared_sysctl_gates_permit(&kasld_env.hardening, c) == 0);
 
   /* A negative value that is a real SETTING, not an unread marker, is a knob
    * that was read and found permissive — so it does not explain the denial and
@@ -9056,13 +9127,13 @@ static void test_hardening_mac_attribution_scope(void) {
   hr_seed_meta(pp, "method", "parsed");
   hr_seed_meta(pp, "sysctl", "perf_event_paranoid>=2");
   kasld_env.hardening.perf_event_paranoid = -1;
-  TH_CHECK(declared_sysctl_gates_permit(pp) == 1);
+  TH_CHECK(declared_sysctl_gates_permit(&kasld_env.hardening, pp) == 1);
   kasld_env.hardening.perf_event_paranoid = KASLD_SYSCTL_UNREAD;
-  TH_CHECK(declared_sysctl_gates_permit(pp) == 0);
+  TH_CHECK(declared_sysctl_gates_permit(&kasld_env.hardening, pp) == 0);
 
   /* refused => policy is acting */
   kasld_env.hardening.dmesg_restrict = KASLD_SYSCTL_DENIED;
-  TH_CHECK(declared_sysctl_gates_permit(c) == 1);
+  TH_CHECK(declared_sysctl_gates_permit(&kasld_env.hardening, c) == 1);
 
   /* No declared knob: nothing is known about what should have gated it, so it
    * stays unattributed however the denial arose. */
@@ -9070,7 +9141,7 @@ static void test_hardening_mac_attribution_scope(void) {
   stage_likely_reset();
   struct component_log *u = hr_seed_comp("c_ungated", OUTCOME_ACCESS_DENIED);
   hr_seed_meta(u, "method", "parsed");
-  TH_CHECK(declared_sysctl_gates_permit(u) == 0);
+  TH_CHECK(declared_sysctl_gates_permit(&kasld_env.hardening, u) == 0);
 
   kasld_env.hardening.dmesg_restrict = 0;
   reset_comp_logs();
@@ -9083,34 +9154,33 @@ static void test_hardening_mac_attribution_scope(void) {
 static void test_hardening_mac_blocked_predicate(void) {
   reset_comp_logs();
   stage_likely_reset();
-  struct kasld_vantage v;
-  memset(&v, 0, sizeof(v));
-  v.selinux = SELINUX_ENFORCING;
-  v.seccomp = 0;
+  struct kasld_environment env;
+  memset(&env, 0, sizeof(env));
+  env.vantage.selinux = SELINUX_ENFORCING;
+  env.hardening.perf_event_paranoid = -1;
 
   struct component_log *c = hr_seed_comp("c_gated", OUTCOME_ACCESS_DENIED);
   hr_seed_meta(c, "method", "parsed");
   hr_seed_meta(c, "sysctl", "dmesg_restrict>=1");
-  kasld_env.hardening.dmesg_restrict = 0;
 
-  TH_CHECK(mac_blocked(c, &v, -1) == 1);
+  TH_CHECK(mac_blocked(c, &env) == 1);
 
   /* Not enforcing: a permissive policy logs, it does not deny. */
-  v.selinux = SELINUX_PERMISSIVE;
-  TH_CHECK(mac_blocked(c, &v, -1) == 0);
-  v.selinux = SELINUX_ENFORCING;
+  env.vantage.selinux = SELINUX_PERMISSIVE;
+  TH_CHECK(mac_blocked(c, &env) == 0);
+  env.vantage.selinux = SELINUX_ENFORCING;
 
   /* A component that ran or found nothing is not a denial to attribute. */
   c->outcome = OUTCOME_SUCCESS;
-  TH_CHECK(mac_blocked(c, &v, -1) == 0);
+  TH_CHECK(mac_blocked(c, &env) == 0);
   c->outcome = OUTCOME_NO_RESULT;
-  TH_CHECK(mac_blocked(c, &v, -1) == 0);
+  TH_CHECK(mac_blocked(c, &env) == 0);
   c->outcome = OUTCOME_ACCESS_DENIED;
 
   /* The knob was blocking, so it — not the policy — explains the denial. */
-  kasld_env.hardening.dmesg_restrict = 1;
-  TH_CHECK(mac_blocked(c, &v, -1) == 0);
-  kasld_env.hardening.dmesg_restrict = 0;
+  env.hardening.dmesg_restrict = 1;
+  TH_CHECK(mac_blocked(c, &env) == 0);
+  env.hardening.dmesg_restrict = 0;
 
   /* seccomp wins the tie for a perf denial it can account for. */
   reset_comp_logs();
@@ -9118,14 +9188,12 @@ static void test_hardening_mac_blocked_predicate(void) {
   struct component_log *p = hr_seed_comp("c_perf", OUTCOME_ACCESS_DENIED);
   hr_seed_meta(p, "method", "parsed");
   hr_seed_meta(p, "sysctl", "perf_event_paranoid>=2");
-  kasld_env.hardening.perf_event_paranoid = 0;
-  v.seccomp = 2;
-  TH_CHECK(mac_blocked(p, &v, 0) == 0); /* host paranoid 0 < 2 => seccomp's */
-  v.seccomp = 0;
-  TH_CHECK(mac_blocked(p, &v, 0) == 1); /* no filter => the policy's */
+  env.hardening.perf_event_paranoid = 0;
+  env.vantage.seccomp = 2;
+  TH_CHECK(mac_blocked(p, &env) == 0); /* host paranoid 0 < 2 => seccomp's */
+  env.vantage.seccomp = 0;
+  TH_CHECK(mac_blocked(p, &env) == 1); /* no filter => the policy's */
 
-  kasld_env.hardening.dmesg_restrict = 0;
-  kasld_env.hardening.perf_event_paranoid = KASLD_SYSCTL_UNREAD;
   reset_comp_logs();
   stage_likely_reset();
 }
@@ -9406,6 +9474,7 @@ int main(void) {
   RUN(test_render_posture_section_follows_the_state);
   RUN(test_render_markdown_lockdown_unreadable);
   RUN(test_render_hardening_unread_setting_is_not_active);
+  RUN(test_render_hardening_reads_what_it_is_handed);
   RUN(test_hardening_synthesises_a_seccomp_gate);
   RUN(test_hardening_no_seccomp_gate_without_a_filter);
   RUN(test_hardening_attributes_a_denial_to_selinux);

@@ -81,12 +81,9 @@ capture orchestrator progress_note quiet verbose
 environment orchestrator kasld_env
 section_query orchestrator module_band result_in_bounds
 render capture num_results num_scalar_facts results scalar_facts
-render/hardening capture num_scalar_facts scalar_facts
 render/hardening environment kasld_oracles
 render/hardening meta meta_get meta_get_all
-render/hardening orchestrator comp_logs kasld_env
-render/hardening orchestrator kasld_origin_name kasld_project_posture
-render/hardening orchestrator num_components out_style
+render/hardening orchestrator kasld_project_posture
 '
 
 NM=${NM:-nm}

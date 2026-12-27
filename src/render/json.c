@@ -1161,7 +1161,7 @@ void render_json(const struct kasld_report *rep,
     printf("%s],\n", first ? "" : "\n  ");
   }
 
-  render_hardening_json();
+  render_hardening_json(rep);
 
   printf("}\n");
 }

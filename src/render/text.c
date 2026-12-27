@@ -1086,7 +1086,7 @@ void render_text(const struct kasld_report *rep,
       print_memory_map(rep, st);
     }
     if (view->hardening)
-      render_hardening_text();
+      render_hardening_text(rep, st);
     readout_footer_hint(view);
     return;
   }
@@ -1161,7 +1161,7 @@ void render_text(const struct kasld_report *rep,
   print_memory_map(rep, st);
 
   if (view->hardening)
-    render_hardening_text();
+    render_hardening_text(rep, st);
 }
 
 /* =========================================================================

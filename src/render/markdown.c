@@ -544,5 +544,5 @@ void render_markdown(const struct kasld_report *rep,
 
   /* Hardening assessment (-H): same model as the text/json renderers. */
   if (view->hardening)
-    render_hardening_markdown();
+    render_hardening_markdown(rep, &view->style);
 }

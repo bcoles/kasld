@@ -92,8 +92,8 @@ int render_base(const struct kasld_report *rep);
 /* -------------------------------------------------------------------------
  * Hardening assessment model.
  *
- * build_hardening_report() walks the component logs / scalar facts / sysctl
- * gates ONCE and fills this structure; the text, json, and markdown hardening
+ * build_hardening_report() walks the report's components and the sysctl gates
+ * ONCE and fills this structure; the text, json, and markdown hardening
  * renderers then consume it, so the section-derivation logic lives in exactly
  * one place. Each renderer still chooses how to present (and which fields to
  * show): json omits the side-channel section; only text annotates ✓/⚠/✗ and
@@ -464,12 +464,10 @@ const struct kasld_report *render_report(void);
  * summary's slot counts. */
 int layout_has_resolved(void);
 
-/* Build the model from the global component logs / scalar facts / gates. */
-void build_hardening_report(struct hardening_report *r);
+/* Fill the assessment from the report's components, facts and environment. */
+void build_hardening_report(const struct kasld_report *rep,
+                            struct hardening_report *r);
 
-/* Hardening assessment renderers — each consumes a built report. text is
- * appended to text mode under -H; json is embedded under -H -j; markdown is
- * appended to markdown mode under -H -m. Defined in src/render/hardening.c. */
 /* The address-space map: the virtual and physical layout, drawn from the report
  * in the style given. Defined in src/render/map.c; text prints it in the run's
  * own style, and markdown embeds it, color-free, in a code block. */
@@ -484,8 +482,13 @@ void render_banner(const struct kasld_environment *env,
 void render_system_config(const struct kasld_environment *env, int replay,
                           const struct kasld_style *st);
 
-void render_hardening_text(void);
-void render_hardening_json(void);
-void render_hardening_markdown(void);
+/* The hardening assessment, one per format that carries it: text and markdown
+ * append it under -H, JSON always embeds it. Defined in
+ * src/render/hardening.c. */
+void render_hardening_text(const struct kasld_report *report,
+                           const struct kasld_style *st);
+void render_hardening_json(const struct kasld_report *report);
+void render_hardening_markdown(const struct kasld_report *report,
+                               const struct kasld_style *st);
 
 #endif /* KASLD_RENDER_INTERNAL_H */

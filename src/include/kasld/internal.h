@@ -121,8 +121,8 @@ static inline const char *c(const char *code) {
  * Output glyphs: Unicode when the terminal can render it, ASCII otherwise.
  * The style's `unicode` comes from the locale codeset (a non-UTF-8 locale
  * cannot render the box-art banner or the check/cross/arrow glyphs) and is
- * forced off by --ascii. kasld_glyph() mirrors c(): pick per output mode; the
- * GLYPH_* macros pair each Unicode glyph with its ASCII fallback in one place.
+ * forced off by --ascii. kasld_glyph() mirrors c(): the run's own style. The
+ * STYLE_* macros pair each Unicode glyph with its ASCII fallback in one place.
  * =========================================================================
  */
 static inline const char *style_glyph(const struct kasld_style *st,
@@ -132,11 +132,11 @@ static inline const char *style_glyph(const struct kasld_style *st,
 static inline const char *kasld_glyph(const char *uni, const char *ascii) {
   return style_glyph(&out_style, uni, ascii);
 }
-#define GLYPH_OK kasld_glyph("\xe2\x9c\x93", "[ok]")     /* U+2713 check */
-#define GLYPH_WARN kasld_glyph("\xe2\x9a\xa0", "[warn]") /* U+26A0 warning */
-#define GLYPH_FAIL kasld_glyph("\xe2\x9c\x97", "[fail]") /* U+2717 cross */
-#define STYLE_ARROW(st) style_glyph((st), "\xe2\x86\x92", "->") /* U+2192 */
-#define GLYPH_ARROW STYLE_ARROW(&out_style)
+/* U+2713 check, U+26A0 warning, U+2717 cross, U+2192 arrow. */
+#define STYLE_OK(st) style_glyph((st), "\xe2\x9c\x93", "[ok]")
+#define STYLE_WARN(st) style_glyph((st), "\xe2\x9a\xa0", "[warn]")
+#define STYLE_FAIL(st) style_glyph((st), "\xe2\x9c\x97", "[fail]")
+#define STYLE_ARROW(st) style_glyph((st), "\xe2\x86\x92", "->")
 
 /* =========================================================================
  * Address-space constants: what this build of the architecture fixes before a
