@@ -5,9 +5,7 @@
 //
 // SF_VIRT_KASLR_DISABLED and SF_PHYS_KASLR_DISABLED are mostly read from
 // expressions of intent: a command line, a configuration, a log line. Each can
-// describe a kernel other than the running one. A configuration can sit at a
-// release-keyed path and still be wrong, where a build tree was reconfigured
-// or a kernel rebuilt under the same release.
+// describe a kernel, or a boot, other than the running one.
 //
 // SF_KASLR_RANDOMIZED is the randomizer's own record of this boot. The x86
 // boot stub clears KASLR_FLAG on entry and sets it only after its `nokaslr`
@@ -30,7 +28,10 @@
 //     range to draw from, the physical claim is dropped although it held, which
 //     costs a pin and nothing else.
 //   * A record less trusted than the claim rules on nothing.
-//   * Nothing else the claim's source stated is dropped here.
+//   * Nothing else the claim's source stated is dropped here. A configuration
+//     on disk would need that, since one wrong answer discredits them all, so
+//     its readers do not open a file that the record contradicts
+//     (kasld_open_boot_config).
 //
 // Consumes scalar facts; V_INVALID. Arch-general, and inert where no component
 // emits SF_KASLR_RANDOMIZED, which today is everywhere but x86.

@@ -589,10 +589,11 @@ Key rules for cross-region derivation:
   inside RAM by construction and are deliberately not tested.
 - **`kaslr_randomized_conflict`** — emits a `V_INVALID` verdict against a claim
   that KASLR is off where the x86 boot stub recorded that it randomized the
-  kernel (`SF_KASLR_RANDOMIZED`), if the record is at least as trusted. A
-  configuration can sit at a release-keyed path and describe another build, and
-  the pin it licenses would then exclude the true base. The reported state
-  follows the same ruling.
+  kernel (`SF_KASLR_RANDOMIZED`), if the record is at least as trusted. The pin
+  such a claim licenses would exclude the true base. The reported state follows
+  the same ruling. A configuration on disk that the record contradicts does not
+  get this far: it describes another build, so `kasld_open_boot_config()` passes
+  over the whole file and tries the next path.
 - **`phys_reservation_exclude`** — carves the band whose image would overlap a
   region the kernel image provably cannot occupy. "Provably" rests on one of
   two arguments, which `phys_kernel_forbidden_reason()` keeps apart because

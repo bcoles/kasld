@@ -210,6 +210,7 @@ static FILE *open_proc_config(void) {
  * module_base_execmem_window needs in order to know where the module region
  * begins. -1 is a truncated read and asserts nothing. */
 static void emit_randomize_base(FILE *fp) {
+  kasld_info("checking for CONFIG_RANDOMIZE_BASE ...");
   switch (kconfig_has_kaslr(fp)) {
   case 0:
     kasld_info(

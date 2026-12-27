@@ -20,7 +20,8 @@
 
 /* Check if a kernel config option is set (CONFIG_FOO=y).
  * Rewinds fp before searching. Returns 1 if set, 0 otherwise. */
-static int is_kconfig_set(FILE *fp, const char *config) {
+__attribute__((unused)) static int is_kconfig_set(FILE *fp,
+                                                  const char *config) {
   char pattern[BUFSIZ], buf[BUFSIZ];
 
   snprintf(pattern, sizeof(pattern), "%s=y", config);
@@ -247,14 +248,13 @@ kconfig_arm64_text_offset(FILE *fp, unsigned long *offset) {
  * all leave neither token — and the KASLR-disabled pin must NOT be asserted
  * from the mere absence of "=y", which would pin the base to the compile-time
  * default on an incompletely read config. Keying on the positive "is not set"
- * token instead means absence-of-evidence never narrows the window. Both
- * callers treat a non-zero return (1 or -1) as "not off" and assert disabled
+ * token instead means absence-of-evidence never narrows the window. A
+ * caller treats a non-zero return (1 or -1) as "not off" and asserts disabled
  * only on 0. */
-static int kconfig_has_kaslr(FILE *fp) {
+__attribute__((unused)) static int kconfig_has_kaslr(FILE *fp) {
   static const char yes[] = "CONFIG_RANDOMIZE_BASE=y";
   static const char no[] = "# CONFIG_RANDOMIZE_BASE is not set";
   char buf[BUFSIZ];
-  printf("[.] checking for CONFIG_RANDOMIZE_BASE... \n");
   rewind(fp);
   while (fgets(buf, sizeof(buf), fp) != NULL) {
     if (strncmp(buf, yes, sizeof(yes) - 1) == 0)

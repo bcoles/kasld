@@ -6,6 +6,9 @@
 // VMSPLIT).
 // ---
 // <bcoles@gmail.com>
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L /* pread() in boot_params.h */
+#endif
 #include "include/kasld/api.h"
 #include "include/kasld/bootconfig.h"
 #include "include/kasld/cli.h"

@@ -3,16 +3,21 @@
 // Kernel boot_config reader (/boot/config-*, /lib/modules/*/...), no
 // privileges.
 //
-// Read by the engine bridge. Reads route through the kasld_* wrappers, so it is
-// KASLD_SYSROOT-aware. Search order mirrors boot_config.c: release-keyed paths
-// first (bound to the running kernel), the unkeyed /boot/config last and
-// flagged, so callers can hold its facts below the guaranteed floor.
+// Every component that reads a config from disk opens it here. Reads route
+// through the kasld_* wrappers, so it is KASLD_SYSROOT-aware. Release-keyed
+// paths are tried first (bound to the running kernel), the unkeyed /boot/config
+// last and flagged, so callers can hold its facts below the guaranteed floor. A
+// file that the boot stub's record proves to be another kernel's is passed
+// over.
 // ---
 // <bcoles@gmail.com>
 
 #ifndef KASLD_BOOTCONFIG_H
 #define KASLD_BOOTCONFIG_H
 
+#include "../kconfig.h"
+#include "boot_params.h"
+#include "cli.h"
 #include "sysroot.h"
 
 #include <errno.h>
@@ -22,19 +27,57 @@
 #include <string.h>
 #include <sys/utsname.h>
 
-/* Open the kernel config file. Release-keyed paths are tried FIRST — they are
- * installed by the running kernel's own package for this exact uname release,
- * so their Kconfig answers describe the running kernel. The unkeyed
- * /boot/config is tried LAST as a best-effort fallback: it carries no release
- * binding (it may be a leftover from another kernel or a rescue image), so when
- * it is the match, *is_unkeyed (if non-NULL) is set to 1 and callers demote its
- * facts below the guaranteed floor. */
+/* Whether an open config is proven to describe a kernel other than the running
+ * one.
+ *
+ * A release-keyed path is no proof that it describes this one: a build tree can
+ * be reconfigured after its kernel was installed, a kernel rebuilt under the
+ * same release, and a container image can hold any file. The x86 boot stub sets
+ * its KASLR flag only in code built under CONFIG_RANDOMIZE_BASE, so where the
+ * flag is set and the config has that option unset, the file is not this
+ * kernel's. Every other answer in it is then as foreign as that one.
+ *
+ * 0 is no proof that the file is this kernel's. The record is read on x86
+ * alone, and a clear flag is what `nokaslr` leaves too. */
+__attribute__((unused)) static int kasld_config_is_foreign(FILE *fp) {
+  return kasld_read_boot_kaslr_randomized() == 1 && kconfig_has_kaslr(fp) == 0;
+}
+
 /* Set when a candidate config existed but could not be read. /boot is mode
  * 0700 root on a number of distributions, so a denied config is a routine
  * outcome and a different fact from a kernel built without one. Read it after
  * kasld_open_boot_config returns NULL. */
 __attribute__((unused)) static int kasld_boot_config_denied;
 
+/* Open one candidate, or NULL where it is absent, denied or another kernel's.
+ * The stream is at its start: a caller may scan it without rewinding. */
+__attribute__((unused)) static FILE *kasld_open_config_at(const char *path) {
+  FILE *fp = kasld_fopen(path, "r");
+  if (!fp) {
+    if (errno == EACCES || errno == EPERM)
+      kasld_boot_config_denied = 1;
+    return NULL;
+  }
+  if (kasld_config_is_foreign(fp)) {
+    kasld_err(
+        "%s has CONFIG_RANDOMIZE_BASE unset, but the boot stub randomized "
+        "this kernel: ignoring the file",
+        path);
+    fclose(fp);
+    return NULL;
+  }
+  rewind(fp);
+  return fp;
+}
+
+/* Open the kernel config file. Release-keyed paths are tried FIRST — they are
+ * installed by the running kernel's own package for this exact uname release,
+ * so their Kconfig answers describe the running kernel. The unkeyed
+ * /boot/config is tried LAST as a best-effort fallback: it carries no release
+ * binding (it may be a leftover from another kernel or a rescue image), so when
+ * it is the match, *is_unkeyed (if non-NULL) is set to 1 and callers demote its
+ * facts below the guaranteed floor. A file proven foreign is passed over at
+ * either kind of path, and the next one tried. */
 __attribute__((unused)) static FILE *kasld_open_boot_config(int *is_unkeyed) {
   if (is_unkeyed)
     *is_unkeyed = 0;
@@ -57,24 +100,17 @@ __attribute__((unused)) static FILE *kasld_open_boot_config(int *is_unkeyed) {
     for (unsigned i = 0; i < sizeof(cand) / sizeof(cand[0]); i++) {
       snprintf(path, sizeof(path), "%s%s%s", cand[i].pre, uts.release,
                cand[i].post);
-      FILE *fp = kasld_fopen(path, "r");
+      FILE *fp = kasld_open_config_at(path);
       if (fp)
         return fp;
-      if (errno == EACCES || errno == EPERM)
-        kasld_boot_config_denied = 1;
     }
   }
 
   /* Last resort: the unkeyed /boot/config (no release binding). */
-  FILE *fp = kasld_fopen("/boot/config", "r");
-  if (!fp && (errno == EACCES || errno == EPERM))
-    kasld_boot_config_denied = 1;
-  if (fp) {
-    if (is_unkeyed)
-      *is_unkeyed = 1;
-    return fp;
-  }
-  return NULL;
+  FILE *fp = kasld_open_config_at("/boot/config");
+  if (fp && is_unkeyed)
+    *is_unkeyed = 1;
+  return fp;
 }
 
 /* Value of a "CONFIG_<KEY>=<number>" option (strtoul base 0, so decimal or

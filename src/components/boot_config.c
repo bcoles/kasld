@@ -18,6 +18,9 @@
 // ---
 // <bcoles@gmail.com>
 
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L /* pread() in boot_params.h */
+#endif
 #include "include/kasld/api.h"
 #include "include/kasld/bootconfig.h"
 #include "include/kasld/cli.h"
@@ -49,6 +52,7 @@ KASLD_META("method:detection\n"
  * module_base_execmem_window needs in order to know where the module region
  * begins. -1 is a truncated or foreign config and asserts nothing. */
 static void emit_randomize_base(FILE *fp, enum kasld_confidence cfg_conf) {
+  kasld_info("checking for CONFIG_RANDOMIZE_BASE ...");
   switch (kconfig_has_kaslr(fp)) {
   case 0:
     kasld_info(
@@ -84,7 +88,8 @@ int main(void) {
    * the s390 layout discriminator, ...), so a stale file could exclude the true
    * base from the guaranteed window. Demote every fact from that source below
    * the guaranteed floor — it then shapes only the likely window. Release-keyed
-   * paths are bound to the running kernel and stay at CONF_PARSED. */
+   * paths are bound to the running kernel and stay at CONF_PARSED. A file that
+   * the boot stub's record contradicts was not opened at all. */
   enum kasld_confidence cfg_conf = is_unkeyed ? CONF_HEURISTIC : CONF_PARSED;
 
 #if PAGE_OFFSET_FROM_CONFIG

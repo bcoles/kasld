@@ -9,7 +9,8 @@
 // reaching the guaranteed window; the unkeyed /boot/config carries no release
 // binding and its facts are demoted to CONF_HEURISTIC so a stale/foreign file
 // can never forge a guaranteed pin. The keyed paths are also tried first, so an
-// unkeyed file never shadows the correct one.
+// unkeyed file never shadows the correct one. A file at any path that the x86
+// boot stub's record proves to be another kernel's is not read.
 // ---
 // <bcoles@gmail.com>
 #define _GNU_SOURCE
@@ -323,6 +324,89 @@ static void test_enabled_config_states_the_option(void) {
   TH_CHECK(strstr(cap, "conf=parsed") == NULL);
 }
 
+/* Whether the stub's record of this boot is read on the architecture built. */
+#if defined(__x86_64__) || defined(__i386__)
+#define READS_BOOT_RECORD 1
+#else
+#define READS_BOOT_RECORD 0
+#endif
+
+/* The record the x86 boot stub leaves of whether it randomized the kernel. */
+static void stage_boot_record(int randomized) {
+  static unsigned char zp[4096];
+  zp[KASLD_BOOT_PARAMS_LOADFLAGS] =
+      randomized ? KASLD_BOOT_PARAMS_KASLR_FLAG : 0;
+  th_sysroot_write_n(KASLD_BOOT_PARAMS_PATH, zp, sizeof(zp));
+}
+
+/* A config with KASLR compiled out is not the config of a kernel that was
+ * randomized, whatever its path says. None of it is used, the settings that
+ * have nothing to do with KASLR included. */
+static void test_contradicted_config_is_passed_over(void) {
+  static const char *const paths[] = {
+      "/boot/config-" STAGED_RELEASE,
+      "/lib/modules/" STAGED_RELEASE "/build/.config",
+      "/lib/modules/" STAGED_RELEASE "/config",
+      "/boot/config",
+  };
+  static const char *foreign = "CONFIG_PHYSICAL_START=0x1000000\n"
+                               "# CONFIG_RANDOMIZE_BASE is not set\n"
+                               "CONFIG_KASAN=y\n";
+  stage_identity();
+  for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+    write_file(paths[i], foreign);
+    stage_boot_record(1);
+    run_capture();
+    TH_CHECK((strstr(cap, "conf=") == NULL) == READS_BOOT_RECORD);
+
+    /* A clear record agrees with the file, and no record says nothing. */
+    stage_boot_record(0);
+    run_capture();
+    TH_CHECK(strstr(cap, "kasan_enabled conf=") != NULL);
+    rm_file(KASLD_BOOT_PARAMS_PATH);
+    run_capture();
+    TH_CHECK(strstr(cap, "kasan_enabled conf=") != NULL);
+    rm_file(paths[i]);
+  }
+}
+
+/* The next path is tried, and what it says keeps the trust its path earns. */
+static void test_config_behind_a_contradicted_one_is_read(void) {
+  const char *stale = "/boot/config-" STAGED_RELEASE;
+  const char *own = "/lib/modules/" STAGED_RELEASE "/config";
+  stage_identity();
+  stage_boot_record(1);
+  write_file(stale, CFG);
+  write_file(own, ENABLED_CFG);
+  run_capture();
+  rm_file(own);
+  TH_CHECK((strstr(cap, "kaslr_compiled_in conf=parsed") != NULL) ==
+           READS_BOOT_RECORD);
+  TH_CHECK((strstr(cap, "virt_kaslr_disabled") == NULL) == READS_BOOT_RECORD);
+
+  write_file("/boot/config", ENABLED_CFG);
+  run_capture();
+  rm_file("/boot/config");
+  rm_file(stale);
+  TH_CHECK((strstr(cap, "kaslr_compiled_in conf=heuristic") != NULL) ==
+           READS_BOOT_RECORD);
+  rm_file(KASLD_BOOT_PARAMS_PATH);
+}
+
+/* The opener reads the file to judge it. A reader gets it from the start all
+ * the same, or an option above the one judged by would go missing. */
+static void test_opened_config_is_at_its_start(void) {
+  const char *keyed = "/boot/config-" STAGED_RELEASE;
+  stage_identity();
+  stage_boot_record(1);
+  write_file(keyed, "CONFIG_PAGE_OFFSET=0xb0000000\nCONFIG_RANDOMIZE_BASE=y\n");
+  int is_unkeyed = 1;
+  TH_CHECK(kasld_read_config_page_offset(&is_unkeyed) == 0xb0000000ul);
+  TH_CHECK(is_unkeyed == 0);
+  rm_file(keyed);
+  rm_file(KASLD_BOOT_PARAMS_PATH);
+}
+
 int main(void) {
   th_sysroot_init("boot_config");
 
@@ -336,5 +420,8 @@ int main(void) {
   RUN(test_mips_link_address);
   RUN(test_text_offset_from_the_debug_option);
   RUN(test_enabled_config_states_the_option);
+  RUN(test_contradicted_config_is_passed_over);
+  RUN(test_config_behind_a_contradicted_one_is_read);
+  RUN(test_opened_config_is_at_its_start);
   return TEST_DONE();
 }
