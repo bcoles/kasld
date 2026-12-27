@@ -302,10 +302,12 @@ else
     # Prepared, not read where it lies: a captured bundle carries its
     # header-prefixed files at their true length in sizes.txt, and the run a
     # document quotes has to be the run its own recipe produces.
+    # What preparing says about the bundle is of use only where it fails.
     rm -rf "$prep_d"
-    if ! "$ROOT/extra/prepare-bundle" "$ROOT/$fixture" "$prep_d"; then
+    if ! "$ROOT/extra/prepare-bundle" "$ROOT/$fixture" "$prep_d" >"$run_f" 2>&1; then
       printf '  %s:%s names a bundle that will not prepare: %s\n' \
         "$file" "$lno" "$fixture"
+      sed 's/^/    /' "$run_f"
       echo BAD >>"$blockfail"
       continue
     fi
