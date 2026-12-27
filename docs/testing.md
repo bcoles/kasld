@@ -302,7 +302,8 @@ probabilistic, so a failure is conclusive and a pass is evidence.
 
 **`check-discard-report`** — The ledger's two renderings agree with a store
 actually full — a component overflows `MAX_SCALAR_FACTS`, the ledger is driven
-past its own `MAX_DISCARDS`, and the component directory past `MAX_COMPONENTS`;
+past its own `MAX_DISCARDS`, the component directory past `MAX_COMPONENTS`, and
+the result table past `MAX_RESULTS` beside a bound that must still take effect;
 `--verbose` and `-j` must name the same total, reason and source, the capacity
 detail sentence must be printed, and the total must keep counting after the
 breakdown caps.

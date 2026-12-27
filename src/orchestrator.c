@@ -2187,6 +2187,16 @@ static int origins_all_excluded(const struct origin_set *origins,
 static void engine_build_evidence(struct evidence_set *ev,
                                   const char *const *exclude, int n_exclude,
                                   enum kasld_evidence_scope scope) {
+  /* Every record below has a place, so what evidence_add() returns needs no
+   * check. */
+  __extension__ _Static_assert(
+      MAX_OBSERVATIONS >= MAX_RESULTS + MAX_SCALAR_FACTS + MAX_CONSTRAINT_FACTS,
+      "the evidence store must hold every captured "
+      "record");
+  __extension__ _Static_assert(MAX_COVERINGS >= MAX_RESULTS,
+                               "the covering store must hold every captured "
+                               "extent");
+
   struct origin_set excluded;
   origin_exclude_set(exclude, n_exclude, &excluded);
 

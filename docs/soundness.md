@@ -441,9 +441,10 @@ constraint store, a rule's emissions in one call, the per-quantity resolver
 gather, the recorded conflicts, the verdict store, the curation rounds. Each
 raises its own bit in the engine's saturation mask, reported under `--verbose`.
 An observation that finds no room is dropped earlier still, at capture, and is
-recorded in the discard ledger rather than in that mask.
+recorded in the discard ledger rather than in that mask. The evidence store
+itself cannot fill: it is sized to hold every record capture admits.
 
-> **T5.** With one exception, a cap that binds removes narrowing rather than
+> **T5.** With two exceptions, a cap that binds removes narrowing rather than
 > adding it, so the reported window is wider than it would otherwise be and T1
 > is unaffected.
 
@@ -453,12 +454,14 @@ constraints. Overflowing the conflict list still skips the conflicting
 constraint — only the record of which one is lost. Every one of these can only
 widen.
 
-The exception is the verdict store and the curation round cap. Curation
+The first exception is a fact dropped at capture. Where equally trusted sources
+disagree, rules use neither value, so dropping one leaves the other looking
+agreed. The second is the verdict store and the curation round cap. Curation
 *removes* observations, so failing to complete it leaves an observation in scope
-that the engine would have rejected, which can narrow rather than widen. That
-matters only where W is already violated, which is outside T1's hypothesis; it
-is a robustness limit, not a soundness hole, and it is why those two caps raise
-their own saturation bits rather than sharing one.
+that the engine would have rejected, which can narrow rather than widen. Both
+matter only where W is already violated, which is outside T1's hypothesis; they
+are robustness limits, not soundness holes. That is why the verdict store and
+the round cap raise their own saturation bits rather than sharing one.
 
 ## Where each obligation is discharged
 

@@ -32,6 +32,10 @@
 #   3. More executables than MAX_COMPONENTS: the one capacity source a reader is
 #      most likely to hit by accident, and the only one whose detail makes a
 #      claim about what ran.
+#   4. A result table filled to its last slot, beside one direct constraint. The
+#      ledger must name the one address that did not fit and nothing else, so
+#      the constraint has to reach the engine: a loss the ledger does not name
+#      is a run that claims to have used everything it had.
 #
 # THE COUNTS ARE DIFFERENTIAL, and deliberately. The absolute overflow is
 # (emitted - MAX_SCALAR_FACTS) only when nothing else populated the store, which
@@ -42,12 +46,12 @@
 # discards by exactly that delta, whatever the store already held -- which is
 # the claim worth making anyway, that the counter keeps counting past the cap.
 #
-# WHAT THIS DOES NOT COVER: nine of the twelve capacity sources. The engine's
+# WHAT THIS DOES NOT COVER: eight of the twelve capacity sources. The engine's
 # seven arrive through discard_project_engine() from saturation bits that no
 # component input can force; component-log needs an allocation failure; and
 # constraint-facts fills from the direct-constraint channel, not a component
 # overflow this fixture can drive.
-# Three sources are reachable from outside the binary; those three are these.
+# Four sources are reachable from outside the binary; those four are these.
 #
 # Needs the built binary; run by `make lint` after it exists.
 # ---
@@ -93,9 +97,10 @@ cap() { grep -hE "^#define $1 [0-9]+" $HDRS | awk '{print $3}' | head -1; }
 MAX_SCALARS=$(cap MAX_SCALAR_FACTS)
 MAX_DISC=$(cap MAX_DISCARDS)
 MAX_COMP=$(cap MAX_COMPONENTS)
+MAX_RES=$(cap MAX_RESULTS)
 
 for pair in "MAX_SCALAR_FACTS:$MAX_SCALARS" "MAX_DISCARDS:$MAX_DISC" \
-  "MAX_COMPONENTS:$MAX_COMP"; do
+  "MAX_COMPONENTS:$MAX_COMP" "MAX_RESULTS:$MAX_RES"; do
   case ${pair#*:} in
   '' | *[!0-9]*)
     note "could not read ${pair%%:*} from any of $HDRS as a number"
@@ -252,8 +257,48 @@ cm=$(json_count "$jm" capacity components)
 printf '%s\n' "$tm" | grep -q 'components.*— MAX_COMPONENTS reached' ||
   note "the components capacity row prints no detail"
 
+# --- 4. a full result table loses only what the ledger names ----------------
+# The bound is the top of the window the same build resolves without it, so it
+# is a value the host's architecture admits and its effect is a floor that moved
+# to it. The addresses are device windows, which say nothing about that floor.
+mk_bound() { # <dir> <bound> <addresses>
+  mkdir -p "$1"
+  {
+    echo '#!/bin/sh'
+    echo "cat <<'EOF'"
+    echo "C virt_image_base >= conf=parsed value=$2"
+    awk -v n="$3" 'BEGIN {
+      for (i = 0; i < n; i++)
+        printf "P pci_mmio:d%d pos=base conf=parsed lo=0xe%04x000 hi=0xe%04x7ff\n", i, i, i
+    }'
+    echo 'EOF'
+  } >"$1/addrflood"
+  chmod +x "$1/addrflood"
+}
+virt_edge() { # <json> <min|max>
+  printf '%s\n' "$1" |
+    sed -n "s/.*\"virt_image_base_$2\": \"\([^\"]*\)\".*/\1/p" | head -1
+}
+
+mk_flood "$TMP/b0" 1
+top=$(virt_edge "$(run_json "$TMP/b0")" max)
+mk_bound "$TMP/b1" "$top" 0
+mk_bound "$TMP/b2" "$top" "$((MAX_RES + 1))"
+jb1=$(run_json "$TMP/b1")
+jb2=$(run_json "$TMP/b2")
+if [ -z "$top" ] || [ "$(virt_edge "$jb1" min)" != "$top" ]; then
+  note "a lower bound of '$top' on the image base did not move the window's floor there"
+  exit 1
+fi
+cr=$(json_count "$jb2" capacity results)
+[ "$cr" = "1" ] ||
+  note "$((MAX_RES + 1)) addresses into a $MAX_RES-slot table gave capacity/results count '$cr', expected 1"
+if [ "$(virt_edge "$jb2" min)" != "$top" ]; then
+  note "with the result table full, a bound on the image base was lost and the ledger does not say so"
+fi
+
 if [ "$fail" -ne 0 ]; then
   exit 1
 fi
-printf '%scheck-discard-report: OK%s (scalar store, ledger cap, component cap — text and json agree)\n' \
+printf '%scheck-discard-report: OK%s (scalar store, ledger cap, component cap, result table — text and json agree)\n' \
   "$GREEN" "$RESET"

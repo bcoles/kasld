@@ -20,17 +20,20 @@
 
 #include <stdint.h>
 
+/* Room for every record capture can hold: the addresses, the scalar facts and
+ * the direct constraints. A fact lost here would be lost unreported, and it can
+ * do more than widen a window: where two sources disagree, losing one leaves
+ * the other looking agreed. engine_build_evidence() asserts the sum, because
+ * the capture limits are not visible to the engine. */
 #ifndef MAX_OBSERVATIONS
-#define MAX_OBSERVATIONS 4096
+#define MAX_OBSERVATIONS (4096 + 64 + 64)
 #endif
 #ifndef MAX_VERDICTS
 #define MAX_VERDICTS 256
 #endif
-/* Coverings are a projection of results[] (one per pos=extent result), so they
- * are bounded by the same stream as observations. Size the store to match
- * MAX_OBSERVATIONS so a covering can never be truncated — dropping a map extent
- * would carve a false gap. results[] saturates upstream long before this is
- * reached, making evidence_add_covering's drop-guard defensive only. */
+/* Coverings are a projection of results[] (one per pos=extent result), so
+ * MAX_OBSERVATIONS holds every one of them. A covering must never be truncated:
+ * dropping a map extent would carve a false gap. */
 #ifndef MAX_COVERINGS
 #define MAX_COVERINGS MAX_OBSERVATIONS
 #endif
