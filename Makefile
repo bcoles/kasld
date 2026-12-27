@@ -1024,6 +1024,15 @@ $(TEST_MEMSIZES_BIN): $(TEST_DIR)/test_dmesg_mem_sizes.c $(SRC_DIR)/components/d
 	$(call ccv,CCLD,$@)
 	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_dmesg_mem_sizes.c -o $@
 
+# dmesg_e820_memory_map parser: #includes the component (main renamed), driven
+# over a staged KASLD_SYSROOT /var/log/dmesg to assert that a RAM base is claimed
+# only where an entry starts at 0, and that RAM buffers and unusable entries are
+# not read as RAM.
+TEST_E820_BIN := $(TEST_OBJ_DIR)/test_dmesg_e820_memory_map
+$(TEST_E820_BIN): $(TEST_DIR)/test_dmesg_e820_memory_map.c $(SRC_DIR)/components/dmesg_e820_memory_map.c $(HDRS) | $(TEST_OBJ_DIR)
+	$(call ccv,CCLD,$@)
+	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_dmesg_e820_memory_map.c -o $@
+
 # dmesg_efi_memmap parser: #includes the component (main renamed), driven over a
 # staged KASLD_SYSROOT /var/log/dmesg to assert that an entry's type is read in
 # every layout the kernel has printed, and that a map which does not show the
@@ -1333,6 +1342,7 @@ TEST_ALL_BINS := $(TEST_BIN) \
   $(TEST_KASLRDIS_BIN) \
   $(TEST_MEMSIZES_BIN) \
   $(TEST_EFIMAP_BIN) \
+  $(TEST_E820_BIN) \
   $(TEST_DTMEM_BIN) \
   $(TEST_DTINITRD_BIN) \
   $(TEST_DTKEND_BIN) \

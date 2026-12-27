@@ -5,15 +5,18 @@
 // On x86 systems, the BIOS/firmware provides the physical memory map via the
 // e820 interface. The kernel prints these entries to dmesg during early boot.
 //
-// Two message formats may appear:
+// Usable RAM is printed under one of two names, depending on the kernel:
 //
-// pr_info (always printed):
-//   BIOS-e820: [mem 0x0000000000000000-0x000000000009ffff] usable
+//   BIOS-e820: [mem 0x0000000000000000-0x000000000009fbff] usable
+//   BIOS-e820: [mem 0x0000000000000000-0x000000000009fbff]  System RAM
 //
-// KERN_DEBUG (printed when reserving RAM alignment buffers):
+// The kernel also prints the ranges it reserves as RAM buffers:
+//
 //   e820: reserve RAM buffer [mem 0x0009fc00-0x0009ffff]
 //
-// Both formats leak physical memory addresses from the firmware memory map.
+// These are not read. Each is the gap from the end of a RAM entry up to an
+// alignment boundary, so it holds no RAM, and an entry that ends on a boundary
+// has none, so the highest one can lie below the top of RAM.
 //
 // Leak primitive:
 //   Data leaked:      physical memory map (BIOS/firmware e820 table)
@@ -59,9 +62,9 @@
 KASLD_EXPLAIN(
     "Parses the x86 BIOS-provided E820 physical memory map from dmesg. "
     "This boot-time table shows all usable RAM and reserved physical "
-    "address ranges. The lowest and highest usable entries bound the "
-    "physical DRAM base and top. x86 only. Access is gated by "
-    "dmesg_restrict.");
+    "address ranges. The highest usable entry bounds the top of physical "
+    "DRAM, and an entry at address 0 gives its base. x86 only. Access is "
+    "gated by dmesg_restrict.");
 
 KASLD_META("method:parsed\n"
            "phase:inference\n"
@@ -74,38 +77,26 @@ KASLD_META("method:parsed\n"
 struct e820_ctx {
   unsigned long lo; /* lowest start address of usable RAM */
   unsigned long hi; /* highest end address of usable RAM */
+  int found;        /* an entry was read, so lo and hi hold addresses */
   int incomplete;   /* an entry could not be represented; see main() */
 };
+
+/* Whether the text after an entry's range names usable RAM. The name is matched
+ * from its start, because "unusable" is a type of its own. */
+static int is_usable_type(const char *range) {
+  const char *type = strchr(range, ']');
+  if (!type)
+    return 0;
+  type += 1 + strspn(type + 1, " ");
+  return strncmp(type, "usable", strlen("usable")) == 0 ||
+         strncmp(type, "System RAM", strlen("System RAM")) == 0;
+}
 
 static int on_match(const char *line, void *ctx) {
   struct e820_ctx *e = ctx;
 
-  /*
-   * Only two e820 line shapes denote usable DRAM:
-   *   BIOS-e820:/modified:/user: [mem ...] usable  (type-tagged usable RAM)
-   *   e820: reserve RAM buffer [mem ...]           (derived from an
-   *                                                 E820_TYPE_RAM entry)
-   * Every other e820 line names a NON-RAM range — e.g.
-   *   e820: update [mem ...] usable ==> reserved
-   *   e820: remove [mem ...]
-   * and a type-tagged line whose type is not "usable" (reserved, ACPI, ...).
-   * Folding any of those into REGION_RAM pollutes the map (a stray low range
-   * lowers the RAM base; a stray high range raises the RAM top), so accept only
-   * the two RAM shapes and reject everything else.
-   */
-  int is_tagged = strstr(line, "BIOS-e820:") != NULL ||
-                  strstr(line, "modified:") != NULL ||
-                  strstr(line, "user:") != NULL;
-  int is_ram_buffer = strstr(line, "reserve RAM buffer") != NULL;
-  if (is_tagged) {
-    if (!strstr(line, "usable"))
-      return 1;
-  } else if (!is_ram_buffer) {
-    return 1;
-  }
-
   const char *p = strstr(line, "[mem ");
-  if (!p)
+  if (!p || !is_usable_type(p))
     return 1;
 
   /* An entry above 4 GiB is ordinary on a PAE kernel and wider than a 32-bit
@@ -131,8 +122,9 @@ static int on_match(const char *line, void *ctx) {
     }
   }
 
-  if (start && (!e->lo || start < e->lo))
+  if (!e->found || start < e->lo)
     e->lo = start;
+  e->found = 1;
   if (end > e->hi)
     e->hi = end;
 
@@ -140,28 +132,32 @@ static int on_match(const char *line, void *ctx) {
 }
 
 int main(void) {
-  struct e820_ctx e = {0, 0, 0};
+  struct e820_ctx e = {0, 0, 0, 0};
 
   kasld_info("searching dmesg for e820 physical memory map ...");
-  int ds = dmesg_search("e820", on_match, &e);
+  int ds = dmesg_search("BIOS-e820:", on_match, &e);
 
-  if (!e.lo && !e.hi) {
+  if (!e.found) {
     if (ds < 0)
       return KASLD_EXIT_NOPERM;
     kasld_err("e820 memory map not found in dmesg");
     return 0;
   }
 
-  if (e.lo) {
-    kasld_found("leaked e820 DRAM low:  0x%016lx", e.lo);
+  /* The map is printed from the lowest entry up and the log loses its oldest
+   * lines first, so RAM can begin in an entry that is no longer there. Address
+   * 0 is the base whatever is missing. Any other start is only RAM. */
+  kasld_found("leaked e820 DRAM low:  0x%016lx", e.lo);
+  if (e.lo == 0)
     kasld_result_base(KASLD_TYPE_PHYS, REGION_RAM, e.lo, NULL, CONF_PARSED);
-  }
+  else
+    kasld_result_sample(KASLD_TYPE_PHYS, REGION_RAM, e.lo, NULL, CONF_PARSED);
 
   /* The ceiling is only sound when every entry was read. An entry this build
    * cannot represent is one whose top is above everything accumulated here, so
    * publishing hi anyway would assert that RAM ends lower than it does — the
    * ceiling rules take a REGION_RAM top as an upper bound. Suppress it, and
-   * keep the base, which an unread high entry cannot lower. */
+   * keep the low edge, which an unread high entry cannot lower. */
   if (e.hi && !e.incomplete) {
     kasld_found("leaked e820 DRAM high: 0x%016lx", e.hi);
     kasld_result_top(KASLD_TYPE_PHYS, REGION_RAM, e.hi, NULL, CONF_PARSED);
