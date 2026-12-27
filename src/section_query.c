@@ -143,37 +143,61 @@ section_consensus_pick(enum kasld_addr_type type, const char *section,
   return anchor;
 }
 
-/* The address that represents an edge-carrying group.
- *
- * NOT section_consensus(): that ranks confidence above position, so a
- * high-confidence interior sample outranks a base and the group is represented
- * by an address inside the region rather than the edge of it. Here only records
- * stating an edge are eligible, and the strongest of those wins -- the same
- * choice the readout's Evidence rows make, so two formats naming the same group
- * name the same address.
- *
- * Returns 0 when the group states no edge at all; the caller then has an extent
- * to report rather than a position. */
-int section_edge_addr(enum kasld_addr_type type, const char *section,
-                      enum kasld_region region_filter, unsigned long *out) {
-  const struct result *edge = NULL;
-  int best_w = -1;
+void section_evidence(enum kasld_addr_type type, const char *section,
+                      enum kasld_region region_filter,
+                      struct section_evidence *out) {
+  int edge_w = -1, sample_w = -1;
+  memset(out, 0, sizeof(*out));
   for (int i = 0; i < num_results; i++) {
     const struct result *r = &results[i];
     if (r->type != type || strcmp(result_section(r), section) != 0)
       continue;
     if (region_filter != REGION_UNKNOWN && r->region != region_filter)
       continue;
-    if (!in_bounds(r) || !(HAS_LO(r) || HAS_HI(r)))
+    if (!in_bounds(r))
       continue;
-    if (conf_weight(r->conf) > best_w) {
-      best_w = conf_weight(r->conf);
-      edge = r;
+    const int w = conf_weight(r->conf);
+    if (HAS_LO(r) || HAS_HI(r)) {
+      origin_set_union(&out->edge_sources, &r->origins);
+      if (w > edge_w) {
+        edge_w = w;
+        out->edge = r;
+      }
+      continue;
+    }
+    /* The span comes from the samples alone: with an edge among its endpoints
+     * it would report a resolved base as the low end of an interior span. */
+    const unsigned long a = anchor_addr(r);
+    origin_set_union(&out->sample_sources, &r->origins);
+    if (!out->sample || a < out->sample_lo)
+      out->sample_lo = a;
+    if (!out->sample || a > out->sample_hi)
+      out->sample_hi = a;
+    if (w > sample_w) {
+      sample_w = w;
+      out->sample = r;
     }
   }
-  if (!edge)
+}
+
+/* The address that represents an edge-carrying group.
+ *
+ * NOT section_consensus(): that ranks confidence above position, so a
+ * high-confidence interior sample outranks a base and the group is represented
+ * by an address inside the region rather than the edge of it. Here only records
+ * stating an edge are eligible, and the strongest of those wins -- the record
+ * the readout's Evidence rows name, so two formats naming the same group name
+ * the same address.
+ *
+ * Returns 0 when the group states no edge at all; the caller then has an extent
+ * to report rather than a position. */
+int section_edge_addr(enum kasld_addr_type type, const char *section,
+                      enum kasld_region region_filter, unsigned long *out) {
+  struct section_evidence ev;
+  section_evidence(type, section, region_filter, &ev);
+  if (!ev.edge)
     return 0;
-  *out = anchor_addr(edge);
+  *out = anchor_addr(ev.edge);
   return 1;
 }
 
@@ -223,6 +247,22 @@ int section_records(enum kasld_addr_type type, const char *section,
         out[a] = out[b];
         out[b] = tmp;
       }
+  return n;
+}
+
+int section_regions(enum kasld_addr_type type, const char *section,
+                    enum kasld_region *out) {
+  int n = 0;
+  for (int i = 0; i < num_results; i++) {
+    const struct result *r = &results[i];
+    if (r->type != type || strcmp(result_section(r), section) != 0)
+      continue;
+    int seen = 0;
+    for (int j = 0; j < n && !seen; j++)
+      seen = out[j] == r->region;
+    if (!seen)
+      out[n++] = r->region;
+  }
   return n;
 }
 

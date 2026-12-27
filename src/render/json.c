@@ -122,8 +122,7 @@ static const char *outcome_name(enum component_outcome o) {
 }
 
 /* Local mirror of the per-(type, section, region) key used in the dispatcher
- * below. Kept private to this TU; the text renderer carries its own copy with
- * the "already printed" tracking it needs. */
+ * below. Kept private to this TU. */
 struct json_group_key {
   enum kasld_addr_type type;
   const char *section;

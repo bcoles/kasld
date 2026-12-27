@@ -4646,10 +4646,17 @@ static void test_render_text_marks_a_stale_address(void) {
   if (in_bounds(stale))
     stale->sample = ULONG_MAX;
   TH_CHECK(!in_bounds(stale));
+  /* A region with nothing else to show has no block. */
+  struct result *alone = push_result();
+  *alone = *stale;
+  alone->region = REGION_VMALLOC;
 
   verbose = 1;
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
+  /* The heading counts the addresses that stand. */
+  TH_CHECK(strstr(render_cap, " / directmap [1]:\n") != NULL);
+  TH_CHECK(strstr(render_cap, " / vmalloc [") == NULL);
   TH_CHECK(strstr(render_cap, " [interior] (probe_live)\n") != NULL);
   TH_CHECK(strstr(render_cap, " [interior] (probe_stale, stale)\n") != NULL);
 }
@@ -4739,6 +4746,85 @@ static void test_section_records_and_sources(void) {
   TH_CHECK(section_records(KASLD_TYPE_PHYS, "", REGION_UNKNOWN, in) == 1);
   TH_CHECK(section_sources(KASLD_TYPE_PHYS, "", REGION_UNKNOWN, &from) == 0);
   TH_CHECK(origin_set_count(&from) == 0);
+}
+
+/* A RAM record of a bare point rather than a base. */
+static struct result *stage_ram_sample(unsigned long at, const char *from) {
+  struct result *r = stage_ram_record(0, from);
+  r->pos = POS_INTERIOR;
+  r->sample = at;
+  r->set_mask = SAMPLE_SET;
+  return r;
+}
+
+/* What a group establishes, one kind of record at a time: each kind has the
+ * strongest record to stand for it and the components behind all of it, and
+ * the samples' span leaves the edges out. */
+static void test_section_evidence(void) {
+  struct section_evidence ev;
+  unsigned long at = 0;
+
+  reset_results();
+  reset_comp_logs();
+  section_evidence(KASLD_TYPE_PHYS, "dram", REGION_RAM, &ev);
+  TH_CHECK(!ev.edge && !ev.sample);
+  TH_CHECK(!section_edge_addr(KASLD_TYPE_PHYS, "dram", REGION_RAM, &at));
+
+  stage_ram_sample(0x500000ul, "probe_weak")->conf = CONF_HEURISTIC;
+  stage_ram_sample(0x400000ul, "probe_first");
+  stage_ram_sample(0x300000ul, "probe_second");
+  section_evidence(KASLD_TYPE_PHYS, "dram", REGION_RAM, &ev);
+  TH_CHECK(!ev.edge && origin_set_count(&ev.edge_sources) == 0);
+  /* The strongest stands for the kind, the first of those that tie. */
+  TH_CHECK(ev.sample && ev.sample->sample == 0x400000ul);
+  TH_CHECK(ev.sample_lo == 0x300000ul && ev.sample_hi == 0x500000ul);
+  TH_CHECK(origin_set_count(&ev.sample_sources) == 3);
+  TH_CHECK(!section_edge_addr(KASLD_TYPE_PHYS, "dram", REGION_RAM, &at));
+
+  stage_ram_record(0x100000ul, "probe_guess")->conf = CONF_HEURISTIC;
+  stage_ram_record(0x200000ul, "probe_first");
+  struct result *top = stage_ram_record(0x900000ul, "probe_top");
+  top->pos = POS_TOP;
+  top->hi = top->lo;
+  top->set_mask = HI_SET;
+  /* Another region of the section, and the same region of the other type. */
+  stage_ram_record(0x600000ul, "probe_other")->region = REGION_INITRD;
+  stage_ram_sample(0x700000ul, "probe_virt")->type = KASLD_TYPE_VIRT;
+  section_evidence(KASLD_TYPE_PHYS, "dram", REGION_RAM, &ev);
+  TH_CHECK(ev.edge && ev.edge->lo == 0x200000ul);
+  TH_CHECK(origin_set_count(&ev.edge_sources) == 3);
+  TH_CHECK(!origin_set_has(&ev.edge_sources, test_origin("probe_other")));
+  TH_CHECK(ev.sample_lo == 0x300000ul && ev.sample_hi == 0x500000ul);
+  TH_CHECK(origin_set_count(&ev.sample_sources) == 3);
+  TH_CHECK(section_edge_addr(KASLD_TYPE_PHYS, "dram", REGION_RAM, &at));
+  TH_CHECK(at == 0x200000ul);
+  section_evidence(KASLD_TYPE_PHYS, "dram", REGION_UNKNOWN, &ev);
+  TH_CHECK(origin_set_has(&ev.edge_sources, test_origin("probe_other")));
+
+  /* A record out of bounds establishes nothing. */
+  reset_results();
+  stage_ram_record(0x100000ul, "probe_nowhere")->region = REGION_UNKNOWN;
+  section_evidence(KASLD_TYPE_PHYS, "", REGION_UNKNOWN, &ev);
+  TH_CHECK(!ev.edge && !ev.sample);
+}
+
+/* The regions of a section come in the order each was first recorded, once
+ * each. */
+static void test_section_regions(void) {
+  enum kasld_region in[REGION__COUNT];
+
+  reset_results();
+  reset_comp_logs();
+  TH_CHECK(section_regions(KASLD_TYPE_PHYS, "dram", in) == 0);
+  stage_ram_record(0x900000ul, "probe")->region = REGION_INITRD;
+  stage_ram_record(0x800000ul, "probe")->type = KASLD_TYPE_VIRT;
+  stage_ram_record(0x700000ul, "probe")->region = REGION_MMIO;
+  stage_ram_record(0x200000ul, "probe");
+  stage_ram_record(0x100000ul, "probe")->region = REGION_INITRD;
+  TH_CHECK(section_regions(KASLD_TYPE_PHYS, "dram", in) == 2);
+  TH_CHECK(in[0] == REGION_INITRD && in[1] == REGION_RAM);
+  TH_CHECK(section_regions(KASLD_TYPE_PHYS, "mmio", in) == 1);
+  TH_CHECK(in[0] == REGION_MMIO);
 }
 
 /* Every region belongs to a section the formats list, or to one that is no leak
@@ -5898,9 +5984,17 @@ static void test_render_derived_text(void) {
   verbose = 1; /* "Derived addresses:" lives in the verbose render path */
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
-  /* The "Derived addresses:" heading fires when at least one CONF_DERIVED
-   * result is present (which set_richer_render_state plants). */
-  TH_CHECK(strstr(render_cap, "Derived addresses") != NULL);
+  /* The heading fires when at least one CONF_DERIVED result is present, and
+   * the one set_richer_render_state plants is all there is under it. */
+  static const char heading[] = "Derived addresses:\n";
+  const char *list = strstr(render_cap, heading);
+  TH_CHECK(list != NULL);
+  if (!list)
+    return;
+  list += strlen(heading);
+  TH_CHECK(strncmp(list, "  kernel_data ", 14) == 0);
+  const char *next = strchr(list, '\n');
+  TH_CHECK(next && strncmp(next + 1, "  ", 2) != 0);
 }
 
 /* Seed one PHYS "dram" section carrying two unrelated regions: a RAM extent
@@ -6011,6 +6105,21 @@ static void test_render_json_groups_split_by_region(void) {
   TH_CHECK(json_group_at_region("cmdline") != NULL);
 }
 
+/* The verbose listing has a block per region too, in the order the regions were
+ * first recorded rather than by address. */
+static void test_render_text_groups_split_by_region(void) {
+  struct summary s;
+  seed_two_regions_one_section(&s);
+  verbose = 1;
+  set_render_mode(OUT_TEXT);
+  capture_stdout(wrap_render_summary, &s);
+  verbose = 0;
+
+  const char *ram = strstr(render_cap, "Physical DRAM / ram [1]:\n");
+  const char *cmdline = strstr(render_cap, "Physical DRAM / cmdline [1]:\n");
+  TH_CHECK(ram && cmdline && ram < cmdline);
+}
+
 static void test_render_text_kernel_region_promotion(void) {
   struct summary s;
   set_richer_render_state(&s);
@@ -6107,6 +6216,13 @@ static void test_render_evidence_distinct_interior_samples_span(void) {
   TH_CHECK(evidence_sources(render_cap, "virt directmap", "interior span") ==
            2);
   TH_CHECK(evidence_sources(render_cap, "virt directmap", "base") == 1);
+  TH_CHECK(strstr(render_cap, "(2 findings, 3 components)") != NULL);
+
+  /* A component behind both rows counts for each, and once in the heading. */
+  add_origin(b, "alsa_synth");
+  capture_stdout(wrap_readout_leaks, NULL);
+  TH_CHECK(evidence_sources(render_cap, "virt directmap", "base") == 2);
+  TH_CHECK(strstr(render_cap, "(2 findings, 3 components)") != NULL);
 }
 
 /* section_consensus / section_consensus_pick: every observation in a
@@ -8885,6 +9001,8 @@ int main(void) {
   RUN(test_render_text_marks_a_stale_address);
   RUN(test_render_lists_component_dispositions);
   RUN(test_section_records_and_sources);
+  RUN(test_section_evidence);
+  RUN(test_section_regions);
   RUN(test_every_region_section_is_listed);
   RUN(test_render_markdown_evidence);
   RUN(test_layout_holds_every_quantity_at_both_grades);
@@ -9045,6 +9163,7 @@ int main(void) {
   RUN(test_render_leak_discloses_interior);
   RUN(test_render_json_group_aggregate_is_per_region);
   RUN(test_render_json_groups_split_by_region);
+  RUN(test_render_text_groups_split_by_region);
 
   return TEST_DONE();
 }

@@ -21,38 +21,9 @@
 #include <string.h>
 #include <sys/utsname.h>
 
-/* Group key for "already printed" tracking. Sections are short, fixed
- * strings from region_info[].section_name — copy by pointer (those are
- * static literals owned by region_info.c). */
-struct group_key {
-  enum kasld_addr_type type;
-  const char *section;
-};
-
-static struct group_key printed_groups[32];
-static int num_printed_groups;
-/* Blocks drawn so far. Not num_printed_groups: a section is marked as handled
- * whether or not it held anything, and one section can draw a block for each of
- * its regions. */
+/* Blocks the verbose listing has drawn so far, so that a separator goes between
+ * two of them and not before the first. */
 static int num_blocks_drawn;
-
-static int group_already_printed(enum kasld_addr_type type,
-                                 const char *section) {
-  for (int i = 0; i < num_printed_groups; i++) {
-    if (printed_groups[i].type == type &&
-        strcmp(printed_groups[i].section, section) == 0)
-      return 1;
-  }
-  return 0;
-}
-
-static void mark_group_printed(enum kasld_addr_type type, const char *section) {
-  if (num_printed_groups < 32) {
-    printed_groups[num_printed_groups].type = type;
-    printed_groups[num_printed_groups].section = section;
-    num_printed_groups++;
-  }
-}
 
 /* Extent-position disclosure for a leaked address. Every leak row states
  * whether the address is the region base, an interior sample, or the top edge,
@@ -91,28 +62,22 @@ static const char *pos_note(const struct result *r) {
   }
 }
 
-/* Render one validation block.
- *
- * region_filter: when != REGION_UNKNOWN, only include results whose
- *                r->region matches. The block heading shows
- *                "<section> / <region-wire>".
- * region_filter: when REGION_UNKNOWN, include every result in
- *                (type, section). The block heading shows just "<section>". */
-static void print_group(enum kasld_addr_type type, const char *section,
-                        enum kasld_region region_filter,
+/* One block of the verbose listing: every record of a region, under a
+ * "<section> / <region>" heading. A region with no record in bounds has no
+ * block. */
+static void print_group(const struct kasld_report *rep,
+                        enum kasld_addr_type type, const char *section,
+                        enum kasld_region region,
                         const struct kasld_style *st) {
-  const char *name = group_display_name(type, section, region_filter);
+  const char *name = group_display_name(type, section, region);
   if (!name)
     return;
 
+  const struct result *in[MAX_RESULTS];
+  const int n_in = section_records(type, section, region, in);
   int valid_count = 0;
-  for (int i = 0; i < num_results; i++) {
-    if (results[i].type == type &&
-        strcmp(result_section(&results[i]), section) == 0 &&
-        in_bounds(&results[i]) &&
-        (region_filter == REGION_UNKNOWN || results[i].region == region_filter))
-      valid_count++;
-  }
+  for (int k = 0; k < n_in; k++)
+    valid_count += in_bounds(in[k]);
   if (!valid_count)
     return;
 
@@ -122,38 +87,14 @@ static void print_group(enum kasld_addr_type type, const char *section,
            "----------------------------------------",
            style_color(st, C_RESET));
 
-  if (region_filter != REGION_UNKNOWN)
-    printf("%s%s / %s%s [%d]:\n", style_color(st, C_BOLD), name,
-           kasld_region_wire(region_filter), style_color(st, C_RESET),
-           valid_count);
-  else
-    printf("%s%s%s [%d]:\n", style_color(st, C_BOLD), name,
-           style_color(st, C_RESET), valid_count);
-
-  /* Collect indices of matching results, then sort by anchor address */
-  int indices[MAX_RESULTS];
-  int n_indices = 0;
-  for (int i = 0; i < num_results; i++) {
-    if (results[i].type == type &&
-        strcmp(result_section(&results[i]), section) == 0 &&
-        (region_filter == REGION_UNKNOWN || results[i].region == region_filter))
-      if (n_indices < MAX_RESULTS)
-        indices[n_indices++] = i;
-  }
-  for (int i = 0; i < n_indices - 1; i++)
-    for (int j = i + 1; j < n_indices; j++)
-      if (anchor_addr(&results[indices[i]]) >
-          anchor_addr(&results[indices[j]])) {
-        int tmp = indices[i];
-        indices[i] = indices[j];
-        indices[j] = tmp;
-      }
+  printf("%s%s / %s%s [%d]:\n", style_color(st, C_BOLD), name,
+         kasld_region_wire(region), style_color(st, C_RESET), valid_count);
 
   unsigned long addrs[MAX_RESULTS];
   int n_addrs = 0;
 
-  for (int k = 0; k < n_indices; k++) {
-    struct result *r = &results[indices[k]];
+  for (int k = 0; k < n_in; k++) {
+    const struct result *r = in[k];
 
     /* The region (and ":name" when known) tells the reader what the address is;
      * the contributing components, in parentheses, tell them who found it.
@@ -179,7 +120,8 @@ static void print_group(enum kasld_addr_type type, const char *section,
            style_color(st, C_DIM));
     for (int j = origin_set_next(&r->origins, 0), oi = 0; j >= 0;
          j = origin_set_next(&r->origins, j + 1), oi++)
-      printf("%s%s", oi ? ", " : "", kasld_origin_name(j));
+      printf("%s%s", oi ? ", " : "",
+             kasld_report_component_name(rep->components, j));
     printf("%s)%s\n", live ? "" : ", stale", style_color(st, C_RESET));
     if (!live)
       continue;
@@ -198,7 +140,7 @@ static void print_group(enum kasld_addr_type type, const char *section,
   if (n_addrs == 1) {
     const char *bm;
     int ns, nc, io;
-    section_consensus_info(type, section, region_filter, &bm, &ns, &nc, &io);
+    section_consensus_info(type, section, region, &bm, &ns, &nc, &io);
     /* A lone interior sample is a point inside the region, not its base — say
      * so, rather than presenting it as the resolved address. */
     printf("  %s==>%s 0x%016lx  %s(method: %s, %s%d source%s)%s\n",
@@ -208,7 +150,7 @@ static void print_group(enum kasld_addr_type type, const char *section,
   } else if (n_addrs > 1) {
     const char *bm;
     int ns, nc, io;
-    section_consensus_info(type, section, region_filter, &bm, &ns, &nc, &io);
+    section_consensus_info(type, section, region, &bm, &ns, &nc, &io);
     char hbuf[32];
     unsigned long span = addrs[n_addrs - 1] - addrs[0];
     if (io) {
@@ -224,7 +166,7 @@ static void print_group(enum kasld_addr_type type, const char *section,
              ns == 1 ? "" : "s", human_size(span, hbuf, sizeof(hbuf)),
              style_color(st, C_RESET));
     } else {
-      unsigned long consensus = section_consensus(type, section, region_filter);
+      unsigned long consensus = section_consensus(type, section, region);
       /* nc is a genuine competing-base count (0 for the multi-segment dram/mmio
        * coverings and for corroborating interior/top records), so it is printed
        * only when a real disagreement exists. */
@@ -446,8 +388,8 @@ static void render_derived_text(const struct kasld_report *rep) {
 
   if (n_derived > 0)
     printf("Derived addresses:\n");
-  for (int i = 0; i < num_results; i++) {
-    const struct result *r = &results[i];
+  for (int i = 0; i < rep->facts.n_results; i++) {
+    const struct result *r = &rep->facts.results[i];
     if (r->conf != CONF_DERIVED)
       continue;
     char label[96];
@@ -518,86 +460,54 @@ static int readout_print_leaks(const struct kasld_style *st) {
   };
   int n_int = (int)(sizeof(interesting) / sizeof(interesting[0]));
 
-  /* Pre-collect (label, addr, contributing record) tuples so as to print
-   * a "(N)" header.
-   *
-   * `is_edge` splits a region's records into the two independent things that
-   * can be known about it, and each row carries only one of them. */
+  /* Collect the rows first, so that the heading can count them. */
   struct {
     const char *label;
     unsigned long addr;
     const struct result *r;
     unsigned long span_lo, span_hi;
     int is_span;
-    int is_edge;
+    /* The components that found this region IN THIS ROW'S KIND, not merely the
+     * one record that represents it: a finding corroborated by five components
+     * and one found once are not the same finding, and the count is the only
+     * thing on the row that says which this is. */
+    int n_sources;
   } found[32];
   int nf = 0;
+  struct origin_set all; /* behind any row: one may stand behind several */
+  memset(&all, 0, sizeof(all));
 
   for (int k = 0; k < n_int && nf + 1 < (int)(sizeof(found) / sizeof(found[0]));
        k++) {
-    /* A region can carry two independent kinds of observation: a resolved edge
-     * (base or top) and bare interior samples. They answer different questions
-     * -- where the region starts, versus how far it is known to reach -- and
-     * neither subsumes the other, so each takes its own row. Ranking them
-     * against each other would have to discard one, and confidence cannot
-     * order them: an interior sample tying a base on confidence is not a
-     * statement about position at all.
-     *
-     * Within a kind, the highest-confidence record represents it. */
-    const struct result *edge = NULL, *sample = NULL;
-    int edge_w = -1, sample_w = -1;
-    unsigned long slo = 0, shi = 0;
-    int n_samples = 0;
-    for (int i = 0; i < num_results; i++) {
-      const struct result *r = &results[i];
-      if (r->type != interesting[k].type || r->region != interesting[k].region)
-        continue;
-      if (!in_bounds(r))
-        continue;
-      int w = conf_weight(r->conf);
-      if (HAS_LO(r) || HAS_HI(r)) {
-        if (w > edge_w) {
-          edge_w = w;
-          edge = r;
-        }
-        continue;
-      }
-      /* Span endpoints come from the samples alone. Measured across every
-       * record they would take an edge as an endpoint, and the row would
-       * report a resolved base as the low end of an interior span. */
-      unsigned long a = anchor_addr(r);
-      if (w > sample_w) {
-        sample_w = w;
-        sample = r;
-      }
-      if (!n_samples || a < slo)
-        slo = a;
-      if (!n_samples || a > shi)
-        shi = a;
-      n_samples++;
-    }
-    if (edge) {
+    struct section_evidence ev;
+    section_evidence(interesting[k].type,
+                     region_info[interesting[k].region].section_name,
+                     interesting[k].region, &ev);
+    origin_set_union(&all, &ev.edge_sources);
+    origin_set_union(&all, &ev.sample_sources);
+    /* An edge and the samples beside it each take their own row. */
+    if (ev.edge) {
       found[nf].label = interesting[k].label;
-      found[nf].addr = anchor_addr(edge);
-      found[nf].r = edge;
+      found[nf].addr = anchor_addr(ev.edge);
+      found[nf].r = ev.edge;
       found[nf].is_span = 0;
       found[nf].span_lo = found[nf].span_hi = 0;
-      found[nf].is_edge = 1;
+      found[nf].n_sources = origin_set_count(&ev.edge_sources);
       nf++;
     }
-    if (sample) {
+    if (ev.sample) {
       found[nf].label = interesting[k].label;
-      found[nf].addr = anchor_addr(sample);
-      found[nf].r = sample;
+      found[nf].addr = anchor_addr(ev.sample);
+      found[nf].r = ev.sample;
       /* Distinct samples from independent sources bound the region's observed
        * extent. Collapsing them onto one address and crediting every source to
        * it would imply they all found that address, when they each found a
        * different point. A lone sample has no extent to state and prints as
        * the single address it is. */
-      found[nf].is_span = shi > slo;
-      found[nf].span_lo = slo;
-      found[nf].span_hi = shi;
-      found[nf].is_edge = 0;
+      found[nf].is_span = ev.sample_hi > ev.sample_lo;
+      found[nf].span_lo = ev.sample_lo;
+      found[nf].span_hi = ev.sample_hi;
+      found[nf].n_sources = origin_set_count(&ev.sample_sources);
       nf++;
     }
   }
@@ -646,20 +556,7 @@ static int readout_print_leaks(const struct kasld_style *st) {
   /* Count distinct contributing components across the whole block: a finding
    * is a (type, region) group, and several components can corroborate one, so
    * a bare row count under-reports what produced the evidence. */
-  int total_sources = 0;
-  {
-    struct origin_set all;
-    memset(&all, 0, sizeof(all));
-    for (int i = 0; i < nf; i++)
-      for (int j = 0; j < num_results; j++) {
-        const struct result *r = &results[j];
-        if (r->type != found[i].r->type || r->region != found[i].r->region ||
-            !in_bounds(r))
-          continue;
-        origin_set_union(&all, &r->origins);
-      }
-    total_sources = origin_set_count(&all);
-  }
+  const int total_sources = origin_set_count(&all);
 
   /* "Evidence", not "Leaks": the block holds side-channel measurements
    * (prefetch timing) alongside actual disclosures, and only the latter are
@@ -682,22 +579,7 @@ static int readout_print_leaks(const struct kasld_style *st) {
   for (int i = 0; i < nf; i++) {
     char t[32], lo[40];
     int n;
-    /* Credit every component that found this (type, region) IN THIS ROW'S KIND,
-     * not merely the one record that represents it: a finding corroborated by
-     * five components and one found once are not the same finding, and the
-     * count is the only thing on the row that says which this is. */
-    struct origin_set seen;
-    memset(&seen, 0, sizeof(seen));
-    for (int j = 0; j < num_results; j++) {
-      const struct result *r = &results[j];
-      if (r->type != found[i].r->type || r->region != found[i].r->region ||
-          !in_bounds(r))
-        continue;
-      if (!!(HAS_LO(r) || HAS_HI(r)) != !!found[i].is_edge)
-        continue;
-      origin_set_union(&seen, &r->origins);
-    }
-    cell_src[i] = origin_set_count(&seen);
+    cell_src[i] = found[i].n_sources;
     cell_pos[i] = found[i].is_span ? "interior span" : pos_word(found[i].r);
 
     /* The low address is right-aligned within the widest hex value the block
@@ -1191,11 +1073,6 @@ void render_text(const struct kasld_report *rep,
                  const struct kasld_view *view) {
   const struct kasld_style *st = &view->style;
 
-  /* Per-render state: which (type, section) groups the verbose pass has
-   * already emitted, and whether a separator is due before the next one.
-   * Cleared here so a second render starts from an empty set rather than
-   * suppressing every group the first one printed. */
-  num_printed_groups = 0;
   num_blocks_drawn = 0;
 
   /* Default mode: tight answer-first readout. */
@@ -1269,68 +1146,19 @@ void render_text(const struct kasld_report *rep,
            "compile-time default.\n\n");
   }
 
-  /* Print each (type, section) group in a defined order */
-  const char *const *section_order = kasld_render_sections;
-  enum kasld_addr_type type_order[] = {KASLD_TYPE_VIRT, KASLD_TYPE_PHYS,
-                                       KASLD_TYPE_UNKNOWN};
-
   /* One block per (type, section, region) — cross-source confirmations of the
    * same memory landmark collapse into a single block, making it obvious which
    * regions have multiple agreeing sources. */
-  for (int t = 0; type_order[t] != KASLD_TYPE_UNKNOWN; t++) {
+  const char *const *section_order = kasld_render_sections;
+  static const enum kasld_addr_type type_order[] = {KASLD_TYPE_VIRT,
+                                                    KASLD_TYPE_PHYS};
+  for (size_t t = 0; t < sizeof(type_order) / sizeof(type_order[0]); t++) {
     for (int si = 0; section_order[si]; si++) {
-      if (group_already_printed(type_order[t], section_order[si]))
-        continue;
-
-      /* Enumerate distinct regions in this (type, section) group. */
-      enum kasld_region seen[MAX_RESULTS];
-      int nseen = 0;
-      for (int i = 0; i < num_results; i++) {
-        struct result *r = &results[i];
-        if (r->type != type_order[t] ||
-            strcmp(result_section(r), section_order[si]) != 0)
-          continue;
-        int dup = 0;
-        for (int j = 0; j < nseen; j++)
-          if (seen[j] == r->region) {
-            dup = 1;
-            break;
-          }
-        if (!dup && nseen < MAX_RESULTS)
-          seen[nseen++] = r->region;
-      }
-      for (int j = 0; j < nseen; j++)
-        print_group(type_order[t], section_order[si], seen[j], st);
-
-      mark_group_printed(type_order[t], section_order[si]);
+      enum kasld_region in[REGION__COUNT];
+      const int n = section_regions(type_order[t], section_order[si], in);
+      for (int k = 0; k < n; k++)
+        print_group(rep, type_order[t], section_order[si], in[k], st);
     }
-  }
-
-  /* Print any remaining groups not in the predefined order */
-  for (int i = 0; i < num_results; i++) {
-    struct result *r = &results[i];
-    const char *sec = result_section(r);
-    if (group_already_printed(r->type, sec))
-      continue;
-
-    enum kasld_region seen2[MAX_RESULTS];
-    int nseen2 = 0;
-    for (int j = 0; j < num_results; j++) {
-      struct result *r2 = &results[j];
-      if (r2->type != r->type || strcmp(result_section(r2), sec) != 0)
-        continue;
-      int dup = 0;
-      for (int k = 0; k < nseen2; k++)
-        if (seen2[k] == r2->region) {
-          dup = 1;
-          break;
-        }
-      if (!dup && nseen2 < MAX_RESULTS)
-        seen2[nseen2++] = r2->region;
-    }
-    for (int j = 0; j < nseen2; j++)
-      print_group(r->type, sec, seen2[j], st);
-    mark_group_printed(r->type, sec);
   }
 
   render_kaslr_text(rep, st);

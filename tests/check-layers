@@ -95,8 +95,7 @@ render/json environment kasld_group_gates
 render/json meta meta_get_all
 render/json orchestrator comp_logs kasld_env kasld_origin_name
 render/json orchestrator num_components verbose
-render/text capture conf_weight num_results num_scalar_facts results
-render/text capture scalar_facts
+render/text capture num_scalar_facts scalar_facts
 render/text environment kasld_oracles
 render/text orchestrator kasld_origin_name
 '

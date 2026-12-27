@@ -26,6 +26,31 @@ void section_consensus_info(enum kasld_addr_type type, const char *section,
                             const char **best_method, int *n_sources,
                             int *n_conflicts, int *interior_only);
 
+/* What the in-bounds records of a (type, section, optional region_filter)
+ * establish. A record that states an end of its region and a bare interior
+ * sample answer different questions -- where the region starts or stops, and
+ * how far it is known to reach -- and neither subsumes the other. Ranking them
+ * against each other would discard one, and confidence cannot order them: a
+ * sample as well attested as a base says nothing about position. So each kind
+ * is kept apart, with its strongest record to stand for it and the components
+ * behind all of it. */
+struct section_evidence {
+  const struct result *edge; /* NULL where no record states an end */
+  struct origin_set edge_sources;
+  const struct result *sample; /* NULL where none is a bare sample */
+  struct origin_set sample_sources;
+  unsigned long sample_lo, sample_hi; /* the samples' span, edges excluded */
+};
+void section_evidence(enum kasld_addr_type type, const char *section,
+                      enum kasld_region region_filter,
+                      struct section_evidence *out);
+
+/* The regions a (type, section) holds a record for, in the order each was first
+ * recorded, those with no record in bounds included. `out` holds REGION__COUNT.
+ * Returns how many there are. */
+int section_regions(enum kasld_addr_type type, const char *section,
+                    enum kasld_region *out);
+
 /* Distinct contributing components, and "no edge record, only interior samples"
  * predicate, for a (type, section, optional region_filter). */
 int section_edge_addr(enum kasld_addr_type type, const char *section,
