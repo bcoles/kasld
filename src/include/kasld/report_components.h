@@ -1,8 +1,9 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// The report's components section: how the components that ran fared, and what
-// those that found nothing gave as the reason. Built once from the execution
-// log, so every format counts and selects the same way.
+// The report's components section: how the components that ran fared, what
+// those that found nothing gave as the reason, and which of them saw KASLR off.
+// Built once from the execution log and the facts they stated, so every format
+// counts and selects the same way.
 //
 // ---
 // <bcoles@gmail.com>
@@ -43,11 +44,17 @@ struct kasld_report_components {
    * entry. */
   struct kasld_report_disposition dispositions[MAX_COMPONENTS];
   int n_dispositions;
+  /* The names of those that stated virtual KASLR is off, in the order of the
+   * facts. "" stands for a statement no component is credited with. */
+  const char *kaslr_off_by[MAX_SCALAR_FACTS];
+  int n_kaslr_off_by;
 };
 
-/* Build the section from the first `n` slots of the execution log. A slot no
- * component ran in is not counted. */
+/* Build the section from the first `n` slots of the execution log and the
+ * `n_facts` facts stated. A slot no component ran in is not counted. */
 void kasld_report_components_build(const struct component_log *logs, int n,
+                                   const struct scalar_fact_record *facts,
+                                   int n_facts,
                                    struct kasld_report_components *out);
 
 /* The name of the component in one slot, or "" where the slot is outside the

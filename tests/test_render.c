@@ -492,8 +492,8 @@ static void render_staged_report(const struct summary *s) {
                            &wrap_render_rep.facts);
   if (t_stage.default_base)
     wrap_render_rep.facts.default_base = t_stage.default_base;
-  kasld_report_components_build(comp_logs, num_components,
-                                &wrap_render_components);
+  kasld_report_components_build(comp_logs, num_components, scalar_facts,
+                                num_scalar_facts, &wrap_render_components);
   wrap_render_rep.components = &wrap_render_components;
   wrap_render_rep.environment = &kasld_env;
   kasld_memmap_build(&wrap_render_rep, &wrap_render_map);
@@ -5203,7 +5203,8 @@ static void test_render_oneline_page_size_from_the_axis(void) {
 #endif
 }
 
-/* The report's facts, from records to the line that prints them. */
+/* The report's account of the components: how they ended, the reasons they
+ * gave, and which of them saw KASLR off. */
 static void test_report_components(void) {
   static struct kasld_report_components c;
   const enum component_outcome ends[] = {
@@ -5214,8 +5215,9 @@ static void test_report_components(void) {
 
   memset(&c, 0xff, sizeof(c)); /* the builder clears what it is given */
   memset(logs, 0, sizeof(logs));
-  kasld_report_components_build(logs, 10, &c);
+  kasld_report_components_build(logs, 10, NULL, 0, &c);
   TH_CHECK(c.stats.total == 0 && c.n_dispositions == 0);
+  TH_CHECK(c.n_kaslr_off_by == 0);
 
   /* Slot 0 never ran, and what it holds is not a component's word. */
   logs[0].outcome = OUTCOME_CRASHED;
@@ -5229,7 +5231,16 @@ static void test_report_components(void) {
   logs[8].disposition.category = DISP_MITIGATION;
   snprintf(logs[8].disposition.gate, DISP_GATE_LEN, "kpti");
   logs[9] = logs[8]; /* past the slots the builder is given */
-  kasld_report_components_build(logs, 9, &c);
+  /* Said of the virtual side, by a component or by none; said to be on; said of
+   * the physical side alone. */
+  const struct scalar_fact_record said[] = {
+      {SF_VIRT_KASLR_DISABLED, 1, CONF_PARSED, 7},
+      {SF_VIRT_KASLR_DISABLED, 1, CONF_PARSED, 3},
+      {SF_VIRT_KASLR_DISABLED, 1, CONF_HEURISTIC, ORIGIN_NONE},
+      {SF_VIRT_KASLR_DISABLED, 0, CONF_PARSED, 4},
+      {SF_PHYS_KASLR_DISABLED, 1, CONF_PARSED, 5},
+  };
+  kasld_report_components_build(logs, 9, said, 5, &c);
 
   TH_CHECK(c.stats.total == 8);
   TH_CHECK(c.stats.succeeded == 1 && c.stats.no_result == 2);
@@ -5242,11 +5253,17 @@ static void test_report_components(void) {
   TH_CHECK(strcmp(c.dispositions[1].component, "probe7") == 0);
   TH_CHECK(strcmp(c.dispositions[1].given->gate, "kpti") == 0);
 
+  TH_CHECK(c.n_kaslr_off_by == 3);
+  TH_CHECK(strcmp(c.kaslr_off_by[0], "probe6") == 0);
+  TH_CHECK(strcmp(c.kaslr_off_by[1], "probe2") == 0);
+  TH_CHECK(strcmp(c.kaslr_off_by[2], "") == 0);
+
   TH_CHECK(strcmp(kasld_report_component_name(&c, 8), "probe7") == 0);
   TH_CHECK(strcmp(kasld_report_component_name(&c, 9), "") == 0);
   TH_CHECK(strcmp(kasld_report_component_name(&c, ORIGIN_NONE), "") == 0);
 }
 
+/* The report's facts, from records to the line that prints them. */
 static void test_report_facts(void) {
   struct kasld_report_facts f;
   struct summary s;
@@ -7639,6 +7656,63 @@ static void test_render_environment_in_every_format(void) {
   kasld_env = saved;
 }
 
+/* The system block has a row per readable source. A row is headed by the path
+ * it reports on, or by a label where the path would not fit. */
+static void test_render_system_config_names_each_source(void) {
+  struct kasld_environment saved = kasld_env;
+  int replay = 0;
+
+  hr_stage_vantage(0, 0);
+  for (int i = 0; i < KASLD_N_ORACLES; i++) {
+    const int by_release = kasld_oracles[i].probe == ORACLE_PROBE_RELEASE;
+    snprintf(kasld_env.vantage.oracle_path[i],
+             sizeof(kasld_env.vantage.oracle_path[i]), "%s%s",
+             kasld_oracles[i].path, by_release ? "9.9.9-test" : "");
+    kasld_env.vantage.oracle_access[i] =
+        by_release ? ORACLE_READABLE : ORACLE_DENIED;
+  }
+  capture_stdout(wrap_render_system_config, &replay);
+  TH_CHECK(strstr(render_cap, "\nReadable /proc/kallsyms:      ") != NULL);
+  TH_CHECK(strstr(render_cap, "\nReadable debugfs:             ") != NULL);
+  TH_CHECK(strstr(render_cap, "\nReadable /boot/System.map:    yes\n") != NULL);
+  TH_CHECK(strstr(render_cap, "\nReadable /boot/config:        yes\n") != NULL);
+  TH_CHECK(strstr(render_cap, "9.9.9-test") == NULL);
+
+  int rows = 0;
+  for (const char *p = render_cap; (p = strstr(p, "\nReadable ")) != NULL; p++)
+    rows++;
+  TH_CHECK(rows == KASLD_N_ORACLES);
+  kasld_env = saved;
+}
+
+/* Verbose text names who saw KASLR off: those that said so of the virtual side,
+ * and not one that reported it on, or that spoke of the physical side alone. */
+static void test_render_text_names_who_saw_kaslr_off(void) {
+  struct summary s;
+
+  set_rich_render_state(&s);
+  num_scalar_facts = 0;
+  hr_seed_fact(SF_VIRT_KASLR_DISABLED, 1, "probe_cmdline");
+  hr_seed_fact(SF_VIRT_KASLR_DISABLED, 0, "probe_denies");
+  hr_seed_fact(SF_PHYS_KASLR_DISABLED, 1, "probe_physical");
+  hr_seed_fact(SF_VIRT_KASLR_DISABLED, 1, "probe_config");
+  hr_seed_fact(SF_VIRT_KASLR_DISABLED, 1, NULL);
+  s.kaslr.disabled = 1;
+  verbose = 1;
+  set_render_mode(OUT_TEXT);
+  capture_stdout(wrap_render_summary, &s);
+  TH_CHECK(strstr(render_cap, "** KASLR is disabled **\n\nDetected by:\n"
+                              "  probe_cmdline\n  probe_config\n"
+                              "  (unknown)\n\n") != NULL);
+
+  /* An architecture without KASLR has no one to credit. */
+  s.kaslr.unsupported = 1;
+  capture_stdout(wrap_render_summary, &s);
+  verbose = 0;
+  TH_CHECK(strstr(render_cap, "Detected by:") == NULL);
+  num_scalar_facts = 0;
+}
+
 static const struct hr_gate *hr_dmesg_gate(const struct hardening_report *r) {
   for (int i = 0; i < r->n_gates; i++)
     if (strcmp(r->gates[i].display, "kernel.dmesg_restrict") == 0)
@@ -9038,6 +9112,8 @@ int main(void) {
   RUN(test_render_system_config_identity_when_known);
   RUN(test_vantage_cap_leaks);
   RUN(test_render_environment_in_every_format);
+  RUN(test_render_system_config_names_each_source);
+  RUN(test_render_text_names_who_saw_kaslr_off);
   RUN(test_hardening_posture_kaslr_disabled);
   RUN(test_hardening_zero_valued_fact_is_not_an_opt_out);
   RUN(test_hardening_disabled_outranks_randomization_failed);

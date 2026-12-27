@@ -1119,20 +1119,12 @@ void render_text(const struct kasld_report *rep,
     printf("%s** KASLR is disabled **%s\n\n", style_color(st, C_YELLOW),
            style_color(st, C_RESET));
     printf("Detected by:\n");
-    /* List components that emitted SF_VIRT_KASLR_DISABLED — the user-facing
-     * "kernel sits at default text base" status is about virt text, so the
-     * list is the virt-side emitters (nokaslr cmdline, no
-     * CONFIG_RANDOMIZE_BASE, dmesg "KASLR disabled", hibernation override,
-     * riscv64 no FDT seed, !KASLR_SUPPORTED synth). Components that also
-     * emit SF_PHYS_KASLR_DISABLED show up once via the SF_VIRT scan, not
-     * twice. */
-    for (int i = 0; i < num_scalar_facts; i++) {
-      if (scalar_facts[i].fact == SF_VIRT_KASLR_DISABLED &&
-          scalar_facts[i].value != 0)
-        printf("  %s\n", kasld_origin_name(scalar_facts[i].origin)[0]
-                             ? kasld_origin_name(scalar_facts[i].origin)
-                             : "(unknown)");
-    }
+    /* The kernel sitting at its default text base is a statement about virtual
+     * text, so the list is of those that saw virtual KASLR off. */
+    const struct kasld_report_components *ran = rep->components;
+    for (int i = 0; i < ran->n_kaslr_off_by; i++)
+      printf("  %s\n",
+             ran->kaslr_off_by[i][0] ? ran->kaslr_off_by[i] : "(unknown)");
     printf("\n");
     verbose_default_remark(rep->facts.default_base, st);
   } else if (rep->posture == RPOSTURE_FAILED) {
@@ -1354,19 +1346,12 @@ void render_system_config(const struct kasld_environment *env, int replay,
    * log/debug/boot sources. */
   for (int i = 0; i < KASLD_N_ORACLES; i++) {
     enum oracle_access acc = vant->oracle_access[i];
-    /* Where the table carries no label the heading is built from the path the
-     * row reports on, so it cannot come to name one source while answering for
-     * another. A label is there for the paths too long to head a 30-column
-     * field -- the release-suffixed ones -- and for debugfs, which is named
-     * after the filesystem rather than its mount point. The other formats name
-     * the resolved path in every case. */
-    const char *name =
-        kasld_oracles[i].label ? kasld_oracles[i].label : vant->oracle_path[i];
     /* Sized from the path bound rather than the column width: the heading is
      * built from a path of up to KASLD_ORACLE_PATH_MAX, and a buffer sized to
      * the 30-column field would truncate one. */
     char label[KASLD_ORACLE_PATH_MAX + sizeof("Readable :")];
-    snprintf(label, sizeof(label), "Readable %s:", name);
+    snprintf(label, sizeof(label),
+             "Readable %s:", kasld_vantage_oracle_name(vant, i));
     /* A refusal is the target's hardening and a missing file is not, so the
      * row answers with the reason where the probe established one. "unknown"
      * is not a hedge: it is the answer where nothing observed can tell the two

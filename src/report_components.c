@@ -37,6 +37,8 @@ static void count_outcome(struct component_stats *st,
 }
 
 void kasld_report_components_build(const struct component_log *logs, int n,
+                                   const struct scalar_fact_record *facts,
+                                   int n_facts,
                                    struct kasld_report_components *out) {
   memset(out, 0, sizeof(*out));
   out->slots = logs;
@@ -54,6 +56,10 @@ void kasld_report_components_build(const struct component_log *logs, int n,
     d->component = logs[i].name;
     d->given = &logs[i].disposition;
   }
+  for (int i = 0; i < n_facts; i++)
+    if (facts[i].fact == SF_VIRT_KASLR_DISABLED && facts[i].value)
+      out->kaslr_off_by[out->n_kaslr_off_by++] =
+          kasld_report_component_name(out, facts[i].origin);
 }
 
 const char *

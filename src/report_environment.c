@@ -99,3 +99,7 @@ const char *kasld_vantage_seccomp_str(int seccomp) {
          : seccomp == 2 ? "filter"
                         : "unknown";
 }
+
+const char *kasld_vantage_oracle_name(const struct kasld_vantage *v, int i) {
+  return kasld_oracles[i].label ? kasld_oracles[i].label : v->oracle_path[i];
+}

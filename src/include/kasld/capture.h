@@ -95,9 +95,8 @@ extern int num_results;
 
 /* Scalar system facts collected from components' `S` wire records, parallel to
  * results[]. The engine bridge copies these to OBS_SCALAR observations; the
- * orchestrator and renderer also read them directly (e.g.
- * SF_VIRT_KASLR_DISABLED drives s->kaslr.disabled and the "Detected by:" list).
- */
+ * orchestrator, the report's builders and the renderer also read them directly
+ * (e.g. SF_VIRT_KASLR_DISABLED drives s->kaslr.disabled). */
 struct scalar_fact_record {
   enum kasld_scalar_fact fact;
   unsigned long value;

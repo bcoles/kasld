@@ -40,6 +40,13 @@ const char *kasld_vantage_seccomp_str(int seccomp);
  * markdown documents cannot drift apart on what they name. */
 const char *kasld_group_name(const struct kasld_vantage *v, int i);
 
+/* A short name for the `i`th source of the vantage's oracle rows, to head a
+ * field where a path may not fit. It is the path the row reports on, so that it
+ * cannot come to name one source while answering for another, except where the
+ * table gives a label: the release-suffixed paths, which are too long, and
+ * debugfs, which is named after the filesystem rather than its mount point. */
+const char *kasld_vantage_oracle_name(const struct kasld_vantage *v, int i);
+
 /* A capability, and the kasld source holding it opens: the recon complement to
  * the readable sources, covering the leaks that are no file (perf, bpf) too.
  * `bit` is the capability number (linux/capability.h, stable ABI). */
