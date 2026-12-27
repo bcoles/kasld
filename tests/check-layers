@@ -55,7 +55,7 @@ LAYERS='
 vocabulary quantities region_info
 acquisition capture discard meta environment
 engine evidence estimate engine engine_rules rules/*
-model report report_facts memmap section_query
+model report report_facts report_components memmap section_query
 render render render/base render/hardening render/json render/map
 render render/markdown render/oneline render/text
 orchestration orchestrator self_exec
@@ -101,15 +101,14 @@ render/markdown capture num_results results
 render/markdown environment kasld_cap_leaks kasld_group_name
 render/markdown environment kasld_vantage_caps kasld_vantage_confined
 render/markdown environment kasld_vantage_lsm_str kasld_vantage_seccomp_str
-render/markdown orchestrator comp_logs kasld_env kasld_origin_name
-render/markdown orchestrator num_components
+render/markdown orchestrator kasld_env kasld_origin_name
 render/text capture conf_weight num_results num_scalar_facts results
 render/text capture scalar_facts
 render/text environment kasld_cap_leaks kasld_group_name kasld_oracles
 render/text environment kasld_vantage_caps kasld_vantage_confined
 render/text environment kasld_vantage_lsm_str kasld_vantage_seccomp_str
-render/text orchestrator comp_logs hardening_mode kasld_env
-render/text orchestrator kasld_origin_name map_mode num_components quiet
+render/text orchestrator hardening_mode kasld_env
+render/text orchestrator kasld_origin_name map_mode quiet
 render/text orchestrator out_style verbose
 '
 

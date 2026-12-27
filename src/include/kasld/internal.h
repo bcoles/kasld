@@ -513,17 +513,6 @@ struct component_log {
   struct component_meta meta;
 };
 
-struct component_stats {
-  int total;
-  int succeeded;
-  int no_result;
-  int unavailable;
-  int access_denied;
-  int timed_out;
-  int crashed;
-  int not_started; /* the execve failed; nothing ran */
-};
-
 /* =========================================================================
  * KASLR analysis summary
  * ========================================================================= */
@@ -533,11 +522,9 @@ struct kaslr_info {
   /* Boot stub attempted KASLR but could not produce a random offset
    * (no entropy seed / no PRNG / insufficient memory). Kernel was
    * relocated to a firmware- or boot-stub-deterministic position —
-   * NOT the link-time default. Distinct from `disabled` (opt-out):
-   * `default_addr` is NOT the kernel's actual position when this is
-   * set. Driven by SF_VIRT_KASLR_RANDOMIZATION_FAILED. */
+   * NOT the link-time default. Distinct from `disabled` (opt-out).
+   * Driven by SF_VIRT_KASLR_RANDOMIZATION_FAILED. */
   int randomization_failed;
-  unsigned long default_addr;
   /* Virtual KASLR */
   unsigned long vtext; /* image base (_text) */
   unsigned long
@@ -564,7 +551,6 @@ struct kaslr_info {
 struct summary {
   struct kaslr_info kaslr;
   int decoupled_note;
-  struct component_stats stats;
 };
 
 /* Counterfactual "projected posture" for the hardening advisor: the residual
@@ -1002,7 +988,6 @@ extern int num_components;
 /* Seeded before any component runs; projected onto the summary after. */
 void seed_arch_kaslr_facts(void);
 void summarize_kaslr_state(struct summary *s);
-void compute_component_stats(struct summary *s);
 /* Declared at file scope: first naming these inside the parameter list below
  * would give them PROTOTYPE scope -- a distinct type from the definition in
  * orchestrator.c, which the compiler then reports as a conflicting declaration.

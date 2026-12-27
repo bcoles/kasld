@@ -12,6 +12,7 @@
 #include "include/kasld/internal.h"
 #include "include/kasld/render_internal.h"
 #include "include/kasld/report.h"
+#include "include/kasld/report_components.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -774,7 +775,7 @@ static void readout_default_remark(unsigned long def, unsigned long lo,
  * address -- unpadded. Zero-filling to 16 digits dresses a 32-bit constant as a
  * 64-bit one, and puts two spellings of the same kind of address in one
  * block. */
-static void verbose_default_remark(unsigned long default_addr) {
+static void verbose_default_remark(unsigned long default_base) {
   char ab[40], rb[160];
   const char *rem;
   for (int i = 0; i < n_layout_rows; i++) {
@@ -783,8 +784,8 @@ static void verbose_default_remark(unsigned long default_addr) {
      * judged against; its zeroed edges are not bounds. */
     if (r->dim || r->is_set || strcmp(r->cell[1], GRADE_GUARANTEED) != 0)
       continue;
-    snprintf(ab, sizeof(ab), "0x%lx", default_addr);
-    rem = default_base_remark(default_addr, r->lo, r->hi, ab, rb, sizeof(rb));
+    snprintf(ab, sizeof(ab), "0x%lx", default_base);
+    rem = default_base_remark(default_base, r->lo, r->hi, ab, rb, sizeof(rb));
     if (rem)
       printf("%s%s%s\n\n", c(C_DIM), rem, c(C_RESET));
     return;
@@ -1068,7 +1069,8 @@ static void render_readout(const struct summary *s) {
       break;
     }
     if (rem_lo || rem_hi)
-      readout_default_remark(s->kaslr.default_addr, rem_lo, rem_hi);
+      readout_default_remark(render_report()->facts.default_base, rem_lo,
+                             rem_hi);
   } else {
     /* Coupling closes the bounds table as a single dim line: it is a static
      * arch property (not a measured quantity), so it recedes from the measured
@@ -1148,32 +1150,26 @@ static void readout_footer_hint(void) {
  * Text renderer (verbose mode — full detail)
  * -------------------------------------------------------------------------
  */
-/* Digest of every component disposition read from comp_logs — a verbose-only
+/* Digest of every component disposition the report lists — a verbose-only
  * view (the mitigation posture belongs in the hardening report, not the
  * answer-first default readout). Prints nothing at all, not even a header, when
  * there is nothing to show, so a clean run stays quiet. */
-static void render_dispositions_text(void) {
-  int shown = 0;
-  for (int i = 0; i < num_components; i++) {
-    const struct component_disposition *d = &comp_logs[i].disposition;
-    if (!comp_logs[i].ran || d->category == DISP_NONE)
-      continue;
-    if (!shown) {
-      printf("%sComponent dispositions:%s\n", c(C_BOLD), c(C_RESET));
-      shown = 1;
-    }
-    if (d->category == DISP_MITIGATION)
-      printf("  %s%-12s%s %s", c(C_YELLOW), d->gate, c(C_RESET),
-             comp_logs[i].name);
-    else
-      printf("  %s%-12s%s %s", c(C_DIM), kasld_disp_wire(d->category),
-             c(C_RESET), comp_logs[i].name);
+static void
+render_dispositions_text(const struct kasld_report_components *ran) {
+  if (!ran->n_dispositions)
+    return;
+  printf("%sComponent dispositions:%s\n", c(C_BOLD), c(C_RESET));
+  for (int i = 0; i < ran->n_dispositions; i++) {
+    const struct component_disposition *d = ran->dispositions[i].given;
+    const int foiled = d->category == DISP_MITIGATION;
+    printf("  %s%-12s%s %s", c(foiled ? C_YELLOW : C_DIM),
+           foiled ? d->gate : kasld_disp_wire(d->category), c(C_RESET),
+           ran->dispositions[i].component);
     if (d->message[0])
       printf(" %s(%s)%s", c(C_DIM), d->message, c(C_RESET));
     printf("\n");
   }
-  if (shown)
-    printf("\n");
+  printf("\n");
 }
 
 void render_text(const struct summary *s) {
@@ -1203,24 +1199,12 @@ void render_text(const struct summary *s) {
   /* Verbose mode below: full output (component tally, per-(type, section,
    * region) blocks, KASLR analysis, derived addresses, layout maps). */
   /* Component outcome summary (skip in quiet mode) */
-  if (!quiet && s->stats.total > 0) {
-    printf("%sComponents: %d total", c(C_DIM), s->stats.total);
-    if (s->stats.succeeded)
-      printf(", %d succeeded", s->stats.succeeded);
-    if (s->stats.unavailable)
-      printf(", %d unavailable", s->stats.unavailable);
-    if (s->stats.access_denied)
-      printf(", %d access denied", s->stats.access_denied);
-    if (s->stats.timed_out)
-      printf(", %d timed out", s->stats.timed_out);
-    if (s->stats.crashed)
-      printf(", %d crashed", s->stats.crashed);
-    if (s->stats.not_started)
-      printf(", %d never started", s->stats.not_started);
-    if (s->stats.no_result)
-      printf(", %d no result", s->stats.no_result);
+  const struct kasld_report *rep = render_report();
+  if (!quiet && rep->components->stats.total > 0) {
+    printf("%s", c(C_DIM));
+    render_component_tally(&rep->components->stats);
     printf("%s\n\n", c(C_RESET));
-    render_dispositions_text();
+    render_dispositions_text(rep->components);
   }
 
   printf("%s========================================%s\n", c(C_BOLD),
@@ -1236,7 +1220,7 @@ void render_text(const struct summary *s) {
   if (s->kaslr.unsupported) {
     printf("%s** KASLR is not supported on this architecture **%s\n\n",
            c(C_YELLOW), c(C_RESET));
-    verbose_default_remark(s->kaslr.default_addr);
+    verbose_default_remark(rep->facts.default_base);
   } else if (s->kaslr.disabled) {
     printf("%s** KASLR is disabled **%s\n\n", c(C_YELLOW), c(C_RESET));
     printf("Detected by:\n");
@@ -1255,7 +1239,7 @@ void render_text(const struct summary *s) {
                              : "(unknown)");
     }
     printf("\n");
-    verbose_default_remark(s->kaslr.default_addr);
+    verbose_default_remark(rep->facts.default_base);
   } else if (s->kaslr.randomization_failed) {
     /* The stub relocated the image with no randomness: neither randomized nor
      * at the link-time default. Stated here so the verbose report is not

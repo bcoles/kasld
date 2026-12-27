@@ -30,6 +30,7 @@
 #include "include/kasld/regions.h"
 #include "include/kasld/render_internal.h"
 #include "include/kasld/report.h"
+#include "include/kasld/report_components.h"
 #include "include/kasld/self_exec.h"
 
 #include <dirent.h>
@@ -1530,6 +1531,7 @@ static int g_have_config;
  * read by every format. */
 static struct kasld_report g_report;
 #ifndef KASLD_TESTING
+static struct kasld_report_components g_components;
 static struct kasld_memmap g_memmap;
 #endif
 static int g_have_likely;
@@ -1821,52 +1823,6 @@ void compute_kaslr_info(struct summary *s, const struct engine *auth,
 }
 
 /* -------------------------------------------------------------------------
- * Component statistics: aggregate outcome counts
- * -------------------------------------------------------------------------
- */
-void compute_component_stats(struct summary *s) {
-  s->stats.total = 0;
-  s->stats.succeeded = 0;
-  s->stats.no_result = 0;
-  s->stats.unavailable = 0;
-  s->stats.access_denied = 0;
-  s->stats.timed_out = 0;
-  s->stats.crashed = 0;
-  s->stats.not_started = 0;
-
-  /* comp_logs[] is indexed by discovery slot and sparse: a filtered component,
-   * or one whose phase did not run, leaves its slot untouched. */
-  for (int i = 0; i < num_components; i++) {
-    if (!comp_logs[i].ran)
-      continue;
-    s->stats.total++;
-    switch (comp_logs[i].outcome) {
-    case OUTCOME_SUCCESS:
-      s->stats.succeeded++;
-      break;
-    case OUTCOME_TIMEOUT:
-      s->stats.timed_out++;
-      break;
-    case OUTCOME_ACCESS_DENIED:
-      s->stats.access_denied++;
-      break;
-    case OUTCOME_UNAVAILABLE:
-      s->stats.unavailable++;
-      break;
-    case OUTCOME_NO_RESULT:
-      s->stats.no_result++;
-      break;
-    case OUTCOME_CRASHED:
-      s->stats.crashed++;
-      break;
-    case OUTCOME_NOT_STARTED:
-      s->stats.not_started++;
-      break;
-    }
-  }
-}
-
-/* -------------------------------------------------------------------------
  * Pre-computation: what the arch settles before anything is observed
  * -------------------------------------------------------------------------
  */
@@ -1931,10 +1887,8 @@ void seed_arch_kaslr_facts(void) {
  * earlier would see only what the arch seeded and miss every detector. */
 void summarize_kaslr_state(struct summary *s) {
   /* "Unsupported" is a compile-time property of the arch; no runtime signal
-   * needed. Surface it for the renderer banner, and seed the informational
-   * default address, KERNEL_VIRT_TEXT_DEFAULT. */
+   * needed. Surface it for the renderer banner. */
   s->kaslr.unsupported = !KASLR_SUPPORTED;
-  s->kaslr.default_addr = layout.virt_image_base_default;
 
   /* "Disabled" is a runtime signal from any detector that observed virtual
    * KASLR off (nokaslr cmdline, no CONFIG_RANDOMIZE_BASE, dmesg "KASLR
@@ -3229,7 +3183,6 @@ static int emit_summary(void) {
   const struct kasld_view view = run_view();
   struct summary s = {0};
   order_scalar_facts();
-  compute_component_stats(&s);
   summarize_kaslr_state(&s);
   /* Resolution runs HERE, at the single caller, not inside the summary builder:
    * a function named for building a summary should not also own when the engine
@@ -3243,6 +3196,8 @@ static int emit_summary(void) {
                      g_have_config ? &g_config : NULL, &g_report);
   kasld_report_facts_build(kasld_env.have_uts ? kasld_env.uts.machine : NULL,
                            &g_report.facts);
+  kasld_report_components_build(comp_logs, num_components, &g_components);
+  g_report.components = &g_components;
   kasld_memmap_build(&g_report, &g_memmap);
   g_report.map = &g_memmap;
 #else

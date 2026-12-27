@@ -12,6 +12,7 @@
 #include "include/kasld/memmap.h"
 #include "include/kasld/render_internal.h"
 #include "include/kasld/report.h"
+#include "include/kasld/report_components.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -1120,15 +1121,16 @@ void render_json(const struct summary *s) {
   printf("\n  ],\n");
 
   /* Component statistics — always present */
+  const struct component_stats *ran = &rep->components->stats;
   printf("  \"component_stats\": {\n");
-  printf("    \"total\": %d,\n", s->stats.total);
-  printf("    \"succeeded\": %d,\n", s->stats.succeeded);
-  printf("    \"unavailable\": %d,\n", s->stats.unavailable);
-  printf("    \"access_denied\": %d,\n", s->stats.access_denied);
-  printf("    \"timed_out\": %d,\n", s->stats.timed_out);
-  printf("    \"crashed\": %d,\n", s->stats.crashed);
-  printf("    \"not_started\": %d,\n", s->stats.not_started);
-  printf("    \"no_result\": %d\n", s->stats.no_result);
+  printf("    \"total\": %d,\n", ran->total);
+  printf("    \"succeeded\": %d,\n", ran->succeeded);
+  printf("    \"unavailable\": %d,\n", ran->unavailable);
+  printf("    \"access_denied\": %d,\n", ran->access_denied);
+  printf("    \"timed_out\": %d,\n", ran->timed_out);
+  printf("    \"crashed\": %d,\n", ran->crashed);
+  printf("    \"not_started\": %d,\n", ran->not_started);
+  printf("    \"no_result\": %d\n", ran->no_result);
   printf("  }");
 
   /* components — the complete per-component record: name, exit code, outcome,

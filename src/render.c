@@ -23,6 +23,7 @@
 #include "include/kasld/internal.h"
 #include "include/kasld/render_internal.h"
 #include "include/kasld/report.h"
+#include "include/kasld/report_components.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -858,6 +859,25 @@ const char *group_display_name(enum kasld_addr_type type, const char *section,
   }
 }
 
+void render_component_tally(const struct component_stats *st) {
+  const struct {
+    int n;
+    const char *what;
+  } parts[] = {
+      {st->succeeded, "succeeded"},
+      {st->unavailable, "unavailable"},
+      {st->access_denied, "access denied"},
+      {st->timed_out, "timed out"},
+      {st->crashed, "crashed"},
+      {st->not_started, "never started"},
+      {st->no_result, "no result"},
+  };
+  printf("Components: %d total", st->total);
+  for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++)
+    if (parts[i].n)
+      printf(", %d %s", parts[i].n, parts[i].what);
+}
+
 /* Count of CONF_DERIVED records currently in results[]. Shared between
  * text and markdown renderers (both gate the "Derived" block on it). */
 int count_derived(void) {
@@ -896,7 +916,7 @@ int render_summary(const struct summary *s, const struct kasld_report *rep,
     render_oneline(rep);
     break;
   case OUT_MARKDOWN:
-    render_markdown(s, rep, view);
+    render_markdown(rep, view);
     break;
   case OUT_BASE:
     return render_base(rep);

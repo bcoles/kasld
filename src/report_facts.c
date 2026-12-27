@@ -59,6 +59,7 @@ void kasld_report_facts_build(const char *machine,
   memset(out, 0, sizeof(*out));
   out->machine = machine;
   out->page_size = target_page_size();
+  out->default_base = layout.virt_image_base_default;
   /* Unlike the page size this has no architectural answer: nothing outside the
    * kernel's own BTF derives it, so it is the observation or nothing. */
   out->struct_page_bytes = fact_stated(SF_STRUCT_PAGE_BYTES, NULL);

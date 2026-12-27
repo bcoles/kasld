@@ -40,6 +40,7 @@
 #include "../src/quantities.c"
 #include "../src/region_info.c"
 #include "../src/report.c"
+#include "../src/report_components.c"
 #include "../src/report_facts.c"
 #include "../src/section_query.c"
 #pragma GCC diagnostic push
@@ -294,6 +295,8 @@ struct test_staging {
   int has_vslide, has_pslide;
   long vslide, pslide;
   int vslide_likely, pslide_likely, vlink_likely;
+  /* Stands in for the architecture's own, where a test needs another. */
+  unsigned long default_base;
 };
 static struct test_staging t_stage;
 
@@ -477,6 +480,7 @@ static int evidence_sources(const char *cap, const char *label,
  * property a test should rely on. Static storage makes the lifetime match the
  * one the renderer assumes. */
 static struct kasld_report wrap_render_rep;
+static struct kasld_report_components wrap_render_components;
 static struct kasld_memmap wrap_render_map;
 
 /* Add the sections built from the collected records, as the orchestrator does
@@ -484,6 +488,11 @@ static struct kasld_memmap wrap_render_map;
 static void render_staged_report(const struct summary *s) {
   kasld_report_facts_build(kasld_env.have_uts ? kasld_env.uts.machine : NULL,
                            &wrap_render_rep.facts);
+  if (t_stage.default_base)
+    wrap_render_rep.facts.default_base = t_stage.default_base;
+  kasld_report_components_build(comp_logs, num_components,
+                                &wrap_render_components);
+  wrap_render_rep.components = &wrap_render_components;
   kasld_memmap_build(&wrap_render_rep, &wrap_render_map);
   wrap_render_rep.map = &wrap_render_map;
   const struct kasld_view view = run_view();
@@ -628,8 +637,6 @@ static void set_rich_render_state(struct summary *s) {
   t_stage.has_vslide = 1;
   t_stage.vslide = 0x10000000;
   t_stage.vslots = 512;
-  s->stats.total = 1;
-  s->stats.succeeded = 1;
 }
 
 static void test_render_text_with_rich_content(void) {
@@ -2113,7 +2120,7 @@ static void test_render_slide_states(void) {
       memset(&s, 0, sizeof(s));
       memset(&t_stage, 0, sizeof(t_stage));
       s.kaslr.vtext = base;
-      s.kaslr.default_addr = base;
+      t_stage.default_base = base;
       s.kaslr.disabled = off;
       t_base.virt_min = t_base.virt_max = base;
       t_base.virt_align = align;
@@ -2208,7 +2215,7 @@ static void check_static_base_case(int posture_disabled, unsigned long lo,
     s.kaslr.disabled = 1;
   else
     s.kaslr.unsupported = 1;
-  s.kaslr.default_addr = dflt;
+  t_stage.default_base = dflt;
 
   verbose = want_verbose;
   set_render_mode(json_mode ? OUT_JSON : md_mode ? OUT_MARKDOWN : OUT_TEXT);
@@ -4192,8 +4199,6 @@ static void test_render_disabled_base_not_labeled_likely(void) {
 
   s.kaslr.disabled = 1;
   unsigned long vt = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
-  /* The orchestrator always carries the arch default on the summary. */
-  s.kaslr.default_addr = vt;
   struct test_bases sb = t_base;
   t_base.virt_min = vt; /* engine pin: min == max != 0 */
   t_base.virt_max = vt;
@@ -4548,15 +4553,53 @@ static void test_render_markdown_counts_components_never_started(void) {
   struct summary s;
 
   set_rich_render_state(&s);
-  s.stats.total = 3;
-  s.stats.succeeded = 1;
-  s.stats.not_started = 2;
+  seed_comp_log("synthetic_unstarted_a")->outcome = OUTCOME_NOT_STARTED;
+  seed_comp_log("synthetic_unstarted_b")->outcome = OUTCOME_NOT_STARTED;
   set_render_mode(OUT_MARKDOWN);
   capture_stdout(wrap_render_summary, &s);
   set_render_mode(OUT_TEXT);
   TH_CHECK(strstr(render_cap,
                   "*Components: 3 total, 1 succeeded, 2 never started*") !=
            NULL);
+}
+
+/* Verbose text and markdown list the reason each component gave. What foiled a
+ * component is named by its gate, and a missing prerequisite by its kind. */
+static void test_render_lists_component_dispositions(void) {
+  struct summary s;
+  struct component_log *foiled, *absent;
+
+  set_rich_render_state(&s);
+  foiled = seed_comp_log("synthetic_foiled");
+  foiled->outcome = OUTCOME_NO_RESULT;
+  foiled->disposition.category = DISP_MITIGATION;
+  snprintf(foiled->disposition.gate, DISP_GATE_LEN, "kpti");
+  snprintf(foiled->disposition.message, DISP_MSG_LEN, "KPTI enabled");
+  absent = seed_comp_log("synthetic_absent");
+  absent->outcome = OUTCOME_UNAVAILABLE;
+  absent->disposition.category = DISP_ABSENT;
+
+  verbose = 1;
+  set_render_mode(OUT_MARKDOWN);
+  capture_stdout(wrap_render_summary, &s);
+  TH_CHECK(strstr(render_cap, "## Component dispositions\n\n"
+                              "- **kpti** - synthetic_foiled (KPTI enabled)\n"
+                              "- *absent* - synthetic_absent\n\n") != NULL);
+
+  set_render_mode(OUT_TEXT);
+  capture_stdout(wrap_render_summary, &s);
+  TH_CHECK(strstr(render_cap, "Component dispositions:\n"
+                              "  kpti         synthetic_foiled (KPTI enabled)\n"
+                              "  absent       synthetic_absent\n\n") != NULL);
+
+  /* Without -v neither prints the list. */
+  verbose = 0;
+  capture_stdout(wrap_render_summary, &s);
+  TH_CHECK(strstr(render_cap, "synthetic_foiled") == NULL);
+  set_render_mode(OUT_MARKDOWN);
+  capture_stdout(wrap_render_summary, &s);
+  TH_CHECK(strstr(render_cap, "synthetic_foiled") == NULL);
+  set_render_mode(OUT_TEXT);
 }
 
 /* The Layout table has room for every quantity at both grades. A row past the
@@ -4878,6 +4921,45 @@ static void test_render_oneline_page_size_from_the_axis(void) {
 }
 
 /* The report's facts, from records to the line that prints them. */
+static void test_report_components(void) {
+  static struct kasld_report_components c;
+  const enum component_outcome ends[] = {
+      OUTCOME_SUCCESS,       OUTCOME_NO_RESULT, OUTCOME_UNAVAILABLE,
+      OUTCOME_ACCESS_DENIED, OUTCOME_TIMEOUT,   OUTCOME_CRASHED,
+      OUTCOME_NOT_STARTED,   OUTCOME_NO_RESULT};
+  static struct component_log logs[10];
+
+  memset(&c, 0xff, sizeof(c)); /* the builder clears what it is given */
+  memset(logs, 0, sizeof(logs));
+  kasld_report_components_build(logs, 10, &c);
+  TH_CHECK(c.stats.total == 0 && c.n_dispositions == 0);
+
+  /* Slot 0 never ran, and what it holds is not a component's word. */
+  logs[0].outcome = OUTCOME_CRASHED;
+  logs[0].disposition.category = DISP_ABSENT;
+  for (int i = 0; i < 8; i++) {
+    logs[i + 1].ran = 1;
+    logs[i + 1].outcome = ends[i];
+    snprintf(logs[i + 1].name, sizeof(logs[i + 1].name), "probe%d", i);
+  }
+  logs[2].disposition.category = DISP_ABSENT;
+  logs[8].disposition.category = DISP_MITIGATION;
+  snprintf(logs[8].disposition.gate, DISP_GATE_LEN, "kpti");
+  logs[9] = logs[8]; /* past the slots the builder is given */
+  kasld_report_components_build(logs, 9, &c);
+
+  TH_CHECK(c.stats.total == 8);
+  TH_CHECK(c.stats.succeeded == 1 && c.stats.no_result == 2);
+  TH_CHECK(c.stats.unavailable == 1 && c.stats.access_denied == 1);
+  TH_CHECK(c.stats.timed_out == 1 && c.stats.crashed == 1);
+  TH_CHECK(c.stats.not_started == 1);
+  TH_CHECK(c.n_dispositions == 2);
+  TH_CHECK(strcmp(c.dispositions[0].component, "probe1") == 0);
+  TH_CHECK(c.dispositions[0].given->category == DISP_ABSENT);
+  TH_CHECK(strcmp(c.dispositions[1].component, "probe7") == 0);
+  TH_CHECK(strcmp(c.dispositions[1].given->gate, "kpti") == 0);
+}
+
 static void test_report_facts(void) {
   struct kasld_report_facts f;
   struct summary s;
@@ -5252,7 +5334,6 @@ static void test_render_randomization_failed_posture(void) {
     memset(&s, 0, sizeof(s));
     memset(&t_stage, 0, sizeof(t_stage));
     s.kaslr.randomization_failed = 1;
-    s.kaslr.default_addr = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
     t_stage.vslots = 7;
 
     verbose = modes[i].verb;
@@ -5995,7 +6076,6 @@ static void test_render_derived_text_range_form(void) {
   r->set_mask = LO_SET | HI_SET;
   add_origin(r, "synth");
   r->method_set = 1u << KM_DERIVED;
-  s.stats.total = 1;
   set_render_mode(OUT_TEXT);
   verbose = 1; /* Derived addresses are surfaced in the verbose render path */
   capture_stdout(wrap_render_summary, &s);
@@ -8505,6 +8585,7 @@ int main(void) {
   RUN(test_render_markdown_tables_survive_excluded_ranges);
   RUN(test_render_markdown_evidence_row_is_complete);
   RUN(test_render_markdown_counts_components_never_started);
+  RUN(test_render_lists_component_dispositions);
   RUN(test_layout_holds_every_quantity_at_both_grades);
   RUN(test_render_verbose_group_separators);
   RUN(test_render_excluded_ranges_are_disclosed);
@@ -8514,6 +8595,7 @@ int main(void) {
   RUN(test_render_oneline_page_geometry_present);
   RUN(test_render_oneline_page_size_from_the_axis);
   RUN(test_report_facts);
+  RUN(test_report_components);
   RUN(test_render_oneline_tokens_are_key_value);
   RUN(test_render_oneline_region_key_needs_one_candidate);
   RUN(test_render_oneline_dmap_is_base_not_interior);

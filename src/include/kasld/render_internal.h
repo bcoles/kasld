@@ -70,6 +70,11 @@ const char *disclosure_descr(const char *declared);
 /* JSON string escaper — used by json.c and hardening.c. */
 void json_print_escaped(const char *s);
 
+/* The component tally as one unstyled phrase: "Components: 9 total, 3
+ * succeeded, ...". An outcome nothing ended in is left out. */
+struct component_stats;
+void render_component_tally(const struct component_stats *st);
+
 /* Canonical section iteration order (NULL-terminated), shared by all modes. */
 extern const char *const kasld_render_sections[];
 
@@ -81,7 +86,7 @@ extern const char *const kasld_render_sections[];
 void render_text(const struct summary *s);
 void render_json(const struct summary *s);
 void render_oneline(const struct kasld_report *rep);
-void render_markdown(const struct summary *s, const struct kasld_report *rep,
+void render_markdown(const struct kasld_report *rep,
                      const struct kasld_view *view);
 /* Prints one quantity read from the report, and returns whether it printed,
  * which is what --base's exit status is derived from. */

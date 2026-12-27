@@ -346,6 +346,7 @@ struct kasld_report_point {
 };
 
 struct kasld_memmap;
+struct kasld_report_components;
 
 /* What a run states without resolving it: facts about the target, and about the
  * run itself. Each is known or absent, never bounded, so none has a window, a
@@ -358,6 +359,11 @@ struct kasld_report_facts {
    * default, which is wrong by a factor of sixteen on a 64 KiB kernel. */
   unsigned long page_size;
   unsigned long struct_page_bytes;
+  /* The image base this build of the architecture is linked at by default. A
+   * constant of the build and never the answer: a differently configured kernel
+   * does not honour it. Stated so a reader can be told whether a resolved
+   * window still admits it. */
+  unsigned long default_base;
   /* How the kernel's functions are ordered in its text, and how far that is
    * trusted; 0 where nothing said. A kernel configuration is trusted over what
    * the order of a symbol listing suggests. */
@@ -391,6 +397,9 @@ struct kasld_report {
   /* Filled by kasld_report_facts_build(), after the quantities: the builder of
    * those starts from an empty report. */
   struct kasld_report_facts facts;
+  /* How the components fared (report_components.h), or NULL where that was not
+   * built. */
+  const struct kasld_report_components *components;
   /* The address-space model (memmap.h), or NULL where none was built. Held by
    * reference: it is built from this report's resolved windows and from the
    * collected results, which the quantity builder deliberately never sees. */

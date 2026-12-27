@@ -12,6 +12,7 @@
 #include "include/kasld/internal.h"
 #include "include/kasld/render_internal.h"
 #include "include/kasld/report.h"
+#include "include/kasld/report_components.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -150,7 +151,7 @@ static void md_metric(int *n_rows, const char *metric, const char *value) {
  * default is a constant of THIS build, which a differently configured kernel
  * does not honour. Judged on the first resolved quantity, the image base, the
  * only one carrying a compile-time default at all. */
-static void md_default_remark(const struct summary *s) {
+static void md_default_remark(unsigned long default_base) {
   char ab[40], rb[160];
   const char *rem;
   for (int i = 0; i < n_layout_rows; i++) {
@@ -159,9 +160,8 @@ static void md_default_remark(const struct summary *s) {
      * judged against; its zeroed edges are not bounds. */
     if (r->dim || r->is_set || strcmp(r->cell[1], GRADE_GUARANTEED) != 0)
       continue;
-    snprintf(ab, sizeof(ab), "`0x%lx`", s->kaslr.default_addr);
-    rem = default_base_remark(s->kaslr.default_addr, r->lo, r->hi, ab, rb,
-                              sizeof(rb));
+    snprintf(ab, sizeof(ab), "`0x%lx`", default_base);
+    rem = default_base_remark(default_base, r->lo, r->hi, ab, rb, sizeof(rb));
     if (rem)
       printf("%s\n\n", rem);
     return;
@@ -240,7 +240,7 @@ static void render_environment_markdown(const struct kasld_style *style) {
     printf("\n");
 }
 
-void render_markdown(const struct summary *s, const struct kasld_report *rep,
+void render_markdown(const struct kasld_report *rep,
                      const struct kasld_view *view) {
   struct utsname u = kasld_env.uts;
   int have_uname = kasld_env.have_uts;
@@ -253,22 +253,9 @@ void render_markdown(const struct summary *s, const struct kasld_report *rep,
            rep->replay ? " — *replayed capture*" : "");
 
   /* Component outcome summary */
-  if (s->stats.total > 0) {
-    printf("*Components: %d total", s->stats.total);
-    if (s->stats.succeeded)
-      printf(", %d succeeded", s->stats.succeeded);
-    if (s->stats.unavailable)
-      printf(", %d unavailable", s->stats.unavailable);
-    if (s->stats.access_denied)
-      printf(", %d access denied", s->stats.access_denied);
-    if (s->stats.timed_out)
-      printf(", %d timed out", s->stats.timed_out);
-    if (s->stats.crashed)
-      printf(", %d crashed", s->stats.crashed);
-    if (s->stats.not_started)
-      printf(", %d never started", s->stats.not_started);
-    if (s->stats.no_result)
-      printf(", %d no result", s->stats.no_result);
+  if (rep->components->stats.total > 0) {
+    printf("*");
+    render_component_tally(&rep->components->stats);
     printf("*\n\n");
   }
 
@@ -415,7 +402,7 @@ void render_markdown(const struct summary *s, const struct kasld_report *rep,
     /* Below the table, matching the text readout: the remark judges the
      * build's default against the window the table has just reported. */
     if (static_base)
-      md_default_remark(s);
+      md_default_remark(rep->facts.default_base);
   }
 
   /* Non-canonical kernel-text function order caution — the table analogue of
@@ -452,26 +439,21 @@ void render_markdown(const struct summary *s, const struct kasld_report *rep,
    * report; this is the full per-component list for the deep-dive reader. The
    * answer-first default output omits it (see the text renderer). */
   if (view->verbose) {
-    int shown = 0;
-    for (int i = 0; i < num_components; i++) {
-      if (!comp_logs[i].ran)
-        continue;
-      const struct component_disposition *d = &comp_logs[i].disposition;
-      if (d->category == DISP_NONE)
-        continue;
-      if (!shown) {
-        printf("## Component dispositions\n\n");
-        shown = 1;
-      }
+    const struct kasld_report_components *ran = rep->components;
+    if (ran->n_dispositions)
+      printf("## Component dispositions\n\n");
+    for (int i = 0; i < ran->n_dispositions; i++) {
+      const struct component_disposition *d = ran->dispositions[i].given;
+      const char *name = ran->dispositions[i].component;
       if (d->category == DISP_MITIGATION)
-        printf("- **%s** - %s", d->gate, comp_logs[i].name);
+        printf("- **%s** - %s", d->gate, name);
       else
-        printf("- *%s* - %s", kasld_disp_wire(d->category), comp_logs[i].name);
+        printf("- *%s* - %s", kasld_disp_wire(d->category), name);
       if (d->message[0])
         printf(" (%s)", d->message);
       printf("\n");
     }
-    if (shown)
+    if (ran->n_dispositions)
       printf("\n");
   }
 
