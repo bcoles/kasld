@@ -474,6 +474,7 @@ Kernel text (virtual) / kernel_text [1]:
   0xffffffff8ea00000  kernel_text:_stext [base] (proc_kallsyms)
   ==> 0xffffffff8ea00000  (method: parsed, 1 source)
 
+----------------------------------------
 Kernel text (virtual) / kernel_image [1]:
   0xffffffff8ea00000  kernel_image:_text [base] (proc_kallsyms)
   ==> 0xffffffff8ea00000  (method: parsed, 1 source)

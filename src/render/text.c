@@ -29,6 +29,10 @@ struct group_key {
 
 static struct group_key printed_groups[32];
 static int num_printed_groups;
+/* Blocks drawn so far. Not num_printed_groups: a section is marked as handled
+ * whether or not it held anything, and one section can draw a block for each of
+ * its regions. */
+static int num_blocks_drawn;
 
 static int group_already_printed(enum kasld_addr_type type,
                                  const char *section) {
@@ -109,8 +113,8 @@ static void print_group(enum kasld_addr_type type, const char *section,
   if (!valid_count)
     return;
 
-  /* Separator between groups */
-  if (num_printed_groups > 0)
+  /* Separator between blocks */
+  if (num_blocks_drawn++ > 0)
     printf("%s%s%s\n", c(C_DIM), "----------------------------------------",
            c(C_RESET));
 
@@ -1179,6 +1183,7 @@ void render_text(const struct summary *s) {
    * Cleared here so a second render starts from an empty set rather than
    * suppressing every group the first one printed. */
   num_printed_groups = 0;
+  num_blocks_drawn = 0;
 
   /* Default mode: tight answer-first readout. */
   if (!verbose) {

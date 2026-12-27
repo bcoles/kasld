@@ -609,8 +609,17 @@ void build_hardening_report(struct hardening_report *r) {
    * Full counts and the (capped) name lists are kept separately so text can
    * say "blocked N of M" while json dumps the arrays. */
   for (int g = 0; g < ngates; g++) {
-    if (!gates[g].value_ptr || !kasld_hardening_known(*gates[g].value_ptr))
+    if (!gates[g].value_ptr)
       continue;
+    if (!kasld_hardening_known(*gates[g].value_ptr)) {
+      for (int i = 0; i < num_components && r->n_unread < HR_GATES_MAX; i++) {
+        if (comp_logs[i].ran && component_has_gate(&comp_logs[i], &gates[g])) {
+          r->unread[r->n_unread++] = gates[g].display;
+          break;
+        }
+      }
+      continue;
+    }
     struct hr_gate hg;
     memset(&hg, 0, sizeof(hg));
     hg.display = gates[g].display;
@@ -1234,6 +1243,27 @@ static void json_print_projected(int silences, int all_v, int skip_v, int all_p,
   printf("        }\n");
 }
 
+static int hr_has_suggestions(const struct hardening_report *r) {
+  return r->n_gate_suggestions > 0 || r->suggest_lockdown ||
+         r->suggest_world_log;
+}
+
+/* What stands in for the suggestion list when it is empty. A setting that could
+ * not be read raises no suggestion, and that is no evidence that it is set. */
+static void print_no_suggestions(const struct hardening_report *r,
+                                 const char *indent, const char *list_sep,
+                                 const char *quote) {
+  if (r->n_unread == 0) {
+    printf("%sAll available runtime hardening is active.\n", indent);
+    return;
+  }
+  printf("%sNo change to suggest, but %d setting%s could not be read:%s",
+         indent, r->n_unread, r->n_unread == 1 ? "" : "s", list_sep);
+  for (int i = 0; i < r->n_unread; i++)
+    printf("%s%s%s%s", i ? ", " : "", quote, r->unread[i], quote);
+  printf("\n");
+}
+
 /* Markdown single-line leave-one-out verdict clause appended to a suggestion
  * bullet (no leading separator for the "recovers nothing" case, which reads as
  * a dash continuation). */
@@ -1404,13 +1434,15 @@ void render_hardening_text(void) {
    * relocated the image but skipped the random component, leaving the
    * kernel at a firmware-/boot-stub-deterministic virt position.
    * Effective KASLR slot entropy is 0 bits — same address on every
-   * boot of this (firmware, kernel build, hardware) tuple. The banner
-   * fires whenever any witness reported the failure (build_hardening_report
-   * collects them into rep.rand_detectors), independent of the prioritised
-   * posture state json reports. Distinct from SF_VIRT_KASLR_DISABLED
-   * (deliberate opt-out → kernel at link-time default), shown by the main
-   * results banner. */
-  if (rep.n_rand_detectors > 0) {
+   * boot of this (firmware, kernel build, hardware) tuple. Distinct from
+   * SF_VIRT_KASLR_DISABLED (kernel at link-time default), shown by the main
+   * results banner.
+   *
+   * Drawn from the resolved posture and not from the witnesses: one boot can
+   * supply both signals -- a device-tree arm64 kernel with no seed logs the
+   * failure and also runs unmoved -- and disabled outranks failed, so there the
+   * statements below would be false. */
+  if (rep.posture == HR_POSTURE_RANDOMIZATION_FAILED) {
     printf("%sKASLR posture:%s\n", c(C_BOLD), c(C_RESET));
     printf("  %s** KASLR randomization failed - random offset not applied "
            "at boot **%s\n",
@@ -1567,14 +1599,13 @@ void render_hardening_text(void) {
            "below applied%s\n",
            c(C_DIM), rep.cur_vbits, GLYPH_ARROW, rep.all_vbits, c(C_RESET));
   else if (vstated)
-    printf("  %sguaranteed base already at %d bits; the below silence "
-           "speculative-only leaks%s\n",
-           c(C_DIM), rep.cur_vbits, c(C_RESET));
-
-  int any_suggestions = 0;
+    printf(
+        "  %sguaranteed base already at %d bits%s%s\n", c(C_DIM), rep.cur_vbits,
+        hr_has_suggestions(&rep) ? "; the below silence speculative-only leaks"
+                                 : "",
+        c(C_RESET));
 
   for (int i = 0; i < rep.n_gate_suggestions; i++) {
-    any_suggestions = 1;
     /* Enforcement surface trails the action, so a reader routes the change to
      * the lever it lives on (a sysctl differs from a boot parameter). */
     printf("  %s%s%s Set %s = %d", c(C_CYAN), GLYPH_ARROW, c(C_RESET),
@@ -1591,7 +1622,6 @@ void render_hardening_text(void) {
   }
 
   if (rep.suggest_lockdown) {
-    any_suggestions = 1;
     printf("  %s%s%s Enable kernel lockdown (%s mode)  [%s]\n", c(C_CYAN),
            GLYPH_ARROW, c(C_RESET),
            rep.lockdown_suggest_mode >= LOCKDOWN_CONFIDENTIALITY
@@ -1606,7 +1636,6 @@ void render_hardening_text(void) {
   }
 
   if (rep.suggest_world_log) {
-    any_suggestions = 1;
     printf("  %s%s%s %s  [%s]\n", c(C_CYAN), GLYPH_ARROW, c(C_RESET),
            HR_ACTION_WORLD_LOG, HR_SURFACE_WORLD_LOG);
     print_world_log_copies(&rep);
@@ -1621,8 +1650,8 @@ void render_hardening_text(void) {
                       rep.world_log_skip_pbits);
   }
 
-  if (!any_suggestions)
-    printf("  All available runtime hardening is active.\n");
+  if (!hr_has_suggestions(&rep))
+    print_no_suggestions(&rep, "  ", "\n    ", "");
 
   printf("\n");
 
@@ -2167,8 +2196,9 @@ void render_hardening_markdown(void) {
     printf("\n");
   }
 
-  /* KASLR posture downgrade */
-  if (rep.n_rand_detectors > 0) {
+  /* KASLR posture downgrade, from the resolved posture as in the plain
+   * renderer. */
+  if (rep.posture == HR_POSTURE_RANDOMIZATION_FAILED) {
     printf("### KASLR posture\n\n");
     printf("> **KASLR randomization failed - random offset not applied at "
            "boot.** Effective slot entropy: **0 bits** (kernel at a "
@@ -2257,6 +2287,8 @@ void render_hardening_markdown(void) {
   }
   if (lockdown_str)
     printf("| Kernel lockdown | | %s | %s mode |\n", GLYPH_OK, lockdown_str);
+  else if (rep.lockdown == LOCKDOWN_UNAVAILABLE)
+    printf("| Kernel lockdown | | - | unavailable |\n");
   else
     printf("| Kernel lockdown | | %s | inactive |\n", GLYPH_FAIL);
   printf("\n");
@@ -2273,12 +2305,11 @@ void render_hardening_markdown(void) {
            "below applied.\n\n",
            rep.cur_vbits, GLYPH_ARROW, rep.all_vbits);
   else if (vstated)
-    printf("Guaranteed base already at %d bits; the below silence "
-           "speculative-only leaks.\n\n",
-           rep.cur_vbits);
-  int any_sug = 0;
+    printf("Guaranteed base already at %d bits%s.\n\n", rep.cur_vbits,
+           hr_has_suggestions(&rep)
+               ? "; the below silence speculative-only leaks"
+               : "");
   for (int i = 0; i < rep.n_gate_suggestions; i++) {
-    any_sug = 1;
     printf("- Set `%s = %d` - affects %d component%s",
            rep.gate_suggestions[i].display, rep.gate_suggestions[i].threshold,
            rep.gate_suggestions[i].impact,
@@ -2295,7 +2326,6 @@ void render_hardening_markdown(void) {
     printf("\n");
   }
   if (rep.suggest_lockdown) {
-    any_sug = 1;
     printf("- Enable kernel lockdown (%s mode) - blocks the kernel-memory "
            "interfaces these leaks read",
            rep.lockdown_suggest_mode >= LOCKDOWN_CONFIDENTIALITY
@@ -2309,7 +2339,6 @@ void render_hardening_markdown(void) {
     printf("\n");
   }
   if (rep.suggest_world_log) {
-    any_sug = 1;
     char detail[HR_WORLD_LOG_DETAIL_MAX];
     hr_world_log_detail(detail, sizeof detail, &rep, "`");
     printf("- %s - %s", HR_ACTION_WORLD_LOG, detail);
@@ -2320,8 +2349,8 @@ void render_hardening_markdown(void) {
     printf(" [`%s`]", HR_SURFACE_WORLD_LOG);
     printf("\n");
   }
-  if (!any_sug)
-    printf("All available runtime hardening is active.\n");
+  if (!hr_has_suggestions(&rep))
+    print_no_suggestions(&rep, "", " ", "`");
   printf("\n");
 
   /* Patched vulnerabilities */

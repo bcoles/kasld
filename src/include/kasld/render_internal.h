@@ -222,15 +222,20 @@ struct hardening_report {
   int exempt;
 
   /* KASLR posture. rand_detectors[] is the raw set of randomization-failure
-   * witnesses (independent of the prioritised posture state, which json uses);
-   * the text banner fires whenever n_rand_detectors > 0. */
+   * witnesses, kept whatever `posture` resolved to. A format describes the
+   * state from `posture` and lists these beside it. */
   enum hr_posture posture;
   int slot_entropy_zero, kernel_at_default;
   const char *rand_detectors[HR_NAME_MAX];
   int n_rand_detectors;
 
   struct hr_gate gates[HR_GATES_MAX];
-  int n_gates;  /* gates with a readable value and >= 1 gated component */
+  int n_gates; /* gates with a readable value and >= 1 gated component */
+  /* The gates left out of gates[] because their value could not be read, by
+   * display name. Nothing is known about them, so nothing may be concluded from
+   * their absence. */
+  const char *unread[HR_GATES_MAX];
+  int n_unread;
   int lockdown; /* enum lockdown_state */
 
   struct hr_suggestion gate_suggestions[HR_SUGG_MAX];
@@ -423,7 +428,8 @@ enum base_verdict render_base_verdict(unsigned long *out);
 /* The Layout table's rows, built once in render.c and rendered per format. */
 #define LAYOUT_COLS 5
 #define LAYOUT_CELL 72
-#define LAYOUT_MAX_ROWS 12
+/* Every quantity at both grades, which is the most a run can state. */
+#define LAYOUT_MAX_ROWS (2 * Q__COUNT)
 struct layout_row {
   char cell[LAYOUT_COLS][LAYOUT_CELL];
   /* The range's parts, kept alongside the composed cell so a format that

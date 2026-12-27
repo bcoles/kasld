@@ -147,6 +147,40 @@ static void test_json_print_escaped_empty(void) {
   TH_CHECK(strcmp(render_cap, "\"\"") == 0);
 }
 
+/* JSON is UTF-8 by definition, and some of the strings printed here -- a host
+ * name, a line a component echoed -- are bytes nothing has decoded. One byte
+ * that is not UTF-8 makes the whole document unreadable to a strict parser. */
+static void test_json_print_escaped_invalid_utf8(void) {
+  /* A Latin-1 byte, a sequence cut short by the end of the string, an overlong
+   * '/', a surrogate, and a value past the last code point. */
+  char latin1[] = "caf\xe9!";
+  char cut[] = "a\xe2\x80";
+  char overlong[] = "\xc0\xaf";
+  char surrogate[] = "\xed\xa0\x80";
+  char beyond[] = "\xf4\x90\x80\x80";
+
+  capture_stdout(wrap_json_print_escaped, latin1);
+  TH_CHECK(strcmp(render_cap, "\"caf\\ufffd!\"") == 0);
+  capture_stdout(wrap_json_print_escaped, cut);
+  TH_CHECK(strcmp(render_cap, "\"a\\ufffd\\ufffd\"") == 0);
+  capture_stdout(wrap_json_print_escaped, overlong);
+  TH_CHECK(strcmp(render_cap, "\"\\ufffd\\ufffd\"") == 0);
+  capture_stdout(wrap_json_print_escaped, surrogate);
+  TH_CHECK(strcmp(render_cap, "\"\\ufffd\\ufffd\\ufffd\"") == 0);
+  capture_stdout(wrap_json_print_escaped, beyond);
+  TH_CHECK(strcmp(render_cap, "\"\\ufffd\\ufffd\\ufffd\\ufffd\"") == 0);
+}
+
+/* Text that is UTF-8 passes through byte for byte: two, three and four byte
+ * sequences, and the last code point there is. */
+static void test_json_print_escaped_valid_utf8(void) {
+  char in[] = "\xc3\xa9 \xe2\x80\x94 \xf0\x9f\x90\xa7 \xf4\x8f\xbf\xbf";
+  char want[sizeof(in) + 2];
+  snprintf(want, sizeof(want), "\"%s\"", in);
+  capture_stdout(wrap_json_print_escaped, in);
+  TH_CHECK(strcmp(render_cap, want) == 0);
+}
+
 /* (No null-input test — json_print_escaped requires non-NULL by contract;
  * every call site in render.c pre-checks and emits literal "null" itself
  * for the null case. Testing NULL would just segfault on dereference.) */
@@ -4334,6 +4368,202 @@ static void test_render_map_ceiling_from_target_not_host(void) {
   }
 }
 
+/* Cells in one markdown table line. An escaped pipe is cell text. */
+static int md_cells(const char *line, size_t len) {
+  int n = -1;
+  for (size_t i = 0; i < len; i++) {
+    if (line[i] == '\\' && i + 1 < len)
+      i++;
+    else if (line[i] == '|')
+      n++;
+  }
+  return n;
+}
+
+/* 1 when `line` is the |:---|---:| row that turns the line above it into a
+ * header. */
+static int md_is_delimiter(const char *line, size_t len) {
+  int dash = 0;
+  for (size_t i = 0; i < len; i++) {
+    if (line[i] == '-')
+      dash = 1;
+    else if (line[i] != '|' && line[i] != ':' && line[i] != ' ')
+      return 0;
+  }
+  return dash;
+}
+
+/* Whether every line of `doc` opening with a pipe belongs to a table: a header,
+ * its delimiter, and at least one row, all as wide as the header. Anything else
+ * is shown to the reader as literal pipes, or shifts cells under the wrong
+ * heading. Lines inside a code fence are not markdown. */
+static int md_tables_ok(const char *doc) {
+  enum { MD_OUTSIDE, MD_HEADER, MD_EMPTY, MD_ROWS } st = MD_OUTSIDE;
+  int width = 0, fenced = 0;
+
+  for (const char *p = doc; *p;) {
+    size_t len = strcspn(p, "\n");
+    int is_row = !fenced && len > 0 && p[0] == '|';
+    if (len >= 3 && strncmp(p, "```", 3) == 0)
+      fenced = !fenced;
+
+    if (!is_row) {
+      if (st == MD_HEADER || st == MD_EMPTY)
+        return 0;
+      st = MD_OUTSIDE;
+    } else if (st == MD_OUTSIDE) {
+      width = md_cells(p, len);
+      st = MD_HEADER;
+    } else {
+      if (md_cells(p, len) != width)
+        return 0;
+      if (st == MD_HEADER && !md_is_delimiter(p, len))
+        return 0;
+      st = st == MD_HEADER ? MD_EMPTY : MD_ROWS;
+    }
+    p += len;
+    if (*p)
+      p++;
+  }
+  return st == MD_OUTSIDE || st == MD_ROWS;
+}
+
+/* Excluded ranges are a list, and a list ends the table above it. The rows of
+ * the table therefore all come before the first list. */
+static void test_render_markdown_tables_survive_excluded_ranges(void) {
+  struct summary s;
+
+  set_rich_render_state(&s);
+  t_excl_lo = t_base.virt_min + 0x1000ul;
+  t_excl_hi = t_base.virt_min + 0x2000ul;
+  t_excl_total = 3;
+  set_render_mode(OUT_MARKDOWN);
+  capture_stdout(wrap_render_summary, &s);
+  TH_CHECK(strstr(render_cap, "excludes 3 ranges") != NULL);
+  TH_CHECK(strstr(render_cap, "| Phys/Virt coupling |") != NULL);
+  TH_CHECK(md_tables_ok(render_cap));
+
+  /* Nothing to state: no second address, no slide, and no coupling on a kernel
+   * that randomized neither base. The table is left out, header and all. */
+  t_stage.has_vslide = 0;
+  s.kaslr.disabled = 1;
+  capture_stdout(wrap_render_summary, &s);
+  TH_CHECK(strstr(render_cap, "| Metric | Value |") == NULL);
+  TH_CHECK(md_tables_ok(render_cap));
+  t_excl_total = 0;
+  set_render_mode(OUT_TEXT);
+}
+
+/* A record whose section is not in the presentation order still fills every
+ * column of the evidence table. A direct-map base read from a configuration is
+ * the ordinary one. */
+static void test_render_markdown_evidence_row_is_complete(void) {
+  struct summary s;
+
+  set_rich_render_state(&s);
+  struct result *r = push_result();
+  r->type = KASLD_TYPE_VIRT;
+  r->region = REGION_PAGE_OFFSET;
+  r->pos = POS_BASE;
+  r->conf = CONF_PARSED;
+  r->lo = (unsigned long)PAGE_OFFSET;
+  r->set_mask = LO_SET;
+  add_origin(r, "synthetic_config");
+  r->method_set = 1u << KM_PARSED;
+
+  verbose = 1;
+  set_render_mode(OUT_MARKDOWN);
+  capture_stdout(wrap_render_summary, &s);
+  verbose = 0;
+  set_render_mode(OUT_TEXT);
+  TH_CHECK(strstr(render_cap, "| pageoffset |") != NULL);
+  TH_CHECK(md_tables_ok(render_cap));
+}
+
+/* The tallies account for every component. One that never started has not
+ * "found nothing", so a total that omits it does not add up. */
+static void test_render_markdown_counts_components_never_started(void) {
+  struct summary s;
+
+  set_rich_render_state(&s);
+  s.stats.total = 3;
+  s.stats.succeeded = 1;
+  s.stats.not_started = 2;
+  set_render_mode(OUT_MARKDOWN);
+  capture_stdout(wrap_render_summary, &s);
+  set_render_mode(OUT_TEXT);
+  TH_CHECK(strstr(render_cap,
+                  "*Components: 3 total, 1 succeeded, 2 never started*") !=
+           NULL);
+}
+
+/* The Layout table has room for every quantity at both grades. A row past the
+ * limit is dropped without a word, and the quantities listed last go first. */
+static void test_layout_holds_every_quantity_at_both_grades(void) {
+  static struct kasld_report rep;
+  const struct kasld_report *saved = g_render_report;
+
+  memset(&rep, 0, sizeof(rep));
+  for (int q = 0; q < Q__COUNT; q++) {
+    struct kasld_report_quantity *it =
+        stage_item(&rep, (enum kasld_quantity)q, quantities[q].name, 0x10000ul,
+                   0x80000ul, 8, 8, 0x10000ul);
+    stage_window(&it->likely, 0x10000ul, 0x20000ul, 2);
+  }
+  g_render_report = &rep;
+  layout_build();
+  g_render_report = saved;
+  TH_CHECK(n_layout_rows == 2 * Q__COUNT);
+  TH_CHECK(strcmp(layout_rows[n_layout_rows - 1].cell[0],
+                  quantities[Q__COUNT - 1].name) == 0);
+}
+
+/* A rule separates two evidence blocks and opens none: one fewer rule than
+ * blocks, whichever sections are empty and however many regions share one. */
+static void test_render_verbose_group_separators(void) {
+  static const char rule[] = "\n----------------------------------------\n";
+  static const enum kasld_region both[] = {REGION_KERNEL_TEXT,
+                                           REGION_KERNEL_IMAGE};
+  struct summary s;
+
+  for (int with_text = 0; with_text < 2; with_text++) {
+    set_rich_render_state(&s);
+    if (with_text) {
+      /* A second region of the first section. */
+      struct result *r = push_result();
+      *r = results[0];
+      r->region = both[1];
+    } else {
+      /* The first section has no record at all. */
+      results[0].type = KASLD_TYPE_PHYS;
+      results[0].region = REGION_RAM;
+      results[0].lo = 0x40000000ul;
+    }
+    verbose = 1;
+    set_render_mode(OUT_TEXT);
+    capture_stdout(wrap_render_summary, &s);
+    verbose = 0;
+
+    int blocks = 0, rules = 0;
+    const char *first = NULL, *last = NULL;
+    for (const char *p = render_cap; (p = strstr(p, "]:\n")) != NULL; p++) {
+      if (!first)
+        first = p;
+      last = p;
+      blocks++;
+    }
+    TH_CHECK(blocks == (with_text ? 3 : 1));
+    if (!first)
+      return;
+    for (const char *p = render_cap; (p = strstr(p, rule)) != NULL; p++) {
+      TH_CHECK(p > first);
+      if (p < last)
+        rules++;
+    }
+    TH_CHECK(rules == blocks - 1);
+  }
+}
+
 static void test_render_excluded_ranges_are_disclosed(void) {
   struct summary s;
 
@@ -6740,6 +6970,71 @@ static void wrap_render_hardening_markdown(void *a) {
   render_hardening_markdown();
 }
 
+/* The posture section describes the state the report resolved. A device-tree
+ * arm64 boot with no seed supplies both signals at once: the kernel log says
+ * randomization failed, and the missing seed says the image was not moved.
+ * Opted-out outranks failed, so no format may go on to say that the kernel is
+ * away from its link-time default. */
+static void test_render_posture_section_follows_the_state(void) {
+  if (!KASLR_SUPPORTED)
+    return;
+  for (int opted_out = 0; opted_out < 2; opted_out++) {
+    hr_reset_state();
+    hr_seed_fact(SF_VIRT_KASLR_RANDOMIZATION_FAILED, 1, "dmesg_kaslr");
+    if (opted_out)
+      hr_seed_fact(SF_VIRT_KASLR_DISABLED, 1, "no_seed");
+
+    capture_stdout(wrap_render_hardening_json, NULL);
+    TH_CHECK((strstr(render_cap, "\"kernel_at_link_time_default\": true") !=
+              NULL) == opted_out);
+    capture_stdout(wrap_render_hardening_text, NULL);
+    TH_CHECK((strstr(render_cap, "NOT at the link-time default") != NULL) ==
+             !opted_out);
+    capture_stdout(wrap_render_hardening_markdown, NULL);
+    TH_CHECK((strstr(render_cap, "andomization failed") != NULL) == !opted_out);
+  }
+}
+
+/* A lockdown state that could not be read is not an inactive one. The file is
+ * absent on a kernel without the LSM and wherever securityfs is not mounted. */
+static void test_render_markdown_lockdown_unreadable(void) {
+  hr_reset_state();
+  kasld_env.hardening.lockdown = LOCKDOWN_UNAVAILABLE;
+  capture_stdout(wrap_render_hardening_markdown, NULL);
+  TH_CHECK(strstr(render_cap, "| Kernel lockdown | | - | unavailable |") !=
+           NULL);
+  TH_CHECK(strstr(render_cap, "| inactive |") == NULL);
+
+  kasld_env.hardening.lockdown = LOCKDOWN_NONE;
+  capture_stdout(wrap_render_hardening_markdown, NULL);
+  TH_CHECK(strstr(render_cap, "| inactive |") != NULL);
+}
+
+/* "All available runtime hardening is active" is a claim about settings that
+ * were read. Where one gating a component could not be, the report names it,
+ * and nothing introduces a list that is not there. */
+static void test_render_hardening_unread_setting_is_not_active(void) {
+  static const char all_active[] = "All available runtime hardening is active.";
+  void (*const fmt[])(void *) = {wrap_render_hardening_text,
+                                 wrap_render_hardening_markdown};
+
+  for (int v = 0; v < 3; v++) {
+    static const int value[] = {KASLD_SYSCTL_UNREAD, KASLD_SYSCTL_DENIED, 1};
+    hr_reset_state();
+    kasld_env.hardening.kptr_restrict = value[v];
+    struct component_log *c = hr_seed_comp("c_gated", OUTCOME_NO_RESULT);
+    hr_seed_meta(c, "method", "parsed");
+    hr_seed_meta(c, "sysctl", "kptr_restrict>=1");
+    for (size_t f = 0; f < sizeof(fmt) / sizeof(fmt[0]); f++) {
+      capture_stdout(fmt[f], NULL);
+      TH_CHECK((strstr(render_cap, all_active) != NULL) == (v == 2));
+      TH_CHECK((strstr(render_cap, "could not be read:") != NULL) == (v != 2));
+      TH_CHECK((strstr(render_cap, "kernel.kptr_restrict") != NULL));
+      TH_CHECK(strstr(render_cap, "the below silence") == NULL);
+    }
+  }
+}
+
 static int hr_oracle_row(const char *path) {
   for (int i = 0; i < KASLD_N_ORACLES; i++)
     if (strcmp(kasld_oracles[i].path, path) == 0)
@@ -7939,8 +8234,12 @@ static void test_render_hardening_text_rand_failed_surfaces(void) {
   hardening_mode = 1;
   capture_stdout(wrap_render_summary, &s);
   hardening_mode = 0;
-  /* The dedicated posture section names the state and the detector. */
-  TH_CHECK(strstr(render_cap, "KASLR posture") != NULL);
+  /* The dedicated posture section names the state and the detector. An
+   * architecture without KASLR is unsupported whatever was observed, and draws
+   * no such section. */
+  TH_CHECK((strstr(render_cap, "KASLR posture") != NULL) == KASLR_SUPPORTED);
+  if (!KASLR_SUPPORTED)
+    return;
   TH_CHECK(strstr(render_cap, "randomization failed") != NULL);
   TH_CHECK(strstr(render_cap, "dmesg_kaslr_disabled") != NULL);
 }
@@ -8113,6 +8412,8 @@ int main(void) {
   RUN(test_json_print_escaped_all_named_escapes);
   RUN(test_json_print_escaped_other_control);
   RUN(test_json_print_escaped_empty);
+  RUN(test_json_print_escaped_invalid_utf8);
+  RUN(test_json_print_escaped_valid_utf8);
   RUN(test_md_print_cell_escaping);
 
   BEGIN_CATEGORY("Renderer — dispatcher (minimal summary)");
@@ -8129,6 +8430,11 @@ int main(void) {
   RUN(test_render_markdown_with_rich_content);
   RUN(test_render_oneline_with_rich_content);
   RUN(test_render_map_ceiling_from_target_not_host);
+  RUN(test_render_markdown_tables_survive_excluded_ranges);
+  RUN(test_render_markdown_evidence_row_is_complete);
+  RUN(test_render_markdown_counts_components_never_started);
+  RUN(test_layout_holds_every_quantity_at_both_grades);
+  RUN(test_render_verbose_group_separators);
   RUN(test_render_excluded_ranges_are_disclosed);
   RUN(test_render_region_excluded_ranges_are_disclosed);
   RUN(test_render_directmap_residual_has_a_denominator);
@@ -8160,6 +8466,9 @@ int main(void) {
   RUN(test_hardening_posture_kaslr_disabled);
   RUN(test_hardening_zero_valued_fact_is_not_an_opt_out);
   RUN(test_hardening_disabled_outranks_randomization_failed);
+  RUN(test_render_posture_section_follows_the_state);
+  RUN(test_render_markdown_lockdown_unreadable);
+  RUN(test_render_hardening_unread_setting_is_not_active);
   RUN(test_hardening_synthesises_a_seccomp_gate);
   RUN(test_hardening_no_seccomp_gate_without_a_filter);
   RUN(test_hardening_attributes_a_denial_to_selinux);

@@ -135,6 +135,14 @@ static void md_excluded(const char *label,
     printf("- `0x%016lx` - `0x%016lx`\n", w->excluded[i].lo, w->excluded[i].hi);
 }
 
+/* One row of the Metric table. The header is drawn with the first row, so a run
+ * with nothing to state draws no table. */
+static void md_metric(int *n_rows, const char *metric, const char *value) {
+  if ((*n_rows)++ == 0)
+    printf("\n| Metric | Value |\n|:-------|:------|\n");
+  printf("| %s | %s |\n", metric, value);
+}
+
 /* The compile-time default, judged against the resolved window, for the
  * postures where nothing randomized the image. The window itself is reported by
  * the same Layout table every other posture carries; this adds only whether the
@@ -257,6 +265,8 @@ void render_markdown(const struct summary *s) {
       printf(", %d timed out", s->stats.timed_out);
     if (s->stats.crashed)
       printf(", %d crashed", s->stats.crashed);
+    if (s->stats.not_started)
+      printf(", %d never started", s->stats.not_started);
     if (s->stats.no_result)
       printf(", %d no result", s->stats.no_result);
     printf("*\n\n");
@@ -335,27 +345,45 @@ void render_markdown(const struct summary *s) {
              layout_rows[i].cell[1], layout_rows[i].cell[2],
              layout_rows[i].cell[3], layout_rows[i].cell[4]);
     }
-    printf("\n");
 
     /* Rows the five columns cannot carry: a second address for the same
      * quantity, and which slot the resolved base occupies. */
-    printf("| Metric | Value |\n");
-    printf("|:-------|:------|\n");
     {
+      char val[64];
+      int n_metrics = 0;
       const struct kasld_report_quantity *iv =
           kasld_report_find(rep, Q_VIRT_IMAGE_BASE);
       const struct kasld_report_quantity *ip =
           kasld_report_find(rep, Q_PHYS_IMAGE_BASE);
-      if (iv && iv->has_stext)
-        printf("| Virtual _stext | `0x%016lx` |\n", iv->stext);
-      if (ip && ip->has_stext)
-        printf("| Physical _stext | `0x%016lx` |\n", ip->stext);
+      if (iv && iv->has_stext) {
+        snprintf(val, sizeof(val), "`0x%016lx`", iv->stext);
+        md_metric(&n_metrics, "Virtual _stext", val);
+      }
+      if (ip && ip->has_stext) {
+        snprintf(val, sizeof(val), "`0x%016lx`", ip->stext);
+        md_metric(&n_metrics, "Physical _stext", val);
+      }
       /* The address the running kernel was linked at, which is what the slide
        * above is measured from. This build's own default would state another
        * kernel's address, so an unknown one is left out. */
-      if (iv && iv->has_slide)
-        printf("| Compile-time default | `0x%016lx`%s |\n", iv->link,
-               iv->link_likely ? " (" GRADE_LIKELY ")" : "");
+      if (iv && iv->has_slide) {
+        snprintf(val, sizeof(val), "`0x%016lx`%s", iv->link,
+                 iv->link_likely ? " (" GRADE_LIKELY ")" : "");
+        md_metric(&n_metrics, "Compile-time default", val);
+      }
+
+      /* Phys/virt coupling — the static classification the text readout
+       * carries, so a markdown report states whether a physical leak reveals
+       * the virtual text base or the two randomize independently. Its job is to
+       * relate the physical and virtual bases, and a physical image base row is
+       * always present, so there is always something to relate to.
+       *
+       * Gated to the postures where it describes the run, as the text readout
+       * gates it: it says the two bases randomize independently, which on a
+       * kernel that randomized neither reads as a claim about behaviour that
+       * did not occur. */
+      if (!s->kaslr.disabled && !s->kaslr.unsupported)
+        md_metric(&n_metrics, "Phys/Virt coupling", kasld_coupling_descr());
 
       /* The sub-ranges carved out of each window's interior.
        *
@@ -363,7 +391,8 @@ void render_markdown(const struct summary *s) {
        * already excludes these -- so the two disagree by exactly this much, and
        * naming the ranges is what makes the count actionable: a reader working
        * through the hull would spend effort on placements the engine ruled out.
-       * A document has room to list them, so it lists them. */
+       * A document has room to list them, so it lists them. Below the table,
+       * since a list ends one. */
       md_excluded("Virtual image base", iv);
       md_excluded("Physical image base", ip);
       md_excluded("Direct map base", kasld_report_find(rep, Q_PAGE_OFFSET));
@@ -371,19 +400,6 @@ void render_markdown(const struct summary *s) {
       md_excluded("Vmemmap base", kasld_report_find(rep, Q_VMEMMAP_BASE));
       md_excluded("Module region base", kasld_report_find(rep, Q_MODULE_BASE));
     }
-
-    /* Phys/virt coupling — the static classification the text readout carries,
-     * so a markdown report states whether a physical leak reveals the virtual
-     * text base or the two randomize independently. Its job is to relate the
-     * physical and virtual bases, and a physical image base row is always
-     * present, so there is always something to relate to.
-     *
-     * Gated to the postures where it describes the run, as the text readout
-     * gates it: it says the two bases randomize independently, which on a
-     * kernel that randomized neither reads as a claim about behaviour that did
-     * not occur. */
-    if (!s->kaslr.disabled && !s->kaslr.unsupported)
-      printf("| Phys/Virt coupling | %s |\n", kasld_coupling_descr());
 
     printf("\n");
     /* Below the table, matching the text readout: the remark judges the
@@ -520,6 +536,8 @@ void render_markdown(const struct summary *s) {
         unsigned long a = anchor_addr(r);
         printf("| %c | %s | `0x%016lx` | %s | %s | ", kasld_type_wire(r->type),
                sec, a, kasld_pos_wire(r->pos), kasld_region_wire(r->region));
+        md_print_cell(r->name);
+        printf(" | ");
         for (int j = origin_set_next(&r->origins, 0), oi = 0; j >= 0;
              j = origin_set_next(&r->origins, j + 1), oi++) {
           if (oi)

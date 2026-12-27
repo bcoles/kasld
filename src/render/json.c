@@ -18,6 +18,45 @@
 #include <sys/utsname.h>
 #include <time.h>
 
+/* The length of the UTF-8 sequence `s` opens with, or 0 where its bytes are not
+ * one: a stray or missing continuation byte, an overlong form, a surrogate, or
+ * a value past U+10FFFF. The terminator is no continuation byte, so a sequence
+ * cut short by the end of the string is refused without reading past it. */
+static int utf8_len(const char *s) {
+  const unsigned char *p = (const unsigned char *)s;
+  unsigned char lo = 0x80, hi = 0xbf; /* what the second byte may be */
+  int n;
+
+  if (p[0] < 0x80)
+    return 1;
+  if (p[0] >= 0xc2 && p[0] <= 0xdf)
+    n = 2;
+  else if ((p[0] & 0xf0) == 0xe0)
+    n = 3;
+  else if (p[0] >= 0xf0 && p[0] <= 0xf4)
+    n = 4;
+  else
+    return 0;
+
+  if (p[0] == 0xe0)
+    lo = 0xa0;
+  else if (p[0] == 0xed)
+    hi = 0x9f;
+  else if (p[0] == 0xf0)
+    lo = 0x90;
+  else if (p[0] == 0xf4)
+    hi = 0x8f;
+  if (p[1] < lo || p[1] > hi)
+    return 0;
+  for (int i = 2; i < n; i++)
+    if ((p[i] & 0xc0) != 0x80)
+      return 0;
+  return n;
+}
+
+/* A JSON document is UTF-8, and a parser may refuse all of it over one byte
+ * that is not. Some strings here come from outside -- a host name, a line a
+ * component echoed -- so a byte that is not UTF-8 is replaced with U+FFFD. */
 void json_print_escaped(const char *s) {
   putchar('"');
   for (; *s; s++) {
@@ -44,10 +83,17 @@ void json_print_escaped(const char *s) {
       fputs("\\t", stdout);
       break;
     default:
-      if ((unsigned char)*s < 0x20)
+      if ((unsigned char)*s < 0x20) {
         printf("\\u%04x", (unsigned char)*s);
-      else
-        putchar(*s);
+      } else {
+        int n = utf8_len(s);
+        if (n == 0) {
+          fputs("\\ufffd", stdout);
+        } else {
+          fwrite(s, 1, (size_t)n, stdout);
+          s += n - 1;
+        }
+      }
     }
   }
   putchar('"');
