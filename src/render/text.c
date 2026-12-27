@@ -99,7 +99,8 @@ static const char *pos_note(const struct result *r) {
  * region_filter: when REGION_UNKNOWN, include every result in
  *                (type, section). The block heading shows just "<section>". */
 static void print_group(enum kasld_addr_type type, const char *section,
-                        enum kasld_region region_filter) {
+                        enum kasld_region region_filter,
+                        const struct kasld_style *st) {
   const char *name = group_display_name(type, section, region_filter);
   if (!name)
     return;
@@ -117,14 +118,17 @@ static void print_group(enum kasld_addr_type type, const char *section,
 
   /* Separator between blocks */
   if (num_blocks_drawn++ > 0)
-    printf("%s%s%s\n", c(C_DIM), "----------------------------------------",
-           c(C_RESET));
+    printf("%s%s%s\n", style_color(st, C_DIM),
+           "----------------------------------------",
+           style_color(st, C_RESET));
 
   if (region_filter != REGION_UNKNOWN)
-    printf("%s%s / %s%s [%d]:\n", c(C_BOLD), name,
-           kasld_region_wire(region_filter), c(C_RESET), valid_count);
+    printf("%s%s / %s%s [%d]:\n", style_color(st, C_BOLD), name,
+           kasld_region_wire(region_filter), style_color(st, C_RESET),
+           valid_count);
   else
-    printf("%s%s%s [%d]:\n", c(C_BOLD), name, c(C_RESET), valid_count);
+    printf("%s%s%s [%d]:\n", style_color(st, C_BOLD), name,
+           style_color(st, C_RESET), valid_count);
 
   /* Collect indices of matching results, then sort by anchor address */
   int indices[MAX_RESULTS];
@@ -151,9 +155,8 @@ static void print_group(enum kasld_addr_type type, const char *section,
   for (int k = 0; k < n_indices; k++) {
     struct result *r = &results[indices[k]];
 
-    /* Compact form shows region (and ":name" when known); verbose adds the
-     * contributing components in parentheses. region+name tells the reader what
-     * the address is; the components tell them who found it.
+    /* The region (and ":name" when known) tells the reader what the address is;
+     * the contributing components, in parentheses, tell them who found it.
      *
      * The parenthetical carries component names and nothing else. A technique
      * category is a property of a component, not of a record: every contributor
@@ -170,30 +173,16 @@ static void print_group(enum kasld_addr_type type, const char *section,
 
     unsigned long a = anchor_addr(r);
 
-    if (!in_bounds(r)) {
-      if (verbose) {
-        printf("  %s0x%016lx%s  %s%s %s(", c(C_RED), a, c(C_RESET), rn,
-               pos_note(r), c(C_DIM));
-        for (int j = origin_set_next(&r->origins, 0), oi = 0; j >= 0;
-             j = origin_set_next(&r->origins, j + 1), oi++)
-          printf("%s%s", oi ? ", " : "", kasld_origin_name(j));
-        printf(", stale)%s\n", c(C_RESET));
-      } else
-        printf("  %s0x%016lx%s  %s%s %s(stale)%s\n", c(C_RED), a, c(C_RESET),
-               rn, pos_note(r), c(C_DIM), c(C_RESET));
+    const int live = in_bounds(r);
+    printf("  %s0x%016lx%s  %s%s %s(", style_color(st, live ? C_GREEN : C_RED),
+           a, style_color(st, C_RESET), rn, pos_note(r),
+           style_color(st, C_DIM));
+    for (int j = origin_set_next(&r->origins, 0), oi = 0; j >= 0;
+         j = origin_set_next(&r->origins, j + 1), oi++)
+      printf("%s%s", oi ? ", " : "", kasld_origin_name(j));
+    printf("%s)%s\n", live ? "" : ", stale", style_color(st, C_RESET));
+    if (!live)
       continue;
-    }
-
-    if (verbose) {
-      printf("  %s0x%016lx%s  %s%s %s(", c(C_GREEN), a, c(C_RESET), rn,
-             pos_note(r), c(C_DIM));
-      for (int j = origin_set_next(&r->origins, 0), oi = 0; j >= 0;
-           j = origin_set_next(&r->origins, j + 1), oi++)
-        printf("%s%s", oi ? ", " : "", kasld_origin_name(j));
-      printf(")%s\n", c(C_RESET));
-    } else
-      printf("  %s0x%016lx%s  %s%s\n", c(C_GREEN), a, c(C_RESET), rn,
-             pos_note(r));
 
     int dup = 0;
     for (int j = 0; j < n_addrs; j++) {
@@ -212,9 +201,10 @@ static void print_group(enum kasld_addr_type type, const char *section,
     section_consensus_info(type, section, region_filter, &bm, &ns, &nc, &io);
     /* A lone interior sample is a point inside the region, not its base — say
      * so, rather than presenting it as the resolved address. */
-    printf("  %s==>%s 0x%016lx  %s(method: %s, %s%d source%s)%s\n", c(C_CYAN),
-           c(C_RESET), addrs[0], c(C_DIM), bm, io ? "interior sample; " : "",
-           ns, ns == 1 ? "" : "s", c(C_RESET));
+    printf("  %s==>%s 0x%016lx  %s(method: %s, %s%d source%s)%s\n",
+           style_color(st, C_CYAN), style_color(st, C_RESET), addrs[0],
+           style_color(st, C_DIM), bm, io ? "interior sample; " : "", ns,
+           ns == 1 ? "" : "s", style_color(st, C_RESET));
   } else if (n_addrs > 1) {
     const char *bm;
     int ns, nc, io;
@@ -229,9 +219,10 @@ static void print_group(enum kasld_addr_type type, const char *section,
        */
       printf("  %s==>%s spans 0x%016lx - 0x%016lx  %s(method: %s; %d "
              "samples, %d source%s; %s)%s\n",
-             c(C_CYAN), c(C_RESET), addrs[0], addrs[n_addrs - 1], c(C_DIM), bm,
-             n_addrs, ns, ns == 1 ? "" : "s",
-             human_size(span, hbuf, sizeof(hbuf)), c(C_RESET));
+             style_color(st, C_CYAN), style_color(st, C_RESET), addrs[0],
+             addrs[n_addrs - 1], style_color(st, C_DIM), bm, n_addrs, ns,
+             ns == 1 ? "" : "s", human_size(span, hbuf, sizeof(hbuf)),
+             style_color(st, C_RESET));
     } else {
       unsigned long consensus = section_consensus(type, section, region_filter);
       /* nc is a genuine competing-base count (0 for the multi-segment dram/mmio
@@ -240,15 +231,17 @@ static void print_group(enum kasld_addr_type type, const char *section,
       if (nc > 0)
         printf("  %s==>%s 0x%016lx  %s(method: %s, %d source%s, %d "
                "conflict%s)%s\n",
-               c(C_CYAN), c(C_RESET), consensus, c(C_DIM), bm, ns,
-               ns == 1 ? "" : "s", nc, nc == 1 ? "" : "s", c(C_RESET));
+               style_color(st, C_CYAN), style_color(st, C_RESET), consensus,
+               style_color(st, C_DIM), bm, ns, ns == 1 ? "" : "s", nc,
+               nc == 1 ? "" : "s", style_color(st, C_RESET));
       else
-        printf("  %s==>%s 0x%016lx  %s(method: %s, %d source%s)%s\n", c(C_CYAN),
-               c(C_RESET), consensus, c(C_DIM), bm, ns, ns == 1 ? "" : "s",
-               c(C_RESET));
-      printf("  %s   %s range: 0x%016lx - 0x%016lx  (%s)\n", c(C_CYAN),
-             c(C_RESET), addrs[0], addrs[n_addrs - 1],
-             human_size(span, hbuf, sizeof(hbuf)));
+        printf("  %s==>%s 0x%016lx  %s(method: %s, %d source%s)%s\n",
+               style_color(st, C_CYAN), style_color(st, C_RESET), consensus,
+               style_color(st, C_DIM), bm, ns, ns == 1 ? "" : "s",
+               style_color(st, C_RESET));
+      printf("  %s   %s range: 0x%016lx - 0x%016lx  (%s)\n",
+             style_color(st, C_CYAN), style_color(st, C_RESET), addrs[0],
+             addrs[n_addrs - 1], human_size(span, hbuf, sizeof(hbuf)));
     }
   }
 
@@ -270,11 +263,12 @@ static void print_group(enum kasld_addr_type type, const char *section,
 
 /* Defined with the Layout table below; declared here so the verbose analysis
  * can draw the same table without moving it away from its rationale. */
-static void layout_render(void);
+static void layout_render(const struct kasld_style *st);
 
 /* One quantity's excluded interior ranges, where it has any. */
 static void readout_excluded(const char *label,
-                             const struct kasld_report_quantity *it) {
+                             const struct kasld_report_quantity *it,
+                             const struct kasld_style *st) {
   const struct kasld_report_window *w;
   if (!it || it->guaranteed.n_excluded <= 0)
     return;
@@ -283,8 +277,8 @@ static void readout_excluded(const char *label,
          w->n_excluded == 1 ? "" : "s",
          w->excluded_listed < w->n_excluded ? " (first few)" : "");
   for (int i = 0; i < w->excluded_listed; i++)
-    printf("      %s0x%lx - 0x%lx%s\n", c(C_DIM), w->excluded[i].lo,
-           w->excluded[i].hi, c(C_RESET));
+    printf("      %s0x%lx - 0x%lx%s\n", style_color(st, C_DIM),
+           w->excluded[i].lo, w->excluded[i].hi, style_color(st, C_RESET));
 }
 
 /* The verbose KASLR analysis: the same Layout table the readout draws, then
@@ -324,18 +318,20 @@ static void readout_excluded(const char *label,
  * repeated here is a second copy free to disagree with the first. Emphasis is
  * the table's own ranking applied to the same value, so the line and its row
  * cannot grade one base two ways. */
-static void print_base_verdict(void) {
+static void print_base_verdict(const struct kasld_style *st) {
   char ab[40];
   unsigned long base;
 
   switch (render_base_verdict(&base)) {
   case VERDICT_GUARANTEED:
-    printf("Kernel image base: %s%s%s%s  (%s)\n\n", c(C_BOLD), c(C_GREEN),
-           readout_addr(base, 0, ab, sizeof(ab)), c(C_RESET), GRADE_GUARANTEED);
+    printf("Kernel image base: %s%s%s%s  (%s)\n\n", style_color(st, C_BOLD),
+           style_color(st, C_GREEN), readout_addr(base, 0, ab, sizeof(ab)),
+           style_color(st, C_RESET), GRADE_GUARANTEED);
     break;
   case VERDICT_LIKELY:
-    printf("Kernel image base: %s%s%s%s  (%s)\n\n", c(C_BOLD), c(C_YELLOW),
-           readout_addr(base, 0, ab, sizeof(ab)), c(C_RESET), GRADE_LIKELY);
+    printf("Kernel image base: %s%s%s%s  (%s)\n\n", style_color(st, C_BOLD),
+           style_color(st, C_YELLOW), readout_addr(base, 0, ab, sizeof(ab)),
+           style_color(st, C_RESET), GRADE_LIKELY);
     break;
   case VERDICT_NONE:
     printf("Kernel image base: not resolved\n\n");
@@ -343,7 +339,8 @@ static void print_base_verdict(void) {
   }
 }
 
-static void render_kaslr_text(void) {
+static void render_kaslr_text(const struct kasld_report *rep,
+                              const struct kasld_style *st) {
   char ebuf[48];
   /* Verbose renders this table instead of the readout, so it builds the rows
    * itself: render_readout() is the !verbose path and never runs here. Built
@@ -361,15 +358,15 @@ static void render_kaslr_text(void) {
   if (!layout_has_resolved())
     return;
 
-  printf("%s%s%s\n", c(C_DIM), "----------------------------------------",
-         c(C_RESET));
-  printf("%sKASLR analysis:%s\n", c(C_BOLD), c(C_RESET));
-  print_base_verdict();
-  layout_render();
+  printf("%s%s%s\n", style_color(st, C_DIM),
+         "----------------------------------------", style_color(st, C_RESET));
+  printf("%sKASLR analysis:%s\n", style_color(st, C_BOLD),
+         style_color(st, C_RESET));
+  print_base_verdict(st);
+  layout_render(st);
   printf("\n");
 
   {
-    const struct kasld_report *rep = render_report();
     const struct kasld_report_quantity *iv =
         kasld_report_find(rep, Q_VIRT_IMAGE_BASE);
     const struct kasld_report_quantity *ip =
@@ -420,12 +417,12 @@ static void render_kaslr_text(void) {
      * what makes the count actionable: brute-forcing the hull spends effort on
      * placements the engine ruled out. Listed here rather than in the table,
      * which has no column for a set of ranges. */
-    readout_excluded("Virtual image base", iv);
-    readout_excluded("Physical image base", ip);
-    readout_excluded("Direct map base", id);
-    readout_excluded("Vmalloc base", iva);
-    readout_excluded("Vmemmap base", ivm);
-    readout_excluded("Module region base", imo);
+    readout_excluded("Virtual image base", iv, st);
+    readout_excluded("Physical image base", ip, st);
+    readout_excluded("Direct map base", id, st);
+    readout_excluded("Vmalloc base", iva, st);
+    readout_excluded("Vmemmap base", ivm, st);
+    readout_excluded("Module region base", imo, st);
   }
   printf("\n");
 }
@@ -442,9 +439,9 @@ static void render_kaslr_text(void) {
  * when applicable.
  * -------------------------------------------------------------------------
  */
-static void render_derived_text(const struct summary *s) {
-  const int n_derived = render_report()->facts.n_derived;
-  if (n_derived == 0 && !s->decoupled_note)
+static void render_derived_text(const struct kasld_report *rep) {
+  const int n_derived = rep->facts.n_derived;
+  if (n_derived == 0 && !rep->phys_only)
     return;
 
   if (n_derived > 0)
@@ -475,7 +472,7 @@ static void render_derived_text(const struct summary *s) {
     }
   }
 
-  if (s->decoupled_note)
+  if (rep->phys_only)
     printf("Note: physical and virtual KASLR are independent on this "
            "architecture;\n      physical leaks do not reveal the virtual "
            "text base.\n");
@@ -494,7 +491,7 @@ static void render_derived_text(const struct summary *s) {
 static const char *const ev_hdr[] = {"Region", "Position", "Address",
                                      "Sources"};
 
-static int readout_print_leaks(void) {
+static int readout_print_leaks(const struct kasld_style *st) {
   /* Regions worth surfacing in the headline list. */
   struct {
     enum kasld_addr_type type;
@@ -671,9 +668,9 @@ static int readout_print_leaks(void) {
    * evidence leaves no stray blank behind. Every block in this readout spaces
    * itself from what precedes it; none spaces the next one, which is what kept
    * two notes apart by two blank lines and this heading apart by none. */
-  printf("\n%sEvidence%s  (%d finding%s, %d component%s)\n", c(C_BOLD),
-         c(C_RESET), nf, nf == 1 ? "" : "s", total_sources,
-         total_sources == 1 ? "" : "s");
+  printf("\n%sEvidence%s  (%d finding%s, %d component%s)\n",
+         style_color(st, C_BOLD), style_color(st, C_RESET), nf,
+         nf == 1 ? "" : "s", total_sources, total_sources == 1 ? "" : "s");
 
   /* Render each row's cells before any of them print, so the address and source
    * columns can be sized to what they actually hold. */
@@ -728,8 +725,9 @@ static int readout_print_leaks(void) {
       src_w = n;
   }
 
-  printf("  %s%-*s  %-*s  %-*s  %*s%s\n", c(C_BOLD), label_w, ev_hdr[0],
-         posnote_w, ev_hdr[1], addr_w, ev_hdr[2], src_w, ev_hdr[3], c(C_RESET));
+  printf("  %s%-*s  %-*s  %-*s  %*s%s\n", style_color(st, C_BOLD), label_w,
+         ev_hdr[0], posnote_w, ev_hdr[1], addr_w, ev_hdr[2], src_w, ev_hdr[3],
+         style_color(st, C_RESET));
   printf("  ");
   for (int k = 0; k < label_w; k++)
     putchar('-');
@@ -754,13 +752,15 @@ static int readout_print_leaks(void) {
  * set off from the value rows above it. Addresses in the readout are never
  * zero-padded, so the remark renders the default the same way. */
 static void readout_default_remark(unsigned long def, unsigned long lo,
-                                   unsigned long hi) {
+                                   unsigned long hi,
+                                   const struct kasld_style *st) {
   char ab[40], rb[160];
   const char *rem;
   snprintf(ab, sizeof(ab), "0x%lx", def);
   rem = default_base_remark(def, lo, hi, ab, rb, sizeof(rb));
   if (rem)
-    printf("\n  %s%s%s\n", c(C_DIM), rem, c(C_RESET));
+    printf("\n  %s%s%s\n", style_color(st, C_DIM), rem,
+           style_color(st, C_RESET));
 }
 
 /* The compile-time default, judged against the resolved window, for the
@@ -776,7 +776,8 @@ static void readout_default_remark(unsigned long def, unsigned long lo,
  * address -- unpadded. Zero-filling to 16 digits dresses a 32-bit constant as a
  * 64-bit one, and puts two spellings of the same kind of address in one
  * block. */
-static void verbose_default_remark(unsigned long default_base) {
+static void verbose_default_remark(unsigned long default_base,
+                                   const struct kasld_style *st) {
   char ab[40], rb[160];
   const char *rem;
   for (int i = 0; i < n_layout_rows; i++) {
@@ -788,7 +789,8 @@ static void verbose_default_remark(unsigned long default_base) {
     snprintf(ab, sizeof(ab), "0x%lx", default_base);
     rem = default_base_remark(default_base, r->lo, r->hi, ab, rb, sizeof(rb));
     if (rem)
-      printf("%s%s%s\n\n", c(C_DIM), rem, c(C_RESET));
+      printf("%s%s%s\n\n", style_color(st, C_DIM), rem,
+             style_color(st, C_RESET));
     return;
   }
 }
@@ -887,7 +889,8 @@ static void layout_pad_range(struct layout_row *r, int aw) {
  * The note is a suffix of the composed cell, so the split is a length rather
  * than a re-format; a cell that does not end in its note (a row with no
  * narrowing carries no endpoints to displace from) prints whole. */
-static void layout_print_range(const struct layout_row *r, int w) {
+static void layout_print_range(const struct layout_row *r, int w,
+                               const struct kasld_style *st) {
   int n = (int)strlen(r->cell[2]);
   int nl = (int)strlen(r->note);
   int head = n, k;
@@ -935,23 +938,25 @@ static void layout_print_range(const struct layout_row *r, int w) {
    * where it was set rather than here, where the ranking is decided. */
   if (!r->dim) {
     if (strcmp(r->cell[1], GRADE_LIKELY) == 0)
-      hue = c(C_YELLOW);
+      hue = style_color(st, C_YELLOW);
     else if (r->one_address)
-      hue = c(C_GREEN);
+      hue = style_color(st, C_GREEN);
   }
   if (r->one_address)
-    weight = c(C_BOLD);
+    weight = style_color(st, C_BOLD);
   if (*weight || *hue)
-    printf("%s%s%.*s%s", weight, hue, head, r->cell[2], c(C_RESET));
+    printf("%s%s%.*s%s", weight, hue, head, r->cell[2],
+           style_color(st, C_RESET));
   else
     printf("%.*s", head, r->cell[2]);
   if (nl)
-    printf(" %s%s%s", c(C_CYAN), r->note, c(C_RESET));
+    printf(" %s%s%s", style_color(st, C_CYAN), r->note,
+           style_color(st, C_RESET));
   for (k = n; k < w; k++)
     putchar(' ');
 }
 
-static void layout_render(void) {
+static void layout_render(const struct kasld_style *st) {
   int w[LAYOUT_COLS], i, col, aw;
   if (!n_layout_rows)
     return;
@@ -966,10 +971,10 @@ static void layout_render(void) {
         w[col] = l;
     }
   }
-  printf("  %s", c(C_BOLD));
+  printf("  %s", style_color(st, C_BOLD));
   for (col = 0; col < LAYOUT_COLS; col++)
     printf("%s%-*s", col ? "  " : "", w[col], layout_hdr[col]);
-  printf("%s\n  ", c(C_RESET));
+  printf("%s\n  ", style_color(st, C_RESET));
   for (col = 0; col < LAYOUT_COLS; col++) {
     int k;
     if (col)
@@ -980,7 +985,7 @@ static void layout_render(void) {
   putchar('\n');
   for (i = 0; i < n_layout_rows; i++) {
     const struct layout_row *r = &layout_rows[i];
-    printf("  %s", r->dim ? c(C_DIM) : "");
+    printf("  %s", r->dim ? style_color(st, C_DIM) : "");
     printf("%-*s  ", w[0], r->cell[0]);
     /* The grade is a label, read once per row, and it names what the emphasis
      * on the value already shows; colouring it would draw the eye to the word
@@ -991,15 +996,16 @@ static void layout_render(void) {
      * own column, it keeps the precision the emphasis cannot state. */
     printf("%-*s", w[1], r->cell[1]);
     printf("  ");
-    layout_print_range(r, w[2]);
+    layout_print_range(r, w[2], st);
     printf("  %*s  %s", w[3], r->cell[3], r->cell[4]);
     if (r->dim)
-      printf("%s", c(C_RESET));
+      printf("%s", style_color(st, C_RESET));
     putchar('\n');
   }
 }
 
-static void render_readout(const struct summary *s) {
+static void render_readout(const struct kasld_report *rep,
+                           const struct kasld_style *st) {
   /* Tool + target header is printed by orchestrator.c BEFORE the "Running
    * N components" line and progress bar - conventional CLI ordering
    * (header → work → results). The readout starts directly with the
@@ -1029,29 +1035,37 @@ static void render_readout(const struct summary *s) {
    * relocate the image, so it sits at neither a random base nor the link-time
    * default -- but all three want the same treatment here: say which kind of
    * system this is, then report the engine's windows. */
-  if (s->kaslr.unsupported)
+  switch (rep->posture) {
+  case RPOSTURE_RANDOMIZED:
+    break;
+  case RPOSTURE_UNSUPPORTED:
     printf("KASLR not supported on this architecture.\n\n");
-  else if (s->kaslr.disabled)
+    break;
+  case RPOSTURE_DISABLED:
     printf("%sKASLR is disabled on this kernel%s "
            "(nokaslr / RANDOMIZE_BASE=n / hibernation).\n\n",
-           c(C_YELLOW), c(C_RESET));
-  else if (s->kaslr.randomization_failed)
+           style_color(st, C_YELLOW), style_color(st, C_RESET));
+    break;
+  case RPOSTURE_FAILED:
     printf("%sKASLR randomization did not run on this kernel%s "
            "(no seed / no PRNG).\nThe boot stub still placed the image, so it "
            "is not at the compile-time default.\n\n",
-           c(C_YELLOW), c(C_RESET));
+           style_color(st, C_YELLOW), style_color(st, C_RESET));
+    break;
+  }
 
   /* Then where the kernel is, which is a different question from which kind of
    * system this is. */
-  print_base_verdict();
+  print_base_verdict(st);
 
   /* Regular KASLR path: the Layout table, the coupling note, then the leaks.
    * Every quantity the architecture randomizes gets a row whether or not the
    * engine bounded it; a quantity the architecture does not randomize gets
    * none, because the tool has nothing to say about it. */
-  layout_render();
+  layout_render(st);
 
-  if (s->kaslr.unsupported || s->kaslr.disabled) {
+  if (rep->posture == RPOSTURE_UNSUPPORTED ||
+      rep->posture == RPOSTURE_DISABLED) {
     /* Where nothing randomized the image, whether the compile-time default is
      * still a candidate is worth stating -- but only that. The default is
      * never the answer: it is a constant of THIS build, and a differently
@@ -1070,8 +1084,7 @@ static void render_readout(const struct summary *s) {
       break;
     }
     if (rem_lo || rem_hi)
-      readout_default_remark(render_report()->facts.default_base, rem_lo,
-                             rem_hi);
+      readout_default_remark(rep->facts.default_base, rem_lo, rem_hi, st);
   } else {
     /* Coupling closes the bounds table as a single dim line: it is a static
      * arch property (not a measured quantity), so it recedes from the measured
@@ -1087,7 +1100,8 @@ static void render_readout(const struct summary *s) {
      * Presented as a note rather than as a value row, so it does not sit in the
      * value column alongside addresses under an abbreviated label its siblings
      * do not use. */
-    printf("\n  %sNote: %s%s\n", c(C_DIM), kasld_coupling_descr(), c(C_RESET));
+    printf("\n  %sNote: %s%s\n", style_color(st, C_DIM), kasld_coupling_descr(),
+           style_color(st, C_RESET));
   }
 
   /* Why the Window and Candidates cells disagree.
@@ -1099,37 +1113,35 @@ static void render_readout(const struct summary *s) {
    * so it says how many and where to read them; -v and the machine formats
    * carry the list. */
   {
-    const struct kasld_report *rp = render_report();
     int carved = 0;
-    if (rp)
-      for (int i = 0; i < rp->n_quantities; i++)
-        carved += rp->quantities[i].guaranteed.n_excluded;
+    for (int i = 0; i < rep->n_quantities; i++)
+      carved += rep->quantities[i].guaranteed.n_excluded;
     if (carved > 0)
       printf("\n  %sNote: %d sub-range%s excluded from the windows above; the "
              "counts\n        already reflect them (-v lists the ranges).%s\n",
-             c(C_DIM), carved, carved == 1 ? "" : "s", c(C_RESET));
+             style_color(st, C_DIM), carved, carved == 1 ? "" : "s",
+             style_color(st, C_RESET));
   }
 
-  readout_print_leaks();
+  readout_print_leaks(st);
 
   /* If the kernel-text function order is non-canonical, a leaked address does
    * not generalise — warn here (the headline) before an operator applies a
    * System.map; -H carries the full detail. Shown only when reordered. */
-  if (render_report()) {
-    enum kasld_text_order to = render_report()->facts.text_order;
-    if (to == TEXT_ORDER_DYNAMIC) {
-      printf("\n  %-19s %sfunction order is per-boot randomized - a leak pins "
-             "only\n",
-             "Caution", c(C_YELLOW));
-      printf("  %-19s that symbol; no static System.map resolves the rest "
-             "(-H).%s\n",
-             "", c(C_RESET));
-    } else if (to == TEXT_ORDER_STATIC) {
-      printf("\n  %-19s %snon-canonical function order - use this build's "
-             "exact\n",
-             "Caution", c(C_YELLOW));
-      printf("  %-19s System.map, not a generic one (-H).%s\n", "", c(C_RESET));
-    }
+  const enum kasld_text_order to = rep->facts.text_order;
+  if (to == TEXT_ORDER_DYNAMIC) {
+    printf("\n  %-19s %sfunction order is per-boot randomized - a leak pins "
+           "only\n",
+           "Caution", style_color(st, C_YELLOW));
+    printf("  %-19s that symbol; no static System.map resolves the rest "
+           "(-H).%s\n",
+           "", style_color(st, C_RESET));
+  } else if (to == TEXT_ORDER_STATIC) {
+    printf("\n  %-19s %snon-canonical function order - use this build's "
+           "exact\n",
+           "Caution", style_color(st, C_YELLOW));
+    printf("  %-19s System.map, not a generic one (-H).%s\n", "",
+           style_color(st, C_RESET));
   }
 }
 
@@ -1139,10 +1151,10 @@ static void render_readout(const struct summary *s) {
  * did not already produce: offering --map to a reader who passed --map, or -H
  * to one who passed -H, is noise that makes the real suggestion harder to see.
  * Verbose mode prints no hint at all, having already shown everything. */
-static void readout_footer_hint(void) {
+static void readout_footer_hint(const struct kasld_view *view) {
   printf("\n[-v: detailed results,%s system info]",
-         map_mode ? "" : " memory map,");
-  if (!hardening_mode)
+         view->map ? "" : " memory map,");
+  if (!view->hardening)
     printf("  [-H: hardening assessment]");
   printf("\n");
 }
@@ -1155,25 +1167,30 @@ static void readout_footer_hint(void) {
  * view (the mitigation posture belongs in the hardening report, not the
  * answer-first default readout). Prints nothing at all, not even a header, when
  * there is nothing to show, so a clean run stays quiet. */
-static void
-render_dispositions_text(const struct kasld_report_components *ran) {
+static void render_dispositions_text(const struct kasld_report_components *ran,
+                                     const struct kasld_style *st) {
   if (!ran->n_dispositions)
     return;
-  printf("%sComponent dispositions:%s\n", c(C_BOLD), c(C_RESET));
+  printf("%sComponent dispositions:%s\n", style_color(st, C_BOLD),
+         style_color(st, C_RESET));
   for (int i = 0; i < ran->n_dispositions; i++) {
     const struct component_disposition *d = ran->dispositions[i].given;
     const int foiled = d->category == DISP_MITIGATION;
-    printf("  %s%-12s%s %s", c(foiled ? C_YELLOW : C_DIM),
-           foiled ? d->gate : kasld_disp_wire(d->category), c(C_RESET),
-           ran->dispositions[i].component);
+    printf("  %s%-12s%s %s", style_color(st, foiled ? C_YELLOW : C_DIM),
+           foiled ? d->gate : kasld_disp_wire(d->category),
+           style_color(st, C_RESET), ran->dispositions[i].component);
     if (d->message[0])
-      printf(" %s(%s)%s", c(C_DIM), d->message, c(C_RESET));
+      printf(" %s(%s)%s", style_color(st, C_DIM), d->message,
+             style_color(st, C_RESET));
     printf("\n");
   }
   printf("\n");
 }
 
-void render_text(const struct summary *s) {
+void render_text(const struct kasld_report *rep,
+                 const struct kasld_view *view) {
+  const struct kasld_style *st = &view->style;
+
   /* Per-render state: which (type, section) groups the verbose pass has
    * already emitted, and whether a separator is due before the next one.
    * Cleared here so a second render starts from an empty set rather than
@@ -1182,48 +1199,48 @@ void render_text(const struct summary *s) {
   num_blocks_drawn = 0;
 
   /* Default mode: tight answer-first readout. */
-  if (!verbose) {
-    render_readout(s);
+  if (!view->verbose) {
+    render_readout(rep, st);
     /* --map without --verbose: the diagram is a view of the resolved layout,
      * not run narration, so it is reachable without the per-component stream
      * that --verbose also turns on. */
-    if (map_mode) {
+    if (view->map) {
       printf("\n");
-      print_memory_map(render_report(), &out_style);
+      print_memory_map(rep, st);
     }
-    if (hardening_mode)
+    if (view->hardening)
       render_hardening_text();
-    readout_footer_hint();
+    readout_footer_hint(view);
     return;
   }
 
   /* Verbose mode below: full output (component tally, per-(type, section,
    * region) blocks, KASLR analysis, derived addresses, layout maps). */
   /* Component outcome summary (skip in quiet mode) */
-  const struct kasld_report *rep = render_report();
-  if (!quiet && rep->components->stats.total > 0) {
-    printf("%s", c(C_DIM));
+  if (!view->quiet && rep->components->stats.total > 0) {
+    printf("%s", style_color(st, C_DIM));
     render_component_tally(&rep->components->stats);
-    printf("%s\n\n", c(C_RESET));
-    render_dispositions_text(rep->components);
+    printf("%s\n\n", style_color(st, C_RESET));
+    render_dispositions_text(rep->components, st);
   }
 
-  printf("%s========================================%s\n", c(C_BOLD),
-         c(C_RESET));
-  printf("%s Results%s\n", c(C_BOLD), c(C_RESET));
-  printf("%s========================================%s\n\n", c(C_BOLD),
-         c(C_RESET));
+  printf("%s========================================%s\n",
+         style_color(st, C_BOLD), style_color(st, C_RESET));
+  printf("%s Results%s\n", style_color(st, C_BOLD), style_color(st, C_RESET));
+  printf("%s========================================%s\n\n",
+         style_color(st, C_BOLD), style_color(st, C_RESET));
 
   /* Verbose has its own static-posture blocks below and never reaches
    * render_readout(), so it builds the rows they read. */
   layout_build();
 
-  if (s->kaslr.unsupported) {
+  if (rep->posture == RPOSTURE_UNSUPPORTED) {
     printf("%s** KASLR is not supported on this architecture **%s\n\n",
-           c(C_YELLOW), c(C_RESET));
-    verbose_default_remark(rep->facts.default_base);
-  } else if (s->kaslr.disabled) {
-    printf("%s** KASLR is disabled **%s\n\n", c(C_YELLOW), c(C_RESET));
+           style_color(st, C_YELLOW), style_color(st, C_RESET));
+    verbose_default_remark(rep->facts.default_base, st);
+  } else if (rep->posture == RPOSTURE_DISABLED) {
+    printf("%s** KASLR is disabled **%s\n\n", style_color(st, C_YELLOW),
+           style_color(st, C_RESET));
     printf("Detected by:\n");
     /* List components that emitted SF_VIRT_KASLR_DISABLED — the user-facing
      * "kernel sits at default text base" status is about virt text, so the
@@ -1240,14 +1257,14 @@ void render_text(const struct summary *s) {
                              : "(unknown)");
     }
     printf("\n");
-    verbose_default_remark(rep->facts.default_base);
-  } else if (s->kaslr.randomization_failed) {
+    verbose_default_remark(rep->facts.default_base, st);
+  } else if (rep->posture == RPOSTURE_FAILED) {
     /* The stub relocated the image with no randomness: neither randomized nor
      * at the link-time default. Stated here so the verbose report is not
      * silent about a posture only -1 and -H would otherwise reveal; the
      * resolved bases below remain the answer. */
-    printf("%s** KASLR randomization did not run **%s\n\n", c(C_YELLOW),
-           c(C_RESET));
+    printf("%s** KASLR randomization did not run **%s\n\n",
+           style_color(st, C_YELLOW), style_color(st, C_RESET));
     printf("The boot stub still placed the image, so it is not at the "
            "compile-time default.\n\n");
   }
@@ -1283,7 +1300,7 @@ void render_text(const struct summary *s) {
           seen[nseen++] = r->region;
       }
       for (int j = 0; j < nseen; j++)
-        print_group(type_order[t], section_order[si], seen[j]);
+        print_group(type_order[t], section_order[si], seen[j], st);
 
       mark_group_printed(type_order[t], section_order[si]);
     }
@@ -1312,18 +1329,18 @@ void render_text(const struct summary *s) {
         seen2[nseen2++] = r2->region;
     }
     for (int j = 0; j < nseen2; j++)
-      print_group(r->type, sec, seen2[j]);
+      print_group(r->type, sec, seen2[j], st);
     mark_group_printed(r->type, sec);
   }
 
-  render_kaslr_text();
-  render_derived_text(s);
+  render_kaslr_text(rep, st);
+  render_derived_text(rep);
 
-  printf("%s%s%s\n", c(C_DIM), "----------------------------------------",
-         c(C_RESET));
-  print_memory_map(render_report(), &out_style);
+  printf("%s%s%s\n", style_color(st, C_DIM),
+         "----------------------------------------", style_color(st, C_RESET));
+  print_memory_map(rep, st);
 
-  if (hardening_mode)
+  if (view->hardening)
     render_hardening_text();
 }
 
@@ -1343,11 +1360,14 @@ void render_text(const struct summary *s) {
  * is a policy acting on this vantage, which is a fact about where the analysis
  * is standing rather than an absence of information. The value stays unknown
  * either way; what differs is whether anything is known about why. */
-static void print_hardening_value(const char *label, int value) {
+static void print_hardening_value(const char *label, int value,
+                                  const struct kasld_style *st) {
   if (value == KASLD_SYSCTL_DENIED)
-    printf("%-30s%s(denied)%s\n", label, c(C_DIM), c(C_RESET));
+    printf("%-30s%s(denied)%s\n", label, style_color(st, C_DIM),
+           style_color(st, C_RESET));
   else if (!kasld_hardening_known(value))
-    printf("%-30s%s(unavailable)%s\n", label, c(C_DIM), c(C_RESET));
+    printf("%-30s%s(unavailable)%s\n", label, style_color(st, C_DIM),
+           style_color(st, C_RESET));
   else
     printf("%-30s%d\n", label, value);
 }
@@ -1432,10 +1452,11 @@ static void print_confinement(const struct kasld_vantage *v) {
     printf("  %-16s -> %s\n", open[i]->cap, open[i]->source);
 }
 
-/* `replay` is the caller's: this block renders BEFORE the components run, so
- * the report model does not exist yet and the fact cannot be read from it. */
-void render_system_config(int replay) {
-  struct utsname u = kasld_env.uts;
+/* Everything here is the caller's to hand over: this block renders BEFORE the
+ * components run, so there is no report to read it from. */
+void render_system_config(const struct kasld_environment *env, int replay,
+                          const struct kasld_style *st) {
+  const struct utsname *u = &env->uts;
 
   /* Identity gates only the lines it feeds. The hardening values, the replay
    * marker and the confinement block below read sysctls, LSM state, cgroup
@@ -1444,11 +1465,11 @@ void render_system_config(int replay) {
    * capture that masks /proc/version is exactly the vantage those sections
    * describe, and suppressing them there would withhold the report on the
    * targets it is most wanted for. */
-  if (kasld_env.have_uts) {
-    printf("%-30s%s\n", "Kernel release:", u.release);
-    if (u.version[0])
-      printf("%-30s%s\n", "Kernel version:", u.version);
-    printf("%-30s%s\n", "Kernel arch:", u.machine);
+  if (env->have_uts) {
+    printf("%-30s%s\n", "Kernel release:", u->release);
+    if (u->version[0])
+      printf("%-30s%s\n", "Kernel version:", u->version);
+    printf("%-30s%s\n", "Kernel arch:", u->machine);
   }
   /* Stated only when it applies: a live run is the ordinary case, and a row
    * reading "live system" on every host would be noise rather than a finding.
@@ -1456,13 +1477,14 @@ void render_system_config(int replay) {
   if (replay)
     printf("%-30s%s\n", "Fact source:", "replayed capture");
 
-  const struct kasld_hardening *h = &kasld_env.hardening;
+  const struct kasld_hardening *h = &env->hardening;
 
   printf("\n");
-  print_hardening_value("kernel.kptr_restrict:", h->kptr_restrict);
-  print_hardening_value("kernel.dmesg_restrict:", h->dmesg_restrict);
-  print_hardening_value("kernel.panic_on_oops:", h->panic_on_oops);
-  print_hardening_value("kernel.perf_event_paranoid:", h->perf_event_paranoid);
+  print_hardening_value("kernel.kptr_restrict:", h->kptr_restrict, st);
+  print_hardening_value("kernel.dmesg_restrict:", h->dmesg_restrict, st);
+  print_hardening_value("kernel.panic_on_oops:", h->panic_on_oops, st);
+  print_hardening_value("kernel.perf_event_paranoid:", h->perf_event_paranoid,
+                        st);
 
   /* Lockdown status */
   {
@@ -1484,14 +1506,15 @@ void render_system_config(int replay) {
     if (mode_str)
       printf("%-30s%s\n", "Kernel lockdown:", mode_str);
     else
-      printf("%-30s%s(unavailable)%s\n", "Kernel lockdown:", c(C_DIM),
-             c(C_RESET));
+      printf("%-30s%s(unavailable)%s\n",
+             "Kernel lockdown:", style_color(st, C_DIM),
+             style_color(st, C_RESET));
   }
 
   /* The one snapshot feeds the confinement lines and the oracle rows here, and
    * the JSON/markdown environment blocks read the same object, so no two
    * formats can describe different moments. */
-  const struct kasld_vantage *vant = &kasld_env.vantage;
+  const struct kasld_vantage *vant = &env->vantage;
 
   printf("\n");
   print_confinement(vant);
@@ -1522,8 +1545,9 @@ void render_system_config(int replay) {
      * apart, which is every unreadable row of a replay whose capture kept no
      * record. */
     printf("%-30s%s%s%s\n", label,
-           acc == ORACLE_READABLE ? c(C_GREEN) : c(C_DIM),
-           kasld_oracle_answer(acc), c(C_RESET));
+           acc == ORACLE_READABLE ? style_color(st, C_GREEN)
+                                  : style_color(st, C_DIM),
+           kasld_oracle_answer(acc), style_color(st, C_RESET));
   }
 
   printf("\n");
@@ -1533,15 +1557,16 @@ void render_system_config(int replay) {
  * follows is compiled out of a test binary. Helpers that a test can drive
  * belong above this line. */
 #ifndef KASLD_TESTING
-void render_banner(void) {
+void render_banner(const struct kasld_environment *env,
+                   const struct kasld_style *st) {
   /* No identity, no banner. The art shows none of it, but a run that cannot
    * name the target has nothing to head. */
-  if (!kasld_env.have_uts)
+  if (!env->have_uts)
     return;
 
   /* ASCII mode (non-UTF-8 locale or --ascii): the box-art is Unicode block
    * characters, so emit a plain-text title instead. */
-  if (!out_style.unicode) {
+  if (!st->unicode) {
     printf("\n  KASLD %s  --  Kernel Address Space Layout Derandomization\n\n",
            VERSION);
     return;

@@ -1819,6 +1819,7 @@ void compute_kaslr_info(struct summary *s, const struct engine *auth,
       page = 0;
     kasld_report_build(gv, lv, cvp, pts, page, posture,
                        kasld_fact_source() == KASLD_FACTS_CAPTURE, report);
+    report->phys_only = s->decoupled_note;
   }
 }
 
@@ -2742,6 +2743,7 @@ static struct kasld_view run_view(void) {
   const struct kasld_view view = {
       .format = out_format,
       .verbose = verbose,
+      .quiet = quiet,
       .map = map_mode,
       .hardening = hardening_mode,
       .style = out_style,
@@ -3400,8 +3402,9 @@ int main(int argc, char *argv[]) {
    * text mode renders a tight readout instead. Both render the snapshot. */
   kasld_env_snapshot();
   if (verbose && !quiet && plain_output()) {
-    render_banner();
-    render_system_config(kasld_fact_source() == KASLD_FACTS_CAPTURE);
+    render_banner(&kasld_env, &out_style);
+    render_system_config(&kasld_env, kasld_fact_source() == KASLD_FACTS_CAPTURE,
+                         &out_style);
   }
 
   /* The layout model comes from THIS binary's architecture, so if the facts

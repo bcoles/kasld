@@ -80,7 +80,7 @@ extern const char *const kasld_render_sections[];
  * render_summary() in render.c dispatches to these based on the output flags.
  * -------------------------------------------------------------------------
  */
-void render_text(const struct summary *s);
+void render_text(const struct kasld_report *rep, const struct kasld_view *view);
 void render_json(const struct summary *s);
 void render_oneline(const struct kasld_report *rep);
 void render_markdown(const struct kasld_report *rep,
@@ -479,8 +479,10 @@ void print_memory_map(const struct kasld_report *rep,
 /* The -v flow's opening blocks, rendered from the environment snapshot: the
  * tool banner, then the hardening settings, confinement and source
  * readability of the vantage the analysis ran from. */
-void render_banner(void);
-void render_system_config(int replay);
+void render_banner(const struct kasld_environment *env,
+                   const struct kasld_style *st);
+void render_system_config(const struct kasld_environment *env, int replay,
+                          const struct kasld_style *st);
 
 void render_hardening_text(void);
 void render_hardening_json(void);

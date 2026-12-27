@@ -395,6 +395,9 @@ struct kasld_report {
    * and the builder takes plain data so it can be tested without an
    * environment. */
   int replay;
+  /* Something physical was located and the virtual image base was not, on an
+   * architecture where the one says nothing of the other. Caller-supplied. */
+  int phys_only;
   struct kasld_report_quantity quantities[Q__COUNT];
   int n_quantities;
   /* Filled by kasld_report_facts_build(), after the quantities: the builder of

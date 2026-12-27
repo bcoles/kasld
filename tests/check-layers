@@ -98,9 +98,7 @@ render/json orchestrator num_components verbose
 render/text capture conf_weight num_results num_scalar_facts results
 render/text capture scalar_facts
 render/text environment kasld_oracles
-render/text orchestrator hardening_mode kasld_env
-render/text orchestrator kasld_origin_name map_mode quiet
-render/text orchestrator out_style verbose
+render/text orchestrator kasld_origin_name
 '
 
 NM=${NM:-nm}

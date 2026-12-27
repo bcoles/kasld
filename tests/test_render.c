@@ -363,6 +363,7 @@ static void test_build_report(const struct summary *s, struct kasld_report *r) {
                : s->kaslr.disabled             ? RPOSTURE_DISABLED
                : s->kaslr.randomization_failed ? RPOSTURE_FAILED
                                                : RPOSTURE_RANDOMIZED;
+  r->phys_only = s->decoupled_note;
 
   it = stage_item(r, Q_VIRT_IMAGE_BASE, "Virtual Image Base", t_base.virt_min,
                   t_base.virt_max, t_stage.vslots, t_stage.vtop_slots,
@@ -4565,6 +4566,94 @@ static void test_render_markdown_counts_components_never_started(void) {
            NULL);
 }
 
+struct render_with {
+  const struct summary *s;
+  struct kasld_view view;
+};
+
+/* Draw the report the last render left staged, under a view of the test's own.
+ */
+static void wrap_render_with(void *arg) {
+  const struct render_with *with = (const struct render_with *)arg;
+  render_summary(with->s, &wrap_render_rep, &with->view);
+}
+
+/* Text draws what the view it is handed asks for. The run's own options and
+ * style stay as they were throughout, so none of this can come from them. */
+static void test_render_text_follows_the_view(void) {
+  struct summary s;
+  struct render_with with;
+
+  set_rich_render_state(&s);
+  capture_stdout(wrap_render_summary, &s);
+  with.s = &s;
+  with.view = run_view();
+  TH_CHECK(!with.view.verbose && !with.view.style.color);
+
+  capture_stdout(wrap_render_with, &with);
+  TH_CHECK(strstr(render_cap, "\033[") == NULL);
+  TH_CHECK(strstr(render_cap, "[-v: detailed results, memory map,") != NULL);
+  TH_CHECK(strstr(render_cap, "[-H: hardening assessment]") != NULL);
+  with.view.style.color = 1;
+  capture_stdout(wrap_render_with, &with);
+  TH_CHECK(strstr(render_cap, C_BOLD "Evidence" C_RESET) != NULL);
+  with.view.style.color = 0;
+
+  /* What was drawn is not offered again. */
+  with.view.map = with.view.hardening = 1;
+  capture_stdout(wrap_render_with, &with);
+  TH_CHECK(strstr(render_cap, "[-v: detailed results, system info]") != NULL);
+  TH_CHECK(strstr(render_cap, "[-H: hardening assessment]") == NULL);
+  with.view.map = with.view.hardening = 0;
+
+  with.view.verbose = 1;
+  capture_stdout(wrap_render_with, &with);
+  TH_CHECK(strstr(render_cap, "Components: 1 total") != NULL);
+  TH_CHECK(strstr(render_cap, "[-v:") == NULL);
+  TH_CHECK(strstr(render_cap, "physical leaks do not reveal") == NULL);
+  with.view.quiet = 1;
+  wrap_render_rep.phys_only = 1;
+  capture_stdout(wrap_render_with, &with);
+  TH_CHECK(strstr(render_cap, " Results\n") != NULL);
+  TH_CHECK(strstr(render_cap, "Components: 1 total") == NULL);
+  TH_CHECK(strstr(render_cap, "physical leaks do not reveal") != NULL);
+}
+
+static struct result *stage_directmap_sample(unsigned long addr,
+                                             const char *from) {
+  struct result *r = push_result();
+  r->type = KASLD_TYPE_VIRT;
+  r->region = REGION_DIRECTMAP;
+  r->pos = POS_INTERIOR;
+  r->conf = CONF_PARSED;
+  r->sample = addr;
+  r->set_mask = SAMPLE_SET;
+  add_origin(r, from);
+  return r;
+}
+
+/* The verbose listing names who found each address, and marks one that lies
+ * where its region cannot be. */
+static void test_render_text_marks_a_stale_address(void) {
+  struct summary s;
+
+  set_rich_render_state(&s);
+  reset_results();
+  stage_directmap_sample(layout.virt_kernel_vas_start + 0x1000000ul,
+                         "probe_live");
+  /* One end of the address space or the other is no kernel address. */
+  struct result *stale = stage_directmap_sample(0, "probe_stale");
+  if (in_bounds(stale))
+    stale->sample = ULONG_MAX;
+  TH_CHECK(!in_bounds(stale));
+
+  verbose = 1;
+  capture_stdout(wrap_render_summary, &s);
+  verbose = 0;
+  TH_CHECK(strstr(render_cap, " [interior] (probe_live)\n") != NULL);
+  TH_CHECK(strstr(render_cap, " [interior] (probe_stale, stale)\n") != NULL);
+}
+
 /* Verbose text and markdown list the reason each component gave. What foiled a
  * component is named by its gate, and a missing prerequisite by its kind. */
 static void test_render_lists_component_dispositions(void) {
@@ -5949,7 +6038,7 @@ static void test_render_text_kernel_region_promotion(void) {
 
 static void wrap_readout_leaks(void *arg) {
   (void)arg;
-  readout_print_leaks();
+  readout_print_leaks(&out_style);
 }
 
 /* A directmap finding built from distinct interior samples plus a coexisting
@@ -6346,7 +6435,7 @@ static void hr_seed_fact(enum kasld_scalar_fact f, unsigned long v,
 }
 
 static void wrap_render_system_config(void *arg) {
-  render_system_config(*(int *)arg);
+  render_system_config(&kasld_env, *(int *)arg, &out_style);
 }
 
 /* The verbose block reports three independent things: what the target is, how
@@ -7197,7 +7286,7 @@ static void test_hardening_unprivileged_bpf_gate(void) {
  * not necessarily either: perf_event_paranoid reports -1 for "unrestricted",
  * which must print as the setting it is. */
 static void wrap_print_hardening_value(void *a) {
-  print_hardening_value("k:", *(int *)a);
+  print_hardening_value("k:", *(int *)a, &out_style);
 }
 
 static void test_render_hardening_value_states(void) {
@@ -8792,6 +8881,8 @@ int main(void) {
   RUN(test_render_markdown_tables_survive_excluded_ranges);
   RUN(test_render_markdown_evidence_row_is_complete);
   RUN(test_render_markdown_counts_components_never_started);
+  RUN(test_render_text_follows_the_view);
+  RUN(test_render_text_marks_a_stale_address);
   RUN(test_render_lists_component_dispositions);
   RUN(test_section_records_and_sources);
   RUN(test_every_region_section_is_listed);

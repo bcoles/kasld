@@ -619,6 +619,7 @@ extern enum out_format out_format;
 struct kasld_view {
   enum out_format format;
   int verbose;   /* every record and disposition, not the short form */
+  int quiet;     /* no word of how the components fared */
   int map;       /* the address-space map, which `verbose` also draws */
   int hardening; /* the hardening assessment */
   struct kasld_style style;
