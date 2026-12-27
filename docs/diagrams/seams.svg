@@ -99,9 +99,9 @@
   <!-- Seam 6 -->
   <line x1="40" y1="642" x2="392" y2="642" class="seam"/>
   <circle cx="40" cy="642" r="13" fill="#d32f2f"/><text x="40" y="647" class="snum" text-anchor="middle">6</text>
-  <text x="408" y="632" class="ctitle">Authoritative-sync seam (engine -&gt; renderer)</text>
-  <text x="408" y="649" class="cwhat">resolved estimates projected into global kasld_layout + engine_bounds (g_ctx)</text>
-  <text x="408" y="665" class="cinv">Invariant: sync must project EVERY renderer-read field; a gap is a stale read.</text>
+  <text x="408" y="632" class="ctitle">Report-model seam (engine -&gt; renderer)</text>
+  <text x="408" y="649" class="cwhat">resolved estimates turned into struct kasld_report by kasld_report_build()</text>
+  <text x="408" y="665" class="cinv">Invariant: every resolved value printed comes from it; a second copy can disagree.</text>
   <path d="M195 624 L195 660" class="flow"/>
 
   <!-- Stage: render -->

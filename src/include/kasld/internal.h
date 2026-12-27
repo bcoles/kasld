@@ -115,42 +115,28 @@ static inline const char *kasld_glyph(const char *uni, const char *ascii) {
 #define GLYPH_ARROW kasld_glyph("\xe2\x86\x92", "->")    /* U+2192 arrow */
 
 /* =========================================================================
- * Runtime memory layout: initialized from compile-time arch constants, then
- * overwritten with the engine's resolved estimates by
- * engine_sync_authoritative.
+ * Address-space constants: what this build of the architecture fixes before a
+ * run starts. `layout` is const, so nothing learned during a run can be stored
+ * in it; what the engine resolved is in the report model (report.h).
  * =========================================================================
  */
 struct kasld_layout {
   unsigned long virt_kernel_vas_start;
   unsigned long virt_kernel_vas_end;
-  unsigned long virt_image_base_min;
-  unsigned long virt_image_base_max;
-  unsigned long modules_start;
-  unsigned long modules_end;
   unsigned long image_align;
   unsigned long virt_image_base_default;
-  unsigned long virt_kaslr_text_min;
-  unsigned long virt_kaslr_text_max;
-  unsigned long virt_kaslr_align;
-  /* Physical KASLR range, narrowed by the engine on every architecture.
-   * Initialized from the architectural bracket, which api.h supplies a default
-   * for, so an un-narrowed value is indistinguishable from a resolved one. */
-  unsigned long phys_kaslr_text_min;
-  unsigned long phys_kaslr_text_max;
-  unsigned long phys_kaslr_align;
-  /* Engine-resolved direct-map / RANDOMIZE_MEMORY region bounds: the
-   * [min, max] window the engine proved. */
-  unsigned long virt_page_offset_min;
-  unsigned long virt_page_offset_max;
-  unsigned long virt_vmalloc_base_min;
-  unsigned long virt_vmalloc_base_max;
-  unsigned long virt_vmemmap_base_min;
-  unsigned long virt_vmemmap_base_max;
-  /* Q_MODULE_BASE's resolved window: where the module region can START. Kept
-   * apart from modules_start/end, the band covering every address modules may
-   * occupy: the base is also bounded above by the lowest module seen. */
-  unsigned long virt_module_base_min;
-  unsigned long virt_module_base_max;
+};
+
+/* The addresses a module may occupy, inclusive. MODULES_START/END until the
+ * engine has resolved, then the band the resolved anchor implies: on some
+ * architectures modules follow the image or PAGE_OFFSET.
+ *
+ * Kept outside the report model because result_in_bounds() checks module
+ * addresses against it before the model is built. The orchestrator hands the
+ * same band to the model, which is where the output takes it from. */
+struct kasld_module_band {
+  unsigned long lo;
+  unsigned long hi;
 };
 
 /* The discard ledger: what left the pipeline, and why. Its own translation
@@ -330,10 +316,10 @@ const char *kasld_origin_name(int idx);
  *
  * Per-region: canonical section name (for render grouping), default base
  * alignment, and VAS-bound resolver. derive_vas != NULL means the region's
- * bounds are a function of runtime layout; otherwise static_vas applies.
+ * bounds are computed by it at each call; otherwise static_vas applies.
  *
- * derive_vas implementations must produce valid bounds for any layout
- * state, including initial defaults — never crash, never return inverted
+ * derive_vas implementations must produce valid bounds for any module band,
+ * including the compile-time one — never crash, never return inverted
  * ranges. Compiled per-arch via the arch header pattern.
  * ========================================================================= */
 struct region_info {
@@ -344,7 +330,7 @@ struct region_info {
   struct {
     unsigned long lo, hi;
   } static_vas;
-  void (*derive_vas)(const struct kasld_layout *, unsigned long *lo,
+  void (*derive_vas)(const struct kasld_module_band *, unsigned long *lo,
                      unsigned long *hi);
 };
 
@@ -357,7 +343,8 @@ extern const struct region_info region_info[REGION__COUNT];
 /* True iff every set bound on `r` lies within the region's runtime VAS
  * (resolved per region_info[r->region]). Returns false for REGION_UNKNOWN
  * (forgotten-region-assignment safe). */
-int result_in_bounds(const struct result *r, const struct kasld_layout *ly);
+int result_in_bounds(const struct result *r,
+                     const struct kasld_module_band *mods);
 
 /* Trust ranking for confidences. PARSED=6, DERIVED=5, INFERRED=4,
  * HEURISTIC=3, TIMING=2, BRUTE=1, UNKNOWN=0. */
@@ -965,7 +952,8 @@ extern struct kasld_environment kasld_env;
  * within them, at one instant. Called once, before any component runs. */
 void kasld_env_snapshot(void);
 
-extern struct kasld_layout layout;
+extern const struct kasld_layout layout;
+extern struct kasld_module_band module_band;
 
 /* Indexed by discovery slot; see struct component_log. Iterate against
  * num_components and skip slots whose `ran` is 0. */

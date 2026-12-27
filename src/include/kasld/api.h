@@ -101,8 +101,8 @@ static inline int kasld_mul_ovf(unsigned long a, unsigned long b,
  *
  *   CONTRACT: MODULES_START/END is the *validation UNION* across all in-scope
  *   kernel versions, not the snapshot of one. Where the region follows the
- *   image or PAGE_OFFSET, engine_sync_authoritative projects a runtime band
- *   from what is resolved for that anchor. The static window must not exclude
+ *   image or PAGE_OFFSET, module_band_from() projects a runtime band from what
+ *   is resolved for that anchor. The static window must not exclude
  *   any address a real kernel might assign to a module -- silently rejecting
  *   legitimate module leaks is the failure mode this guards against. A
  *   wider-than-truth window admits some non-module addresses (cosmetic where
@@ -1972,7 +1972,7 @@ enum kasld_confidence {
  *                  K_OPEN       — {0, ULONG_MAX}, NULL (any phys address)
  *                  K_VIRT       — {KERNEL_VIRT_VAS_START, KERNEL_VIRT_VAS_END},
  * NULL (kernel-VAS-bounded virtual-only regions) K_PAGEOFFSET — {0, 0},
- * derive_vas_page_offset (PAGE_OFFSET itself; layout-derived) K_MODULE     —
+ * derive_vas_page_offset (PAGE_OFFSET itself; checked at runtime) K_MODULE —
  * coupled vs decoupled handled in region_info.c via #if !TEXT_TRACKS_DIRECTMAP
  *
  * Adding a region: add one row here. The enum value, the wire-name entry,

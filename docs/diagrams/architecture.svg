@@ -72,13 +72,13 @@
   <text x="140" y="596" class="monos">engine_resolve() drives the run; rule order is irrelevant</text>
 
   <!-- gap 3 -->
-  <text x="140" y="628" class="monos">engine_sync_authoritative() &#8594; global kasld_layout + engine_bounds (g_ctx)</text>
+  <text x="140" y="628" class="monos">kasld_report_build() &#8594; struct kasld_report, the report model</text>
   <path d="M480 638 L480 654" class="flow"/>
 
   <!-- Render -->
   <rect x="120" y="656" width="720" height="96" rx="8" fill="#f3e5f5" stroke="#7b1fa2" stroke-width="1.5"/>
   <text x="140" y="682" class="lbl" fill="#4a148c">Render &#160;&#183;&#160; src/render.c &#160;(driven by compute_kaslr_info())</text>
-  <text x="140" y="704" class="mono">Reads resolved layout; never re-infers. Unresolved quantity &#8594; reports its honest arch window.</text>
+  <text x="140" y="704" class="mono">Reads the report model; never re-infers. Unresolved quantity &#8594; reports its honest arch window.</text>
   <text x="140" y="726" class="mono">output: text | json | oneline | markdown &#8212; every value carries provenance (confidence + origin)</text>
 
   <!-- side rail -->

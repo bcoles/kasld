@@ -358,8 +358,8 @@ static int parse_result_tail(const char *tail_start, struct parsed_tail *p) {
 
 /* Parse-time VAS validation against region_info[region].static_vas. Returns 1
  * if in-bounds (or the region is runtime-derived / has no static window), 0 to
- * reject. Layout-derived regions (derive_vas != NULL) are validated at runtime
- * via result_in_bounds instead. A rejection is surfaced under --verbose so a
+ * reject. Regions with a derive_vas are validated at runtime via
+ * result_in_bounds instead. A rejection is surfaced under --verbose so a
  * developer porting a component to a new arch sees the drop (naming the
  * offending field) rather than a silent "ran but produced nothing". */
 static int result_vas_ok(enum kasld_region region, const struct parsed_tail *p,

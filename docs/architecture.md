@@ -14,7 +14,7 @@ Where that diagram shows the stages, this one shows what travels between them â€
 the struct each layer owns, its fields, and the call that converts one into the
 next:
 
-![Data structures by layer: six structs cross a layer boundary. A component emits text on stdout, so no struct crosses the process boundary; the orchestrator parses each address record into struct result (type, region, name, lo, hi, sample, base_align, set_mask, pos, conf, origins, method_set); engine_build_evidence() gathers those into struct evidence_set (obs, verdicts, coverings), whose struct observation carries value_kind, type, region, name, pos, conf and origin, with value_kind selecting whether lo/hi/sample, scalar_fact, or c_quantity and c_op are live; rules read evidence and estimates and emit struct constraint (q, op, value, value2, conf, origin) or a verdict invalidating an observation; meet and narrow apply those to struct estimate (kind, lo, hi, stride, stride_offset, lo_binding, hi_binding, lo_conf, hi_conf), one per quantity, which only ever narrows; and engine_sync_authoritative() projects the resolved estimates into the summary's kaslr field, a struct kaslr_info (vtext, vstext, vslide, vbits, ptext, pstext, disabled, unsupported, randomization_failed) for the renderer. Confidence travels the whole way, and estimate's lo_conf and hi_conf record which trust level set each edge](diagrams/struct-layers.svg)
+![Data structures by layer: six structs cross a layer boundary. A component emits text on stdout, so no struct crosses the process boundary; the orchestrator parses each address record into struct result (type, region, name, lo, hi, sample, base_align, set_mask, pos, conf, origins, method_set); engine_build_evidence() gathers those into struct evidence_set (obs, verdicts, coverings), whose struct observation carries value_kind, type, region, name, pos, conf and origin, with value_kind selecting whether lo/hi/sample, scalar_fact, or c_quantity and c_op are live; rules read evidence and estimates and emit struct constraint (q, op, value, value2, conf, origin) or a verdict invalidating an observation; meet and narrow apply those to struct estimate (kind, lo, hi, stride, stride_offset, lo_binding, hi_binding, lo_conf, hi_conf), one per quantity, which only ever narrows; and kasld_report_build() turns the resolved estimates into the report model, a struct kasld_report (quantities, posture, replay, map) whose struct kasld_report_quantity entries each carry a guaranteed and a likely window, for the renderer. Confidence travels the whole way, and estimate's lo_conf and hi_conf record which trust level set each edge](diagrams/struct-layers.svg)
 
 This document is the conceptual reference for how KASLD works. For the actionable
 mechanics of adding a component or rule, see
@@ -345,7 +345,7 @@ The load-bearing ones:
 | bridge | `engine_build_evidence()` is the only crossing into the engine, which never sees raw I/O |
 | monotone | estimates only narrow, proven per-rule |
 | store-vs-read | as described above |
-| authoritative-sync | the engine must project every renderer-read field, or a stale value leaks through |
+| report model | every resolved value the output prints comes from the report model, built from the estimates in one place; a second copy can disagree with the first |
 
 ---
 

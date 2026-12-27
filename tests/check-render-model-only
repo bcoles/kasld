@@ -22,6 +22,10 @@
 # than a quantity (posture flags, component tallies) are not listed: a renderer
 # may read those freely.
 #
+# `layout` is not part of the model, and reading it is right only while it holds
+# what the build fixed. `const` is what holds that: an assignment to it then
+# fails to compile. The check here is that the qualifier is still there.
+#
 # ALLOW below is at zero: every renderer takes its resolved values from the
 # model. It stays as the mechanism, not as a residue -- a new reach-around
 # raises a file's count above its allowance and fails here, and a migration that
@@ -76,8 +80,16 @@ for f in src/render.c src/render/*.c; do
   fi
 done
 
+LAYOUT_H=src/include/kasld/internal.h
+if ! grep -q '^extern const struct kasld_layout layout;' "$LAYOUT_H"; then
+  printf '  FAIL: %s does not declare the layout as\n' "$LAYOUT_H"
+  printf '        extern const struct kasld_layout layout;\n'
+  printf '        A resolved value belongs in the report model, not in it.\n'
+  fail=1
+fi
+
 if [ "$fail" -ne 0 ]; then
-  printf '%scheck-render-model-only: a renderer takes a resolved value from the summary%s\n' \
+  printf '%scheck-render-model-only: a renderer can take a resolved value from outside the model%s\n' \
     "$RED" "$RESET" >&2
   exit 1
 fi

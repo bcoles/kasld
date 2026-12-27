@@ -25,7 +25,9 @@ const char *result_section(const struct result *r) {
   return region_info[r->region].section_name;
 }
 
-int in_bounds(const struct result *r) { return result_in_bounds(r, &layout); }
+int in_bounds(const struct result *r) {
+  return result_in_bounds(r, &module_band);
+}
 
 /* Span of the in-bounds results in a (type, section, optional region_filter).
  * The filter scope MUST match what the caller displays, so the reported span

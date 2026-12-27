@@ -1,10 +1,10 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
 // Unit tests for the orchestrator internals: the result model (parser, merge
-// pass, select_anchor, result_in_bounds), compute_kaslr_info, the
-// engine->layout projection (engine_sync_authoritative), region_info, and the
-// renderers. Compiled via `make check` as a single TU: the sources under test
-// are #included directly below, with -DKASLD_TESTING, so their static helpers
+// pass, select_anchor, result_in_bounds), compute_kaslr_info, the module band
+// projected from a resolved engine, region_info, and the renderers. Compiled
+// via `make check` as a single TU: the sources under test are #included
+// directly below, with -DKASLD_TESTING, so their static helpers
 // (json_print_escaped, render_summary, section_consensus, etc.) are reachable
 // without exporting them. main() and the live engine run are compiled out.
 // ---
@@ -34,10 +34,10 @@
 #include "../src/self_exec.c"
 #pragma GCC diagnostic pop
 /* The engine's value model, after orchestrator.c so its feature-test
- * macros are established first. engine_sync_authoritative projects
- * resolved estimates into `layout`, and reading an estimate means knowing
- * its lattice — so this TU carries estimate.c + quantities.c even though
- * -DKASLD_TESTING excludes the rest of the engine. */
+ * macros are established first. module_band_from() and compute_kaslr_info()
+ * read resolved estimates, and reading an estimate means knowing its lattice —
+ * so this TU carries estimate.c + quantities.c even though -DKASLD_TESTING
+ * excludes the rest of the engine. */
 #include "../src/estimate.c"
 #include "../src/memmap.c"
 #include "../src/quantities.c"
@@ -93,6 +93,11 @@ static int parse_line(const char *line, const char *method,
 /* Kernel-text base for the current arch. Never truncates; kernel-image
  * regions are VAS-open so the parser admits it everywhere. */
 #define FX_TEXT ((unsigned long)KERNEL_VIRT_TEXT_DEFAULT)
+
+/* The text window and KASLR step this build's own configuration gives. */
+#define FX_WIN_LO ((unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG)
+#define FX_WIN_HI ((unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG)
+#define FX_STEP ((unsigned long)KASLR_VIRT_ALIGN)
 
 /* A virtual address inside `region`'s parse-time VAS window (the range
  * capture_result() validates against) on the current arch. VAS-open and
@@ -395,7 +400,7 @@ static void test_result_in_bounds_rejects_region_unknown(void) {
   struct result r;
   result_init(&r);
   r.region = REGION_UNKNOWN;
-  TH_CHECK(result_in_bounds(&r, &layout) == 0);
+  TH_CHECK(result_in_bounds(&r, &module_band) == 0);
 }
 
 static void test_result_in_bounds_open_vas_accepts_anything(void) {
@@ -404,14 +409,14 @@ static void test_result_in_bounds_open_vas_accepts_anything(void) {
   r.region = REGION_RAM;
   r.lo = 0x12345678;
   r.set_mask = LO_SET;
-  TH_CHECK(result_in_bounds(&r, &layout) == 1);
+  TH_CHECK(result_in_bounds(&r, &module_band) == 1);
 }
 
 static void test_result_in_bounds_no_set_bits_passes(void) {
   struct result r;
   result_init(&r);
   r.region = REGION_RAM;
-  TH_CHECK(result_in_bounds(&r, &layout) == 1);
+  TH_CHECK(result_in_bounds(&r, &module_band) == 1);
 }
 
 /* =========================================================================
@@ -844,13 +849,12 @@ static void test_compute_kaslr_info_uses_kernel_image_anchor(void) {
   r->region = REGION_KERNEL_IMAGE;
   r->pos = POS_BASE;
   r->conf = CONF_PARSED;
-  r->lo = layout.virt_kaslr_text_min + layout.virt_kaslr_align;
+  r->lo = FX_WIN_LO + FX_STEP;
   r->set_mask = LO_SET;
 
   struct summary s = {0};
   compute_kaslr_info(&s, NULL, NULL, NULL, NULL);
-  TH_CHECK(s.kaslr.vtext ==
-           layout.virt_kaslr_text_min + layout.virt_kaslr_align);
+  TH_CHECK(s.kaslr.vtext == FX_WIN_LO + FX_STEP);
 }
 
 /* The engine's resolutions reach the summary as PARAMETERS, so a build that
@@ -863,9 +867,8 @@ static void test_compute_kaslr_info_engine_pin_overrides_raw_anchor(void) {
   struct engine auth;
   memset(&auth, 0, sizeof(auth));
 
-  unsigned long raw = layout.virt_kaslr_text_min + layout.virt_kaslr_align;
-  unsigned long pinned =
-      layout.virt_kaslr_text_min + 2 * layout.virt_kaslr_align;
+  unsigned long raw = FX_WIN_LO + FX_STEP;
+  unsigned long pinned = FX_WIN_LO + 2 * FX_STEP;
 
   reset_results();
   struct result *r = push_result();
@@ -934,17 +937,17 @@ static void test_compute_kaslr_info_page_size_reaches_the_model(void) {
 static void test_compute_kaslr_info_likely_window_reaches_the_model(void) {
   struct engine auth;
   struct engine_resolution likely;
-  unsigned long lo = layout.virt_kaslr_text_min + layout.virt_kaslr_align;
-  unsigned long hi = layout.virt_kaslr_text_min + 3 * layout.virt_kaslr_align;
+  unsigned long lo = FX_WIN_LO + FX_STEP;
+  unsigned long hi = FX_WIN_LO + 3 * FX_STEP;
 
-  if (layout.virt_kaslr_text_max <= hi)
+  if (FX_WIN_HI <= hi)
     return; /* arch bracket too narrow to hold a strictly tighter sub-window */
 
   reset_results();
   memset(&auth, 0, sizeof(auth));
   memset(&likely, 0, sizeof(likely));
-  auth.est[Q_VIRT_IMAGE_BASE].lo = layout.virt_kaslr_text_min;
-  auth.est[Q_VIRT_IMAGE_BASE].hi = layout.virt_kaslr_text_max;
+  auth.est[Q_VIRT_IMAGE_BASE].lo = FX_WIN_LO;
+  auth.est[Q_VIRT_IMAGE_BASE].hi = FX_WIN_HI;
 
   /* Asserted on the report model, which is where the likely window lives: the
    * summary never carried it usefully and no longer carries it at all. The
@@ -982,7 +985,7 @@ static void test_compute_kaslr_info_falls_back_to_kernel_text(void) {
   r->region = REGION_KERNEL_TEXT;
   r->pos = POS_BASE;
   r->conf = CONF_PARSED;
-  r->lo = layout.virt_kaslr_text_min + 2 * layout.virt_kaslr_align;
+  r->lo = FX_WIN_LO + 2 * FX_STEP;
   r->set_mask = LO_SET;
 
   struct summary s = {0};
@@ -990,8 +993,7 @@ static void test_compute_kaslr_info_falls_back_to_kernel_text(void) {
   /* A KERNEL_TEXT (_stext) fallback resolves vtext to the image base, i.e. down
    * by the head gap (STEXT_OFFSET): 0 on most arches, nonzero on arm64
    * (0x10000) and loongarch64 (0x20000). */
-  unsigned long stext =
-      layout.virt_kaslr_text_min + 2 * layout.virt_kaslr_align;
+  unsigned long stext = FX_WIN_LO + 2 * FX_STEP;
   TH_CHECK(s.kaslr.vtext == kasld_image_base_from(stext, 1));
 }
 
@@ -1422,31 +1424,25 @@ static void test_phys_virt_linkage_stays_two_records(void) {
 }
 
 /* =========================================================================
- * Layout-sensitive result_in_bounds: derive_vas re-evaluates each call
+ * result_in_bounds against the module band
  * ========================================================================= */
-static void test_result_in_bounds_layout_sensitive(void) {
-  /* REGION_PAGE_OFFSET deliberately uses ARCH-default kernel VAS bounds
-   * (compile-time constants), NOT layout.virt_kernel_vas_start — using the
-   * runtime layout would create a circular dependency where a virt_page_offset
-   * record gets rejected because earlier inference (based on different
-   * records) tightened the bound above it.
-   *
-   * To exercise the layout-sensitive code path, we'd need a region with
-   * derive_vas non-NULL whose bounds depend on layout. None currently exist
-   * (all derive_vas regions were removed in favour of static bounds to avoid
-   * the circular dependency). When such a region is added in the future,
-   * extend this test to exercise it. For now, verify that result_in_bounds
-   * accepts a valid record under default layout (smoke test). */
+static void test_result_in_bounds_follows_the_module_band(void) {
+  /* A module address the band covers is accepted. Once the band has moved off
+   * it the address is rejected where the module region moves with PAGE_OFFSET,
+   * and still accepted where the architecture's own range is what bounds it. */
+  const unsigned long va = (unsigned long)MODULES_START + 0x2000ul;
+  const struct kasld_module_band covers = {va - 0x1000ul, va + 0x1000ul};
+  const struct kasld_module_band above = {va + 0x1000ul, va + 0x2000ul};
   struct result r;
   result_init(&r);
   r.type = KASLD_TYPE_VIRT;
-  r.region = REGION_PAGE_OFFSET;
-  r.pos = POS_BASE;
+  r.region = REGION_MODULE;
+  r.pos = POS_INTERIOR;
   r.conf = CONF_PARSED;
-  r.lo = (unsigned long)
-      PAGE_OFFSET; /* arch-default virt_page_offset is always valid */
-  r.set_mask = LO_SET;
-  TH_CHECK(result_in_bounds(&r, &layout) == 1);
+  r.sample = va;
+  r.set_mask = SAMPLE_SET;
+  TH_CHECK(result_in_bounds(&r, &covers) == 1);
+  TH_CHECK(result_in_bounds(&r, &above) == !TEXT_TRACKS_DIRECTMAP);
 }
 
 /* =========================================================================
@@ -1469,7 +1465,7 @@ static void test_synthesized_result_sets_fields_correctly(void) {
   r->method_set = 1u << KM_DERIVED;
 
   /* Round-trip through result_in_bounds and select_anchor. */
-  TH_CHECK(result_in_bounds(r, &layout) == 1);
+  TH_CHECK(result_in_bounds(r, &module_band) == 1);
   const struct result *picked = select_anchor(KASLD_TYPE_VIRT, REGION_INITRD);
   TH_CHECK(picked == r);
   /* set_mask correctly reflects what was set. */
@@ -1560,47 +1556,33 @@ static void test_result_in_bounds_accepts_phys_kernel_image(void) {
 
   /* All four kernel-image regions must accept a phys sample. */
   r.region = REGION_KERNEL_TEXT;
-  TH_CHECK(result_in_bounds(&r, &layout) == 1);
+  TH_CHECK(result_in_bounds(&r, &module_band) == 1);
   r.region = REGION_KERNEL_DATA;
-  TH_CHECK(result_in_bounds(&r, &layout) == 1);
+  TH_CHECK(result_in_bounds(&r, &module_band) == 1);
   r.region = REGION_KERNEL_BSS;
-  TH_CHECK(result_in_bounds(&r, &layout) == 1);
+  TH_CHECK(result_in_bounds(&r, &module_band) == 1);
   r.region = REGION_KERNEL_IMAGE;
-  TH_CHECK(result_in_bounds(&r, &layout) == 1);
+  TH_CHECK(result_in_bounds(&r, &module_band) == 1);
 }
 
 /* =========================================================================
- * derive_vas_page_offset uses arch constants, not runtime layout
+ * PAGE_OFFSET records are checked against the arch's own bounds
  *
- * PAGE_OFFSET is itself a layout field; validating PAGE_OFFSET records
- * against the runtime layout.virt_kernel_vas_start creates a circular
- * dependency where a virt_page_offset record gets rejected because earlier
- * inference (based on different records) tightened the bound above it.
- * Verify the check is layout-independent.
+ * Checking one against anything the run resolved would be circular: inference
+ * over one record could tighten the bound that then rejects another.
  * ========================================================================= */
-static void test_page_offset_in_bounds_independent_of_runtime_layout(void) {
+static void test_page_offset_in_bounds_ignores_the_module_band(void) {
+  const struct kasld_module_band elsewhere = {0, 0};
   struct result r;
   result_init(&r);
   r.type = KASLD_TYPE_VIRT;
   r.region = REGION_PAGE_OFFSET;
-  /* A virt_page_offset value at the arch floor. */
+  r.pos = POS_BASE;
+  r.conf = CONF_PARSED;
   r.lo = (unsigned long)PAGE_OFFSET;
   r.set_mask = LO_SET;
-
-  /* Default layout: accepts. */
-  TH_CHECK(result_in_bounds(&r, &layout) == 1);
-
-  /* Construct a synthetic layout with virt_kernel_vas_start TIGHTENED far
-   * above the record. If derive_vas_page_offset read
-   * layout.virt_kernel_vas_start, the record would be rejected. With
-   * arch-constant validation, it stays accepted. */
-  struct kasld_layout tight = layout;
-  /* Midpoint between the record's address and the top of the address space —
-   * well above the record on every word size (a fixed 1<<40 shift overflows a
-   * 32-bit unsigned long). */
-  tight.virt_kernel_vas_start =
-      (unsigned long)PAGE_OFFSET + (ULONG_MAX - (unsigned long)PAGE_OFFSET) / 2;
-  TH_CHECK(result_in_bounds(&r, &tight) == 1);
+  TH_CHECK(result_in_bounds(&r, &module_band) == 1);
+  TH_CHECK(result_in_bounds(&r, &elsewhere) == 1);
 }
 
 /* =========================================================================
@@ -1630,7 +1612,7 @@ static void test_select_anchor_skips_out_of_bounds(void) {
   }
   r->set_mask = LO_SET;
 
-  TH_CHECK(result_in_bounds(r, &layout) == 0);
+  TH_CHECK(result_in_bounds(r, &module_band) == 0);
   /* select_anchor must skip it. */
   TH_CHECK(select_anchor(KASLD_TYPE_VIRT, REGION_VMALLOC) == NULL);
 }
@@ -1994,7 +1976,7 @@ static void test_compute_kaslr_info_no_note_when_vtext_present(void) {
   v->region = REGION_KERNEL_IMAGE;
   v->pos = POS_BASE;
   v->conf = CONF_PARSED;
-  v->lo = layout.virt_kaslr_text_min + layout.virt_kaslr_align;
+  v->lo = FX_WIN_LO + FX_STEP;
   v->set_mask = LO_SET;
 
   struct summary s = {0};
@@ -2017,16 +1999,12 @@ static void test_compute_kaslr_info_no_note_without_phys_landmark(void) {
  * Main
  * ========================================================================= */
 
-/* Contract test for engine_sync_authoritative(): the engine->layout
- * projection. This is the bug class that twice leaked into the renderer — the
- * sync silently failing to write a field, so the diagram disagreed with the
- * inferred range. Build a synthetic resolved engine and assert EVERY edge it is
- * responsible for lands where compute_kaslr_info()/render expect it.
- *
- * Crucially pins kaslr_base_* == kernel_base_* == Q_VIRT_IMAGE_BASE: those must
- * stay equal post-resolution (the "kernel text" band vs the reported "Inferred
- * text range"), which is the exact invariant the original bug violated. */
-static void test_engine_sync_projects_all_fields(void) {
+/* Every window the engine resolved reaches the report model, which is where the
+ * output reads it. The windows are distinct per quantity, so one wired to the
+ * wrong estimate is caught as well as one never copied. */
+static void test_compute_kaslr_info_windows_reach_the_model(void) {
+  struct summary s = {0};
+  struct kasld_report rep;
   struct engine e;
   memset(&e, 0, sizeof(e));
 
@@ -2079,48 +2057,30 @@ static void test_engine_sync_projects_all_fields(void) {
   e.est[Q_VMEMMAP_BASE].hi = (unsigned long)PAGE_OFFSET + 0x14000000ul;
   e.est[Q_VMEMMAP_BASE].hi_binding = 1;
 
-  /* The VAS floor must survive the sync untouched (second renderer bug). */
-  unsigned long vas_floor_before = layout.virt_kernel_vas_start;
+  const struct {
+    enum kasld_quantity q;
+    unsigned long lo, hi;
+  } want[] = {
+      {Q_VIRT_IMAGE_BASE, FX_TEXT, FX_TEXT + 0x0e000000ul},
+      {Q_PHYS_IMAGE_BASE, 0x4000000ul, 0x3c000000ul},
+      {Q_PAGE_OFFSET, fx_po_lo, fx_po_hi},
+      {Q_VMALLOC_BASE, (unsigned long)PAGE_OFFSET + 0x11000000ul,
+       (unsigned long)PAGE_OFFSET + 0x12000000ul},
+      {Q_VMEMMAP_BASE, (unsigned long)PAGE_OFFSET + 0x13000000ul,
+       (unsigned long)PAGE_OFFSET + 0x14000000ul},
+  };
 
-  /* Start the targets at poison so a missing write is visibly wrong. */
-  layout.virt_kaslr_text_min = layout.virt_kaslr_text_max = 0;
-  layout.virt_image_base_min = layout.virt_image_base_max = 0;
-  layout.virt_kaslr_align = 0;
-  layout.virt_page_offset_min = layout.virt_page_offset_max = 0;
-  layout.virt_vmalloc_base_min = layout.virt_vmalloc_base_max = 0;
-  layout.virt_vmemmap_base_min = layout.virt_vmemmap_base_max = 0;
-
-  engine_sync_authoritative(&e);
-
-  /* Virtual text window projects onto BOTH the KASLR window and the kernel
-   * image-placement range, and they must be identical (the renderer bug). */
-  TH_CHECK(layout.virt_kaslr_text_min == FX_TEXT);
-  TH_CHECK(layout.virt_kaslr_text_max == (FX_TEXT + 0x0e000000ul));
-  TH_CHECK(layout.virt_image_base_min == layout.virt_kaslr_text_min);
-  TH_CHECK(layout.virt_image_base_max == layout.virt_kaslr_text_max);
-  TH_CHECK(layout.virt_kaslr_align == 0x200000ul);
-
-  TH_CHECK(layout.virt_page_offset_min == fx_po_lo);
-  TH_CHECK(layout.virt_page_offset_max == fx_po_hi);
-
-  TH_CHECK(layout.virt_vmalloc_base_min ==
-           (unsigned long)PAGE_OFFSET + 0x11000000ul);
-  TH_CHECK(layout.virt_vmalloc_base_max ==
-           (unsigned long)PAGE_OFFSET + 0x12000000ul);
-  TH_CHECK(layout.virt_vmemmap_base_min ==
-           (unsigned long)PAGE_OFFSET + 0x13000000ul);
-  TH_CHECK(layout.virt_vmemmap_base_max ==
-           (unsigned long)PAGE_OFFSET + 0x14000000ul);
-
-#if !TEXT_TRACKS_DIRECTMAP
-  /* The fixture lifts the direct-map floor above the compile-time default, and
-   * the VAS floor must not follow it. */
-  TH_CHECK(fx_po_lo > (unsigned long)PAGE_OFFSET);
-  TH_CHECK(layout.phys_kaslr_text_min == 0x4000000ul);
-  TH_CHECK(layout.phys_kaslr_text_max == 0x3c000000ul);
-  TH_CHECK(layout.phys_kaslr_align == 0x200000ul);
-#endif
-  TH_CHECK(layout.virt_kernel_vas_start == vas_floor_before);
+  reset_results();
+  compute_kaslr_info(&s, &e, NULL, NULL, &rep);
+  for (size_t i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
+    const struct kasld_report_quantity *it = kasld_report_find(&rep, want[i].q);
+    /* An architecture that does not randomize the region states no window. */
+    if (!it && (want[i].q == Q_VMALLOC_BASE || want[i].q == Q_VMEMMAP_BASE))
+      continue;
+    TH_CHECK(it != NULL);
+    TH_CHECK(it->guaranteed.lo == want[i].lo);
+    TH_CHECK(it->guaranteed.hi == want[i].hi);
+  }
 }
 
 /* The candidate COUNTS the report model states for a resolution handed to
@@ -2268,26 +2228,26 @@ static void test_compute_kaslr_info_directmap_base_by_level(void) {
  * checked against the same band: were the two to part, the map could leave out
  * part of the span an address was accepted from. */
 static void test_compute_kaslr_info_module_band_reaches_the_model(void) {
-  struct kasld_layout sv = layout;
+  struct kasld_module_band sv = module_band;
   struct summary s = {0};
   struct kasld_report rep;
   struct engine e;
   memset(&e, 0, sizeof(e));
 
-  layout.modules_start = (unsigned long)MODULES_START + 0x1000ul;
-  layout.modules_end = (unsigned long)MODULES_START + 0x9000ul;
+  module_band.lo = (unsigned long)MODULES_START + 0x1000ul;
+  module_band.hi = (unsigned long)MODULES_START + 0x9000ul;
   reset_results();
   compute_kaslr_info(&s, &e, NULL, NULL, &rep);
   for (int i = 0; i < rep.n_quantities; i++) {
     const struct kasld_report_quantity *it = &rep.quantities[i];
     TH_CHECK(it->has_band == (it->q == Q_MODULE_BASE));
     if (it->has_band) {
-      TH_CHECK(it->band_lo == layout.modules_start);
-      TH_CHECK(it->band_hi == layout.modules_end);
+      TH_CHECK(it->band_lo == module_band.lo);
+      TH_CHECK(it->band_hi == module_band.hi);
     }
   }
   TH_CHECK(kasld_report_find(&rep, Q_MODULE_BASE) != NULL);
-  layout = sv;
+  module_band = sv;
 }
 
 /* discard_project_engine(): the engine records what it discarded in its own
@@ -2410,9 +2370,9 @@ static void test_discard_project_engine_conflict_without_constraint(void) {
   kasld_discard_reset();
 }
 
-/* layout.modules_start/end cover every address a module may occupy. Modules
+/* The module band covers every address a module may occupy. Modules
  * seen inside that range do not narrow it: others may lie on either side. */
-static void test_engine_sync_module_band_keeps_its_range(void) {
+static void test_module_band_keeps_its_range(void) {
   struct engine e;
   memset(&e, 0, sizeof(e));
 
@@ -2441,31 +2401,22 @@ static void test_engine_sync_module_band_keeps_its_range(void) {
   o2.sample = obs_hi;
   e.ev.obs[e.ev.n_obs++] = o2;
 
-  /* Seed the resolved estimates: just enough for the rest of sync. */
-  e.est[Q_VIRT_IMAGE_BASE].lo = layout.virt_kaslr_text_min;
-  e.est[Q_VIRT_IMAGE_BASE].hi = layout.virt_kaslr_text_max;
+  e.est[Q_VIRT_IMAGE_BASE].lo = FX_WIN_LO;
+  e.est[Q_VIRT_IMAGE_BASE].hi = FX_WIN_HI;
 
-  /* Static modules_start/end (the validation union) as the pre-sync value. */
-  layout.modules_start = MODULES_START;
-  layout.modules_end = MODULES_END;
-
-  engine_sync_authoritative(&e);
-  unsigned long with_lo = layout.modules_start, with_hi = layout.modules_end;
-
+  struct kasld_module_band with = module_band_from(&e);
   e.ev.n_obs = 0;
-  layout.modules_start = MODULES_START;
-  layout.modules_end = MODULES_END;
-  engine_sync_authoritative(&e);
+  struct kasld_module_band without = module_band_from(&e);
 
-  TH_CHECK(with_lo == layout.modules_start && with_hi == layout.modules_end);
-  TH_CHECK(with_hi - with_lo > obs_hi - obs_lo);
+  TH_CHECK(with.lo == without.lo && with.hi == without.hi);
+  TH_CHECK(with.hi - with.lo > obs_hi - obs_lo);
 }
 
 /* An out-of-union module observation must never be adopted as the rendered
  * band. This holds on every arch: static-module arches keep the validation
  * window; text-relative arches (riscv64/s390) project the band onto the
  * resolved text window. Neither commits to the bogus single point. */
-static void test_engine_sync_module_band_rejects_out_of_union(void) {
+static void test_module_band_rejects_out_of_union(void) {
   struct engine e;
   memset(&e, 0, sizeof(e));
 
@@ -2487,18 +2438,15 @@ static void test_engine_sync_module_band_rejects_out_of_union(void) {
   o.conf = CONF_PARSED;
   e.ev.obs[e.ev.n_obs++] = o;
 
-  e.est[Q_VIRT_IMAGE_BASE].lo = layout.virt_kaslr_text_min;
-  e.est[Q_VIRT_IMAGE_BASE].hi = layout.virt_kaslr_text_max;
+  e.est[Q_VIRT_IMAGE_BASE].lo = FX_WIN_LO;
+  e.est[Q_VIRT_IMAGE_BASE].hi = FX_WIN_HI;
 
-  layout.modules_start = MODULES_START;
-  layout.modules_end = MODULES_END;
-
-  engine_sync_authoritative(&e);
+  struct kasld_module_band band = module_band_from(&e);
 
   /* The bogus sample is not adopted, and the band stays well-ordered. */
-  TH_CHECK(layout.modules_start != oob);
-  TH_CHECK(layout.modules_end != oob);
-  TH_CHECK(layout.modules_start <= layout.modules_end);
+  TH_CHECK(band.lo != oob);
+  TH_CHECK(band.hi != oob);
+  TH_CHECK(band.lo <= band.hi);
 }
 
 /* A projected module band must never collapse. On MODULES_MAY_TRACK_TEXT
@@ -2508,11 +2456,11 @@ static void test_engine_sync_module_band_rejects_out_of_union(void) {
  * projection degenerates to start == end == 0. Adopting that publishes a pin at
  * an address nothing was proven about -- the map drew `modules (pinned)` at 0
  * -- and hands region_info a validation range that rejects every real module
- * leak. Sync must reject a degenerate projection and keep the static band.
+ * leak. A degenerate projection must be rejected and the static band kept.
  *
  * Live on every arch: static-module arches assert their union stays intact,
  * text-relative arches assert the projection is well-formed. */
-static void test_engine_sync_module_band_never_degenerate(void) {
+static void test_module_band_never_degenerate(void) {
   struct engine e;
   memset(&e, 0, sizeof(e));
 
@@ -2522,14 +2470,17 @@ static void test_engine_sync_module_band_never_degenerate(void) {
   e.est[Q_VIRT_IMAGE_BASE].lo = (unsigned long)VIRT_TEXT_MIN_ANY_CONFIG;
   e.est[Q_VIRT_IMAGE_BASE].hi = (unsigned long)VIRT_TEXT_MAX_ANY_CONFIG;
 
-  layout.modules_start = MODULES_START;
-  layout.modules_end = MODULES_END;
-
-  engine_sync_authoritative(&e);
+  struct kasld_module_band band = module_band_from(&e);
 
   /* Non-empty and well-ordered: a band that starts where it ends is a pin
    * claim, and 0/0 is a pin claim about nothing. */
-  TH_CHECK(layout.modules_end > layout.modules_start);
+  TH_CHECK(band.hi > band.lo);
+
+  /* A window reaching the bottom of the address space proves no floor to
+   * measure the band from, so the static one stands. */
+  e.est[Q_VIRT_IMAGE_BASE].lo = 0;
+  band = module_band_from(&e);
+  TH_CHECK(band.lo == (unsigned long)MODULES_START);
 }
 
 /* Where modules sit relative to the image, an unresolved text base leaves the
@@ -2537,22 +2488,17 @@ static void test_engine_sync_module_band_never_degenerate(void) {
  * as the highest. Measured from the highest alone, the band excludes every
  * module of a kernel that booted lower. */
 #if MODULES_MAY_TRACK_TEXT && !MODULES_ANCHOR_IS_RUNTIME
-static void test_engine_sync_module_band_spans_text_window(void) {
+static void test_module_band_spans_text_window(void) {
   struct engine e;
-  struct kasld_layout sv = layout;
   unsigned long hi = (unsigned long)VIRT_TEXT_MAX_ANY_CONFIG;
   unsigned long lo = hi - 0x40000000ul;
 
   memset(&e, 0, sizeof(e));
   e.est[Q_VIRT_IMAGE_BASE].lo = lo;
   e.est[Q_VIRT_IMAGE_BASE].hi = hi;
-  layout.modules_start = MODULES_START;
-  layout.modules_end = MODULES_END;
-  engine_sync_authoritative(&e);
-  TH_CHECK(layout.modules_start ==
-           lo - (unsigned long)MODULES_END_TO_TEXT_OFFSET);
-  TH_CHECK(layout.modules_end >= lo && layout.modules_end <= hi);
-  layout = sv;
+  struct kasld_module_band band = module_band_from(&e);
+  TH_CHECK(band.lo == lo - (unsigned long)MODULES_END_TO_TEXT_OFFSET);
+  TH_CHECK(band.hi >= lo && band.hi <= hi);
 }
 #endif
 
@@ -2568,7 +2514,7 @@ static void test_engine_sync_module_band_spans_text_window(void) {
  * a pin gives the exact band; a window that has merely excluded the
  * compile-time value gives the union over that window -- wider, still
  * containing the truth, and never the disproved compile-time placement. */
-static void test_engine_sync_module_band_follows_page_offset(void) {
+static void test_module_band_follows_page_offset(void) {
   struct engine e;
 
   /* A split the architecture actually admits, and where it offers more than
@@ -2578,13 +2524,12 @@ static void test_engine_sync_module_band_follows_page_offset(void) {
   unsigned long moved = po_admissible(1);
 
   memset(&e, 0, sizeof(e));
-  e.est[Q_VIRT_IMAGE_BASE].lo = layout.virt_kaslr_text_min;
-  e.est[Q_VIRT_IMAGE_BASE].hi = layout.virt_kaslr_text_max;
+  e.est[Q_VIRT_IMAGE_BASE].lo = FX_WIN_LO;
+  e.est[Q_VIRT_IMAGE_BASE].hi = FX_WIN_HI;
   po_set(&e.est[Q_PAGE_OFFSET], moved, moved); /* pinned: the split is proven */
 
-  layout.modules_start = MODULES_START;
-  layout.modules_end = MODULES_END;
-  engine_sync_authoritative(&e);
+  struct kasld_module_band band = module_band_from(&e);
+  TH_CHECK(band.hi > band.lo);
 
 #if MODULES_RELATIVE_TO_PAGE_OFFSET
   /* The projected floor is the relation's own value, NOT clamped up to
@@ -2598,17 +2543,17 @@ static void test_engine_sync_module_band_follows_page_offset(void) {
   unsigned long want_hi = MODULES_END_FOR(moved);
   TH_CHECK(kasld_module_band_floor_sane(moved, want_lo)); /* no wrap here */
   TH_CHECK(want_hi > want_lo);
-  TH_CHECK(layout.modules_start == want_lo);
-  TH_CHECK(layout.modules_end == want_hi);
+  TH_CHECK(band.lo == want_lo);
+  TH_CHECK(band.hi == want_hi);
   /* It really moved off the compile-time placement — only askable of an arch
    * whose split can move. Where exactly one value is admissible the band IS
    * the compile-time one, and reproducing it faithfully is the property. */
   if (po_is_fixed()) {
-    TH_CHECK(layout.modules_start == (unsigned long)MODULES_START);
-    TH_CHECK(layout.modules_end == (unsigned long)MODULES_END);
+    TH_CHECK(band.lo == (unsigned long)MODULES_START);
+    TH_CHECK(band.hi == (unsigned long)MODULES_END);
   } else {
-    TH_CHECK(layout.modules_start != (unsigned long)MODULES_START ||
-             layout.modules_end != (unsigned long)MODULES_END);
+    TH_CHECK(band.lo != (unsigned long)MODULES_START ||
+             band.hi != (unsigned long)MODULES_END);
   }
 
   if (!po_is_fixed()) {
@@ -2618,28 +2563,23 @@ static void test_engine_sync_module_band_follows_page_offset(void) {
     unsigned long win_hi = po_admissible(1);
     unsigned long win_lo = po_admissible(2);
     memset(&e, 0, sizeof(e));
-    e.est[Q_VIRT_IMAGE_BASE].lo = layout.virt_kaslr_text_min;
-    e.est[Q_VIRT_IMAGE_BASE].hi = layout.virt_kaslr_text_max;
+    e.est[Q_VIRT_IMAGE_BASE].lo = FX_WIN_LO;
+    e.est[Q_VIRT_IMAGE_BASE].hi = FX_WIN_HI;
     po_set(&e.est[Q_PAGE_OFFSET], win_lo, win_hi);
-    layout.modules_start = MODULES_START;
-    layout.modules_end = MODULES_END;
-    engine_sync_authoritative(&e);
+    band = module_band_from(&e);
     /* Contains the band for every PAGE_OFFSET the window still admits. */
-    TH_CHECK(layout.modules_start <= want_lo);
-    TH_CHECK(layout.modules_end >= MODULES_END_FOR(win_hi));
-    TH_CHECK(layout.modules_end > layout.modules_start);
+    TH_CHECK(band.lo <= want_lo);
+    TH_CHECK(band.hi >= MODULES_END_FOR(win_hi));
+    TH_CHECK(band.hi > band.lo);
   }
 #elif !MODULES_MAY_TRACK_TEXT
   /* A fixed band does not move with the linear map, and must not be touched.
    * Not asked of an arch whose band MAY track the image: there the band is kept
    * static only while the arrangement is unestablished, which is a different
    * property from being fixed and is not what this case is checking. */
-  TH_CHECK(layout.modules_start == (unsigned long)MODULES_START);
-  TH_CHECK(layout.modules_end == (unsigned long)MODULES_END);
+  TH_CHECK(band.lo == (unsigned long)MODULES_START);
+  TH_CHECK(band.hi == (unsigned long)MODULES_END);
 #endif
-
-  layout.modules_start = MODULES_START;
-  layout.modules_end = MODULES_END;
 }
 
 /* =========================================================================
@@ -4063,7 +4003,6 @@ static void test_fast_respects_explicit_timeout(void) {
 int main(void) {
   th_sysroot_init("kasld");
   TEST_SUITE("test_kasld");
-  test_init_layout_engine_bounds();
 
   BEGIN_CATEGORY("Result model");
   RUN(test_result_init_zeroes_everything);
@@ -4122,9 +4061,9 @@ int main(void) {
   RUN(test_result_in_bounds_rejects_region_unknown);
   RUN(test_result_in_bounds_open_vas_accepts_anything);
   RUN(test_result_in_bounds_no_set_bits_passes);
-  RUN(test_result_in_bounds_layout_sensitive);
+  RUN(test_result_in_bounds_follows_the_module_band);
   RUN(test_result_in_bounds_accepts_phys_kernel_image);
-  RUN(test_page_offset_in_bounds_independent_of_runtime_layout);
+  RUN(test_page_offset_in_bounds_ignores_the_module_band);
 
   BEGIN_CATEGORY("select_anchor");
   RUN(test_select_anchor_prefers_no_name);
@@ -4187,8 +4126,8 @@ int main(void) {
   RUN(test_progress_paint_no_stale_tail);
   RUN(test_progress_inflight_balances);
 
-  BEGIN_CATEGORY("engine_sync_authoritative");
-  RUN(test_engine_sync_projects_all_fields);
+  BEGIN_CATEGORY("Resolved windows");
+  RUN(test_compute_kaslr_info_windows_reach_the_model);
   RUN(test_vantage_container_absent_then_present);
   RUN(test_vantage_container_precedence);
   RUN(test_vantage_status_fields_absent_then_present);
@@ -4214,13 +4153,13 @@ int main(void) {
   RUN(test_discard_project_engine_classifies_correctly);
   RUN(test_discard_project_engine_conflict_without_constraint);
   RUN(test_compute_kaslr_info_directmap_base_by_level);
-  RUN(test_engine_sync_module_band_keeps_its_range);
-  RUN(test_engine_sync_module_band_rejects_out_of_union);
-  RUN(test_engine_sync_module_band_never_degenerate);
+  RUN(test_module_band_keeps_its_range);
+  RUN(test_module_band_rejects_out_of_union);
+  RUN(test_module_band_never_degenerate);
 #if MODULES_MAY_TRACK_TEXT && !MODULES_ANCHOR_IS_RUNTIME
-  RUN(test_engine_sync_module_band_spans_text_window);
+  RUN(test_module_band_spans_text_window);
 #endif
-  RUN(test_engine_sync_module_band_follows_page_offset);
+  RUN(test_module_band_follows_page_offset);
 
   th_sysroot_fini();
   return TEST_DONE();

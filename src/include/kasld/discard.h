@@ -32,8 +32,7 @@
  * lines from one component are one entry with a count, not a hundred entries.
  *
  * The engine does not write here: it is pure, records its own caps in
- * engine.saturation, and is projected in after the run — the same shape as
- * engine_sync_authoritative projecting estimates onto the layout.
+ * engine.saturation, and is projected in after the run.
  * =========================================================================
  */
 enum kasld_discard_reason {

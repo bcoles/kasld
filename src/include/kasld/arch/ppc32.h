@@ -65,7 +65,7 @@
 // raising it collapses the bracket to a single 1 GiB stride -- and a bracket
 // that admits exactly its two endpoints, one of them the compile-time default,
 // leaves the band no interior split to move to (see
-// test_engine_sync_module_band_follows_page_offset). The live measurement
+// test_module_band_follows_page_offset). The live measurement
 // narrows it: mmap_brute_vmsplit lands 128 KiB below the truth via
 // task_size_32.h's USER_TOP = PAGE_OFFSET - SZ_128K, EXCEPT on 8xx, where
 // CONFIG_TASK_SIZE defaults to 0x80000000 and wins over USER_TOP, so the probe

@@ -3,7 +3,8 @@
 // region_info[] — per-region wire name, render section, and VAS-bound
 // resolver. Generated from the KASLD_REGION_LIST X-macro in
 // kasld/api.h so the enum, wire table, and this descriptor table all stay
-// in sync from a single source row.
+// in sync from a single source row. Also `layout`, the address-space constants
+// of the architecture this binary was built for.
 //
 // Adding a region: edit the X-list in kasld/api.h. Don't add entries here.
 // Per-region VAS rules live in the VAS_*_STATIC / VAS_*_DERIVE pairs
@@ -14,36 +15,38 @@
 
 #include "include/kasld/internal.h"
 
+/* What this build of the architecture fixes; see struct kasld_layout. */
+const struct kasld_layout layout = {
+    .virt_kernel_vas_start = KERNEL_VIRT_VAS_START,
+    .virt_kernel_vas_end = KERNEL_VIRT_VAS_END,
+    .image_align = IMAGE_ALIGN,
+    .virt_image_base_default = KERNEL_VIRT_TEXT_DEFAULT,
+};
+
 /* =========================================================================
- * derive_vas implementations for layout-derived regions
+ * derive_vas implementations
  *
- * Contract: produce valid (lo <= hi) bounds for ANY layout state,
- * including the initial compile-time-defaults state. Never crash.
- * Conservative bounds are fine when layout fields haven't been set yet.
+ * Contract: produce valid (lo <= hi) bounds for any module band, including the
+ * compile-time one in force before the engine has resolved. Never crash.
  * ========================================================================= */
 
-static void derive_vas_page_offset(const struct kasld_layout *ly,
+static void derive_vas_page_offset(const struct kasld_module_band *mods,
                                    unsigned long *lo, unsigned long *hi) {
-  /* PAGE_OFFSET is itself a layout field. Validate virt_page_offset records
-   * against the ARCH-default kernel VAS window (compile-time constants), NOT
-   * the runtime layout.virt_kernel_vas_start: a validation window has to be
-   * independent of the records it validates, or inference over one record can
-   * reject another by moving the bound above it in between.
-   *
-   * The compile-time KERNEL_VIRT_VAS_START/END from the arch header is the
-   * widest plausible PAGE_OFFSET range; that's the right validation
-   * window. */
-  (void)ly;
+  /* The widest plausible PAGE_OFFSET range, from the arch header. Never a
+   * resolved window: a validation window has to be independent of the records
+   * it validates, or inference over one record can reject another by moving the
+   * bound above it in between. */
+  (void)mods;
   *lo = (unsigned long)KERNEL_VIRT_VAS_START;
   *hi = (unsigned long)KERNEL_VIRT_VAS_END;
 }
 
 #if TEXT_TRACKS_DIRECTMAP
-static void derive_vas_module_region_coupled(const struct kasld_layout *ly,
-                                             unsigned long *lo,
-                                             unsigned long *hi) {
-  *lo = ly->modules_start;
-  *hi = ly->modules_end;
+static void
+derive_vas_module_region_coupled(const struct kasld_module_band *mods,
+                                 unsigned long *lo, unsigned long *hi) {
+  *lo = mods->lo;
+  *hi = mods->hi;
 }
 #endif
 
@@ -75,7 +78,7 @@ static void derive_vas_module_region_coupled(const struct kasld_layout *ly,
 #define VAS_K_PAGEOFFSET_STATIC {0, 0}
 #define VAS_K_PAGEOFFSET_DERIVE derive_vas_page_offset
 
-/* K_MODULE: on coupled arches the range tracks ly->modules_start/end
+/* K_MODULE: on coupled arches the range tracks the module band
  * (which shifts with PAGE_OFFSET); on decoupled arches the range is
  * fixed. */
 #if TEXT_TRACKS_DIRECTMAP

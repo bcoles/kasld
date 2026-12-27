@@ -66,17 +66,17 @@
   <text class="note" x="726" y="544">the sound floor filters on to</text>
   <text class="note" x="726" y="558">build the guaranteed window</text>
   <path d="M210 576 L210 600" class="flow"/>
-  <text class="alab" x="224" y="594">engine_sync_authoritative()</text>
+  <text class="alab" x="224" y="594">kasld_report_build()</text>
   <text class="band" x="32" y="626">Render</text>
   <rect x="150" y="604" width="560" height="64" rx="7" fill="#f3e5f5" stroke="#8e24aa" stroke-width="1.4"/>
-  <text class="hdr" x="164" y="624" fill="#4a148c">struct summary.kaslr_info &#8212; the resolved answer</text>
-  <text class="fld" x="164" y="642">vtext &#183; vstext &#183; vslide &#183; vslots &#183; vbits</text>
-  <text class="fld" x="164" y="659">ptext &#183; pstext &#183; disabled &#183; unsupported &#183; randomization_failed</text>
-  <text class="note" x="726" y="624">projected from the estimates</text>
-  <text class="note" x="726" y="638">by engine_sync_authoritative()</text>
-  <text class="note" x="726" y="652">into the kasld_layout global</text>
+  <text class="hdr" x="164" y="624" fill="#4a148c">struct kasld_report &#8212; the resolved answer</text>
+  <text class="fld" x="164" y="642">quantities &#183; posture &#183; replay &#183; map</text>
+  <text class="fld" x="164" y="659">per quantity: guaranteed &#183; likely &#183; align_min &#183; link</text>
+  <text class="note" x="726" y="624">built from the estimates in</text>
+  <text class="note" x="726" y="638">one place; every output</text>
+  <text class="note" x="726" y="652">format reads this</text>
   <line x1="32" y1="694" x2="928" y2="694" stroke="#eceff1"/>
-  <text class="note" x="32" y="712">Twenty-five structs are declared; these six are the ones that cross a layer boundary. The rest are local to one layer.</text>
+  <text class="note" x="32" y="712">These six carry a finding from a component to the output. Most of the other structs are local to one layer.</text>
   <text class="note" x="32" y="727">confidence travels the whole way &#8212; result.conf becomes observation.conf becomes constraint.conf, and estimate's lo_conf / hi_conf</text>
   <text class="note" x="32" y="742">record which trust level set each edge. That is what lets the sound floor rebuild a guaranteed window from the same data.</text>
 </svg>

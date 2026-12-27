@@ -86,37 +86,9 @@ struct kasld_environment kasld_env = KASLD_ENV_UNKNOWN;
 /* True when no structured output format is selected (plain text mode) */
 #define plain_output() (out_format == OUT_TEXT)
 
-/* =========================================================================
- * Runtime memory layout: initialized from compile-time defaults, then narrowed
- * by engine_sync_authoritative
- * =========================================================================
- */
-#ifdef KERNEL_PHYS_DEFAULT
-#define _PHYS_KASLR_TEXT_MIN KERNEL_PHYS_DEFAULT
-#define _PHYS_KASLR_TEXT_MAX PHYS_PLAUSIBLE_MAX
-#define _PHYS_KASLR_ALIGN KASLR_PHYS_ALIGN
-#else
-#define _PHYS_KASLR_TEXT_MIN 0ul
-#define _PHYS_KASLR_TEXT_MAX 0ul
-#define _PHYS_KASLR_ALIGN 0ul
-#endif
-
-struct kasld_layout layout = {
-    .virt_kernel_vas_start = KERNEL_VIRT_VAS_START,
-    .virt_kernel_vas_end = KERNEL_VIRT_VAS_END,
-    .virt_image_base_min = VIRT_TEXT_PLAUSIBLE_MIN,
-    .virt_image_base_max = VIRT_TEXT_PLAUSIBLE_MAX,
-    .modules_start = MODULES_START,
-    .modules_end = MODULES_END,
-    .image_align = IMAGE_ALIGN,
-    .virt_image_base_default = KERNEL_VIRT_TEXT_DEFAULT,
-    .virt_kaslr_text_min = VIRT_TEXT_MIN_DEFAULT_CONFIG,
-    .virt_kaslr_text_max = VIRT_TEXT_MAX_DEFAULT_CONFIG,
-    .virt_kaslr_align = KASLR_VIRT_ALIGN,
-    .phys_kaslr_text_min = _PHYS_KASLR_TEXT_MIN,
-    .phys_kaslr_text_max = _PHYS_KASLR_TEXT_MAX,
-    .phys_kaslr_align = _PHYS_KASLR_ALIGN,
-};
+/* The architecture's own range until emit_summary() moves it to where the
+ * engine placed the modules. */
+struct kasld_module_band module_band = {MODULES_START, MODULES_END};
 
 /* Constants used only by the orchestrator */
 #define KASLD_PATH_MAX 4096
@@ -1435,13 +1407,14 @@ static void run_phase(const struct phase *p) {
  * summary carries are computed from it.
  */
 
-int result_in_bounds(const struct result *r, const struct kasld_layout *ly) {
+int result_in_bounds(const struct result *r,
+                     const struct kasld_module_band *mods) {
   if (!r || r->region == REGION_UNKNOWN || r->region >= REGION__COUNT)
     return 0;
   const struct region_info *ri = &region_info[r->region];
   unsigned long vlo, vhi;
   if (ri->derive_vas) {
-    ri->derive_vas(ly, &vlo, &vhi);
+    ri->derive_vas(mods, &vlo, &vhi);
   } else {
     vlo = ri->static_vas.lo;
     vhi = ri->static_vas.hi;
@@ -1471,7 +1444,7 @@ const struct result *select_anchor(enum kasld_addr_type type,
     const struct result *r = &results[i];
     if (r->type != type || r->region != region)
       continue;
-    if (!result_in_bounds(r, &layout))
+    if (!result_in_bounds(r, &module_band))
       continue;
     int w = conf_weight(r->conf);
     if (r->name[0] == '\0') {
@@ -1499,18 +1472,17 @@ const struct result *select_anchor(enum kasld_addr_type type,
  * -------------------------------------------------------------------------
  */
 /* The layered engine is the sole inference path: resolve every quantity from
- * the collected evidence and write the result into `layout`, which the summary
- * is computed from. Both steps run at emit_summary(), the single caller -- the
+ * the collected evidence. It runs at emit_summary(), the single caller -- the
  * summary builder consumes the result and does not decide when it is produced.
  *
- * engine_sync_authoritative is compiled in every build (a pure projection with
- * no engine dependencies); engine_resolve and the engine instances are
- * engine-only, since they drive the components and the engine.c machinery that
- * the KASLD_TESTING translation unit does not link. That split is why the
- * snapshots reach the summary builder as parameters: the type is universal, the
- * instances are not, and passing them keeps the whole projection compiled --
- * and reachable from a test -- in a build with no engine. */
-static void engine_sync_authoritative(const struct engine *e);
+ * module_band_from is compiled in every build (a pure projection with no engine
+ * dependencies); engine_resolve and the engine instances are engine-only, since
+ * they drive the components and the engine.c machinery that the KASLD_TESTING
+ * translation unit does not link. That split is why the snapshots reach the
+ * summary builder as parameters: the type is universal, the instances are not,
+ * and passing them keeps the whole projection compiled -- and reachable from a
+ * test -- in a build with no engine. */
+static struct kasld_module_band module_band_from(const struct engine *e);
 
 /* Sound floor for the guaranteed window: inputs below this are out of scope, so
  * the window is derived purely from >= floor signals. CONF_INFERRED admits
@@ -1609,7 +1581,7 @@ static unsigned long observed_stext_base(enum kasld_addr_type type) {
     const struct result *r = &results[i];
     int w;
     if (r->type != type || r->region != REGION_KERNEL_TEXT ||
-        r->pos != POS_BASE || !HAS_LO(r) || !result_in_bounds(r, &layout))
+        r->pos != POS_BASE || !HAS_LO(r) || !result_in_bounds(r, &module_band))
       continue;
     w = conf_weight(r->conf);
     if (w > best_w) {
@@ -1624,15 +1596,9 @@ void compute_kaslr_info(struct summary *s, const struct engine *auth,
                         const struct engine_resolution *likely,
                         const struct engine_resolution *config,
                         struct kasld_report *report) {
-  /* Virtual image base (_text). Fall back to the engine's pinned singleton
-   * (virt_kaslr_disabled_pin etc. land there — engine_sync projects the
-   * resolved window onto virt_kaslr_text_min/max, so min==max means "pinned").
-   */
+  /* The image bases (_text) as a component reported them. */
   unsigned long vtext = anchor_image_base(KASLD_TYPE_VIRT);
-  if (vtext == 0 && layout.virt_kaslr_text_min == layout.virt_kaslr_text_max)
-    vtext = layout.virt_kaslr_text_min;
   unsigned long ptext = anchor_image_base(KASLD_TYPE_PHYS);
-  unsigned long vraw = vtext, praw = ptext;
   if (auth) {
     /* The raw anchor scan above is verdict-blind (it reads results[], not the
      * curated evidence set); reconcile it with the engine so the headline base
@@ -1654,8 +1620,6 @@ void compute_kaslr_info(struct summary *s, const struct engine *auth,
                                             likely != NULL, lp->lo, lp->hi);
     }
   }
-  (void)vraw;
-  (void)praw;
   s->kaslr.vtext = vtext;
   s->kaslr.vstext = observed_stext_base(KASLD_TYPE_VIRT);
 
@@ -1732,7 +1696,7 @@ void compute_kaslr_info(struct summary *s, const struct engine *auth,
         if (r->type == KASLD_TYPE_PHYS &&
             (r->region == REGION_RAM || r->region == REGION_DMA ||
              r->region == REGION_DMA32) &&
-            result_in_bounds(r, &layout)) {
+            result_in_bounds(r, &module_band)) {
           have_phys_landmark = 1;
           break;
         }
@@ -1801,8 +1765,8 @@ void compute_kaslr_info(struct summary *s, const struct engine *auth,
      * module addresses are checked against this same band, so the map never
      * draws one narrower than the addresses it lists. */
     pts[Q_MODULE_BASE].has_band = 1;
-    pts[Q_MODULE_BASE].band_lo = layout.modules_start;
-    pts[Q_MODULE_BASE].band_hi = layout.modules_end;
+    pts[Q_MODULE_BASE].band_lo = module_band.lo;
+    pts[Q_MODULE_BASE].band_hi = module_band.hi;
     if (s->kaslr.vtext) {
       pts[Q_VIRT_IMAGE_BASE].present = 1;
       pts[Q_VIRT_IMAGE_BASE].value = s->kaslr.vtext;
@@ -1968,8 +1932,7 @@ void seed_arch_kaslr_facts(void) {
 void summarize_kaslr_state(struct summary *s) {
   /* "Unsupported" is a compile-time property of the arch; no runtime signal
    * needed. Surface it for the renderer banner, and seed the informational
-   * default address from the statically-initialised layout
-   * (= KERNEL_VIRT_TEXT_DEFAULT). */
+   * default address, KERNEL_VIRT_TEXT_DEFAULT. */
   s->kaslr.unsupported = !KASLR_SUPPORTED;
   s->kaslr.default_addr = layout.virt_image_base_default;
 
@@ -2045,7 +2008,7 @@ static void validate_component_phases(void) {
 /* Project the engine's own record of what it discarded into the ledger. The
  * engine is pure and cannot write a global, so it accumulates caps in
  * e->saturation and rulings in ev->verdicts, and this carries them across the
- * same seam engine_sync_authoritative uses for estimates.
+ * same seam module_band_from() uses for the module band.
  *
  * Curation is recorded per RULE, not per observation: the question a reader has
  * is which curator removed evidence, and the verdict's origin answers it. That
@@ -2541,8 +2504,7 @@ static void engine_resolve(struct engine *e) {
   /* Guaranteed window (primary): re-resolve at the sound floor. The run
    * discards the likely run's curation itself, so each curates only from its
    * own in-scope evidence. Leaves e (= g_auth_engine) holding the guaranteed
-   * resolution that engine_sync_authoritative() and compute_kaslr_info()
-   * read. */
+   * resolution that module_band_from() and compute_kaslr_info() read. */
   engine_run_full_floored(e, KASLD_SOUND_FLOOR, rules, n_rules, vrules,
                           n_vrules);
 
@@ -2689,105 +2651,28 @@ void kasld_project_posture(const char *const *exclude, int n_exclude,
 }
 #endif
 
-/* Write the engine's resolved estimates into the bound state that
- * compute_kaslr_info() reads (`layout`). Where a quantity is not
- * resolved beyond its honest compile-time window the reported window is simply
- * that window — the engine never commits to an unproven default.
- * vmalloc/vmemmap are synced only when actually constrained (lo/hi_binding
- * set), which leaves the honest window they were seeded with.
+/* The band of addresses modules may occupy, given what the engine resolved.
+ *
+ * MODULES_START/END is the widest range over every in-scope kernel, which is
+ * what an address is checked against while components run. Where modules follow
+ * the image or PAGE_OFFSET, resolving that anchor moves the band with it.
+ * Elsewhere, and wherever the anchor is not resolved far enough to say, the
+ * static band stands.
  *
  * NOT gated out of KASLD_TESTING: this is a pure projection from engine
- * estimates (engine.h types, available everywhere) onto the layout
- * globals — it links no engine.c symbols and can be called wherever the
- * engine→layout contract needs pinning.
- *
- * Every quantity with a reported sink must be projected here. Map of Q_* ->
- * sink (all fields of the global `layout`):
- *   Q_VIRT_IMAGE_BASE  -> virt_kaslr_text_* and virt_image_base_*
- *   Q_VIRT_KASLR_ALIGN -> virt_kaslr_align
- *   Q_PAGE_OFFSET      -> virt_page_offset_*
- *   Q_PHYS_IMAGE_BASE  -> phys_kaslr_text_*   (decoupled arches)
- *   Q_PHYS_KASLR_ALIGN -> phys_kaslr_align    (decoupled arches)
- *   Q_VMALLOC_BASE     -> virt_vmalloc_base_* (when constrained)
- *   Q_VMEMMAP_BASE     -> virt_vmemmap_base_* (when constrained)
- *   Q_MODULE_BASE      -> virt_module_base_*  (when constrained)
- *   Q_VA_BITS          -> none: it bounds Q_VIRT_IMAGE_BASE, and
- *                         compute_kaslr_info() reads the paging level it names
- * The compile-time check below trips when Q__COUNT changes — forcing whoever
- * adds a quantity to decide its sink (or document it as intermediate) and bump
- * the count, rather than silently leaving it unprojected. */
-typedef char engine_sync_projects_every_quantity[(Q__COUNT == 9) ? 1 : -1];
-
-static void engine_sync_authoritative(const struct engine *e) {
-  const struct estimate *vt = &e->est[Q_VIRT_IMAGE_BASE];
-  /* Project the resolved virtual-text window onto BOTH the KASLR window
-   * (virt_kaslr_text_*, read by compute_kaslr_info for a pinned base)
-   * and the kernel image-placement range (virt_image_base_*, read by the
-   * rendered memory map). They must stay equal post-resolution or the diagram's
-   * "kernel text" band disagrees with the reported "Virtual Image Base" (grade
-   * "guaranteed") range. */
-  layout.virt_kaslr_text_min = vt->lo;
-  layout.virt_kaslr_text_max = vt->hi;
-  layout.virt_image_base_min = vt->lo;
-  layout.virt_image_base_max = vt->hi;
-  if (e->est[Q_VIRT_KASLR_ALIGN].lo)
-    layout.virt_kaslr_align = e->est[Q_VIRT_KASLR_ALIGN].lo;
-
-#if TEXT_TRACKS_DIRECTMAP
-  /* On coupled arches phys and virt text-base KASLR offsets are locked, so
-   * the same slot granularity applies to both. Mirror the resolved virt
-   * align into the phys-side field so entropy/slot reporting on coupled
-   * arches reflects the actual CONFIG_PHYSICAL_ALIGN rather than the
-   * compile-time default. (The !TEXT_TRACKS_DIRECTMAP branch below syncs
-   * Q_PHYS_KASLR_ALIGN independently on decoupled arches.) */
-  if (e->est[Q_VIRT_KASLR_ALIGN].lo)
-    layout.phys_kaslr_align = e->est[Q_VIRT_KASLR_ALIGN].lo;
-#endif
-
-  /* The rendered min/max are the window CONTAINING every admitted value, which
-   * is what the map draws as the direct-map band's uncertainty. On a lattice
-   * that can hold gaps this is wider than the live set — the right direction
-   * for a band, which must not appear narrower than the evidence supports. */
-  quantity_window(Q_PAGE_OFFSET, &e->est[Q_PAGE_OFFSET],
-                  &layout.virt_page_offset_min, &layout.virt_page_offset_max);
-
-  /* The physical window, on every architecture. api.h supplies a default
-   * KERNEL_PHYS_DEFAULT/MAX for any arch that declares none, so these fields
-   * are INITIALIZED from the architectural bracket everywhere -- leaving the
-   * override to decoupled arches only meant that on the eight where text tracks
-   * the direct map they kept that bracket for the life of the run, and a reader
-   * asking whether the window was still a range got the architecture's answer
-   * rather than the engine's. A coupled arch resolves this quantity too: it is
-   * a fixed projection of the virtual base, which is precisely why it is
-   * pinned whenever that one is. */
-  {
-    const struct estimate *pt = &e->est[Q_PHYS_IMAGE_BASE];
-    layout.phys_kaslr_text_min = pt->lo;
-    layout.phys_kaslr_text_max = pt->hi;
-    if (e->est[Q_PHYS_KASLR_ALIGN].lo)
-      layout.phys_kaslr_align = e->est[Q_PHYS_KASLR_ALIGN].lo;
-  }
-
-  if (e->est[Q_VMALLOC_BASE].lo_binding)
-    layout.virt_vmalloc_base_min = e->est[Q_VMALLOC_BASE].lo;
-  if (e->est[Q_VMALLOC_BASE].hi_binding)
-    layout.virt_vmalloc_base_max = e->est[Q_VMALLOC_BASE].hi;
-  if (e->est[Q_VMEMMAP_BASE].lo_binding)
-    layout.virt_vmemmap_base_min = e->est[Q_VMEMMAP_BASE].lo;
-  if (e->est[Q_VMEMMAP_BASE].hi_binding)
-    layout.virt_vmemmap_base_max = e->est[Q_VMEMMAP_BASE].hi;
-  if (e->est[Q_MODULE_BASE].lo_binding)
-    layout.virt_module_base_min = e->est[Q_MODULE_BASE].lo;
-  if (e->est[Q_MODULE_BASE].hi_binding)
-    layout.virt_module_base_max = e->est[Q_MODULE_BASE].hi;
+ * estimates (engine.h types, available everywhere) -- it links no engine.c
+ * symbols, so a test can drive it with an engine it filled in itself. */
+static struct kasld_module_band module_band_from(const struct engine *e) {
+  struct kasld_module_band band = {MODULES_START, MODULES_END};
+  (void)e; /* unread where the band is fixed */
 
 #if MODULES_MAY_TRACK_TEXT
+  const struct estimate *vt = &e->est[Q_VIRT_IMAGE_BASE];
   /* Modules region shifts with kernel text on this arch (riscv64, s390).
-   * The static layout.modules_start/end loaded at init are the wide
-   * validation range — useful to bound observations, but misleading as the
-   * rendered/JSON modules location once the engine has narrowed the text
-   * base. Project the band onto the resolved text window so the memory map
-   * shows it in its actual neighborhood.
+   * MODULES_START/END is the wide validation range — useful to bound
+   * observations, but misleading as the rendered/JSON modules location once the
+   * engine has narrowed the text base. Project the band onto the resolved text
+   * window so the memory map shows it in its actual neighborhood.
    *
    * Where the arch answers MOD_ANCHOR_RUNTIME the band shifts with text only
    * under one of the arrangements it admits, so the projection is adopted only
@@ -2838,8 +2723,8 @@ static void engine_sync_authoritative(const struct engine *e) {
      * general well-formedness test, not an arch case: the same saturation is
      * reachable on any arch whose text floor sits at the VAS floor. */
     if (band_start && band_end > band_start) {
-      layout.modules_start = band_start;
-      layout.modules_end = band_end;
+      band.lo = band_start;
+      band.hi = band_end;
     }
   }
 #endif
@@ -2889,12 +2774,13 @@ static void engine_sync_authoritative(const struct engine *e) {
        * above exists to prevent. Same wrap test that
        * rules/module_base_bounds.c applies to these edges. */
       if (kasld_module_band_floor_sane(po_lo, lo) && hi > lo) {
-        layout.modules_start = lo;
-        layout.modules_end = hi;
+        band.lo = lo;
+        band.hi = hi;
       }
     }
   }
 #endif
+  return band;
 }
 #ifndef KASLD_TESTING
 
@@ -3333,12 +3219,12 @@ static int emit_summary(void) {
   summarize_kaslr_state(&s);
   /* Resolution runs HERE, at the single caller, not inside the summary builder:
    * a function named for building a summary should not also own when the engine
-   * runs. compute_kaslr_info() is then a pure layout+snapshot -> summary
-   * projection, which is what lets it compile (and be tested) whole rather than
-   * with its engine-dependent two thirds cut out by the preprocessor. */
+   * runs. compute_kaslr_info() is then a pure snapshot -> summary projection,
+   * which is what lets it compile (and be tested) whole rather than with its
+   * engine-dependent two thirds cut out by the preprocessor. */
 #ifndef KASLD_TESTING
   engine_resolve(&g_auth_engine);
-  engine_sync_authoritative(&g_auth_engine);
+  module_band = module_band_from(&g_auth_engine);
   compute_kaslr_info(&s, &g_auth_engine, g_have_likely ? &g_likely : NULL,
                      g_have_config ? &g_config : NULL, &g_report);
   kasld_memmap_build(&g_report, &g_memmap);
@@ -3652,46 +3538,6 @@ int main(int argc, char *argv[]) {
     else
       printf("Running %d components...\n", num_active_components);
     fflush(stdout);
-  }
-
-  /* Seed the engine-bounds carrier with the honest compile-time window.
-   * engine_sync_authoritative() (run from compute_kaslr_info) then overwrites
-   * each edge a rule actually bound, and only those — so what is seeded here is
-   * exactly what an unconstrained edge goes on to report. */
-  /* The linear-map base's own bracket, not the kernel VAS. Those are different
-   * quantities: loongarch64's address space starts a full exabyte below the
-   * lowest base it admits, and reading the VAS edge as "the lowest admissible
-   * PAGE_OFFSET" is the conflation this model exists to remove. */
-  layout.virt_page_offset_min = (unsigned long)PAGE_OFFSET_MIN;
-  layout.virt_page_offset_max = (unsigned long)PAGE_OFFSET_MAX;
-  /* Seeded from each quantity's honest top, exactly as virt_page_offset above,
-   * so an untightened edge is a real bound rather than a sentinel. A sentinel
-   * cannot express "no bound known" for these quantities at all:
-   * KERNEL_VIRT_VAS_END IS ULONG_MAX on x86_64, so any marker outside the
-   * address space is indistinguishable from a legitimate upper bound.
-   *
-   * The module region is seeded on every architecture: all of them place
-   * modules somewhere, and every format names the quantity unconditionally.
-   *
-   * vmalloc and vmemmap are seeded only where the architecture randomizes them.
-   * Elsewhere they are not quantities at all — the engine never constrains them
-   * (see top_kernel_vas_window), and the formats name them only under this same
-   * RANDOMIZE_MEMORY_ALIGN, so a window here would have the machine formats
-   * report a quantity the readout does not. Both stay at their static zero,
-   * which every format omits alike. */
-  {
-    struct estimate t;
-    quantities[Q_MODULE_BASE].init_top(&t);
-    quantity_window(Q_MODULE_BASE, &t, &layout.virt_module_base_min,
-                    &layout.virt_module_base_max);
-#if RANDOMIZE_MEMORY_ALIGN > 0
-    quantities[Q_VMALLOC_BASE].init_top(&t);
-    quantity_window(Q_VMALLOC_BASE, &t, &layout.virt_vmalloc_base_min,
-                    &layout.virt_vmalloc_base_max);
-    quantities[Q_VMEMMAP_BASE].init_top(&t);
-    quantity_window(Q_VMEMMAP_BASE, &t, &layout.virt_vmemmap_base_min,
-                    &layout.virt_vmemmap_base_max);
-#endif
   }
 
   /* Before the first component: what the arch settles at compile time goes in

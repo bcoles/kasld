@@ -31,10 +31,10 @@
 #include "../src/self_exec.c"
 #pragma GCC diagnostic pop
 /* The engine's value model, after orchestrator.c so its feature-test
- * macros are established first. engine_sync_authoritative projects
- * resolved estimates into `layout`, and reading an estimate means knowing
- * its lattice — so this TU carries estimate.c + quantities.c even though
- * -DKASLD_TESTING excludes the rest of the engine. */
+ * macros are established first. module_band_from() and compute_kaslr_info()
+ * read resolved estimates, and reading an estimate means knowing its lattice —
+ * so this TU carries estimate.c + quantities.c even though -DKASLD_TESTING
+ * excludes the rest of the engine. */
 #include "../src/estimate.c"
 #include "../src/memmap.c"
 #include "../src/quantities.c"
@@ -403,10 +403,10 @@ static void test_build_report(const struct summary *s, struct kasld_report *r) {
   it = stage_item(r, Q_MODULE_BASE, "Module Region Base",
                   t_stage.virt_module_min, t_stage.virt_module_max,
                   t_stage.virt_module_slots, 0, 0);
-  /* From `layout`, as the orchestrator states it. */
+  /* From `module_band`, as the orchestrator states it. */
   it->has_band = 1;
-  it->band_lo = layout.modules_start;
-  it->band_hi = layout.modules_end;
+  it->band_lo = module_band.lo;
+  it->band_hi = module_band.hi;
 }
 
 /* The Sources count on the evidence row naming `label`, and `pos` where given
@@ -2402,16 +2402,16 @@ static void test_render_map_overlapped_band_states_its_ceiling(void) {
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
 
-  unsigned long sv_ms = layout.modules_start;
-  unsigned long sv_me = layout.modules_end;
+  unsigned long sv_ms = module_band.lo;
+  unsigned long sv_me = module_band.hi;
   struct test_bases sb = t_base;
 
   unsigned long step = 0x100000ul;
   unsigned long base = layout.virt_kernel_vas_start;
   /* A module window straddling the direct-map base: the two bands overlap and
    * neither can print the other's ceiling as a shared bookend. */
-  layout.modules_start = base + step;
-  layout.modules_end = base + step * 3;
+  module_band.lo = base + step;
+  module_band.hi = base + step * 3;
   t_stage.virt_page_offset_min = base + step * 2;
   t_stage.virt_page_offset_max = base + step * 2;
   t_base.virt_min = base + step * 10;
@@ -2424,9 +2424,9 @@ static void test_render_map_overlapped_band_states_its_ceiling(void) {
   verbose = 0;
   set_render_mode(OUT_TEXT);
 
-  unsigned long mod_end = layout.modules_end;
-  layout.modules_start = sv_ms;
-  layout.modules_end = sv_me;
+  unsigned long mod_end = module_band.hi;
+  module_band.lo = sv_ms;
+  module_band.hi = sv_me;
   t_base = sb;
 
   const char *map = strstr(render_cap, "Virtual address space");
@@ -2857,7 +2857,7 @@ static void map_test_push(enum kasld_region region, unsigned long addr) {
  * module still widens the band, whatever the floor claims. */
 static void test_render_map_module_floor_from_engine(void) {
   struct summary s;
-  struct kasld_layout sv = layout;
+  struct kasld_module_band sv = module_band;
   struct test_bases sb = t_base;
   char hex[32], key[64];
   const char *map;
@@ -2867,8 +2867,8 @@ static void test_render_map_module_floor_from_engine(void) {
   map_test_begin(&s);
   t_stage.virt_page_offset_min = t_stage.virt_page_offset_max = base;
   t_base.virt_min = t_base.virt_max = base + step * 2;
-  layout.modules_start = base + step * 5;
-  layout.modules_end = base + step * 9;
+  module_band.lo = base + step * 5;
+  module_band.hi = base + step * 9;
   t_stage.virt_module_min = base + step * 7;
   t_stage.virt_module_max = base + step * 8;
 
@@ -2900,8 +2900,8 @@ static void test_render_map_module_floor_from_engine(void) {
   /* An observed module below the proven floor lowers the band to itself. The
    * address has to lie in the architecture's own module range to count. */
   mods = (unsigned long)MODULES_START + step;
-  layout.modules_start = mods;
-  layout.modules_end = mods + step * 4;
+  module_band.lo = mods;
+  module_band.hi = mods + step * 4;
   t_stage.virt_module_min = mods + step * 2;
   map_test_push(REGION_MODULE, mods + step);
   capture_stdout(wrap_render_summary, &s);
@@ -2912,7 +2912,7 @@ static void test_render_map_module_floor_from_engine(void) {
 
   reset_results();
   map_mode = 0;
-  layout = sv;
+  module_band = sv;
   t_base = sb;
 }
 
@@ -3206,13 +3206,13 @@ static void test_render_phys_point_names_a_region_once(void) {
  * coincide, staged here on the one module seen, does not make it. */
 static void test_render_map_single_module_is_not_pinned(void) {
   struct summary s;
-  struct kasld_layout sv = layout;
+  struct kasld_module_band sv = module_band;
   char line[256], hex[64];
   const char *map;
   unsigned long addr = (unsigned long)MODULES_START + 0x100000ul;
 
   map_test_begin(&s);
-  layout.modules_start = layout.modules_end = addr;
+  module_band.lo = module_band.hi = addr;
   t_stage.virt_module_min = 0;
   map_test_push(REGION_MODULE, addr);
   t_stage.virt_module_min = addr - 0x100000ul;
@@ -3232,7 +3232,7 @@ static void test_render_map_single_module_is_not_pinned(void) {
 
   reset_results();
   map_mode = 0;
-  layout = sv;
+  module_band = sv;
 }
 
 /* A direct map starting where the image window does is still drawn, with the
@@ -3261,37 +3261,39 @@ static void test_render_map_directmap_at_text_floor(void) {
   t_base = sb;
 }
 
-/* A direct map whose floor is 0 is drawn, and bands starting at one address
- * share its bookend. */
-static void test_render_map_zero_floor_directmap(void) {
+/* A direct map starting at the bottom of the kernel's address space is drawn,
+ * and bands starting at one address share its bookend. That address is 0 where
+ * the kernel has a whole space of its own (s390). */
+static void test_render_map_directmap_at_vas_floor(void) {
   struct summary s;
-  struct kasld_layout sv = layout;
+  struct kasld_module_band sv = module_band;
   struct test_bases sb = t_base;
+  char edge[32];
   const char *map, *hit;
-  unsigned long step = 0x1000000ul;
+  unsigned long step = 0x1000000ul, base = layout.virt_kernel_vas_start;
   int n = 0;
 
   map_test_begin(&s);
-  layout.virt_kernel_vas_start = 0;
-  t_stage.virt_page_offset_min = 0;
-  t_stage.virt_page_offset_max = step;
-  t_base.virt_min = step * 2;
-  t_base.virt_max = step * 3;
-  layout.modules_start = 0;
-  layout.modules_end = step;
-  t_stage.virt_module_min = 0;
-  t_stage.virt_module_max = step;
+  t_stage.virt_page_offset_min = base;
+  t_stage.virt_page_offset_max = base + step;
+  t_base.virt_min = base + step * 2;
+  t_base.virt_max = base + step * 3;
+  module_band.lo = base;
+  module_band.hi = base + step;
+  t_stage.virt_module_min = base;
+  t_stage.virt_module_max = base + step;
 
   capture_stdout(wrap_render_summary, &s);
   map = strstr(render_cap, "Virtual address space");
   TH_CHECK(map != NULL && strstr(map, "direct map") != NULL);
-  for (hit = map; hit && (hit = strstr(hit, " 0x0 ")) != NULL; hit++)
+  snprintf(edge, sizeof(edge), " 0x%lx ", base);
+  for (hit = map; hit && (hit = strstr(hit, edge)) != NULL; hit++)
     if (hit < strstr(map, "Physical address space"))
       n++;
   TH_CHECK(n == 1);
 
   map_mode = 0;
-  layout = sv;
+  module_band = sv;
   t_base = sb;
 }
 
@@ -3379,7 +3381,7 @@ static void test_render_map_module_bracket_encloses_text(void) {
   t_stage.virt_module_min = 0;
   t_base.virt_min = base + step * 8;
   t_base.virt_max = base + step * 9;
-  TH_CHECK(layout.modules_start < t_base.virt_min);
+  TH_CHECK(module_band.lo < t_base.virt_min);
 
   capture_stdout(wrap_render_summary, &s);
   map = strstr(render_cap, "Virtual address space");
@@ -3565,8 +3567,8 @@ static void test_render_map_band_contains_its_leaks(void) {
    * where the next band begins. Cap the synthetic window at the nearest region
    * floor above it, keeping the sample in the stretch no other region claims.
    */
-  if (layout.modules_start > win_lo && layout.modules_start < win_hi)
-    win_hi = layout.modules_start;
+  if (module_band.lo > win_lo && module_band.lo < win_hi)
+    win_hi = module_band.lo;
   if ((unsigned long)PAGE_OFFSET > win_lo &&
       (unsigned long)PAGE_OFFSET < win_hi)
     win_hi = (unsigned long)PAGE_OFFSET;
@@ -3895,8 +3897,8 @@ static void test_render_map_draws_topmost_band_ceiling(void) {
   memset(&t_stage, 0, sizeof(t_stage));
 
   struct test_bases sb = t_base;
-  unsigned long sv_mstart = layout.modules_start;
-  unsigned long sv_mend = layout.modules_end;
+  unsigned long sv_mstart = module_band.lo;
+  unsigned long sv_mend = module_band.hi;
 
   /* Eighths of the kernel VAS at the paging level the staged report proves:
    * derived, so nothing overflows a 32-bit word and the bands land inside the
@@ -3908,8 +3910,8 @@ static void test_render_map_draws_topmost_band_ceiling(void) {
   unsigned long q = (vas_hi - vas_lo) / 8;
   t_base.virt_min = vas_lo + 3 * q;
   t_base.virt_max = vas_lo + 4 * q;
-  layout.modules_start = vas_lo + 5 * q;
-  layout.modules_end = vas_lo + 6 * q;
+  module_band.lo = vas_lo + 5 * q;
+  module_band.hi = vas_lo + 6 * q;
 
   t_stage.vslots = 60;
   verbose = 1;
@@ -3919,8 +3921,8 @@ static void test_render_map_draws_topmost_band_ceiling(void) {
   set_render_mode(OUT_TEXT);
 
   t_base = sb;
-  layout.modules_start = sv_mstart;
-  layout.modules_end = sv_mend;
+  module_band.lo = sv_mstart;
+  module_band.hi = sv_mend;
 
   const char *map = strstr(render_cap, "Virtual address space");
   TH_CHECK(map != NULL);
@@ -4361,7 +4363,7 @@ static void test_render_region_excluded_ranges_are_disclosed(void) {
    * written out here does not fit `unsigned long` on a 32-bit target, and the
    * test would describe an address space the target does not have. */
   set_rich_render_state(&s);
-  base = layout.modules_start;
+  base = module_band.lo;
   t_stage.virt_module_min = base;
   t_stage.virt_module_max = base + 0x400000ul;
   t_stage.virt_module_slots = 1025;
@@ -8090,7 +8092,7 @@ int main(void) {
   RUN(test_render_phys_point_names_a_region_once);
   RUN(test_render_map_single_module_is_not_pinned);
   RUN(test_render_map_directmap_at_text_floor);
-  RUN(test_render_map_zero_floor_directmap);
+  RUN(test_render_map_directmap_at_vas_floor);
 #if RANDOMIZE_MEMORY_ALIGN == 0
   RUN(test_render_vmalloc_is_not_directmap);
 #endif
