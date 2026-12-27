@@ -442,7 +442,7 @@ static void render_kaslr_text(void) {
  * -------------------------------------------------------------------------
  */
 static void render_derived_text(const struct summary *s) {
-  int n_derived = count_derived();
+  const int n_derived = render_report()->facts.n_derived;
   if (n_derived == 0 && !s->decoupled_note)
     return;
 

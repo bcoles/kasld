@@ -177,13 +177,12 @@ int section_edge_addr(enum kasld_addr_type type, const char *section,
   return 1;
 }
 
-/* Count the distinct component origins contributing in-bounds records to a
- * (type, section, optional region_filter). A record may credit several
- * components (merged provenance); each distinct origin counts once. */
-int section_source_count(enum kasld_addr_type type, const char *section,
-                         enum kasld_region region_filter) {
-  struct origin_set seen;
-  memset(&seen, 0, sizeof(seen));
+/* A record may credit several components (merged provenance), and several
+ * records the same one: the set holds each once. */
+int section_sources(enum kasld_addr_type type, const char *section,
+                    enum kasld_region region_filter, struct origin_set *out) {
+  int n = 0;
+  memset(out, 0, sizeof(*out));
   for (int i = 0; i < num_results; i++) {
     const struct result *r = &results[i];
     if (r->type != type || strcmp(result_section(r), section) != 0)
@@ -192,11 +191,39 @@ int section_source_count(enum kasld_addr_type type, const char *section,
       continue;
     if (!in_bounds(r))
       continue;
-    /* Contributors are a set, so accumulating across records de-duplicates
-     * for free. */
-    origin_set_union(&seen, &r->origins);
+    origin_set_union(out, &r->origins);
+    n++;
   }
+  return n;
+}
+
+int section_source_count(enum kasld_addr_type type, const char *section,
+                         enum kasld_region region_filter) {
+  struct origin_set seen;
+  section_sources(type, section, region_filter, &seen);
   return origin_set_count(&seen);
+}
+
+int section_records(enum kasld_addr_type type, const char *section,
+                    enum kasld_region region_filter,
+                    const struct result **out) {
+  int n = 0;
+  for (int i = 0; i < num_results; i++) {
+    const struct result *r = &results[i];
+    if (r->type != type || strcmp(result_section(r), section) != 0)
+      continue;
+    if (region_filter != REGION_UNKNOWN && r->region != region_filter)
+      continue;
+    out[n++] = r;
+  }
+  for (int a = 0; a < n - 1; a++)
+    for (int b = a + 1; b < n; b++)
+      if (anchor_addr(out[a]) > anchor_addr(out[b])) {
+        const struct result *tmp = out[a];
+        out[a] = out[b];
+        out[b] = tmp;
+      }
+  return n;
 }
 
 /* True when a (type, section, optional region_filter) carries no edge (lo/hi)

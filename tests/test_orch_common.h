@@ -48,18 +48,22 @@ static void reset_comp_logs(void) {
 
 /* Register `name` in the discovery table and return its slot, so a synthetic
  * result can carry provenance that resolves back to a component name the way a
- * real run's does. Idempotent: registering the same name twice returns the
- * slot it already holds. */
+ * real run's does. The slot's log is named too, as it is once a component has
+ * run; it is not marked as run. Idempotent: registering the same name twice
+ * returns the slot it already holds. */
 static int test_origin(const char *name) {
   if (!name || !*name)
     return ORIGIN_NONE;
-  for (int i = 0; i < num_components; i++)
-    if (strcmp(components[i].name, name) == 0)
-      return i;
-  TH_CHECK(num_components < MAX_COMPONENTS);
-  int slot = num_components++;
-  memset(&components[slot], 0, sizeof(components[slot]));
-  snprintf(components[slot].name, sizeof(components[slot].name), "%s", name);
+  int slot = 0;
+  while (slot < num_components && strcmp(components[slot].name, name) != 0)
+    slot++;
+  if (slot == num_components) {
+    TH_CHECK(num_components < MAX_COMPONENTS);
+    num_components++;
+    memset(&components[slot], 0, sizeof(components[slot]));
+    snprintf(components[slot].name, sizeof(components[slot].name), "%s", name);
+  }
+  snprintf(comp_logs[slot].name, sizeof(comp_logs[slot].name), "%s", name);
   return slot;
 }
 

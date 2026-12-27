@@ -70,5 +70,9 @@ void kasld_report_facts_build(const char *machine,
   /* Both edges are zero where nothing matched. Either one alone may be: memory
    * starts at physical 0 on x86 and s390. */
   out->has_ram = out->ram_lo || out->ram_hi;
+  out->results = results;
   out->n_results = num_results;
+  for (int i = 0; i < num_results; i++)
+    if (results[i].conf == CONF_DERIVED)
+      out->n_derived++;
 }

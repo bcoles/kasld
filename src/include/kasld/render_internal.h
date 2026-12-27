@@ -45,9 +45,6 @@ const char *section_display_name(enum kasld_addr_type type,
 const char *group_display_name(enum kasld_addr_type type, const char *section,
                                enum kasld_region region);
 
-/* Number of CONF_DERIVED records currently in results[]. */
-int count_derived(void);
-
 /* The disclosure phrases, named so a caller that needs to TEST one compares
  * against the same definition the producer returns. A bare literal at the
  * comparison drifts silently the day the wording changes. */

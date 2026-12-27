@@ -35,6 +35,10 @@ struct kasld_report_disposition {
 
 struct kasld_report_components {
   struct component_stats stats;
+  /* The first `n_slots` slots of the execution log. A record's origins are
+   * slots in it. */
+  const struct component_log *slots;
+  int n_slots;
   /* In the order the components were discovered. One that gave no reason has no
    * entry. */
   struct kasld_report_disposition dispositions[MAX_COMPONENTS];
@@ -45,5 +49,11 @@ struct kasld_report_components {
  * component ran in is not counted. */
 void kasld_report_components_build(const struct component_log *logs, int n,
                                    struct kasld_report_components *out);
+
+/* The name of the component in one slot, or "" where the slot is outside the
+ * log. */
+const char *
+kasld_report_component_name(const struct kasld_report_components *comps,
+                            int slot);
 
 #endif /* KASLD_REPORT_COMPONENTS_H */

@@ -373,13 +373,17 @@ struct kasld_report_facts {
    * is any, because memory can start at physical 0. */
   int has_ram;
   unsigned long ram_lo, ram_hi;
-  /* Result records left after merging: neither the count components emitted nor
-   * a tally of distinct leaks. */
+  /* The records themselves, in the order they were first seen, held by
+   * reference. They are what is left after merging: neither the count
+   * components emitted nor a tally of distinct leaks. */
+  const struct result *results;
   int n_results;
+  /* How many of them relate two regions a component observed. */
+  int n_derived;
 };
 
-/* The report. Sections are added as the migration proceeds; the rest (evidence,
- * components, environment, notes) follow the same rule -- decided here, drawn
+/* The report. Sections are added as the migration proceeds; the rest
+ * (environment, notes) follow the same rule -- decided here, drawn
  * there. */
 struct kasld_report {
   enum kasld_posture posture;

@@ -39,6 +39,8 @@ static void count_outcome(struct component_stats *st,
 void kasld_report_components_build(const struct component_log *logs, int n,
                                    struct kasld_report_components *out) {
   memset(out, 0, sizeof(*out));
+  out->slots = logs;
+  out->n_slots = n;
   /* The log is indexed by discovery slot and sparse: a filtered component, or
    * one whose phase did not run, leaves its slot untouched. */
   for (int i = 0; i < n; i++) {
@@ -52,4 +54,10 @@ void kasld_report_components_build(const struct component_log *logs, int n,
     d->component = logs[i].name;
     d->given = &logs[i].disposition;
   }
+}
+
+const char *
+kasld_report_component_name(const struct kasld_report_components *comps,
+                            int slot) {
+  return slot >= 0 && slot < comps->n_slots ? comps->slots[slot].name : "";
 }

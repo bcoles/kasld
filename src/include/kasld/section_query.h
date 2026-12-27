@@ -32,6 +32,19 @@ int section_edge_addr(enum kasld_addr_type type, const char *section,
                       enum kasld_region region_filter, unsigned long *out);
 int section_source_count(enum kasld_addr_type type, const char *section,
                          enum kasld_region region_filter);
+
+/* The components behind a (type, section, optional region_filter), into `out`.
+ * Returns the number of in-bounds records they stand behind: 0 for a group that
+ * holds none. */
+int section_sources(enum kasld_addr_type type, const char *section,
+                    enum kasld_region region_filter, struct origin_set *out);
+
+/* Every record of a (type, section, optional region_filter) by ascending anchor
+ * address, those out of bounds included. `out` holds MAX_RESULTS. Returns how
+ * many there are. */
+int section_records(enum kasld_addr_type type, const char *section,
+                    enum kasld_region region_filter, const struct result **out);
+
 int section_is_interior_only(enum kasld_addr_type type, const char *section,
                              enum kasld_region region_filter);
 

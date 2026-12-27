@@ -97,11 +97,10 @@ render/json environment kasld_vantage_seccomp_str
 render/json meta meta_get_all
 render/json orchestrator comp_logs kasld_env kasld_origin_name
 render/json orchestrator num_components verbose
-render/markdown capture num_results results
 render/markdown environment kasld_cap_leaks kasld_group_name
 render/markdown environment kasld_vantage_caps kasld_vantage_confined
 render/markdown environment kasld_vantage_lsm_str kasld_vantage_seccomp_str
-render/markdown orchestrator kasld_env kasld_origin_name
+render/markdown orchestrator kasld_env
 render/text capture conf_weight num_results num_scalar_facts results
 render/text capture scalar_facts
 render/text environment kasld_cap_leaks kasld_group_name kasld_oracles

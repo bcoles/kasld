@@ -4,7 +4,7 @@
 // listing under --verbose.
 //
 // Cross-file helpers (section_consensus, section_range, section_display_name,
-// human_size, count_derived) are declared in include/kasld/render_internal.h
+// human_size) are declared in include/kasld/render_internal.h
 // and defined in render.c.
 // ---
 // <bcoles@gmail.com>
@@ -36,48 +36,28 @@ static void md_print_cell(const char *s) {
   }
 }
 
-/* Print the unique contributing component origins for a (type, section,
- * optional region) group, comma-separated — the same source attribution the
- * text readout shows inline (e.g. "(perf_event_open, prefetch)"), so the
- * compact markdown table credits which techniques produced each leak rather
- * than just counting them. */
-static void print_group_sources(enum kasld_addr_type type, const char *section,
-                                enum kasld_region region) {
-  struct origin_set seen;
-  memset(&seen, 0, sizeof(seen));
-  for (int i = 0; i < num_results; i++) {
-    struct result *r = &results[i];
-    if (r->type != type || strcmp(result_section(r), section) != 0 ||
-        (region != REGION_UNKNOWN && r->region != region) || !in_bounds(r))
-      continue;
-    origin_set_union(&seen, &r->origins);
-  }
-  int nseen = origin_set_count(&seen);
-  for (int slot = origin_set_next(&seen, 0), sd = 0; slot >= 0;
-       slot = origin_set_next(&seen, slot + 1), sd++) {
-    if (sd)
+/* Name the components in a set, comma-separated: the source attribution the
+ * text readout shows inline, so a table credits which techniques produced each
+ * leak rather than counting them. */
+static void md_print_sources(const struct kasld_report *rep,
+                             const struct origin_set *from) {
+  for (int slot = origin_set_next(from, 0), n = 0; slot >= 0;
+       slot = origin_set_next(from, slot + 1), n++) {
+    if (n)
       printf(", ");
-    md_print_cell(kasld_origin_name(slot));
+    md_print_cell(kasld_report_component_name(rep->components, slot));
   }
-  if (!nseen)
-    printf("-");
 }
 
 /* One compact evidence row for a (type, section, optional region) group, or
  * nothing where the group holds no in-bounds record. */
-static void print_summary_row(enum kasld_addr_type type, const char *section,
+static void print_summary_row(const struct kasld_report *rep,
+                              enum kasld_addr_type type, const char *section,
                               enum kasld_region region) {
   const char *name = group_display_name(type, section, region);
   char hbuf[32];
-  int count = 0;
-  for (int i = 0; i < num_results; i++) {
-    if (results[i].type == type &&
-        strcmp(result_section(&results[i]), section) == 0 &&
-        (region == REGION_UNKNOWN || results[i].region == region) &&
-        in_bounds(&results[i]))
-      count++;
-  }
-  if (!count)
+  struct origin_set sources;
+  if (!section_sources(type, section, region, &sources))
     return;
 
   /* What kind of address a group resolves to. A group carrying an edge
@@ -107,8 +87,33 @@ static void print_summary_row(enum kasld_addr_type type, const char *section,
   else
     printf("| %s | `0x%016lx` | ", name,
            section_consensus(type, section, region));
-  print_group_sources(type, section, region);
+  if (origin_set_count(&sources))
+    md_print_sources(rep, &sources);
+  else
+    printf("-");
   printf(" |\n");
+}
+
+/* Whether a section has a place in the order every format lists them in. One
+ * that has none is no leak group, and only the verbose table shows its records.
+ */
+static int section_is_listed(const char *section) {
+  for (int i = 0; kasld_render_sections[i]; i++)
+    if (strcmp(section, kasld_render_sections[i]) == 0)
+      return 1;
+  return 0;
+}
+
+/* One record as a row of the verbose evidence table. */
+static void md_record_row(const struct kasld_report *rep,
+                          const struct result *r) {
+  printf("| %c | %s | `0x%016lx` | %s | %s | ", kasld_type_wire(r->type),
+         result_section(r), anchor_addr(r), kasld_pos_wire(r->pos),
+         kasld_region_wire(r->region));
+  md_print_cell(r->name);
+  printf(" | ");
+  md_print_sources(rep, &r->origins);
+  printf(" | %s%s |\n", result_method(r), in_bounds(r) ? "" : " (stale)");
 }
 
 /* The "no slide" image-base report, shared by the KASLR-unsupported and
@@ -476,71 +481,20 @@ void render_markdown(const struct kasld_report *rep,
 
     for (int t = 0; type_order[t] != KASLD_TYPE_UNKNOWN; t++) {
       for (int si = 0; section_order[si]; si++) {
-        int idx[MAX_RESULTS];
-        int nidx = 0;
-        for (int i = 0; i < num_results; i++) {
-          struct result *r = &results[i];
-          if (r->type != type_order[t] ||
-              strcmp(result_section(r), section_order[si]) != 0)
-            continue;
-          idx[nidx++] = i;
-        }
-        for (int a = 0; a < nidx - 1; a++)
-          for (int b = a + 1; b < nidx; b++)
-            if (anchor_addr(&results[idx[a]]) > anchor_addr(&results[idx[b]])) {
-              int tmp = idx[a];
-              idx[a] = idx[b];
-              idx[b] = tmp;
-            }
-        for (int k = 0; k < nidx; k++) {
-          struct result *r = &results[idx[k]];
-          unsigned long a = anchor_addr(r);
-          printf("| %c | %s | `0x%016lx` | %s | %s | ",
-                 kasld_type_wire(r->type), result_section(r), a,
-                 kasld_pos_wire(r->pos), kasld_region_wire(r->region));
-          md_print_cell(r->name);
-          printf(" | ");
-          for (int j = origin_set_next(&r->origins, 0), oi = 0; j >= 0;
-               j = origin_set_next(&r->origins, j + 1), oi++) {
-            if (oi)
-              printf(", ");
-            md_print_cell(kasld_origin_name(j));
-          }
-          printf(" | %s%s |\n", result_method(r),
-                 in_bounds(r) ? "" : " (stale)");
-        }
+        const struct result *in[MAX_RESULTS];
+        int n = section_records(type_order[t], section_order[si],
+                                REGION_UNKNOWN, in);
+        for (int k = 0; k < n; k++)
+          md_record_row(rep, in[k]);
       }
     }
 
-    /* Any remaining sections */
-    for (int i = 0; i < num_results; i++) {
-      struct result *r = &results[i];
-      const char *sec = result_section(r);
-      int in_order = 0;
-      for (int si = 0; section_order[si]; si++) {
-        if (strcmp(sec, section_order[si]) == 0) {
-          in_order = 1;
-          break;
-        }
-      }
-      if (!in_order) {
-        unsigned long a = anchor_addr(r);
-        printf("| %c | %s | `0x%016lx` | %s | %s | ", kasld_type_wire(r->type),
-               sec, a, kasld_pos_wire(r->pos), kasld_region_wire(r->region));
-        md_print_cell(r->name);
-        printf(" | ");
-        for (int j = origin_set_next(&r->origins, 0), oi = 0; j >= 0;
-             j = origin_set_next(&r->origins, j + 1), oi++) {
-          if (oi)
-            printf(", ");
-          md_print_cell(kasld_origin_name(j));
-        }
-        printf(" | %s%s |\n", result_method(r), in_bounds(r) ? "" : " (stale)");
-      }
-    }
+    /* The records of the sections that are no leak group */
+    for (int i = 0; i < rep->facts.n_results; i++)
+      if (!section_is_listed(result_section(&rep->facts.results[i])))
+        md_record_row(rep, &rep->facts.results[i]);
   } else {
     /* Compact: one summary row per group */
-    char hbuf[32];
     printf("| Section | Address | Sources |\n");
     printf("|:--------|:--------|:--------|\n");
 
@@ -549,7 +503,8 @@ void render_markdown(const struct kasld_report *rep,
         if (!section_display_name(type_order[t], section_order[si]))
           continue;
         if (strcmp(section_order[si], "directmap") != 0) {
-          print_summary_row(type_order[t], section_order[si], REGION_UNKNOWN);
+          print_summary_row(rep, type_order[t], section_order[si],
+                            REGION_UNKNOWN);
           continue;
         }
         /* The regions this section carries have unrelated bases, so one row
@@ -560,77 +515,21 @@ void render_markdown(const struct kasld_report *rep,
             REGION_VMEMMAP};
         for (size_t k = 0; k < sizeof(dmap_regions) / sizeof(dmap_regions[0]);
              k++)
-          print_summary_row(type_order[t], section_order[si], dmap_regions[k]);
+          print_summary_row(rep, type_order[t], section_order[si],
+                            dmap_regions[k]);
       }
-    }
-
-    /* Any remaining groups */
-    for (int i = 0; i < num_results; i++) {
-      struct result *r = &results[i];
-      const char *sec = result_section(r);
-      const char *name = section_display_name(r->type, sec);
-      if (!name)
-        continue;
-
-      /* Check if already covered by predefined order */
-      int in_order = 0;
-      for (int si = 0; section_order[si]; si++) {
-        if (strcmp(sec, section_order[si]) == 0) {
-          in_order = 1;
-          break;
-        }
-      }
-      if (in_order)
-        continue;
-
-      /* Deduplicate: only emit first occurrence of this group */
-      int already = 0;
-      for (int j = 0; j < i; j++) {
-        if (results[j].type == r->type &&
-            strcmp(result_section(&results[j]), sec) == 0) {
-          already = 1;
-          break;
-        }
-      }
-      if (already)
-        continue;
-
-      int count = 0;
-      for (int j = 0; j < num_results; j++) {
-        if (results[j].type == r->type &&
-            strcmp(result_section(&results[j]), sec) == 0 &&
-            in_bounds(&results[j]))
-          count++;
-      }
-      if (!count)
-        continue;
-
-      unsigned long consensus = section_consensus(r->type, sec, REGION_UNKNOWN);
-      unsigned long lo, hi;
-      section_range(r->type, sec, REGION_UNKNOWN, &lo, &hi);
-
-      if (hi && hi != lo) {
-        unsigned long span = hi - lo;
-        printf("| %s | `0x%016lx` - `0x%016lx` (%s) | ", name, lo, hi,
-               human_size(span, hbuf, sizeof(hbuf)));
-      } else {
-        printf("| %s | `0x%016lx` | ", name, consensus);
-      }
-      print_group_sources(r->type, sec, REGION_UNKNOWN);
-      printf(" |\n");
     }
   }
 
   printf("\n");
 
   /* Derived addresses (records with conf == CONF_DERIVED) */
-  int n_derived = count_derived();
-  if (n_derived > 0) {
+  if (rep->facts.n_derived > 0) {
     printf("## Derived Addresses\n\n");
     printf("| Address | Pos | Label | Via |\n");
     printf("|:--------|:----|:------|:----|\n");
-    for (int i = 0; i < num_results; i++) {
-      const struct result *r = &results[i];
+    for (int i = 0; i < rep->facts.n_results; i++) {
+      const struct result *r = &rep->facts.results[i];
       if (r->conf != CONF_DERIVED)
         continue;
       char label[NAME_LEN + 32];

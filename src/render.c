@@ -878,16 +878,6 @@ void render_component_tally(const struct component_stats *st) {
       printf(", %d %s", parts[i].n, parts[i].what);
 }
 
-/* Count of CONF_DERIVED records currently in results[]. Shared between
- * text and markdown renderers (both gate the "Derived" block on it). */
-int count_derived(void) {
-  int n = 0;
-  for (int i = 0; i < num_results; i++)
-    if (results[i].conf == CONF_DERIVED)
-      n++;
-  return n;
-}
-
 /* -------------------------------------------------------------------------
  * Summary renderer: dispatch a fully-computed summary to the chosen format.
  * Pure consumer — resolution (the engine) runs in the orchestrator layer

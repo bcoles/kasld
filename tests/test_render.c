@@ -4602,6 +4602,112 @@ static void test_render_lists_component_dispositions(void) {
   set_render_mode(OUT_TEXT);
 }
 
+/* A physical RAM record with a known base, credited to `from`. */
+static struct result *stage_ram_record(unsigned long base, const char *from) {
+  struct result *r = push_result();
+  r->type = KASLD_TYPE_PHYS;
+  r->region = REGION_RAM;
+  r->pos = POS_BASE;
+  r->conf = CONF_PARSED;
+  r->lo = base;
+  r->set_mask = LO_SET;
+  add_origin(r, from);
+  return r;
+}
+
+/* The records of one group come back in address order, and its sources are the
+ * components behind them. A record out of bounds is listed, and is no source.
+ */
+static void test_section_records_and_sources(void) {
+  const struct result *in[MAX_RESULTS];
+  struct origin_set from;
+
+  reset_results();
+  reset_comp_logs();
+  stage_ram_record(0x300000ul, "probe_high");
+  stage_ram_record(0x100000ul, "probe_low");
+  add_origin(stage_ram_record(0x200000ul, "probe_mid"), "probe_low");
+  stage_ram_record(0x400000ul, "probe_other")->region = REGION_INITRD;
+  stage_ram_record(0x500000ul, "probe_virt")->type = KASLD_TYPE_VIRT;
+
+  TH_CHECK(section_records(KASLD_TYPE_PHYS, "dram", REGION_RAM, in) == 3);
+  TH_CHECK(in[0]->lo == 0x100000ul && in[1]->lo == 0x200000ul &&
+           in[2]->lo == 0x300000ul);
+  TH_CHECK(section_records(KASLD_TYPE_PHYS, "dram", REGION_UNKNOWN, in) == 4);
+  TH_CHECK(section_records(KASLD_TYPE_PHYS, "text", REGION_UNKNOWN, in) == 0);
+
+  TH_CHECK(section_sources(KASLD_TYPE_PHYS, "dram", REGION_RAM, &from) == 3);
+  TH_CHECK(origin_set_count(&from) == 3);
+  TH_CHECK(!origin_set_has(&from, test_origin("probe_other")));
+  TH_CHECK(section_sources(KASLD_TYPE_PHYS, "text", REGION_UNKNOWN, &from) ==
+           0);
+  TH_CHECK(origin_set_count(&from) == 0);
+
+  /* A record of no region is out of bounds whatever its address. */
+  stage_ram_record(0x600000ul, "probe_nowhere")->region = REGION_UNKNOWN;
+  TH_CHECK(section_records(KASLD_TYPE_PHYS, "", REGION_UNKNOWN, in) == 1);
+  TH_CHECK(section_sources(KASLD_TYPE_PHYS, "", REGION_UNKNOWN, &from) == 0);
+  TH_CHECK(origin_set_count(&from) == 0);
+}
+
+/* Every region belongs to a section the formats list, or to one that is no leak
+ * group at all. A section that was neither would leave its records out of every
+ * grouped view without a word. */
+static void test_every_region_section_is_listed(void) {
+  for (int r = REGION_UNKNOWN + 1; r < REGION__COUNT; r++) {
+    const char *sec = region_info[r].section_name;
+    int listed = 0;
+    for (int i = 0; kasld_render_sections[i]; i++)
+      listed |= strcmp(sec, kasld_render_sections[i]) == 0;
+    TH_CHECK(listed == (section_display_name(KASLD_TYPE_VIRT, sec) != NULL));
+    TH_CHECK(listed == (section_display_name(KASLD_TYPE_PHYS, sec) != NULL));
+  }
+}
+
+/* Markdown's evidence: a row per record under -v and a row per group without.
+ * A record that belongs to no leak group follows the others under -v, and a
+ * derived one is listed again in a table of its own. */
+static void test_render_markdown_evidence(void) {
+  struct summary s;
+  struct result *r;
+
+  set_rich_render_state(&s);
+  reset_results();
+  r = stage_ram_record((unsigned long)PAGE_OFFSET, "probe_offset");
+  r->type = KASLD_TYPE_VIRT;
+  r->region = REGION_PAGE_OFFSET;
+  stage_ram_record(0x300000ul, "probe_high")->conf = CONF_DERIVED;
+  add_origin(stage_ram_record(0x100000ul, "probe_low"), "probe|odd");
+
+  set_render_mode(OUT_MARKDOWN);
+  verbose = 1;
+  capture_stdout(wrap_render_summary, &s);
+  verbose = 0;
+  const char *low = strstr(render_cap, "| P | dram | `0x0000000000100000` |");
+  const char *high = strstr(render_cap, "| P | dram | `0x0000000000300000` |");
+  const char *offset = strstr(render_cap, "| V | pageoffset | `");
+  TH_CHECK(low && high && offset);
+  TH_CHECK(low < high && high < offset);
+  const char *both = strstr(low, "| probe_low, probe\\|odd |");
+  TH_CHECK(both && both < high);
+  TH_CHECK(strstr(offset, "| probe_offset |") != NULL);
+
+  capture_stdout(wrap_render_summary, &s);
+  TH_CHECK(strstr(render_cap, "| Physical DRAM | `0x0000000000100000` - "
+                              "`0x0000000000300000` (2.0 MiB) | "
+                              "probe_high, probe_low, probe\\|odd |\n\n"
+                              "## Derived Addresses\n") != NULL);
+  TH_CHECK(strstr(render_cap, "| `0x0000000000300000` | base | ram | ") !=
+           NULL);
+  TH_CHECK(strstr(render_cap, "| `0x0000000000100000` | base | ram | ") ==
+           NULL);
+
+  results[1].conf = CONF_PARSED;
+  capture_stdout(wrap_render_summary, &s);
+  TH_CHECK(strstr(render_cap, "## Derived Addresses") == NULL);
+  set_render_mode(OUT_TEXT);
+}
+
 /* The Layout table has room for every quantity at both grades. A row past the
  * limit is dropped without a word, and the quantities listed last go first. */
 static void test_layout_holds_every_quantity_at_both_grades(void) {
@@ -4958,6 +5064,10 @@ static void test_report_components(void) {
   TH_CHECK(c.dispositions[0].given->category == DISP_ABSENT);
   TH_CHECK(strcmp(c.dispositions[1].component, "probe7") == 0);
   TH_CHECK(strcmp(c.dispositions[1].given->gate, "kpti") == 0);
+
+  TH_CHECK(strcmp(kasld_report_component_name(&c, 8), "probe7") == 0);
+  TH_CHECK(strcmp(kasld_report_component_name(&c, 9), "") == 0);
+  TH_CHECK(strcmp(kasld_report_component_name(&c, ORIGIN_NONE), "") == 0);
 }
 
 static void test_report_facts(void) {
@@ -4978,7 +5088,7 @@ static void test_report_facts(void) {
   TH_CHECK(f.struct_page_bytes == 0);
   TH_CHECK(f.text_order == 0);
   TH_CHECK(!f.has_ram);
-  TH_CHECK(f.n_results == 0);
+  TH_CHECK(f.n_results == 0 && f.n_derived == 0);
 
   /* RAM starting at physical 0 is an extent, and it spans every record. A
    * virtual address is counted among the results and is not RAM. */
@@ -5034,7 +5144,10 @@ static void test_report_facts(void) {
   TH_CHECK(f.text_order == TEXT_ORDER_STATIC);
   TH_CHECK(f.text_order_conf == CONF_PARSED);
   TH_CHECK(f.has_ram && f.ram_lo == 0 && f.ram_hi == 0x5ffffffful);
-  TH_CHECK(f.n_results == 3);
+  TH_CHECK(f.results == results && f.n_results == 3 && f.n_derived == 0);
+  results[1].conf = CONF_DERIVED;
+  kasld_report_facts_build("testarch", &f);
+  TH_CHECK(f.n_results == 3 && f.n_derived == 1);
 
   /* The line prints those facts, and the run's own record of the machine. */
   char want[96];
@@ -8586,6 +8699,9 @@ int main(void) {
   RUN(test_render_markdown_evidence_row_is_complete);
   RUN(test_render_markdown_counts_components_never_started);
   RUN(test_render_lists_component_dispositions);
+  RUN(test_section_records_and_sources);
+  RUN(test_every_region_section_is_listed);
+  RUN(test_render_markdown_evidence);
   RUN(test_layout_holds_every_quantity_at_both_grades);
   RUN(test_render_verbose_group_separators);
   RUN(test_render_excluded_ranges_are_disclosed);
