@@ -276,7 +276,7 @@ note below, and is derived from whether that note exists.
 | `check-uname-release` | `KASLD_UNAME_RELEASE` applies only alongside `KASLD_SYSROOT`: it names the kernel a capture came from, so a live run reports the kernel it is actually running rather than the one the variable names † |
 | `check-version-logic` | no source under `src/` takes a kernel version apart or compares one, except a reviewed test of the headers a component is built with |
 | `hardening-fixtures` | the `-H` hardening advisor holds its structural invariants when driven over the captured x86_64 sysroots, and its markdown report states the same gates, suggestions, components and CVEs as its JSON † |
-| `cli-flags` | the argument parser, chiefly short-flag combining (`-fq` == `-f -q`), which `main()`'s option loop cannot be unit-tested for (`main` is compiled out under `-DKASLD_TESTING`), and the exit status of a run in which no component could be started, which is 2 rather than the 1 of a host that yielded nothing. Same note on the name as above |
+| `cli-flags` | the argument parser, chiefly short-flag combining (`-fq` == `-f -q`), which `main()`'s option loop cannot be unit-tested for (`main` is compiled out under `-DKASLD_TESTING`), and two exit statuses of 2: a run in which no component could be started, rather than the 1 of a host that yielded nothing, and output that could not be written. Same note on the name as above |
 <!-- end generated -->
 
 `check-truncation` needs `i686-linux-gnu-gcc`, `check-shellcheck` needs

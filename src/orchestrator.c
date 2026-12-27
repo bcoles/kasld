@@ -3121,6 +3121,20 @@ static int emit_summary(void) {
 #endif
 }
 
+/* The exit status of a run that printed something: `status`, or 2 where the
+ * output did not all reach stdout. The stream reports a failed write only when
+ * asked, and without that a report cut short by a full disk passes for a whole
+ * one. A write that failed earlier leaves no errno to name by now. */
+static int finish_output(int status) {
+  errno = 0;
+  if (fflush(stdout) == 0 && !ferror(stdout))
+    return status;
+  int err = errno;
+  fprintf(stderr, "error: could not write the output%s%s\n", err ? ": " : "",
+          err ? strerror(err) : "");
+  return 2;
+}
+
 int main(int argc, char *argv[]) {
   /* The components are linked in rather than sitting in a directory, so a
    * component runs by this binary re-executing itself with the name. Answered
@@ -3214,11 +3228,11 @@ int main(int argc, char *argv[]) {
 
   if (wants_version) {
     printf("kasld %s\n", VERSION);
-    return 0;
+    return finish_output(0);
   }
   if (wants_help) {
     usage(argv[0]);
-    return 0;
+    return finish_output(0);
   }
 
   /* The format conflict is caught in set_out_format() as the second flag is
@@ -3472,7 +3486,7 @@ int main(int argc, char *argv[]) {
    * valid -- narrowed in this mode from "no leak produced a result" to "no
    * single base". */
   if (out_format == OUT_BASE)
-    return printed_base ? 0 : 1;
-  return num_results > 0 ? 0 : 1;
+    return finish_output(printed_base ? 0 : 1);
+  return finish_output(num_results > 0 ? 0 : 1);
 }
 #endif /* !KASLD_TESTING */

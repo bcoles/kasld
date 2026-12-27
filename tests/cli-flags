@@ -3,9 +3,9 @@
 #
 # cli-flags — the argument parser, chiefly short-flag combining (`-fq` == `-f
 # -q`), which `main()`'s option loop cannot be unit-tested for (`main` is
-# compiled out under `-DKASLD_TESTING`), and the exit status of a run in which
-# no component could be started, which is 2 rather than the 1 of a host that
-# yielded nothing. Same note on the name as above
+# compiled out under `-DKASLD_TESTING`), and two exit statuses of 2: a run in
+# which no component could be started, rather than the 1 of a host that yielded
+# nothing, and output that could not be written. Same note on the name as above
 #
 # -- end of published summary (docs/testing.md) --
 #
@@ -21,7 +21,8 @@
 # happens to run.
 #
 # So is the status of a run in which no component could be started, which must
-# not be the exit 1 of a host that yielded nothing.
+# not be the exit 1 of a host that yielded nothing, and of one whose output could
+# not be written, which must not be the exit 0 of a report that was delivered.
 #
 # x86_64 host only (runs the native binary); soft-skips when the host is not
 # x86_64 or the binary is not built, matching the other optional guards.
@@ -163,6 +164,31 @@ if [ "$rc" -ne 1 ] || [ "$nrc" -ne 2 ]; then
   printf '    FAIL: a stub that runs -> exit %s, expected 1; one that cannot start -> exit %s, expected 2\n' \
     "$rc" "$nrc"
   fail=1
+fi
+
+# Output that could not be written: exit 2, whatever the run found, and a message
+# saying so. /dev/full refuses every write, as a full disk does. The fixture
+# resolves a base, so each of these exits 0 where its output is taken.
+if [ -d "$FIX" ] && [ -c /dev/full ]; then
+  for args in '-q' '-q -v' '-q -j' '-q -m' '-q -1' '-q --base' '-V' '-h'; do
+    # shellcheck disable=SC2086  # each entry is a list of flags
+    KASLD_SYSROOT="$FIX" "$BIN" $args >/dev/null 2>&1
+    rc=$?
+    # shellcheck disable=SC2086
+    err=$(KASLD_SYSROOT="$FIX" "$BIN" $args 2>&1 >/dev/full)
+    frc=$?
+    case "$err" in
+      *'could not write the output'*) said=yes ;;
+      *) said=no ;;
+    esac
+    if [ "$rc" -ne 0 ] || [ "$frc" -ne 2 ] || [ "$said" != yes ]; then
+      printf '    FAIL: kasld %s -> exit %s, expected 0; into a full device -> exit %s, expected 2 (message: %s)\n' \
+        "$args" "$rc" "$frc" "$said"
+      fail=1
+    fi
+  done
+else
+  printf '    note: fixture mainline-7.0.0 or /dev/full absent; unwritable output skipped\n'
 fi
 
 if [ "$fail" -ne 0 ]; then
