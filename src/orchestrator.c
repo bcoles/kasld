@@ -1498,22 +1498,6 @@ const struct result *select_anchor(enum kasld_addr_type type,
  * KASLR slide and entropy analysis
  * -------------------------------------------------------------------------
  */
-/* Bits-of-entropy from a candidate count: ceil(log2(v)) for v >= 1, 0 for
- * v == 0. CEIL (not floor) because the user-facing question is "how much
- * brute-force work remains?" - 13 candidates is ~4 bits of worst-case
- * work, not 3. Power-of-2 inputs are unaffected (ceil == floor). */
-static int ilog2(unsigned long v) {
-  if (v <= 1)
-    return 0;
-  int r = 0;
-  unsigned long n = v;
-  while (n >>= 1)
-    r++;
-  if ((v & (v - 1)) != 0)
-    r++;
-  return r;
-}
-
 /* The layered engine is the sole inference path: resolve every quantity from
  * the collected evidence and write the result into `layout`, which the summary
  * is computed from. Both steps run at emit_summary(), the single caller -- the
@@ -2596,13 +2580,24 @@ static void engine_resolve(struct engine *e) {
   engine_report_constraints(e); /* opt-in via KASLD_DEBUG_CONSTRAINTS */
 }
 
+/* The entropy one resolution leaves on a base, or KASLD_POSTURE_BITS_UNKNOWN
+ * where it admits no count. An image base is not counted on the page size. */
+static int projected_bits(enum kasld_quantity q,
+                          struct kasld_resolution_view v) {
+  struct kasld_report_window w;
+  kasld_report_window_of(&w, q, v, 0);
+  return w.candidates > 0 ? w.bits : KASLD_POSTURE_BITS_UNKNOWN;
+}
+
 /* Counterfactual posture for the hardening advisor: re-resolve the guaranteed
  * window over the collected evidence minus the excluded components' leaks, and
  * report the residual entropy. Pure fixpoint re-run (no component
  * re-execution). The engine is ~1.3 MiB — static rather than on the stack; the
- * caller is single-threaded and engine_init() fully resets it each call. Uses
- * the same aligns as the live headline, so kasld_project_posture(NULL, 0)
- * reproduces the displayed current entropy exactly. */
+ * caller is single-threaded and engine_init() fully resets it each call.
+ *
+ * Counted by the report model from this re-run's own estimates, so
+ * kasld_project_posture(NULL, 0) reproduces the displayed current entropy, and
+ * a re-run without the evidence for a coarse alignment is not counted on it. */
 void kasld_project_posture(const char *const *exclude, int n_exclude,
                            struct projected_posture *out) {
   static struct engine pe;
@@ -2619,20 +2614,16 @@ void kasld_project_posture(const char *const *exclude, int n_exclude,
   engine_build_evidence(&pe.ev, exclude, n_exclude, EV_SCOPE_ALL);
   engine_run_full_floored(&pe, KASLD_SOUND_FLOOR, rules, n_rules, vrules,
                           n_vrules);
+  const struct kasld_resolution_view v = {
+      .est = pe.est,
+      .cs = pe.constraints,
+      .n_cs = pe.n_constraints,
+      .floor = KASLD_SOUND_FLOOR,
+  };
   out->available = 1;
-  {
-    unsigned long slots = quantity_slots(
-        Q_VIRT_IMAGE_BASE, &pe.est[Q_VIRT_IMAGE_BASE], KASLD_SOUND_FLOOR,
-        pe.constraints, pe.n_constraints, layout.virt_kaslr_align);
-    out->vbits = slots > 0 ? ilog2(slots) : KASLD_POSTURE_BITS_UNKNOWN;
-  }
+  out->vbits = projected_bits(Q_VIRT_IMAGE_BASE, v);
 #ifdef KERNEL_PHYS_DEFAULT
-  {
-    unsigned long slots = quantity_slots(
-        Q_PHYS_IMAGE_BASE, &pe.est[Q_PHYS_IMAGE_BASE], KASLD_SOUND_FLOOR,
-        pe.constraints, pe.n_constraints, layout.phys_kaslr_align);
-    out->pbits = slots > 0 ? ilog2(slots) : KASLD_POSTURE_BITS_UNKNOWN;
-  }
+  out->pbits = projected_bits(Q_PHYS_IMAGE_BASE, v);
 #endif
 }
 #endif /* !KASLD_TESTING (engine_resolve/build need the components+engine.c)   \

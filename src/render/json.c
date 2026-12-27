@@ -696,8 +696,8 @@ void render_json(const struct summary *s) {
       printf("      \"stext\": \"0x%016lx\",\n", rv->stext);
     json_slide(rv);
     printf("      \"entropy_bits\": %d,\n", rv->guaranteed.bits);
-    /* The set the residual is measured against, in BOTH units. ilog2 rounds up,
-     * so the bit figure recovers the count only where that count happens to be
+    /* The set the residual is measured against, in BOTH units. Bits round up,
+     * so that figure recovers the count only where that count happens to be
      * a power of two -- which it is on some architectures and not others, by
      * coincidence of where the window edges fall. A consumer wanting the ratio
      * needs the slots. Omitted entirely where no set is modelled, which is the

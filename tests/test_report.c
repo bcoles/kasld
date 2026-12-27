@@ -957,6 +957,10 @@ int main(void) {
         fixed_grain = 1;
 #endif
       CHECK(a != NULL && b != NULL);
+      /* An unknown page is the smallest one, asked for either way. */
+      struct kasld_report_window unknown;
+      kasld_report_window_of(&unknown, qs[i], gv, 0);
+      CHECK(unknown.candidates == a->guaranteed.candidates);
       if (fixed_grain) {
         CHECK(b->align_min == a->align_min);
         CHECK(b->guaranteed.candidates == a->guaranteed.candidates);
@@ -1090,6 +1094,58 @@ int main(void) {
     it = kasld_report_find(&r, Q_VA_BITS);
     CHECK(it != NULL);
     CHECK(!it->likely.present);
+  }
+
+  /* 15. A window is counted at the alignment its own resolution established.
+   *     Two resolutions of the same window, one holding evidence for a coarser
+   *     alignment and one without it: the second admits every position on the
+   *     finer grid. The first is what the report of that resolution states. */
+  {
+    const enum kasld_quantity qs[] = {Q_VIRT_IMAGE_BASE, Q_PHYS_IMAGE_BASE};
+    const enum kasld_quantity as[] = {Q_VIRT_KASLR_ALIGN, Q_PHYS_KASLR_ALIGN};
+
+    tops(gest);
+    tops(lest);
+    gv.est = gest;
+    gv.cs = NULL;
+    gv.n_cs = 0;
+    gv.floor = CONF_INFERRED;
+    kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
+    for (int i = 0; i < 2; i++) {
+      const struct kasld_report_quantity *it = kasld_report_find(&r, qs[i]);
+      CHECK(it != NULL);
+      const unsigned long g = it->align_min;
+      gest[qs[i]].hi = lest[qs[i]].hi = gest[qs[i]].lo + 64 * g;
+      gest[as[i]].lo = 8 * g;
+    }
+
+    lv.est = NULL;
+    kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
+    lv.est = lest;
+    lv.floor = CONF_INFERRED;
+    for (int i = 0; i < 2; i++) {
+      struct kasld_report_window with, without;
+      kasld_report_window_of(&with, qs[i], gv, 0);
+      kasld_report_window_of(&without, qs[i], lv, 0);
+      CHECK(with.lo == without.lo && with.hi == without.hi);
+      CHECK(with.candidates == 9 && with.bits == 4);
+      CHECK(without.candidates == 65 && without.bits == 7);
+      CHECK(memcmp(&with, kasld_report_proven(kasld_report_find(&r, qs[i])),
+                   sizeof(with)) == 0);
+    }
+  }
+
+  /* 16. Bits round up: they state worst-case work, and 13 candidates take more
+   *     than 3 bits of it. */
+  {
+    const struct {
+      unsigned long n;
+      int bits;
+    } cases[] = {{0, 0},   {1, 0},     {2, 1},     {3, 2},
+                 {4, 2},   {5, 3},     {13, 4},    {127, 7},
+                 {471, 9}, {1023, 10}, {1024, 10}, {1025, 11}};
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
+      CHECK(report_bits(cases[i].n) == cases[i].bits);
   }
 
   /* 14. A slide is measured from the link address the caller supplies, and

@@ -426,7 +426,7 @@ const char *const layout_hdr[LAYOUT_COLS] = {"Quantity", "Certainty", "Window",
  * exists" would be false in two of the three. What a bare figure says is that
  * nothing was counted against, which is true in all of them.
  *
- * `top` is a raw count: 2^bits would over-state it, since ilog2 rounds up. It
+ * `top` is a raw count: 2^bits would over-state it, since bits round up. It
  * is dropped as a denominator when it does not exceed the row's own count,
  * since a window that narrowed nothing has no fraction to report. Where the
  * estimate carries no bounds at all, `top` alone is the answer. A count above

@@ -1118,7 +1118,7 @@ The fields a gate keys on:
   `entropy_bits` alone. The virtual one is omitted too on an architecture with
   no KASLR, where the same constants bound where a bootloader may have put the
   image rather than a set the kernel drew from. Take the ratio from the slots, not the bits:
-  `ilog2` rounds, so `2^entropy_bits_initial` is 2,048 where the set holds
+  bits round up, so `2^entropy_bits_initial` is 2,048 where the set holds
   1,025.
 - `slots_upper_bound` — beside every `slots` figure: `true` where the grain the
   count stands on is a lower bound, so a kernel aligned more coarsely than the

@@ -1005,8 +1005,8 @@ static void test_render_windowed_base_likely_order(void) {
  * virtual image base is: "16 of 16384" rather than a bare "16" with nothing to
  * read it against. The denominator is virt_page_offset_top_slots, the
  * RANDOMIZE_MEMORY budget window's candidate count computed at the engine
- * boundary. It is carried as a raw count and not derived from bits_top: ilog2
- * rounds up, so 2^bits_top over-states the baseline. The row must present it,
+ * boundary. It is carried as a raw count and not derived from bits_top: bits
+ * round up, so 2^bits_top over-states the baseline. The row must present it,
  * and must degrade to the bare residual when it is absent -- off x86_64, or
  * where the model could not be evaluated at or above the sound floor. Reads
  * only s->kaslr, so it runs the same on every arch. */

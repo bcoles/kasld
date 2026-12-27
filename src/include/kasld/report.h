@@ -399,6 +399,21 @@ struct kasld_resolution_view {
 const struct kasld_report_quantity *
 kasld_report_find(const struct kasld_report *r, enum kasld_quantity q);
 
+/* What one resolution leaves of one quantity, counted at the alignment that
+ * same resolution established. The guaranteed windows of a report are built by
+ * it, so a count taken over a resolution the report does not hold -- the same
+ * run with some evidence withheld -- is on the same terms.
+ *
+ * The alignment has to come from the resolution being counted. Evidence can
+ * establish a coarser one than the architecture's minimum, and a run without
+ * that evidence admits every position on the finer grid.
+ *
+ * `page_size` is as for kasld_report_build: 0 where it is not known. */
+void kasld_report_window_of(struct kasld_report_window *out,
+                            enum kasld_quantity q,
+                            struct kasld_resolution_view v,
+                            unsigned long page_size);
+
 /* An item's guaranteed window. Never NULL: an item that is absent has an empty
  * one, whose `present` is clear. */
 const struct kasld_report_window *

@@ -537,7 +537,7 @@ struct kaslr_info {
                            + head gap */
   /* The direct map's starting candidate count, from the budget window
    * kernel_randomize_memory() draws page_offset_base from. Carried raw rather
-   * than in bits: ilog2 rounds up, so a bit count over-states the baseline and
+   * than in bits, which round up, so a bit count over-states the baseline and
    * cannot be used to say "N of M". 0 where the budget model could not be
    * evaluated soundly -- no max_pfn, an unresolved paging level, or a max_pfn
    * observation below the sound floor, which would put a sub-floor denominator

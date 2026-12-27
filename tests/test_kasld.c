@@ -835,30 +835,6 @@ static void test_anchor_addr_interior_sample(void) {
 static void test_anchor_addr_null(void) { TH_CHECK(anchor_addr(NULL) == 0); }
 
 /* =========================================================================
- * ilog2
- * ========================================================================= */
-static void test_ilog2_power_of_two(void) {
-  TH_CHECK(ilog2(1) == 0);
-  TH_CHECK(ilog2(2) == 1);
-  TH_CHECK(ilog2(4) == 2);
-  TH_CHECK(ilog2(1024) == 10);
-}
-
-static void test_ilog2_zero(void) { TH_CHECK(ilog2(0) == 0); }
-
-/* ilog2 returns CEIL(log2(N)) for non-power-of-2 inputs so the displayed
- * "residual entropy" reflects the attacker's worst-case brute-force work
- * (13 candidates = 4 bits of attempts, not 3). */
-static void test_ilog2_non_power_of_two_rounds_up(void) {
-  TH_CHECK(ilog2(3) == 2);  /* log2(3) ~ 1.58  -> ceil 2 */
-  TH_CHECK(ilog2(5) == 3);  /* log2(5) ~ 2.32  -> ceil 3 */
-  TH_CHECK(ilog2(13) == 4); /* log2(13) ~ 3.7  -> ceil 4 (the directmap case) */
-  TH_CHECK(ilog2(127) == 7); /* log2(127) ~ 6.99 -> ceil 7 (phys-slots case) */
-  TH_CHECK(ilog2(471) == 9); /* log2(471) ~ 8.88 -> ceil 9 (vtext-slots case) */
-  TH_CHECK(ilog2(1023) == 10); /* one below 1024 -> ceil 10 */
-}
-
-/* =========================================================================
  * compute_kaslr_info fallback chain
  * ========================================================================= */
 static void test_compute_kaslr_info_uses_kernel_image_anchor(void) {
@@ -4129,11 +4105,8 @@ int main(void) {
   RUN(test_merge_base_align_propagates_from_either_contributor);
   RUN(test_phys_virt_linkage_stays_two_records);
 
-  BEGIN_CATEGORY("Confidence & ilog2");
+  BEGIN_CATEGORY("Confidence");
   RUN(test_conf_weight_ordering);
-  RUN(test_ilog2_power_of_two);
-  RUN(test_ilog2_zero);
-  RUN(test_ilog2_non_power_of_two_rounds_up);
 
   BEGIN_CATEGORY("Region info");
   RUN(test_is_phys_dram_region_includes_ram_landmarks);

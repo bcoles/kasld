@@ -647,6 +647,14 @@ static void measure_slides(const struct kasld_report_point *points,
                   !window_names(&v->guaranteed, v->point));
 }
 
+void kasld_report_window_of(struct kasld_report_window *out,
+                            enum kasld_quantity q,
+                            struct kasld_resolution_view v,
+                            unsigned long page_size) {
+  const unsigned long page = page_size ? page_size : PAGE_SIZE_MIN;
+  build_window(out, q, &v.est[q], v, q_grain_value(q, v.est, page));
+}
+
 void kasld_report_build(struct kasld_resolution_view guaranteed,
                         struct kasld_resolution_view likely,
                         const struct kasld_resolution_view *config,
@@ -754,7 +762,7 @@ void kasld_report_build(struct kasld_resolution_view guaranteed,
     if (it->entropy_top == 0 && kind == Q_TOP_DRAWN_WINDOW)
       it->entropy_top = it->search_top;
 
-    build_window(&it->guaranteed, q, &guaranteed.est[q], guaranteed, grain);
+    kasld_report_window_of(&it->guaranteed, q, guaranteed, page);
     build_likely_window(&it->likely, q, &guaranteed.est[q], likely, grain);
 
     it->top_bits = report_bits(
