@@ -309,6 +309,16 @@ static int hr_gate_exempt(const struct kasld_vantage *v,
 
 static const int ngates = GATE__COUNT;
 
+/* The rows no setting stands behind: the syscall filter's and the mandatory
+ * access control policy's. */
+#define HR_POLICY_GATES 2
+
+/* A row past the end is left out, and takes the denials it accounts for with
+ * it, so the limit has to hold every row at once.
+ * __extension__: _Static_assert is a C11 keyword gcc accepts in C99 mode. */
+__extension__ _Static_assert(HR_GATES_MAX == GATE__COUNT + HR_POLICY_GATES,
+                             "HR_GATES_MAX must hold every gate row");
+
 /* Check if a component's sysctl meta matches a given gate */
 static int component_has_gate(const struct component_log *cl,
                               const struct sysctl_gate *g) {

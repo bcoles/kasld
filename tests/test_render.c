@@ -9222,6 +9222,64 @@ static void test_hardening_mac_blocked_predicate(void) {
   stage_likely_reset();
 }
 
+/* Every row at once: each setting with a component it gates, a syscall filter
+ * and an enforcing policy. The policy's row is built last, so it is the one a
+ * list too short for them all would lose, and the denials it accounts for would
+ * be left with no explanation. Pointer hashing is on and the other settings are
+ * permissive, which leaves three denials to the policy. */
+static void test_hardening_holds_every_defense_row(void) {
+  static const struct {
+    const char *name, *gate;
+  } seed[] = {
+      {"c_kptr", "kptr_restrict>=1"},
+      {"c_dmesg", "dmesg_restrict>=1"},
+      {"c_perf", "perf_event_paranoid>=2"},
+      {"c_bpf", "unprivileged_bpf_disabled>=1"},
+      {"c_hashed", "hashed_pointers>=1"},
+  };
+  hr_reset_state();
+  kasld_env.hardening.unprivileged_bpf_disabled = 0;
+  kasld_env.hardening.hashed_pointers = 1;
+  kasld_env.vantage.seccomp = 2; /* filter */
+  kasld_env.vantage.selinux = SELINUX_ENFORCING;
+  for (size_t i = 0; i < sizeof(seed) / sizeof(seed[0]); i++) {
+    struct component_log *c = hr_seed_comp(seed[i].name, OUTCOME_ACCESS_DENIED);
+    hr_seed_meta(c, "method", "parsed");
+    hr_seed_meta(c, "sysctl", seed[i].gate);
+  }
+
+  struct hardening_report rep;
+  stage_hardening_report(&rep);
+  TH_CHECK(rep.n_gates == ngates + HR_POLICY_GATES);
+  for (int g = 0; g < ngates; g++)
+    TH_CHECK(hr_named_gate(&rep, gates[g].display) != NULL);
+
+  const struct hr_gate *f = hr_named_gate(&rep, "seccomp syscall filter");
+  TH_CHECK(f && f->blocked == 1 && f->n_blocked_names == 1 &&
+           strcmp(f->blocked_names[0], "c_perf") == 0);
+  const struct hr_gate *m = hr_named_gate(&rep, "SELinux policy");
+  TH_CHECK(m && m->blocked == 3 && m->n_blocked_names == 3);
+  /* By name: a component's slot, and so its place in the row, is not the order
+   * it was seeded in. */
+  int accounted = 0;
+  for (int i = 0; m && i < m->n_blocked_names; i++)
+    accounted += strcmp(m->blocked_names[i], "c_kptr") == 0 ||
+                 strcmp(m->blocked_names[i], "c_dmesg") == 0 ||
+                 strcmp(m->blocked_names[i], "c_bpf") == 0;
+  TH_CHECK(accounted == 3);
+
+  capture_stdout(wrap_render_hardening_text, NULL);
+  TH_CHECK(strstr(render_cap, "SELinux policy") != NULL);
+  capture_stdout(wrap_render_hardening_json, NULL);
+  TH_CHECK(strstr(render_cap, "SELinux policy") != NULL);
+  capture_stdout(wrap_render_hardening_markdown, NULL);
+  TH_CHECK(strstr(render_cap, "SELinux policy") != NULL);
+
+  hr_reset_state();
+  kasld_env.hardening.unprivileged_bpf_disabled = KASLD_SYSCTL_UNREAD;
+  kasld_env.hardening.hashed_pointers = KASLD_SYSCTL_UNREAD;
+}
+
 /* SF_VIRT_KASLR_RANDOMIZATION_FAILED surfaces in the text hardening report as a
  * dedicated posture section (entropy downgrade). The fact is distinct from
  * SF_VIRT_KASLR_DISABLED — the kernel was relocated to a firmware-determined
@@ -9530,6 +9588,7 @@ int main(void) {
   RUN(test_vantage_mac_posture_helpers);
   RUN(test_hardening_mac_attribution_scope);
   RUN(test_hardening_mac_blocked_predicate);
+  RUN(test_hardening_holds_every_defense_row);
   RUN(test_render_hardening_text_rand_failed_surfaces);
   RUN(test_render_hardening_json_rand_failed_state);
   RUN(test_render_hardening_text_no_rand_failed_silent);

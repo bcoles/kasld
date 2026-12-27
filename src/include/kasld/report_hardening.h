@@ -58,9 +58,9 @@ typedef void (*kasld_posture_projector)(const char *const *exclude,
 #define HR_DMESG_FALLBACK_PATH "/var/log/dmesg"
 
 #define HR_NAME_MAX 64
-#define HR_GATES_MAX                                                           \
-  6 /* 5 sysctl gates + the synthetic seccomp filter gate                      \
-     */
+/* A row for each setting in the assessment's table, one for the syscall filter
+ * and one for the mandatory access control policy. */
+#define HR_GATES_MAX 7
 #define HR_VULNS_MAX 16
 #define HR_SURFACE_MAX 64
 #define HR_HW_MAX 64
