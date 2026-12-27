@@ -121,38 +121,20 @@ static const char *outcome_name(enum component_outcome o) {
   return "unknown";
 }
 
-/* Local mirror of the per-(type, section, region) key used in the dispatcher
- * below. Kept private to this TU. */
-struct json_group_key {
-  enum kasld_addr_type type;
-  const char *section;
-  enum kasld_region region;
-};
-
-/* Upper bound on distinct group keys. A result's section is derived from its
- * region (region_info[].section_name), so section is not an independent axis:
- * the bound is one group per (address type, region) pair. Derived from the
- * enums so adding a region cannot silently overflow the array. */
-#define JSON_N_ADDR_TYPES (KASLD_TYPE_VIRT + 1)
-#define JSON_GROUP_MAX (JSON_N_ADDR_TYPES * REGION__COUNT)
-
 /* One group per (type, section, region).
  *
  * The group aggregate — consensus, span, source and conflict counts — must
  * describe exactly the records the group carries, so it cannot span regions:
  * a single "dram" section spreads across ram, initrd, cmdline, acpi_table and
  * more, whose bases are unrelated, and an aggregate over their union answers
- * no question a consumer can ask. Every scan below is therefore filtered to
- * `gr`, matching the text renderer's per-region blocks.
+ * no question a consumer can ask. Everything below is therefore asked of `gr`
+ * alone, matching the text renderer's per-region blocks.
  *
  * `display` is a label for people: groups that share a section usually share
  * it, and `region` is what distinguishes them. */
-static void render_json_group(enum kasld_addr_type gt, const char *gs,
+static void render_json_group(const struct kasld_report *rep,
+                              enum kasld_addr_type gt, const char *gs,
                               enum kasld_region gr) {
-  const char *display = group_display_name(gt, gs, gr);
-  if (!display)
-    return;
-
   unsigned long consensus = section_consensus(gt, gs, gr);
   unsigned long lo, hi;
   section_range(gt, gs, gr, &lo, &hi);
@@ -168,7 +150,7 @@ static void render_json_group(enum kasld_addr_type gt, const char *gs,
   json_print_escaped(kasld_region_wire(gr));
   printf(",\n");
   printf("      \"display\": ");
-  json_print_escaped(display);
+  json_print_escaped(group_display_name(gt, gs, gr));
   printf(",\n");
   printf("      \"consensus\": \"0x%016lx\",\n", consensus);
   printf("      \"consensus_method\": ");
@@ -187,11 +169,10 @@ static void render_json_group(enum kasld_addr_type gt, const char *gs,
 
   printf(",\n      \"results\": [\n");
   int first = 1;
-  for (int i = 0; i < num_results; i++) {
-    if (results[i].type != gt || results[i].region != gr ||
-        strcmp(result_section(&results[i]), gs) != 0)
+  for (int i = 0; i < rep->facts.n_results; i++) {
+    const struct result *r = &rep->facts.results[i];
+    if (r->type != gt || r->region != gr)
       continue;
-    const struct result *r = &results[i];
     if (!first)
       printf(",\n");
     first = 0;
@@ -211,7 +192,7 @@ static void render_json_group(enum kasld_addr_type gt, const char *gs,
          j = origin_set_next(&r->origins, j + 1), k++) {
       if (k)
         printf(", ");
-      json_print_escaped(kasld_origin_name(j));
+      json_print_escaped(kasld_report_component_name(rep->components, j));
     }
     printf("],\n");
     printf("          \"method\": ");
@@ -234,39 +215,6 @@ static void render_json_group(enum kasld_addr_type gt, const char *gs,
   }
   printf("\n      ]\n");
   printf("    }");
-}
-
-/* Append one group key per distinct region among the in-bounds results in
- * (type, section), skipping keys already collected so callers may pass the
- * same (type, section) twice. Keys stay in first-appearance order within the
- * section, matching the text renderer's block order.
- *
- * A group is emitted only where an in-bounds record exists, so the render loop
- * needs no emptiness re-check. Dedupe keys on (type, region) alone: the region
- * determines the section, so comparing sections would be redundant. */
-static void collect_group_keys(enum kasld_addr_type type, const char *section,
-                               struct json_group_key *keys, int *nkeys) {
-  for (int i = 0; i < num_results; i++) {
-    const struct result *r = &results[i];
-    if (r->type != type || strcmp(result_section(r), section) != 0)
-      continue;
-    if (!in_bounds(r))
-      continue;
-    int dup = 0;
-    for (int j = 0; j < *nkeys; j++)
-      if (keys[j].type == type && keys[j].region == r->region) {
-        dup = 1;
-        break;
-      }
-    if (dup)
-      continue;
-    if (*nkeys >= JSON_GROUP_MAX)
-      return; /* bound is derived from the enums; not reachable in practice */
-    keys[*nkeys].type = type;
-    keys[*nkeys].section = section;
-    keys[*nkeys].region = r->region;
-    (*nkeys)++;
-  }
 }
 
 /* An address, or JSON `null` where the edge is unstated.
@@ -1039,43 +987,36 @@ void render_json(const struct kasld_report *rep,
     printf("  },\n");
   }
 
-  /* groups — the canonical section order first, then anything outside it, with
-   * each (type, section) split into one group per region it carries. */
+  /* groups — in the canonical section order, each (type, section) split into
+   * one group per region it carries. A region with no record in bounds has no
+   * group. */
   const char *const *section_order = kasld_render_sections;
-  enum kasld_addr_type type_order[] = {KASLD_TYPE_VIRT, KASLD_TYPE_PHYS,
-                                       KASLD_TYPE_UNKNOWN};
-
-  struct json_group_key gkeys[JSON_GROUP_MAX];
-  int ngkeys = 0;
-
-  for (int t = 0; type_order[t] != KASLD_TYPE_UNKNOWN; t++)
-    for (int si = 0; section_order[si]; si++)
-      collect_group_keys(type_order[t], section_order[si], gkeys, &ngkeys);
-
-  /* Any (type, section) outside the canonical order; collect_group_keys skips
-   * whatever the loop above already took. */
-  for (int i = 0; i < num_results; i++)
-    collect_group_keys(results[i].type, result_section(&results[i]), gkeys,
-                       &ngkeys);
-
+  static const enum kasld_addr_type type_order[] = {KASLD_TYPE_VIRT,
+                                                    KASLD_TYPE_PHYS};
   printf("  \"groups\": [\n");
   int first_group = 1;
-  for (int g = 0; g < ngkeys; g++) {
-    /* Metadata-only sections (no leak-group view) have no display name. */
-    if (!section_display_name(gkeys[g].type, gkeys[g].section))
-      continue;
-    if (!first_group)
-      printf(",\n");
-    first_group = 0;
-    render_json_group(gkeys[g].type, gkeys[g].section, gkeys[g].region);
+  for (size_t t = 0; t < sizeof(type_order) / sizeof(type_order[0]); t++) {
+    for (int si = 0; section_order[si]; si++) {
+      enum kasld_region in[REGION__COUNT];
+      const int n = section_regions(type_order[t], section_order[si], in);
+      for (int k = 0; k < n; k++) {
+        struct origin_set from;
+        if (!section_sources(type_order[t], section_order[si], in[k], &from))
+          continue;
+        if (!first_group)
+          printf(",\n");
+        first_group = 0;
+        render_json_group(rep, type_order[t], section_order[si], in[k]);
+      }
+    }
   }
   printf("\n  ],\n");
 
   /* derived — records with conf == CONF_DERIVED */
   printf("  \"derived\": [\n");
   int first_d = 1;
-  for (int i = 0; i < num_results; i++) {
-    const struct result *r = &results[i];
+  for (int i = 0; i < rep->facts.n_results; i++) {
+    const struct result *r = &rep->facts.results[i];
     if (r->conf != CONF_DERIVED)
       continue;
     if (!first_d)

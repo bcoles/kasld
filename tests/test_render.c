@@ -4653,6 +4653,84 @@ static void test_render_text_marks_a_stale_address(void) {
   TH_CHECK(strstr(render_cap, " [interior] (probe_stale, stale)\n") != NULL);
 }
 
+/* A physical RAM record with a known base, credited to `from`. */
+static struct result *stage_ram_record(unsigned long base, const char *from) {
+  struct result *r = push_result();
+  r->type = KASLD_TYPE_PHYS;
+  r->region = REGION_RAM;
+  r->pos = POS_BASE;
+  r->conf = CONF_PARSED;
+  r->lo = base;
+  r->set_mask = LO_SET;
+  add_origin(r, from);
+  return r;
+}
+
+/* How often `what` occurs in the captured output before `end`. */
+static int count_before(const char *what, const char *end) {
+  int n = 0;
+  for (const char *p = render_cap; (p = strstr(p, what)) != NULL && p < end;
+       p++)
+    n++;
+  return n;
+}
+
+/* JSON has a group per type and region with an address that stands, and lists
+ * beside it the ones that do not. Virtual groups come first, every record is in
+ * one group, and it is listed among the derived only where it is one. */
+static void test_render_json_groups_and_derived(void) {
+  struct summary s;
+
+  set_rich_render_state(&s);
+  reset_results();
+  stage_ram_record(0x40000000ul, "probe_ram");
+  stage_directmap_sample(layout.virt_kernel_vas_start + 0x1000000ul,
+                         "probe_live");
+  struct result *stale = stage_directmap_sample(0, "probe_stale");
+  if (in_bounds(stale))
+    stale->sample = ULONG_MAX;
+  struct result *alone = push_result();
+  *alone = *stale;
+  alone->region = REGION_VMALLOC;
+  struct result *derived = stage_ram_record(0x50000000ul, "probe_derived");
+  derived->region = REGION_KERNEL_TEXT;
+  derived->conf = CONF_DERIVED;
+  struct result *text = stage_ram_record(
+      layout.virt_kernel_vas_start + 0x2000000ul, "probe_text");
+  text->type = KASLD_TYPE_VIRT;
+  text->region = REGION_KERNEL_TEXT;
+
+  set_render_mode(OUT_JSON);
+  capture_stdout(wrap_render_summary, &s);
+  set_render_mode(OUT_TEXT);
+
+  const char *dmap =
+      strstr(render_cap, "\"region\": \"directmap\",\n      \"d");
+  const char *ram = strstr(render_cap, "\"region\": \"ram\",\n      \"d");
+  TH_CHECK(dmap && ram && dmap < ram);
+  TH_CHECK(strstr(render_cap, "\"region\": \"vmalloc\"") == NULL);
+  if (!dmap || !ram)
+    return;
+  const char *live = strstr(dmap, "[\"probe_live\"]");
+  const char *gone = strstr(dmap, "[\"probe_stale\"]");
+  TH_CHECK(live &&
+           strncmp(strstr(live, "\"valid\": "), "\"valid\": true", 13) == 0);
+  TH_CHECK(gone &&
+           strncmp(strstr(gone, "\"valid\": "), "\"valid\": false", 14) == 0);
+  TH_CHECK(strstr(ram, "[\"probe_live\"]") == NULL);
+
+  const char *list = strstr(render_cap, "\"derived\": [\n    {\n");
+  TH_CHECK(list != NULL);
+  if (!list)
+    return;
+  TH_CHECK(count_before("    {\n      \"type\": ", list) == 4);
+  TH_CHECK(count_before("},\n    {\n      \"type\": ", list) == 3);
+  TH_CHECK(count_before("\"origins\": [\"", list) == 5);
+  TH_CHECK(count_before("\"via\": ", render_cap + strlen(render_cap)) == 1);
+  TH_CHECK(strstr(list, "50000000\",\n      \"label\": \"kernel_text\"") !=
+           NULL);
+}
+
 /* Verbose text and markdown list the reason each component gave. What foiled a
  * component is named by its gate, and a missing prerequisite by its kind. */
 static void test_render_lists_component_dispositions(void) {
@@ -4690,19 +4768,6 @@ static void test_render_lists_component_dispositions(void) {
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "synthetic_foiled") == NULL);
   set_render_mode(OUT_TEXT);
-}
-
-/* A physical RAM record with a known base, credited to `from`. */
-static struct result *stage_ram_record(unsigned long base, const char *from) {
-  struct result *r = push_result();
-  r->type = KASLD_TYPE_PHYS;
-  r->region = REGION_RAM;
-  r->pos = POS_BASE;
-  r->conf = CONF_PARSED;
-  r->lo = base;
-  r->set_mask = LO_SET;
-  add_origin(r, from);
-  return r;
 }
 
 /* The records of one group come back in address order, and its sources are the
@@ -9166,6 +9231,7 @@ int main(void) {
   RUN(test_render_markdown_counts_components_never_started);
   RUN(test_render_text_follows_the_view);
   RUN(test_render_text_marks_a_stale_address);
+  RUN(test_render_json_groups_and_derived);
   RUN(test_render_lists_component_dispositions);
   RUN(test_section_records_and_sources);
   RUN(test_section_evidence);

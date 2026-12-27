@@ -87,12 +87,11 @@ render/hardening meta meta_get meta_get_all
 render/hardening orchestrator comp_logs kasld_env
 render/hardening orchestrator kasld_origin_name kasld_project_posture
 render/hardening orchestrator num_components out_style
-render/json capture num_results results
 render/json discard kasld_discard_at kasld_discard_count
 render/json discard kasld_discard_reason_name kasld_discard_total
 render/json discard kasld_discard_truncated
 render/json meta meta_get_all
-render/json orchestrator comp_logs kasld_origin_name num_components
+render/json orchestrator comp_logs num_components
 '
 
 NM=${NM:-nm}
