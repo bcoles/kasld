@@ -347,8 +347,27 @@ struct kasld_report_point {
 
 struct kasld_memmap;
 
-/* The report. Sections are added as the migration proceeds; quantities and
- * posture are the first, and the rest (target identity, evidence, map,
+/* What a run states without resolving it: facts about the target, and about the
+ * run itself. Each is known or absent, never bounded, so none has a window, a
+ * grade or a count of candidates. */
+struct kasld_report_facts {
+  /* The kernel's machine name as uname gives it, or NULL where it could not be
+   * read. */
+  const char *machine;
+  /* In bytes, and 0 where nothing established the value -- never a common
+   * default, which is wrong by a factor of sixteen on a 64 KiB kernel. */
+  unsigned long page_size;
+  unsigned long struct_page_bytes;
+  /* The physical memory the records cover, inclusive. A flag says whether there
+   * is any, because memory can start at physical 0. */
+  int has_ram;
+  unsigned long ram_lo, ram_hi;
+  /* Result records left after merging: neither the count components emitted nor
+   * a tally of distinct leaks. */
+  int n_results;
+};
+
+/* The report. Sections are added as the migration proceeds; the rest (evidence,
  * components, environment, notes) follow the same rule -- decided here, drawn
  * there. */
 struct kasld_report {
@@ -364,6 +383,9 @@ struct kasld_report {
   int replay;
   struct kasld_report_quantity quantities[Q__COUNT];
   int n_quantities;
+  /* Filled by kasld_report_facts_build(), after the quantities: the builder of
+   * those starts from an empty report. */
+  struct kasld_report_facts facts;
   /* The address-space model (memmap.h), or NULL where none was built. Held by
    * reference: it is built from this report's resolved windows and from the
    * collected results, which the quantity builder deliberately never sees. */
@@ -469,5 +491,11 @@ void kasld_report_build(struct kasld_resolution_view guaranteed,
                         const struct kasld_report_point *points,
                         unsigned long page_size, enum kasld_posture posture,
                         int replay, struct kasld_report *out);
+
+/* Fill the report's facts from the collected results and scalar facts.
+ * `machine` is the caller's, NULL where it is not known, and is held by
+ * reference. */
+void kasld_report_facts_build(const char *machine,
+                              struct kasld_report_facts *out);
 
 #endif /* KASLD_REPORT_H */

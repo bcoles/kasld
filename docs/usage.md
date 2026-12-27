@@ -641,8 +641,9 @@ omitted, as `[..0xHI]`), or `na` where nothing is known. A bare address is the
 signal to act on, and the absence of a `[` is how to test for it — a window's
 floor is not the base, and translating an address through one gives a wrong
 answer rather than an approximate one. Keys carrying a measurement or a property
-of the run rather than an answer — `arch`, `kaslr`, `entropy`, `pentropy`,
-`dram`, `results` — are always present and follow their own forms.
+of the run rather than an answer — `arch`, `kaslr`, `slots`, `pslots`,
+`pagesize`, `structpage`, `dram`, `results`, `replay` — are always present and
+follow their own forms.
 
 `na` carries the same "no value asserted" guarantee the human formats
 express by omitting a row; `extra/ksymoff` anchors on `text=0x…`, so a

@@ -892,7 +892,7 @@ int render_summary(const struct summary *s, const struct kasld_report *rep) {
     render_json(s);
     break;
   case OUT_ONELINE:
-    render_oneline(s);
+    render_oneline(rep);
     break;
   case OUT_MARKDOWN:
     render_markdown(s);

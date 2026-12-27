@@ -359,6 +359,9 @@ RENDER_SRC     := $(SRC_DIR)/render.c
 # engine nor a renderer -- it is the seam between them, and the only place that
 # decides what a run reports.
 REPORT_SRC     := $(SRC_DIR)/report.c
+# The report's facts, read from the collected records. Apart from report.c so
+# that the builder of the quantities links without them.
+FACTS_SRC      := $(SRC_DIR)/report_facts.c
 # Renderer translation units: one per output mode (text, json, markdown,
 # oneline) plus the SECTION renderers a mode includes rather than replaces
 # (hardening, map). The wildcard means adding either kind (e.g. src/render/
@@ -393,7 +396,7 @@ RULE_SRCS        := $(wildcard $(SRC_DIR)/rules/*.c)
 # to what the orchestrator calls -- leaving a test that passes against code that
 # is no longer there. tests/check-make-deps holds every such rule to this.
 ENGINE_MODEL_SRCS := $(ESTIMATE_SRC) $(QUANTITIES_SRC) $(REGIONS_SRC) \
-                     $(REPORT_SRC) $(MEMMAP_SRC) $(SECTION_SRC)
+                     $(REPORT_SRC) $(FACTS_SRC) $(MEMMAP_SRC) $(SECTION_SRC)
 
 ENGINE_CORE      := $(ESTIMATE_SRC) $(QUANTITIES_SRC) $(EVIDENCE_SRC) $(ENGINE_SRC)
 ENGINE_CORE_SRCS := $(ENGINE_CORE) $(ENGINE_RULES_SRC)
@@ -792,7 +795,7 @@ $(OBJ_DIR)/rule_%.o: $(SRC_DIR)/rules/%.c Makefile | $(OBJ_DIR)
 ORCH_OBJS := $(OBJ_DIR)/orchestrator.o $(OBJ_DIR)/self_exec.o \
     $(OBJ_DIR)/capture.o $(OBJ_DIR)/discard.o $(OBJ_DIR)/meta.o \
     $(OBJ_DIR)/environment.o $(OBJ_DIR)/render.o $(OBJ_DIR)/report.o \
-    $(OBJ_DIR)/memmap.o $(OBJ_DIR)/section_query.o \
+    $(OBJ_DIR)/report_facts.o $(OBJ_DIR)/memmap.o $(OBJ_DIR)/section_query.o \
     $(RENDER_MODE_OBJS) $(OBJ_DIR)/region_info.o $(ENGINE_OBJS)
 
 # The components are linked in, so this link reaches zlib where a component

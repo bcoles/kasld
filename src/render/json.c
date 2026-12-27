@@ -997,8 +997,8 @@ void render_json(const struct summary *s) {
    * a probe where it admits several; sizeof(struct page) comes from BTF alone,
    * so a kernel built without it reports null rather than the common value. */
   {
-    unsigned long ps = resolve_page_size(NULL);
-    unsigned long sp = resolve_struct_page_bytes(NULL);
+    unsigned long ps = rep->facts.page_size;
+    unsigned long sp = rep->facts.struct_page_bytes;
     printf("  \"page_geometry\": {\n");
     if (ps)
       printf("    \"page_size\": %lu,\n", ps);

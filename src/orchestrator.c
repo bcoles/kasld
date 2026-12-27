@@ -3227,6 +3227,8 @@ static int emit_summary(void) {
   module_band = module_band_from(&g_auth_engine);
   compute_kaslr_info(&s, &g_auth_engine, g_have_likely ? &g_likely : NULL,
                      g_have_config ? &g_config : NULL, &g_report);
+  kasld_report_facts_build(kasld_env.have_uts ? kasld_env.uts.machine : NULL,
+                           &g_report.facts);
   kasld_memmap_build(&g_report, &g_memmap);
   g_report.map = &g_memmap;
 #else

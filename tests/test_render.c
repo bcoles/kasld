@@ -40,6 +40,7 @@
 #include "../src/quantities.c"
 #include "../src/region_info.c"
 #include "../src/report.c"
+#include "../src/report_facts.c"
 #include "../src/section_query.c"
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -444,12 +445,20 @@ static int evidence_sources(const char *cap, const char *label,
 static struct kasld_report wrap_render_rep;
 static struct kasld_memmap wrap_render_map;
 
+/* Add the sections built from the collected records, as the orchestrator does
+ * once the quantities are in, and draw the result. */
+static void render_staged_report(const struct summary *s) {
+  kasld_report_facts_build(kasld_env.have_uts ? kasld_env.uts.machine : NULL,
+                           &wrap_render_rep.facts);
+  kasld_memmap_build(&wrap_render_rep, &wrap_render_map);
+  wrap_render_rep.map = &wrap_render_map;
+  render_summary(s, &wrap_render_rep);
+}
+
 static void wrap_render_summary(void *arg) {
   memset(&wrap_render_rep, 0, sizeof(wrap_render_rep));
   test_build_report((const struct summary *)arg, &wrap_render_rep);
-  kasld_memmap_build(&wrap_render_rep, &wrap_render_map);
-  wrap_render_rep.map = &wrap_render_map;
-  render_summary((const struct summary *)arg, &wrap_render_rep);
+  render_staged_report((const struct summary *)arg);
 }
 
 static void set_render_mode(enum out_format f) { out_format = f; }
@@ -1364,9 +1373,7 @@ static void wrap_render_exact_windows(void *arg) {
       wrap_render_rep.quantities[i].guaranteed = t_exact_proven;
       wrap_render_rep.quantities[i].likely = t_exact_likely;
     }
-  kasld_memmap_build(&wrap_render_rep, &wrap_render_map);
-  wrap_render_rep.map = &wrap_render_map;
-  render_summary((const struct summary *)arg, &wrap_render_rep);
+  render_staged_report((const struct summary *)arg);
 }
 
 /* JSON's layout.virt_page_offset is the direct map's base or null. A consumer
@@ -4576,6 +4583,110 @@ static void test_render_oneline_page_size_from_the_axis(void) {
   snprintf(want, sizeof want, " pagesize=%lu", (unsigned long)PAGE_SIZE_MIN);
   TH_CHECK(strstr(render_cap, want) != NULL);
 #endif
+}
+
+/* The report's facts, from records to the line that prints them. */
+static void test_report_facts(void) {
+  struct kasld_report_facts f;
+  struct summary s;
+
+  /* Nothing collected: every fact is absent, except a page size the
+   * architecture settles by itself. */
+  reset_results();
+  reset_comp_logs();
+  stage_likely_reset();
+  num_scalar_facts = 0;
+  memset(&f, 0xff, sizeof(f)); /* the builder clears what it is given */
+  kasld_report_facts_build(NULL, &f);
+  TH_CHECK(f.machine == NULL);
+  TH_CHECK(f.page_size ==
+           (PAGE_SIZE_KNOWN_AT_BUILD ? (unsigned long)PAGE_SIZE_MIN : 0));
+  TH_CHECK(f.struct_page_bytes == 0);
+  TH_CHECK(!f.has_ram);
+  TH_CHECK(f.n_results == 0);
+
+  /* RAM starting at physical 0 is an extent, and it spans every record. A
+   * virtual address is counted among the results and is not RAM. */
+  const struct {
+    enum kasld_addr_type type;
+    enum kasld_region region;
+    unsigned long lo, hi;
+  } recs[] = {
+      {KASLD_TYPE_PHYS, REGION_RAM, 0, 0x3ffffffful},
+      {KASLD_TYPE_PHYS, REGION_RAM, 0x50000000ul, 0x5ffffffful},
+      {KASLD_TYPE_VIRT, REGION_KERNEL_TEXT,
+       (unsigned long)KERNEL_VIRT_TEXT_DEFAULT,
+       (unsigned long)KERNEL_VIRT_TEXT_DEFAULT},
+  };
+  for (size_t i = 0; i < sizeof(recs) / sizeof(recs[0]); i++) {
+    struct result *r = push_result();
+    r->type = recs[i].type;
+    r->region = recs[i].region;
+    r->pos = POS_BASE;
+    r->conf = CONF_PARSED;
+    r->lo = recs[i].lo;
+    r->hi = recs[i].hi;
+    r->set_mask = LO_SET | HI_SET;
+    add_origin(r, "synthetic_test");
+  }
+  /* The most trusted statement wins wherever it stands, and a zero is not one.
+   */
+  const struct {
+    enum kasld_confidence conf;
+    unsigned long value;
+  } said[] = {{CONF_PARSED, 0}, {CONF_HEURISTIC, 56}, {CONF_PARSED, 64}};
+  for (size_t i = 0; i < sizeof(said) / sizeof(said[0]); i++) {
+    memset(&scalar_facts[i], 0, sizeof(scalar_facts[i]));
+    scalar_facts[i].fact = SF_STRUCT_PAGE_BYTES;
+    scalar_facts[i].conf = said[i].conf;
+    scalar_facts[i].value = said[i].value;
+  }
+  scalar_facts[3] = scalar_facts[2];
+  scalar_facts[3].fact = SF_PAGE_SIZE;
+  scalar_facts[3].value = (unsigned long)PAGE_SIZE_MAX;
+  num_scalar_facts = 4;
+  kasld_report_facts_build("testarch", &f);
+  TH_CHECK(strcmp(f.machine, "testarch") == 0);
+  TH_CHECK(f.page_size == (unsigned long)PAGE_SIZE_MAX);
+  TH_CHECK(f.struct_page_bytes == 64);
+  TH_CHECK(f.has_ram && f.ram_lo == 0 && f.ram_hi == 0x5ffffffful);
+  TH_CHECK(f.n_results == 3);
+
+  /* The line prints those facts, and the run's own record of the machine. */
+  char want[96];
+  int saved_uts = kasld_env.have_uts;
+  struct utsname saved_uts_val = kasld_env.uts;
+  memset(&s, 0, sizeof(s));
+  memset(&t_stage, 0, sizeof(t_stage));
+  set_render_mode(OUT_ONELINE);
+  kasld_env.have_uts = 1;
+  snprintf(kasld_env.uts.machine, sizeof(kasld_env.uts.machine), "testarch");
+  capture_stdout(wrap_render_summary, &s);
+  TH_CHECK(strncmp(render_cap, "arch=testarch ", 14) == 0);
+  snprintf(want, sizeof want, " pagesize=%lu structpage=64 dram=[0x0..0x%lx] ",
+           (unsigned long)PAGE_SIZE_MAX, 0x5ffffffful);
+  TH_CHECK(strstr(render_cap, want) != NULL);
+  TH_CHECK(strstr(render_cap, " results=3 ") != NULL);
+  kasld_env.have_uts = 0;
+  capture_stdout(wrap_render_summary, &s);
+  TH_CHECK(strncmp(render_cap, "arch=unknown ", 13) == 0);
+  kasld_env.have_uts = saved_uts;
+  kasld_env.uts = saved_uts_val;
+
+  /* Every posture has its own word. */
+  for (int i = 0; i < 4; i++) {
+    static const char *const word[] = {" kaslr=on ", " kaslr=off ",
+                                       " kaslr=unsupported ", " kaslr=failed "};
+    memset(&s, 0, sizeof(s));
+    s.kaslr.disabled = i == 1;
+    s.kaslr.unsupported = i == 2;
+    s.kaslr.randomization_failed = i == 3;
+    capture_stdout(wrap_render_summary, &s);
+    TH_CHECK(strstr(render_cap, word[i]) != NULL);
+  }
+  set_render_mode(OUT_TEXT);
+  reset_results();
+  num_scalar_facts = 0;
 }
 
 static void test_render_oneline_tokens_are_key_value(void) {
@@ -8024,6 +8135,7 @@ int main(void) {
   RUN(test_render_oneline_set_value_is_not_hex);
   RUN(test_render_oneline_page_geometry_present);
   RUN(test_render_oneline_page_size_from_the_axis);
+  RUN(test_report_facts);
   RUN(test_render_oneline_tokens_are_key_value);
   RUN(test_render_oneline_region_key_needs_one_candidate);
   RUN(test_render_oneline_dmap_is_base_not_interior);

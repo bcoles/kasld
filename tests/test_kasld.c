@@ -49,6 +49,7 @@
 #include "../src/render/map.c"
 #include "../src/render/markdown.c"
 #include "../src/report.c"
+#include "../src/report_facts.c"
 #include "../src/section_query.c"
 
 #include "../src/render/oneline.c"

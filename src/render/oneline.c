@@ -27,8 +27,8 @@
 // those ARE the answer set and endpoints would imply everything between them.
 //
 // Keys carrying a measurement or a property of the run rather than an answer to
-// an unknown — arch, kaslr, slots, pslots, dram, results — are always
-// present and follow the forms described below.
+// an unknown — arch, kaslr, slots, pslots, pagesize, structpage, dram, results,
+// replay — are always present and follow the forms described below.
 //
 // Keys, in order:
 //   arch      kernel machine (uname), or `unknown`
@@ -70,18 +70,18 @@
 //   dram      physical DRAM extent: [0xLO..0xHI]
 //   results   count of merged result records (post-merge wire records — not
 //             the raw component count, nor a distinct "leaks" tally)
+//   replay    yes | no — whether the facts were read from a captured tree
+//             rather than from the running system
 //
-// Cross-file helpers (section_consensus, section_range) are
-// declared in include/kasld/render_internal.h and defined in render.c.
+// Everything on the line comes from the report model, which is the renderer's
+// only argument.
 // ---
 // <bcoles@gmail.com>
 
-#include "include/kasld/internal.h"
 #include "include/kasld/render_internal.h"
 #include "include/kasld/report.h"
 
 #include <stdio.h>
-#include <sys/utsname.h>
 
 /* One quantity, in the line's value grammar.
  *
@@ -170,26 +170,37 @@ static void oneline_slide(const char *key, const struct kasld_report *rep,
          (unsigned long)(q->slide < 0 ? -q->slide : q->slide), q->slide);
 }
 
-void render_oneline(const struct summary *s) {
-  struct utsname u = kasld_env.uts;
-  int have_uname = kasld_env.have_uts;
+/* The posture's word on this line. `failed` is the boot stub attempting KASLR
+ * without a random offset to place with: effective slot entropy 0, position
+ * deterministic per boot. Distinct from `off`, a deliberate opt-out that leaves
+ * the kernel at the link-time default. */
+static const char *posture_word(enum kasld_posture posture) {
+  switch (posture) {
+  case RPOSTURE_UNSUPPORTED:
+    return "unsupported";
+  case RPOSTURE_DISABLED:
+    return "off";
+  case RPOSTURE_FAILED:
+    return "failed";
+  case RPOSTURE_RANDOMIZED:
+    break;
+  }
+  return "on";
+}
 
-  /* arch */
-  printf("arch=%s", have_uname ? u.machine : "unknown");
-
-  /* KASLR state. `failed` is the randomization-failed posture (boot stub
-   * attempted KASLR but produced no random offset — effective slot entropy 0,
-   * position deterministic per boot); distinct from `off` (deliberate opt-out,
-   * kernel at the link-time default). Priority matches the hardening posture:
-   * unsupported > off > failed > on. */
-  if (s->kaslr.unsupported)
-    printf(" kaslr=unsupported");
-  else if (s->kaslr.disabled)
-    printf(" kaslr=off");
-  else if (s->kaslr.randomization_failed)
-    printf(" kaslr=failed");
+/* A byte count, in decimal, or `na` where nothing established it. */
+static void oneline_bytes(const char *key, unsigned long bytes) {
+  if (bytes)
+    printf(" %s=%lu", key, bytes);
   else
-    printf(" kaslr=on");
+    printf(" %s=na", key);
+}
+
+void render_oneline(const struct kasld_report *rep) {
+  const struct kasld_report_facts *facts = &rep->facts;
+
+  printf("arch=%s", facts->machine ? facts->machine : "unknown");
+  printf(" kaslr=%s", posture_word(rep->posture));
 
   /* Virtual image base (_text), _stext, slide, residual entropy — grouped so
    * each `slide=` is unambiguously associated with the preceding text base. On
@@ -198,7 +209,6 @@ void render_oneline(const struct summary *s) {
    * engine-resolved base (a pin, or a concrete base reconciled against the
    * likely window) — never a raw leak consensus, so an interior text sample
    * cannot surface here. `na` when unresolved. */
-  const struct kasld_report *rep = render_report();
   const struct kasld_report_quantity *qv =
       kasld_report_find(rep, Q_VIRT_IMAGE_BASE);
   const struct kasld_report_quantity *qp =
@@ -307,23 +317,10 @@ void render_oneline(const struct summary *s) {
    * probe on the rest, and sizeof(struct page) comes from BTF. A consumer left
    * to assume 4 KiB and 64 bytes is wrong by a factor of sixteen on a 64 KiB
    * kernel, silently. */
-  {
-    unsigned long ps = resolve_page_size(NULL);
-    unsigned long sp = resolve_struct_page_bytes(NULL);
-    if (ps)
-      printf(" pagesize=%lu", ps);
-    else
-      printf(" pagesize=na");
-    if (sp)
-      printf(" structpage=%lu", sp);
-    else
-      printf(" structpage=na");
-  }
+  oneline_bytes("pagesize", facts->page_size);
+  oneline_bytes("structpage", facts->struct_page_bytes);
 
-  /* Physical DRAM extent, in the same bracket form every other span uses. Gate
-   * on either edge being set, not on pdram_lo alone: DRAM legitimately starts
-   * at phys 0 (x86, s390), so a zero base is a real range, not an absent one.
-   * section_range zeroes both edges when nothing matched.
+  /* Physical DRAM extent, in the same bracket form every other span uses.
    *
    * The span's size is not printed beside it. It carried a space -- "(13.0
    * GiB)" -- which made this the one value on a whitespace-separated line that
@@ -331,18 +328,16 @@ void render_oneline(const struct summary *s) {
    * yielded a trailing "GiB)" with no `=` in it. The figure is also derivable
    * from the edges, so nothing is lost that a reader cannot recover, and the
    * human formats print it where there is room to. */
-  unsigned long pdram_lo, pdram_hi;
-  section_range(KASLD_TYPE_PHYS, "dram", REGION_UNKNOWN, &pdram_lo, &pdram_hi);
-  if (pdram_lo || pdram_hi)
-    printf(" dram=[0x%lx..0x%lx]", pdram_lo, pdram_hi ? pdram_hi : pdram_lo);
+  if (facts->has_ram)
+    printf(" dram=[0x%lx..0x%lx]", facts->ram_lo, facts->ram_hi);
   else
     printf(" dram=na");
 
   /* Count of merged result records (always present). */
-  printf(" results=%d", num_results);
+  printf(" results=%d", facts->n_results);
   /* Unconditional, like every other key: this format promises a fixed set so a
    * scraper can match `replay=` without testing for it. */
-  printf(" replay=%s", (rep && rep->replay) ? "yes" : "no");
+  printf(" replay=%s", rep->replay ? "yes" : "no");
 
   printf("\n");
 }
