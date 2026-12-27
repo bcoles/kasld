@@ -50,6 +50,7 @@
 #include "../src/render/markdown.c"
 #include "../src/report.c"
 #include "../src/report_components.c"
+#include "../src/report_environment.c"
 #include "../src/report_facts.c"
 #include "../src/section_query.c"
 

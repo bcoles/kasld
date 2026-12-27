@@ -211,9 +211,6 @@ const struct kasld_oracle kasld_oracles[KASLD_N_ORACLES] = {
     {"/boot/config-", "/boot/config", ORACLE_PROBE_RELEASE, 0},
 };
 
-/* Held-cap → the kasld leak it unlocks. Bit numbers are the stable capability
- * ABI (linux/capability.h): CAP_SYS_RAWIO=17, CAP_SYS_ADMIN=21, CAP_SYSLOG=34,
- * CAP_PERFMON=38, CAP_BPF=39. Each maps to a real component. */
 /* Groups that gate a source kasld reads. The Android ids are the reason this
  * table exists: `readproc` decides whether /proc/<pid> entries of other tasks
  * are visible at all under hidepid, and `radio` owns /proc/cmdline at 0440. */
@@ -225,20 +222,6 @@ const struct kasld_group_gate kasld_group_gates[KASLD_N_GROUP_GATES] = {
     {3009, "readproc", 1, "other tasks' /proc entries under hidepid"},
     {3012, "readtracefs", 1,
      "tracefs printk_formats / available_filter_functions_addrs"},
-};
-
-const char *kasld_group_name(const struct kasld_vantage *v, int i) {
-  if (i < 0 || i >= v->ngroups || !v->group_names[i][0])
-    return NULL;
-  return v->group_names[i];
-}
-
-const struct kasld_cap_leak kasld_cap_leaks[KASLD_N_CAP_LEAKS] = {
-    {17, "CAP_SYS_RAWIO", "/proc/kcore image base and direct map"},
-    {21, "CAP_SYS_ADMIN", "/proc/iomem physical addresses"},
-    {34, "CAP_SYSLOG", "/proc/kallsyms (kptr_restrict unmasked)"},
-    {38, "CAP_PERFMON", "perf_event_open kernel sampling"},
-    {39, "CAP_BPF", "BPF verifier-log pointer"},
 };
 
 /* Detect whether the run is inside a container and, if so, the runtime. All
@@ -804,66 +787,6 @@ void kasld_gather_vantage(struct kasld_vantage *v) {
   char enf[16];
   if (read_proc_line("/sys/fs/selinux/enforce", enf, sizeof(enf)) == 0)
     v->selinux = enf[0] == '1' ? SELINUX_ENFORCING : SELINUX_PERMISSIVE;
-}
-
-/* An AppArmor profile is reported as "<profile> (<mode>)"; SELinux contexts
- * carry no parenthesised mode. Only enforce mode denies. */
-static int apparmor_enforcing(const char *ctx) {
-  return ctx[0] && strstr(ctx, "(enforce)") != NULL;
-}
-
-int kasld_vantage_mac_enforcing(const struct kasld_vantage *v) {
-  return v->selinux == SELINUX_ENFORCING || apparmor_enforcing(v->sec_context);
-}
-
-const char *kasld_vantage_lsm_str(const struct kasld_vantage *v, char *out,
-                                  size_t outsz) {
-  const char *mode = v->selinux == SELINUX_ENFORCING    ? "enforcing"
-                     : v->selinux == SELINUX_PERMISSIVE ? "permissive"
-                                                        : NULL;
-  if (v->lsm_list[0] && mode)
-    snprintf(out, outsz, "%s (selinux %s)", v->lsm_list, mode);
-  else if (v->lsm_list[0])
-    snprintf(out, outsz, "%s", v->lsm_list);
-  else if (mode)
-    snprintf(out, outsz, "selinux (%s)", mode);
-  else
-    snprintf(out, outsz, "unknown");
-  return out;
-}
-
-/* Confined = the confinement detail is meaningful; otherwise the values are
- * unprivileged defaults, not restrictions (see print_confinement). */
-int kasld_vantage_confined(const struct kasld_vantage *v) {
-  return v->container != NULL || v->seccomp > 0 || v->no_new_privs == 1 ||
-         v->userns == KASLD_USERNS_NESTED || kasld_vantage_mac_enforcing(v);
-}
-
-const char *kasld_vantage_caps(const struct kasld_vantage *v, char *out,
-                               size_t outsz) {
-  if (!v->have_caps)
-    return NULL;
-  /* A set held in a nested namespace is qualified where it is named, because
-   * the kernel checks that gate these sources consult the initial one: the
-   * difference is between holding a capability and holding one that counts. */
-  const char *ns = v->userns == KASLD_USERNS_NESTED ? " (user namespace only)"
-                   : v->userns == KASLD_USERNS_UNKNOWN && v->cap_eff
-                       ? " (namespace unknown)"
-                       : "";
-  if (v->cap_eff == 0)
-    snprintf(out, outsz, "none");
-  else if (v->cap_eff == v->cap_bnd)
-    snprintf(out, outsz, "full%s", ns);
-  else
-    snprintf(out, outsz, "0x%llx%s", v->cap_eff, ns);
-  return out;
-}
-
-const char *kasld_vantage_seccomp_str(int seccomp) {
-  return seccomp == 0   ? "none"
-         : seccomp == 1 ? "strict"
-         : seccomp == 2 ? "filter"
-                        : "unknown";
 }
 
 void kasld_env_snapshot(void) {

@@ -13,6 +13,7 @@
 #include "include/kasld/render_internal.h"
 #include "include/kasld/report.h"
 #include "include/kasld/report_components.h"
+#include "include/kasld/report_environment.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -1362,31 +1363,6 @@ static void print_hardening_value(const char *label, int value) {
  * host their values (Seccomp: none, caps: none, no_new_privs: no) are the
  * DEFAULTS, not restrictions — printing them there reads as confinement where
  * there is none, so they are suppressed and only the container status shows. */
-/* List the cap-gated leaks the effective cap set unlocks (one line each), or
- * nothing if none apply. Shown regardless of confinement: a held cap is a real
- * reachability fact whether or not the process is otherwise restricted. */
-static void print_cap_reachable_leaks(const struct kasld_vantage *v) {
-  if (!v->have_caps)
-    return;
-  /* Every source listed here checks the initial user namespace, so a set held
-   * in a nested one reaches none of them. The held set is still reported
-   * beside the confinement a nested namespace is; what is withheld is the
-   * claim that it unlocks anything. */
-  if (v->userns != KASLD_USERNS_INITIAL)
-    return;
-  int shown = 0;
-  for (int i = 0; i < KASLD_N_CAP_LEAKS; i++) {
-    if (!((v->cap_eff >> kasld_cap_leaks[i].bit) & 1ull))
-      continue;
-    if (!shown) {
-      printf("Cap-reachable leaks:\n");
-      shown = 1;
-    }
-    printf("  %-16s -> %s\n", kasld_cap_leaks[i].cap,
-           kasld_cap_leaks[i].source);
-  }
-}
-
 static void print_confinement(const struct kasld_vantage *v) {
   printf("%-30s%s\n", "Container:", v->container ? v->container : "none");
   char lsmbuf[224];
@@ -1448,7 +1424,12 @@ static void print_confinement(const struct kasld_vantage *v) {
       printf("%-30s%s\n",
              "No new privileges:", v->no_new_privs == 1 ? "yes" : "no");
   }
-  print_cap_reachable_leaks(v);
+  const struct kasld_cap_leak *open[KASLD_N_CAP_LEAKS];
+  const int n_open = kasld_vantage_cap_leaks(v, open);
+  if (n_open)
+    printf("Cap-reachable leaks:\n");
+  for (int i = 0; i < n_open; i++)
+    printf("  %-16s -> %s\n", open[i]->cap, open[i]->source);
 }
 
 /* `replay` is the caller's: this block renders BEFORE the components run, so

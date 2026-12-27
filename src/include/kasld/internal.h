@@ -863,32 +863,15 @@ struct kasld_vantage {
   char group_names[KASLD_N_GROUPS][64];
 };
 void kasld_gather_vantage(struct kasld_vantage *v);
-/* Confined = the confinement detail is meaningful (else the values are the
- * unprivileged defaults). Renderers use this to suppress a misleading block. */
-int kasld_vantage_confined(const struct kasld_vantage *v);
-/* Format cap_eff as "none"/"full"/"0x…"; out must hold >= 19 bytes. */
-const char *kasld_vantage_caps(const struct kasld_vantage *v, char *out,
-                               size_t outsz);
-/* 1 when a mandatory access control policy is actively confining this process:
- * SELinux enforcing, or an AppArmor profile in enforce mode. A permissive
- * policy logs but does not deny, so it is not confinement. Unknown reads as 0 —
- * the tool never claims a denial came from an LSM it could not observe. */
-int kasld_vantage_mac_enforcing(const struct kasld_vantage *v);
-/* Format the MAC posture for display: the securityfs LSM list when readable,
- * else the SELinux mode, else "unknown" — never "none", which an unprivileged
- * vantage cannot establish. Returns out. */
-const char *kasld_vantage_lsm_str(const struct kasld_vantage *v, char *out,
-                                  size_t outsz);
-/* seccomp mode 0/1/2 → "none"/"strict"/"filter" (else "unknown"). */
-const char *kasld_vantage_seccomp_str(int seccomp);
 
-/* Group → the kasld leak source it gates. The complement to kasld_cap_leaks
- * for the discretionary half: several sources answer to group membership alone,
- * and on Android the ids that matter cannot be named by a name lookup at all —
- * /etc/group is present but EMPTY there, the ids being compiled into bionic, so
- * a build against any other libc resolves nothing. This table names the ones
- * whose absence or presence changes what kasld can read; every other group is
- * reported by number, which is what the kernel checks anyway. */
+/* Group → the kasld leak source it gates. The discretionary complement to the
+ * sources a capability opens (report_environment.h): several sources answer to
+ * group membership alone, and on Android the ids that matter cannot be named by
+ * a name lookup at all — /etc/group is present but EMPTY there, the ids being
+ * compiled into bionic, so a build against any other libc resolves nothing.
+ * This table names the ones whose absence or presence changes what kasld can
+ * read; every other group is reported by number, which is what the kernel
+ * checks anyway. */
 struct kasld_group_gate {
   unsigned long gid;
   const char *name;
@@ -903,28 +886,6 @@ struct kasld_group_gate {
 };
 #define KASLD_N_GROUP_GATES 6
 extern const struct kasld_group_gate kasld_group_gates[KASLD_N_GROUP_GATES];
-
-/* The name of the vantage's `i`th supplementary group, or NULL when nothing
- * could name it and the caller should print the number alone. Resolved when the
- * vantage was taken — from /etc/group in the tree being analysed (so an offline
- * replay names THAT tree's groups, which getgrgid would not), falling back to
- * the gate table above for the ids kasld knows gate one of its own sources, the
- * set Android cannot name with its /etc/group empty. Shared so the text and
- * markdown documents cannot drift apart on what they name. */
-const char *kasld_group_name(const struct kasld_vantage *v, int i);
-
-/* Effective-capability → the kasld leak source it unlocks. Reported from the
- * vantage cap_eff so the confinement view also answers "which cap-gated leaks
- * are reachable here" — the recon complement to the readable-oracle matrix,
- * covering the non-file leaks (perf / bpf) too. `bit` is the capability number
- * (linux/capability.h, stable ABI). */
-struct kasld_cap_leak {
-  int bit;
-  const char *cap;    /* "CAP_SYS_RAWIO" */
-  const char *source; /* the kasld source it grants */
-};
-#define KASLD_N_CAP_LEAKS 5
-extern const struct kasld_cap_leak kasld_cap_leaks[KASLD_N_CAP_LEAKS];
 
 /* The observing environment, taken once before the first component runs.
  *

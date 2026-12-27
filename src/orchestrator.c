@@ -3198,6 +3198,7 @@ static int emit_summary(void) {
                            &g_report.facts);
   kasld_report_components_build(comp_logs, num_components, &g_components);
   g_report.components = &g_components;
+  g_report.environment = &kasld_env;
   kasld_memmap_build(&g_report, &g_memmap);
   g_report.map = &g_memmap;
 #else

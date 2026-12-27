@@ -12,6 +12,7 @@
 #include "include/kasld/internal.h"
 #include "include/kasld/render_internal.h"
 #include "include/kasld/report.h"
+#include "include/kasld/report_environment.h"
 
 #include <stdio.h>
 #include <string.h>

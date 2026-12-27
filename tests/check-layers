@@ -55,7 +55,8 @@ LAYERS='
 vocabulary quantities region_info
 acquisition capture discard meta environment
 engine evidence estimate engine engine_rules rules/*
-model report report_facts report_components memmap section_query
+model report report_facts report_components report_environment memmap
+model section_query
 render render render/base render/hardening render/json render/map
 render render/markdown render/oneline render/text
 orchestration orchestrator self_exec
@@ -81,8 +82,7 @@ environment orchestrator kasld_env
 section_query orchestrator module_band result_in_bounds
 render capture num_results num_scalar_facts results scalar_facts
 render/hardening capture num_scalar_facts scalar_facts
-render/hardening environment kasld_group_name kasld_oracles
-render/hardening environment kasld_vantage_mac_enforcing
+render/hardening environment kasld_oracles
 render/hardening meta meta_get meta_get_all
 render/hardening orchestrator comp_logs kasld_env
 render/hardening orchestrator kasld_origin_name kasld_project_posture
@@ -91,21 +91,13 @@ render/json capture num_results results
 render/json discard kasld_discard_at kasld_discard_count
 render/json discard kasld_discard_reason_name kasld_discard_total
 render/json discard kasld_discard_truncated
-render/json environment kasld_cap_leaks kasld_group_gates kasld_group_name
-render/json environment kasld_vantage_caps kasld_vantage_mac_enforcing
-render/json environment kasld_vantage_seccomp_str
+render/json environment kasld_group_gates
 render/json meta meta_get_all
 render/json orchestrator comp_logs kasld_env kasld_origin_name
 render/json orchestrator num_components verbose
-render/markdown environment kasld_cap_leaks kasld_group_name
-render/markdown environment kasld_vantage_caps kasld_vantage_confined
-render/markdown environment kasld_vantage_lsm_str kasld_vantage_seccomp_str
-render/markdown orchestrator kasld_env
 render/text capture conf_weight num_results num_scalar_facts results
 render/text capture scalar_facts
-render/text environment kasld_cap_leaks kasld_group_name kasld_oracles
-render/text environment kasld_vantage_caps kasld_vantage_confined
-render/text environment kasld_vantage_lsm_str kasld_vantage_seccomp_str
+render/text environment kasld_oracles
 render/text orchestrator hardening_mode kasld_env
 render/text orchestrator kasld_origin_name map_mode quiet
 render/text orchestrator out_style verbose

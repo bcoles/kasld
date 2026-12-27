@@ -41,6 +41,7 @@
 #include "../src/region_info.c"
 #include "../src/report.c"
 #include "../src/report_components.c"
+#include "../src/report_environment.c"
 #include "../src/report_facts.c"
 #include "../src/section_query.c"
 #pragma GCC diagnostic push
@@ -493,6 +494,7 @@ static void render_staged_report(const struct summary *s) {
   kasld_report_components_build(comp_logs, num_components,
                                 &wrap_render_components);
   wrap_render_rep.components = &wrap_render_components;
+  wrap_render_rep.environment = &kasld_env;
   kasld_memmap_build(&wrap_render_rep, &wrap_render_map);
   wrap_render_rep.map = &wrap_render_map;
   const struct kasld_view view = run_view();
@@ -7340,6 +7342,98 @@ static void hr_stage_vantage(int have_caps, unsigned long long cap_eff) {
              kasld_oracles[i].path);
 }
 
+/* A held capability opens a source only where it is effective in the initial
+ * user namespace. Anywhere else, or where the set was never read, it opens
+ * none. */
+static void test_vantage_cap_leaks(void) {
+  const struct kasld_cap_leak *open[KASLD_N_CAP_LEAKS];
+  struct kasld_vantage v;
+
+  memset(&v, 0, sizeof(v));
+  v.have_caps = 1;
+  v.userns = KASLD_USERNS_INITIAL;
+  TH_CHECK(kasld_vantage_cap_leaks(&v, open) == 0);
+  v.cap_eff = (1ull << 38) | (1ull << 34) | (1ull << 5);
+  TH_CHECK(kasld_vantage_cap_leaks(&v, open) == 2);
+  TH_CHECK(strcmp(open[0]->cap, "CAP_SYSLOG") == 0);
+  TH_CHECK(strcmp(open[1]->cap, "CAP_PERFMON") == 0);
+  v.cap_eff = ~0ull;
+  TH_CHECK(kasld_vantage_cap_leaks(&v, open) == KASLD_N_CAP_LEAKS);
+
+  v.userns = KASLD_USERNS_NESTED;
+  TH_CHECK(kasld_vantage_cap_leaks(&v, open) == 0);
+  v.userns = KASLD_USERNS_UNKNOWN;
+  TH_CHECK(kasld_vantage_cap_leaks(&v, open) == 0);
+  v.userns = KASLD_USERNS_INITIAL;
+  v.have_caps = 0;
+  TH_CHECK(kasld_vantage_cap_leaks(&v, open) == 0);
+}
+
+/* The three documents that describe the environment state the same vantage. */
+static void test_render_environment_in_every_format(void) {
+  struct kasld_environment saved = kasld_env;
+  struct summary s;
+  int replay = 0;
+
+  set_rich_render_state(&s);
+  hr_stage_vantage(1, 1ull << 34);
+  struct kasld_vantage *v = &kasld_env.vantage;
+  v->container = "podman";
+  v->seccomp = 2;
+  v->have_ids = 1;
+  v->uid = v->euid = 1000;
+  v->gid = v->egid = 1001;
+  v->ngroups = 2;
+  v->groups[0] = 4;
+  snprintf(v->group_names[0], sizeof(v->group_names[0]), "adm");
+  v->groups[1] = 4242;
+  v->group_names[1][0] = '\0';
+  kasld_env.have_uts = 1;
+  snprintf(kasld_env.uts.release, sizeof(kasld_env.uts.release), "9.9.9-test");
+  snprintf(kasld_env.uts.machine, sizeof(kasld_env.uts.machine), "testarch");
+  kasld_env.uts.version[0] = '\0';
+
+  set_render_mode(OUT_MARKDOWN);
+  capture_stdout(wrap_render_summary, &s);
+  TH_CHECK(strstr(render_cap, "**Kernel:** 9.9.9-test (testarch)\n") != NULL);
+  TH_CHECK(strstr(render_cap, "| Container | podman |\n") != NULL);
+  TH_CHECK(strstr(render_cap,
+                  "| Identity | uid=1000 gid=1001 |\n"
+                  "| Supplementary groups | 4(adm),4242 |\n"
+                  "| Seccomp | filter |\n"
+                  "| Effective capabilities | 0x400000000 |\n") != NULL);
+  TH_CHECK(strstr(render_cap, "Capability-reachable leaks:\n\n"
+                              "- `CAP_SYSLOG` ") != NULL);
+  TH_CHECK(strstr(render_cap, "`CAP_BPF`") == NULL);
+
+  set_render_mode(OUT_JSON);
+  capture_stdout(wrap_render_summary, &s);
+  TH_CHECK(strstr(render_cap, "\"cap_reachable_leaks\": [\n"
+                              "      {\"capability\": \"CAP_SYSLOG\", "
+                              "\"source\": ") != NULL);
+  TH_CHECK(strstr(render_cap, "CAP_BPF") == NULL);
+  v->userns = KASLD_USERNS_NESTED;
+  capture_stdout(wrap_render_summary, &s);
+  TH_CHECK(strstr(render_cap, "\"cap_reachable_leaks\": []\n") != NULL);
+  v->userns = KASLD_USERNS_INITIAL;
+
+  set_render_mode(OUT_TEXT);
+  capture_stdout(wrap_render_system_config, &replay);
+  TH_CHECK(strstr(render_cap, "4(adm),4242\n") != NULL);
+  TH_CHECK(strstr(render_cap, "Cap-reachable leaks:\n"
+                              "  CAP_SYSLOG       -> ") != NULL);
+  TH_CHECK(strstr(render_cap, "CAP_BPF") == NULL);
+
+  /* Nothing named the kernel, so no line claims to. */
+  kasld_env.have_uts = 0;
+  set_render_mode(OUT_MARKDOWN);
+  capture_stdout(wrap_render_summary, &s);
+  TH_CHECK(strstr(render_cap, "**Kernel:**") == NULL);
+  TH_CHECK(strstr(render_cap, "| Container | podman |\n") != NULL);
+  set_render_mode(OUT_TEXT);
+  kasld_env = saved;
+}
+
 static const struct hr_gate *hr_dmesg_gate(const struct hardening_report *r) {
   for (int i = 0; i < r->n_gates; i++)
     if (strcmp(r->gates[i].display, "kernel.dmesg_restrict") == 0)
@@ -8733,6 +8827,8 @@ int main(void) {
   RUN(test_build_hardening_report);
   RUN(test_render_system_config_confinement_without_identity);
   RUN(test_render_system_config_identity_when_known);
+  RUN(test_vantage_cap_leaks);
+  RUN(test_render_environment_in_every_format);
   RUN(test_hardening_posture_kaslr_disabled);
   RUN(test_hardening_zero_valued_fact_is_not_an_opt_out);
   RUN(test_hardening_disabled_outranks_randomization_failed);

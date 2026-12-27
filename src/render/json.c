@@ -13,6 +13,7 @@
 #include "include/kasld/render_internal.h"
 #include "include/kasld/report.h"
 #include "include/kasld/report_components.h"
+#include "include/kasld/report_environment.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -476,19 +477,15 @@ static void render_environment_json(void) {
   /* Cap-gated leaks the effective cap set unlocks — the recon complement to
    * readable_oracles (covers the non-file leaks too). Empty when none apply. */
   printf("    \"cap_reachable_leaks\": [");
-  int first = 1;
-  for (int i = 0; v->have_caps && v->userns == KASLD_USERNS_INITIAL &&
-                  i < KASLD_N_CAP_LEAKS;
-       i++) {
-    if (!((v->cap_eff >> kasld_cap_leaks[i].bit) & 1ull))
-      continue;
-    printf("%s\n      {\"capability\": \"%s\", \"source\": ", first ? "" : ",",
-           kasld_cap_leaks[i].cap);
-    json_print_escaped(kasld_cap_leaks[i].source);
+  const struct kasld_cap_leak *open[KASLD_N_CAP_LEAKS];
+  const int n_open = kasld_vantage_cap_leaks(v, open);
+  for (int i = 0; i < n_open; i++) {
+    printf("%s\n      {\"capability\": \"%s\", \"source\": ", i ? "," : "",
+           open[i]->cap);
+    json_print_escaped(open[i]->source);
     printf("}");
-    first = 0;
   }
-  printf(first ? "]\n" : "\n    ]\n");
+  printf(n_open ? "\n    ]\n" : "]\n");
   printf("  },\n");
 }
 

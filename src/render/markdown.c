@@ -13,6 +13,7 @@
 #include "include/kasld/render_internal.h"
 #include "include/kasld/report.h"
 #include "include/kasld/report_components.h"
+#include "include/kasld/report_environment.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -177,8 +178,9 @@ static void md_default_remark(unsigned long default_base) {
  * block: the confinement rows appear only when actually confined (otherwise the
  * values are unprivileged defaults, not restrictions). Oracle readability
  * always shown, as it is the core recon context of a report. */
-static void render_environment_markdown(const struct kasld_style *style) {
-  const struct kasld_vantage *v = &kasld_env.vantage;
+static void render_environment_markdown(const struct kasld_environment *env,
+                                        const struct kasld_style *style) {
+  const struct kasld_vantage *v = &env->vantage;
 
   printf("## Environment\n\n");
   printf("| Property | Value |\n");
@@ -226,35 +228,25 @@ static void render_environment_markdown(const struct kasld_style *style) {
            kasld_oracle_answer(v->oracle_access[i]));
   printf("\n");
 
-  /* Cap-gated leaks the effective cap set unlocks (if any). Withheld where the
-   * set is not the one these sources check -- see print_cap_reachable_leaks. */
-  int shown = 0;
-  for (int i = 0; v->have_caps && v->userns == KASLD_USERNS_INITIAL &&
-                  i < KASLD_N_CAP_LEAKS;
-       i++) {
-    if (!((v->cap_eff >> kasld_cap_leaks[i].bit) & 1ull))
-      continue;
-    if (!shown) {
-      printf("Capability-reachable leaks:\n\n");
-      shown = 1;
-    }
-    printf("- `%s` %s %s\n", kasld_cap_leaks[i].cap, STYLE_ARROW(style),
-           kasld_cap_leaks[i].source);
-  }
-  if (shown)
+  const struct kasld_cap_leak *open[KASLD_N_CAP_LEAKS];
+  const int n_open = kasld_vantage_cap_leaks(v, open);
+  if (n_open)
+    printf("Capability-reachable leaks:\n\n");
+  for (int i = 0; i < n_open; i++)
+    printf("- `%s` %s %s\n", open[i]->cap, STYLE_ARROW(style), open[i]->source);
+  if (n_open)
     printf("\n");
 }
 
 void render_markdown(const struct kasld_report *rep,
                      const struct kasld_view *view) {
-  struct utsname u = kasld_env.uts;
-  int have_uname = kasld_env.have_uts;
+  const struct utsname *u = &rep->environment->uts;
 
   /* Header info */
   printf("# KASLD Results\n\n");
-  if (have_uname)
-    printf("**Kernel:** %s (%s%s%s)%s\n\n", u.release, u.machine,
-           u.version[0] ? ", " : "", u.version,
+  if (rep->environment->have_uts)
+    printf("**Kernel:** %s (%s%s%s)%s\n\n", u->release, u->machine,
+           u->version[0] ? ", " : "", u->version,
            rep->replay ? " — *replayed capture*" : "");
 
   /* Component outcome summary */
@@ -548,7 +540,7 @@ void render_markdown(const struct kasld_report *rep,
     printf("\n");
   }
 
-  render_environment_markdown(&view->style);
+  render_environment_markdown(rep->environment, &view->style);
 
   /* Hardening assessment (-H): same model as the text/json renderers. */
   if (view->hardening)

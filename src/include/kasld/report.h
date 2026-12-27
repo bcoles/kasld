@@ -382,9 +382,8 @@ struct kasld_report_facts {
   int n_derived;
 };
 
-/* The report. Sections are added as the migration proceeds; the rest
- * (environment, notes) follow the same rule -- decided here, drawn
- * there. */
+/* The report. Sections are added as the migration proceeds; the notes follow
+ * the same rule -- decided here, drawn there. */
 struct kasld_report {
   enum kasld_posture posture;
   /* The facts behind this report were read from a redirected tree rather than
@@ -404,6 +403,9 @@ struct kasld_report {
   /* How the components fared (report_components.h), or NULL where that was not
    * built. */
   const struct kasld_report_components *components;
+  /* The environment the run observed from, taken before the first component
+   * ran. Held by reference. */
+  const struct kasld_environment *environment;
   /* The address-space model (memmap.h), or NULL where none was built. Held by
    * reference: it is built from this report's resolved windows and from the
    * collected results, which the quantity builder deliberately never sees. */
