@@ -51,9 +51,31 @@ static void test_both_fields_come_from_the_capture(void) {
   TH_CHECK(strcmp(u.version, host.version) != 0);
 }
 
-/* .machine is the emulated arch under qemu-user and compile-time on native;
- * /proc/version does not carry it and must not disturb it. */
-static void test_machine_is_left_alone(void) {
+/* The machine is the captured one where the tree states it. An i686 capture is
+ * read by a 32-bit build on an x86_64 host, whose uname(2) says x86_64. */
+static void test_machine_comes_from_the_capture(void) {
+  struct utsname u, host;
+  const char *bad[] = {"", "\n", "two words\n", "x\",\"y\n", "a\033[2J\n"};
+  stage_version(STAGED_LINE);
+  TH_CHECK(uname(&host) == 0);
+  th_sysroot_write("/proc/sys/kernel/arch", "testarch_64\n");
+  TH_CHECK(kasld_uname(&u) == 0);
+  TH_CHECK(strcmp(u.machine, "testarch_64") == 0);
+  TH_CHECK(strcmp(u.release, STAGED_RELEASE) == 0);
+
+  /* Every format prints the name as it stands, so what is not one is refused.
+   */
+  for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+    th_sysroot_write("/proc/sys/kernel/arch", bad[i]);
+    TH_CHECK(kasld_uname(&u) == 0);
+    TH_CHECK(strcmp(u.machine, host.machine) == 0);
+  }
+  th_sysroot_rm("/proc/sys/kernel/arch");
+}
+
+/* /proc/version does not carry the machine, so a tree with nothing else to say
+ * leaves uname(2)'s answer standing. */
+static void test_machine_unstated_is_left_alone(void) {
   struct utsname u, host;
   stage_version(STAGED_LINE);
   TH_CHECK(uname(&host) == 0);
@@ -130,8 +152,8 @@ static void test_absent_version_identifies_nothing(void) {
   TH_CHECK(strcmp(u.release, host.release) != 0);
 }
 
-/* .machine describes the binary doing the reading -- the emulated arch under
- * qemu, compile-time on native -- so it is true either way and is kept. */
+/* A capture that states neither a version nor a machine leaves .machine as
+ * uname(2) gave it. */
 static void test_machine_survives_an_unidentified_capture(void) {
   struct utsname u, host;
   stage_version(NULL);
@@ -216,7 +238,8 @@ int main(void) {
 
   BEGIN_CATEGORY("captured build");
   RUN(test_both_fields_come_from_the_capture);
-  RUN(test_machine_is_left_alone);
+  RUN(test_machine_comes_from_the_capture);
+  RUN(test_machine_unstated_is_left_alone);
   RUN(test_compiler_version_is_not_the_release);
   RUN(test_long_version_clips_to_the_uname_field);
 

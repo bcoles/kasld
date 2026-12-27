@@ -615,7 +615,7 @@ arch=x86_64 kaslr=on text=0xffffffffa2e00000 stext=na slide=+0x21e00000(56832819
 
 | Key | Meaning |
 | --- | --- |
-| `arch` | kernel machine (`uname`), or `unknown` |
+| `arch` | kernel machine (`uname`), or `unknown`. On a replay, the captured kernel's |
 | `kaslr` | `on` \| `off` \| `unsupported` \| `failed` (`failed` = randomization failed at boot: effective 0 bits, deterministic per boot — distinct from `off`, a deliberate opt-out at the link-time default) |
 | `text` | virtual image base (`_text`); engine-resolved, never a leak. This is the best concrete answer, which may rest on a sub-floor signal; the line carries no speculative marker, so read `slots` alongside it — `slots=1` means one surviving candidate, i.e. proven |
 | `stext` | virtual `_stext`, when it differs from the image base |

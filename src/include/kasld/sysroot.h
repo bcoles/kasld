@@ -269,6 +269,25 @@ kasld_uname_from_proc_version(struct utsname *u) {
   return 0;
 }
 
+/* Take the machine name from the capture, where it states one, in the file the
+ * kernel publishes it in (kernel.arch). extra/prepare-bundle writes that file
+ * for a kernel too old to have it, from the name the bundle recorded.
+ *
+ * The name is printed in every output format, so text holding anything but the
+ * characters of a machine name is not one, and the field is left alone. */
+__attribute__((unused)) static void
+kasld_uname_machine_from_capture(struct utsname *u) {
+  char line[sizeof(u->machine)];
+  size_t n;
+
+  if (kasld_read_file_line("/proc/sys/kernel/arch", line, sizeof(line)) != 0)
+    return;
+  n = strspn(line, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                   "0123456789_.-");
+  if (n > 0 && line[n] == '\0')
+    memcpy(u->machine, line, n + 1);
+}
+
 /* uname(2) with the kernel identity taken from the tree under analysis.
  *
  * Components build release-named /boot paths (vmlinuz-<rel>, config-<rel>,
@@ -292,11 +311,12 @@ kasld_uname_from_proc_version(struct utsname *u) {
  * sources build their path out of the release. Ignored in that case, and the
  * orchestrator says so once.
  *
- * With neither set (normal runs) => exact uname() pass-through. .machine is
- * never overridden: it is the emulated arch under qemu, and compile-time on
- * native. .nodename follows the release: it names the machine the facts came
- * from, so a capture leaves it empty rather than holding the analysing
- * host's. */
+ * With neither set (normal runs) => exact uname() pass-through. .machine is the
+ * captured one where the tree states it. Otherwise it stays uname(2)'s: the
+ * emulated arch under qemu, and the analysing host's on native, which can
+ * differ from the capture's (x86_64 for an i686 one). .nodename follows the
+ * release: it names the machine the facts came from, so a capture leaves it
+ * empty rather than holding the analysing host's. */
 __attribute__((unused)) static int kasld_uname(struct utsname *u) {
   int rc = uname(u);
   if (rc == 0) {
@@ -312,9 +332,7 @@ __attribute__((unused)) static int kasld_uname(struct utsname *u) {
      * on the release gives up, and the formats present the identity as
      * unknown. The run fails outright only when nothing identifies the
      * capture; KASLD_UNAME_RELEASE supplying the release keeps it usable, with
-     * the version still unknown. .machine is left alone throughout: it is the
-     * emulated arch under qemu and compile-time on native, so it describes the
-     * binary doing the reading in either case. */
+     * the version still unknown. */
     if (kasld_fact_source() == KASLD_FACTS_CAPTURE &&
         kasld_uname_from_proc_version(u) != 0) {
       memset(u->release, 0, sizeof(u->release));
@@ -331,8 +349,10 @@ __attribute__((unused)) static int kasld_uname(struct utsname *u) {
      * case where uname(2)'s answer is the captured machine's. Left holding the
      * analysing host's, a replayed report would name a machine that was never
      * measured. Consumers read it as absent. */
-    if (kasld_fact_source() == KASLD_FACTS_CAPTURE)
+    if (kasld_fact_source() == KASLD_FACTS_CAPTURE) {
       memset(u->nodename, 0, sizeof(u->nodename));
+      kasld_uname_machine_from_capture(u);
+    }
 
     if (have_rel) {
       size_t n = sizeof(u->release) - 1;

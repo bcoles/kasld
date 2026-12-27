@@ -22,12 +22,14 @@
 # fewer. This is that recipe, in one place, so a harness and an operator
 # prepare a bundle the same way.
 #
-# The recipe has an argument the bundle carries and the sysroot does not: WHICH
-# kasld reads it. Nothing a kernel exposes names the machine it ran on, so that
-# lives in the bundle's meta.txt beside the sysroot, and a prepared tree stands
-# apart from it. The architecture is printed here so an operator can choose the
-# build rather than guess it; kasld itself notices only when it is reading a
-# capture still sitting in its bundle.
+# The machine name is written into the tree too. Not every kernel publishes it
+# in /proc/sys/kernel/arch, so a bundle records it in meta.txt, beside the
+# sysroot where kasld does not look. A capture that holds the kernel's own file
+# keeps it.
+#
+# The recipe has an argument the tree does not settle: WHICH kasld reads it. The
+# architecture is printed here so an operator can choose the build rather than
+# guess it.
 #
 # Usage:  extra/prepare-bundle <bundle-dir> <dest-dir>
 #         KASLD_SYSROOT=<dest-dir> kasld -v
@@ -192,6 +194,23 @@ if [ -f "$BUNDLE/sizes.txt" ]; then
       "or a path that leaves the destination" >&2
   fi
 fi
+
+# State the machine name where kasld reads it, unless the capture already does.
+# The path goes through the same check as a sizes.txt row: a link in the mirror
+# would otherwise put the write outside the destination.
+case $BUNDLE_ARCH in
+  '' | unknown) ;;
+  *)
+    if [ ! -e "$DEST/proc/sys/kernel/arch" ]; then
+      if contained_dest /proc/sys/kernel/arch; then
+        printf '%s\n' "$BUNDLE_ARCH" > "$CONTAINED_DEST"
+      else
+        echo "$PROG: the machine name was not written: a link in the mirror" \
+          "leaves the destination" >&2
+      fi
+    fi
+    ;;
+esac
 
 # Name the architecture the capture came from, so the reader is chosen rather
 # than assumed. A bundle predating the field says nothing, and stays silent.

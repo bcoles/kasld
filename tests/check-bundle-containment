@@ -94,6 +94,9 @@ printf '0 /proc/kcore\n' >> "$B/sizes.txt"
 # A link in place of a parent directory, likewise.
 ln -s "$OUTSIDE/dir" "$B/sysroot/linked"
 printf '0 /linked/file\n' >> "$B/sizes.txt"
+# A link where the machine name is written.
+mkdir -p "$B/sysroot/proc/sys/kernel"
+ln -s "$OUTSIDE/arch" "$B/sysroot/proc/sys/kernel/arch"
 
 "$ROOT/$OWNER" "$B" "$TMP/dest-hostile" >/dev/null 2>&1
 
@@ -105,6 +108,8 @@ printf '0 /linked/file\n' >> "$B/sizes.txt"
   note "a symlinked parent directory let a row truncate a file outside the destination"
 [ -e "$OUTSIDE/created" ] &&
   note "a sizes.txt row created a file outside the destination"
+[ -e "$OUTSIDE/arch" ] &&
+  note "a symlink let the machine name be written outside the destination"
 
 # --- the legitimate restore must still happen -------------------------------
 B=$TMP/ok
@@ -129,8 +134,19 @@ size_of() { wc -c < "$1" 2>/dev/null | tr -d ' '; }
 [ "$(size_of "$D/deep/nested/file")" = 512 ] ||
   note "a row whose directories are absent from the mirror did not restore"
 
+# --- the machine name reaches the tree ---------------------------------------
+[ "$(cat "$D/proc/sys/kernel/arch" 2>/dev/null)" = x86_64 ] ||
+  note "the bundle's machine name was not written to /proc/sys/kernel/arch"
+B=$TMP/own-arch
+stage_bundle "$B"
+mkdir -p "$B/sysroot/proc/sys/kernel"
+printf 'captured\n' > "$B/sysroot/proc/sys/kernel/arch"
+"$ROOT/$OWNER" "$B" "$TMP/dest-own" >/dev/null 2>&1
+[ "$(cat "$TMP/dest-own/proc/sys/kernel/arch" 2>/dev/null)" = captured ] ||
+  note "a machine name the capture holds was replaced"
+
 if [ "$fail" -ne 0 ]; then
   exit 1
 fi
-printf '%scheck-bundle-containment: OK%s (3 escape routes refused; prefix, size-only and absent-directory rows restored)\n' \
+printf '%scheck-bundle-containment: OK%s (4 escape routes refused; machine name written; prefix, size-only and absent-directory rows restored)\n' \
   "$GREEN" "$RESET"

@@ -16,9 +16,8 @@
 # into a sysroot and points the analysis at that, so paths under sysroot/ must
 # match the real layout. Pointing KASLD_SYSROOT at sysroot/ directly skips the
 # preparation: the captured file lengths are not restored, the device tree is
-# still one blob, and the tree states nothing about the machine it came from --
-# which a build for another architecture needs it to, or it resolves windows
-# for an address space that kernel does not have.
+# still one blob, and the tree names the machine it came from only where its
+# kernel publishes that in /proc/sys/kernel/arch.
 # ---
 # <bcoles@gmail.com>
 
@@ -331,6 +330,7 @@ for f in \
   /proc/sys/kernel/kptr_restrict /proc/sys/kernel/dmesg_restrict \
   /proc/sys/kernel/perf_event_paranoid /proc/sys/kernel/randomize_va_space \
   /proc/sys/kernel/unprivileged_bpf_disabled \
+  /proc/sys/kernel/arch \
   /sys/kernel/security/lockdown \
   /sys/kernel/boot_params/data /sys/kernel/boot_params/setup_data \
   /sys/kernel/notes

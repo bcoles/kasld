@@ -118,11 +118,11 @@ model, which covers the address width too — except under a `linux32`
 personality, where `uname` answers with the architecture's compat name and a
 64-bit kernel is indistinguishable from a 32-bit one, so the run is left alone
 rather than warned about wrongly. Replaying is where the pairing can go
-wrong and where nothing in the tool can catch it: `uname` describes the host
-doing the analysis, and no file a capture holds names the machine it came from.
-So the pairing is made here instead. `prepare-bundle` prints the architecture,
-so the right build can be chosen rather than guessed, and `validate-bundle`
-resolves it from the bundle and needs no help.
+wrong, and `kasld` does not warn there: the output names the captured machine,
+but the windows come from the build that read it. So the pairing is made here
+instead. `prepare-bundle` prints the architecture, so the right build can be
+chosen rather than guessed, and `validate-bundle` resolves it from the bundle
+and needs no help.
 
 `validate-bundle` needs no root — the truth comes from the bundle's captured files,
 not the host's `/proc`. It exits `0` (every quantity PASS or N/A), `1` (a soundness
