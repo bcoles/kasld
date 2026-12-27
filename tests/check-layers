@@ -76,8 +76,6 @@ orchestration vocabulary acquisition engine model render
 # to be moved, not one that was reviewed and accepted: if a crossing turns out
 # to be right, the layer rule above is what is wrong. A pair may span lines.
 ALLOW='
-capture orchestrator kasld_origin_name kasld_result_lock kasld_result_unlock
-capture orchestrator progress_note quiet verbose
 environment orchestrator kasld_env
 section_query orchestrator module_band result_in_bounds
 '

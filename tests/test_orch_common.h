@@ -83,6 +83,17 @@ static struct component_log *seed_comp_log(const char *name) {
   return cl;
 }
 
+/* The source a line of component `name` is captured from. One at a time: each
+ * call replaces the last. */
+static const struct capture_source *test_source(const char *name,
+                                                const char *method) {
+  static struct capture_source src;
+  src.slot = test_origin(name);
+  src.name = components[src.slot].name;
+  src.method = method;
+  return &src;
+}
+
 /* The name of a result's first contributor, or "" when it has none. */
 static const char *first_origin(const struct result *r) {
   return kasld_origin_name(origin_set_next(&r->origins, 0));

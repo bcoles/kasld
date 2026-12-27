@@ -48,11 +48,8 @@ static unsigned int discards_total;
  * line, an out-of-VAS address) as well as from single-threaded phases, so it
  * carries its own mutex.
  *
- * A LEAF: nothing here takes another lock or does I/O, so the only ordering in
- * play is result_mutex -> discard_mutex, taken by append_result() recording a
- * full results table. Nothing acquires result_mutex while holding this one, so
- * that edge cannot close into a cycle — the same one-way discipline the
- * result_mutex -> output_mutex pair already follows. */
+ * A LEAF: nothing here takes another lock or does I/O, so a caller may hold any
+ * lock of its own and no cycle can form. */
 #ifdef HAVE_PTHREAD
 static pthread_mutex_t discard_mutex = PTHREAD_MUTEX_INITIALIZER;
 #define DISCARD_LOCK() pthread_mutex_lock(&discard_mutex)

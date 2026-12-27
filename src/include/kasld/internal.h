@@ -167,17 +167,6 @@ struct kasld_module_band {
  * unit -- a leaf that takes only its own lock and does no I/O. */
 #include "discard.h"
 
-/* Take the lock guarding the evidence store. Defined in orchestrator.c, which
- * owns the lock: it also covers the progress counter and the worker pool's
- * cursor, so there is one lock rather than one per store. */
-void kasld_result_lock(void);
-void kasld_result_unlock(void);
-
-/* Report a line without disturbing the progress bar. Used by capture to surface
- * a rejected record under --verbose, so a refusal is visible rather than
- * indistinguishable from a component that found nothing. */
-__attribute__((format(printf, 1, 2))) void progress_note(const char *fmt, ...);
-
 /* =========================================================================
  * Result: (extent, position, confidence) over a typed region
  *
@@ -256,8 +245,8 @@ static inline const char *kasld_method_set_strongest(uint16_t set) {
  * after discovery sorts that table — so it is fixed for the run and does not
  * depend on the order components finish in. A record carries its contributors
  * as a bitset over those slots: union is a word-wise OR, membership a bit test,
- * and the contributor count a popcount. Names are resolved for display through
- * kasld_origin_name(), so a record can never name a component that was not
+ * and the contributor count a popcount. Names are resolved for display from the
+ * discovery table, so a record can never name a component that was not
  * discovered.
  *
  * The set is sized to the structural maximum (every component corroborating one
@@ -325,11 +314,6 @@ static inline int origin_set_count(const struct origin_set *s) {
  */
 #define ORIGIN_NONE (-1)       /* unattributed */
 #define ORIGIN_ARCH_SYNTH (-2) /* synthesised from compile-time arch facts */
-
-/* Display name of a discovered component or of an origin sentinel; "" for an
- * index outside both. Defined in orchestrator.c, which owns the discovery
- * table. */
-const char *kasld_origin_name(int idx);
 
 /* is_phys_dram_region and is_kernel_image_region are defined once, in
  * kasld/regions.h (included above). Rules and the orchestrator share the
@@ -569,8 +553,6 @@ extern int kasld_test_projection;
  * it matters, rather than claimed for the whole section: the state below is
  * owned by several translation units, and a section-wide claim goes stale
  * silently the first time one of them is split. */
-extern int verbose;
-extern int quiet;
 /* The output format. One axis carrying one value, because the formats are
  * alternatives: as three independent booleans every setter had to clear its
  * siblings and every reader had to test all of them, so the invariant that

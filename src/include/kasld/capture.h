@@ -38,6 +38,7 @@
 #endif
 
 #include "api.h"
+#include "discard.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -125,23 +126,44 @@ struct constraint_fact_record {
 extern struct constraint_fact_record constraint_facts[MAX_CONSTRAINT_FACTS];
 extern int num_constraint_facts;
 
+/* The component a line came from. `slot` is its discovery slot, which becomes
+ * the provenance of whatever the line files. `name` is what the discard ledger
+ * counts a refusal against, and `method` how the component says it obtains
+ * addresses, or NULL. */
+struct capture_source {
+  int slot;
+  const char *name;
+  const char *method;
+};
+
+/* What to say about a refused line, for a caller that reports refusals as they
+ * happen. The ledger has counted the refusal either way. `detail` is empty
+ * where the line was filed, was no record, or was refused for a reason that
+ * needs nothing added, and `reason` is meaningful only where it is not. */
+#define CAPTURE_DETAIL_LEN 192
+struct capture_refusal {
+  enum kasld_discard_reason reason;
+  char detail[CAPTURE_DETAIL_LEN];
+};
+
 /* Run the merge pass over results[]. Idempotent on its own output; called
  * after each collection state to deduplicate before the engine reads them. */
 void merge_results(void);
-/* Capture one component wire line into the store it belongs to. `origin` is the
- * producing component's discovery slot, which becomes the record's provenance;
- * `method` names how the emitting component obtained the address.
- * Each returns non-zero when the line was filed, zero when it was rejected --
- * a rejection is reported through the discard ledger, never dropped silently.
- */
 /* Is this wire-carried text safe to keep? Rejects control characters and
  * over-long fields. Exported because the component-log side parses disposition
  * records off the same pipe and holds their text to the same rule. */
 int wire_text_ok(const char *s, int allow_spaces);
 
-int capture_result(const char *line, const char *method, int origin);
-int capture_scalar(const char *line, int origin);
+/* Capture one component wire line into the store it belongs to. Safe to call
+ * from several threads at once. Each returns non-zero when the line was filed,
+ * zero when it was rejected -- a rejection is counted in the discard ledger,
+ * never dropped silently. `why` may be NULL. */
+int capture_result(const char *line, const struct capture_source *src,
+                   struct capture_refusal *why);
+int capture_scalar(const char *line, const struct capture_source *src);
+int capture_constraint(const char *line, const struct capture_source *src);
+
+/* Put scalar_facts[] in an order that depends on the facts alone. */
 void order_scalar_facts(void);
-int capture_constraint(const char *line, int origin);
 
 #endif /* KASLD_CAPTURE_H */

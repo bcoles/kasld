@@ -36,6 +36,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef HAVE_PTHREAD
+#include <pthread.h>
+#endif
+
 /* The three stores. Declared in kasld/capture.h; the engine bridge copies each
  * into the observation kind it corresponds to, and the renderers read them
  * directly to list the evidence a run gathered. */
@@ -52,6 +56,26 @@ int num_scalar_facts;
  * passthrough rule folds into the meet as the named C_* constraint. */
 struct constraint_fact_record constraint_facts[MAX_CONSTRAINT_FACTS];
 int num_constraint_facts;
+
+/* Guards the three counts while component workers are filing. A slot is claimed
+ * under it and written outside it, since a claimed slot has one writer. Nothing
+ * else is taken or called while it is held. */
+#ifdef HAVE_PTHREAD
+static pthread_mutex_t capture_mutex = PTHREAD_MUTEX_INITIALIZER;
+#define CAPTURE_LOCK() pthread_mutex_lock(&capture_mutex)
+#define CAPTURE_UNLOCK() pthread_mutex_unlock(&capture_mutex)
+#else
+#define CAPTURE_LOCK() ((void)0)
+#define CAPTURE_UNLOCK() ((void)0)
+#endif
+
+/* Claim the next slot of a store holding `cap`, or -1 where it is full. */
+static int claim_slot(int *count, int cap) {
+  CAPTURE_LOCK();
+  int idx = *count < cap ? (*count)++ : -1;
+  CAPTURE_UNLOCK();
+  return idx;
+}
 
 /* Look up region enum by wire name. Linear scan over region_info[] — a table
  * of a few dozen, negligible cost. Returns REGION_UNKNOWN on miss. */
@@ -359,12 +383,13 @@ static int parse_result_tail(const char *tail_start, struct parsed_tail *p) {
 /* Parse-time VAS validation against region_info[region].static_vas. Returns 1
  * if in-bounds (or the region is runtime-derived / has no static window), 0 to
  * reject. Regions with a derive_vas are validated at runtime via
- * result_in_bounds instead. A rejection is surfaced under --verbose so a
- * developer porting a component to a new arch sees the drop (naming the
- * offending field) rather than a silent "ran but produced nothing". */
+ * result_in_bounds instead. The refusal names the offending field, so that a
+ * developer porting a component to a new arch can see why its record was turned
+ * away. */
 static int result_vas_ok(enum kasld_region region, const struct parsed_tail *p,
                          enum kasld_addr_type type, const char *name_buf,
-                         int origin) {
+                         const struct capture_source *src,
+                         struct capture_refusal *why) {
   const struct region_info *ri = &region_info[region];
   if (ri->derive_vas != NULL ||
       (ri->static_vas.lo == 0 && ri->static_vas.hi == 0))
@@ -387,40 +412,30 @@ static int result_vas_ok(enum kasld_region region, const struct parsed_tail *p,
   if (!vas_field)
     return 1;
 
-  if (verbose && !quiet)
-    fprintf(stderr,
-            "[parser] dropped %c %s%s%s: %s=%#lx out of VAS [%#lx, %#lx]"
-            " (origin=%s)\n",
-            kasld_type_wire(type), kasld_region_wire(region),
-            name_buf[0] ? ":" : "", name_buf[0] ? name_buf : "", vas_field,
-            vas_val, vlo, vhi,
-            kasld_origin_name(origin)[0] ? kasld_origin_name(origin) : "?");
-  kasld_discard_record(DISCARD_BOUNDS, kasld_origin_name(origin));
+  why->reason = DISCARD_BOUNDS;
+  snprintf(why->detail, sizeof(why->detail),
+           "%c %s%s%s: %s=%#lx out of VAS [%#lx, %#lx]", kasld_type_wire(type),
+           kasld_region_wire(region), name_buf[0] ? ":" : "", name_buf,
+           vas_field, vas_val, vlo, vhi);
+  kasld_discard_record(DISCARD_BOUNDS, src->name);
   return 0;
 }
 
 /* Claim a results[] slot and populate it from the validated line. Returns 1 on
- * success, 0 if the result table is full (warning emitted once). */
+ * success, 0 if the result table is full. */
 static int append_result(enum kasld_addr_type type, enum kasld_region region,
                          const char *name_buf, const struct parsed_tail *p,
-                         const char *method, int origin) {
-  kasld_result_lock();
-  if (num_results >= MAX_RESULTS) {
+                         const struct capture_source *src,
+                         struct capture_refusal *why) {
+  int idx = claim_slot(&num_results, MAX_RESULTS);
+  if (idx < 0) {
+    why->reason = DISCARD_CAPACITY;
+    snprintf(why->detail, sizeof(why->detail),
+             "result limit (%d) reached, dropping further results",
+             MAX_RESULTS);
     kasld_discard_record(DISCARD_CAPACITY, DSRC_RESULTS);
-    static int warned;
-    int first = !warned;
-    warned = 1;
-    kasld_result_unlock();
-    /* Reported outside the lock: progress_note() takes output_mutex, and the
-     * one-way result_mutex -> output_mutex order is what keeps the two from
-     * ever forming a cycle. */
-    if (first && !quiet)
-      progress_note("[-] result limit (%d) reached, dropping further results",
-                    MAX_RESULTS);
     return 0;
   }
-  int idx = num_results++;
-  kasld_result_unlock();
 
   struct result *r = &results[idx];
   result_init(r);
@@ -452,8 +467,8 @@ static int append_result(enum kasld_addr_type type, enum kasld_region region,
     r->set_mask |= BASE_ALIGN_SET;
   }
   /* Provenance: this is the first contributor. */
-  origin_set_add(&r->origins, origin);
-  r->method_set = method_bit(method);
+  origin_set_add(&r->origins, src->slot);
+  r->method_set = method_bit(src->method);
   return 1;
 }
 
@@ -469,7 +484,13 @@ static int append_result(enum kasld_addr_type type, enum kasld_region region,
  *
  * Returns 1 on accept (record appended to results[]), 0 on reject.
  */
-int capture_result(const char *line, const char *method, int origin) {
+int capture_result(const char *line, const struct capture_source *src,
+                   struct capture_refusal *why) {
+  struct capture_refusal unread;
+  if (!why)
+    why = &unread;
+  why->detail[0] = '\0';
+
   /* Quick prefix filter. */
   if (line[0] != 'P' && line[0] != 'V')
     return 0;
@@ -514,10 +535,10 @@ int capture_result(const char *line, const char *method, int origin) {
 
   /* The two below reject for reasons of their own and record them, so they do
    * not fall through to the parse label. */
-  if (!result_vas_ok(region, &p, type, name_buf, origin))
+  if (!result_vas_ok(region, &p, type, name_buf, src, why))
     return 0;
 
-  return append_result(type, region, name_buf, &p, method, origin);
+  return append_result(type, region, name_buf, &p, src, why);
 
   /* Past the prefix filter the line CLAIMED to be a record, so a rejection here
    * is a component reporting something this build does not accept, and the
@@ -526,14 +547,14 @@ int capture_result(const char *line, const char *method, int origin) {
    * whether anything else recorded meanwhile, which is not a question with a
    * stable answer while worker threads share the ledger. */
 reject:
-  kasld_discard_record(DISCARD_PARSE, kasld_origin_name(origin));
+  kasld_discard_record(DISCARD_PARSE, src->name);
   return 0;
 }
 
 /* Parse one `S <fact> conf=<c> value=0x<hex>` scalar-fact wire record into
  * scalar_facts[]. Returns 1 on capture, 0 on reject (unknown fact, bad conf or
  * value). Sibling of capture_result(); same validate-or-reject discipline. */
-int capture_scalar(const char *line, int origin) {
+int capture_scalar(const char *line, const struct capture_source *src) {
   /* Not an `S` record at all — prose off the shared pipe. Not a rejection, and
    * deliberately ahead of the reject label below. */
   if (line[0] != 'S' || line[1] != ' ')
@@ -550,24 +571,16 @@ int capture_scalar(const char *line, int origin) {
   unsigned long v;
   if (!parse_hex(val_str, &v))
     goto reject;
-  /* Cap check + slot reservation under the same lock as capture_result —
-   * the inference worker pool can call this from any thread, so a naked
-   * num_scalar_facts++ is racy. Once the slot is reserved, this thread is
-   * the only writer of that slot, so the field assignments below run
-   * outside the lock. */
-  kasld_result_lock();
-  if (num_scalar_facts >= MAX_SCALAR_FACTS) {
+  int idx = claim_slot(&num_scalar_facts, MAX_SCALAR_FACTS);
+  if (idx < 0) {
     kasld_discard_record(DISCARD_CAPACITY, DSRC_SCALARS);
-    kasld_result_unlock();
     return 0;
   }
-  int idx = num_scalar_facts++;
-  kasld_result_unlock();
   struct scalar_fact_record *s = &scalar_facts[idx];
   s->fact = f;
   s->value = v;
   s->conf = c;
-  s->origin = origin;
+  s->origin = src->slot;
   return 1;
 
   /* Same discipline as capture_result, and in the same place: past the prefix
@@ -575,7 +588,7 @@ int capture_scalar(const char *line, int origin) {
    * it. The full-table path above records its own reason and returns without
    * reaching here. */
 reject:
-  kasld_discard_record(DISCARD_PARSE, kasld_origin_name(origin));
+  kasld_discard_record(DISCARD_PARSE, src->name);
   return 0;
 }
 
@@ -608,7 +621,7 @@ void order_scalar_facts(void) {
  * constraint_facts[]. Returns 1 on capture, 0 on reject (unknown quantity,
  * unsupported/unknown op, bad conf or value, full table). Mirrors
  * capture_scalar; the channel carries inequality bounds only (>=, <=). */
-int capture_constraint(const char *line, int origin) {
+int capture_constraint(const char *line, const struct capture_source *src) {
   if (line[0] != 'C' || line[1] != ' ')
     return 0;
   char qname[32], opname[16], conf_str[16], val_str[40];
@@ -632,25 +645,21 @@ int capture_constraint(const char *line, int origin) {
   unsigned long v;
   if (!parse_hex(val_str, &v))
     goto reject;
-  /* Same lock discipline as capture_scalar. */
-  kasld_result_lock();
-  if (num_constraint_facts >= MAX_CONSTRAINT_FACTS) {
+  int idx = claim_slot(&num_constraint_facts, MAX_CONSTRAINT_FACTS);
+  if (idx < 0) {
     kasld_discard_record(DISCARD_CAPACITY, DSRC_CONSTRAINT_FACTS);
-    kasld_result_unlock();
     return 0;
   }
-  int idx = num_constraint_facts++;
-  kasld_result_unlock();
   struct constraint_fact_record *cf = &constraint_facts[idx];
   cf->q = q;
   cf->op = op;
   cf->value = v;
   cf->conf = c;
-  cf->origin = origin;
+  cf->origin = src->slot;
   return 1;
 
 reject:
-  kasld_discard_record(DISCARD_PARSE, kasld_origin_name(origin));
+  kasld_discard_record(DISCARD_PARSE, src->name);
   return 0;
 }
 /* ---------------------------------------------------------------------------

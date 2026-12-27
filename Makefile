@@ -751,22 +751,6 @@ $(OBJ_DIR)/orchestrator.o: $(KASLD_SRC) Makefile VERSION | $(OBJ_DIR)
 	$(call ccv,CC,$@)
 	$(Q)$(CC) $(ALL_CFLAGS) $(DEPFLAGS) $(PTHREAD_CFLAGS) -I$(SRC_DIR) -DVERSION='"$(VERSION)"' -c $< -o $@
 
-$(OBJ_DIR)/discard.o: $(DISCARD_SRC) Makefile | $(OBJ_DIR)
-	$(call ccv,CC,$@)
-	$(Q)$(CC) $(ALL_CFLAGS) $(DEPFLAGS) $(PTHREAD_CFLAGS) -I$(SRC_DIR) -c $< -o $@
-
-$(OBJ_DIR)/meta.o: $(META_SRC) Makefile | $(OBJ_DIR)
-	$(call ccv,CC,$@)
-	$(Q)$(CC) $(ALL_CFLAGS) $(DEPFLAGS) -I$(SRC_DIR) -c $< -o $@
-
-$(OBJ_DIR)/capture.o: $(CAPTURE_SRC) Makefile | $(OBJ_DIR)
-	$(call ccv,CC,$@)
-	$(Q)$(CC) $(ALL_CFLAGS) $(DEPFLAGS) -I$(SRC_DIR) -c $< -o $@
-
-$(OBJ_DIR)/environment.o: $(ENV_SRC) Makefile | $(OBJ_DIR)
-	$(call ccv,CC,$@)
-	$(Q)$(CC) $(ALL_CFLAGS) $(DEPFLAGS) -I$(SRC_DIR) -c $< -o $@
-
 $(OBJ_DIR)/render.o: $(RENDER_SRC) Makefile VERSION | $(OBJ_DIR)
 	$(call ccv,CC,$@)
 	$(Q)$(CC) $(ALL_CFLAGS) $(DEPFLAGS) -DVERSION='"$(VERSION)"' -I$(SRC_DIR) -c $< -o $@
@@ -777,19 +761,14 @@ $(OBJ_DIR)/render_%.o: $(SRC_DIR)/render/%.c Makefile VERSION | $(OBJ_DIR)
 	$(call ccv,CC,$@)
 	$(Q)$(CC) $(ALL_CFLAGS) $(DEPFLAGS) -DVERSION='"$(VERSION)"' -I$(SRC_DIR) -c $< -o $@
 
-$(OBJ_DIR)/report.o: $(REPORT_SRC) Makefile | $(OBJ_DIR)
-	$(call ccv,CC,$@)
-	$(Q)$(CC) $(ALL_CFLAGS) $(DEPFLAGS) -I$(SRC_DIR) -c $< -o $@
-
-$(OBJ_DIR)/region_info.o: $(REGIONS_SRC) Makefile | $(OBJ_DIR)
-	$(call ccv,CC,$@)
-	$(Q)$(CC) $(ALL_CFLAGS) $(DEPFLAGS) -c $< -o $@
-
-# Engine core (estimate/quantities/evidence/engine) and ported rules.
+# Every other source directly under src/. All of them are told whether this
+# build has threads: a source that takes a lock and is not told compiles the
+# lock to nothing, and still builds and runs.
 $(OBJ_DIR)/%.o: $(SRC_DIR)/%.c Makefile | $(OBJ_DIR)
 	$(call ccv,CC,$@)
-	$(Q)$(CC) $(ALL_CFLAGS) $(DEPFLAGS) -I$(SRC_DIR) -c $< -o $@
+	$(Q)$(CC) $(ALL_CFLAGS) $(DEPFLAGS) $(PTHREAD_CFLAGS) -I$(SRC_DIR) -c $< -o $@
 
+# The engine's rules.
 $(OBJ_DIR)/rule_%.o: $(SRC_DIR)/rules/%.c Makefile | $(OBJ_DIR)
 	$(call ccv,CC,$@)
 	$(Q)$(CC) $(ALL_CFLAGS) $(DEPFLAGS) -I$(SRC_DIR) -c $< -o $@

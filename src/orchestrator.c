@@ -63,8 +63,8 @@
 #define VERSION "unknown"
 #endif
 
-int verbose;
-int quiet;
+static int verbose;
+static int quiet;
 enum out_format out_format;
 /* Unicode glyphs are on by default; main() lowers them for a non-UTF-8 locale,
  * and --ascii forces them off. */
@@ -141,26 +141,17 @@ static int parallel_workers = 0;
  */
 static int num_active_components;
 
-/* Protects results[], num_results, progress_done,
- * and the parallel worker pool counter (pool_next). No-ops when pthread is
+/* Protects the progress counters and the parallel worker pool's cursor
+ * (pool_next). The evidence store guards itself. No-ops when pthread is
  * unavailable (sequential-only mode). */
 #ifdef HAVE_PTHREAD
-static pthread_mutex_t result_mutex = PTHREAD_MUTEX_INITIALIZER;
-#define RESULT_LOCK() pthread_mutex_lock(&result_mutex)
-#define RESULT_UNLOCK() pthread_mutex_unlock(&result_mutex)
+static pthread_mutex_t pool_mutex = PTHREAD_MUTEX_INITIALIZER;
+#define POOL_LOCK() pthread_mutex_lock(&pool_mutex)
+#define POOL_UNLOCK() pthread_mutex_unlock(&pool_mutex)
 #else
-#define RESULT_LOCK() ((void)0)
-#define RESULT_UNLOCK() ((void)0)
+#define POOL_LOCK() ((void)0)
+#define POOL_UNLOCK() ((void)0)
 #endif
-
-/* The same lock, reachable from the capture translation unit. It guards more
- * than the evidence store -- the progress counter and the worker pool's cursor
- * share it -- so it stays defined here with the pool it serves, and capture
- * takes it through these rather than a second lock that could not order against
- * this one. Functions rather than the macros above so the shared header need
- * not know whether this build has pthreads. */
-void kasld_result_lock(void) { RESULT_LOCK(); }
-void kasld_result_unlock(void) { RESULT_UNLOCK(); }
 
 /* -------------------------------------------------------------------------
  * Progress display
@@ -172,8 +163,8 @@ void kasld_result_unlock(void) { RESULT_UNLOCK(); }
  * bar, writes the message, and repaints. progress_finish() retires the bar by
  * erasing it from the stream it was painted on.
  *
- * Deliberately separate from result_mutex, which protects data structures and
- * is never held across I/O. Lock order is result_mutex -> output_mutex;
+ * Deliberately separate from pool_mutex, which protects data structures and
+ * is never held across I/O. Lock order is pool_mutex -> output_mutex;
  * nothing acquires them in the other order.
  * -------------------------------------------------------------------------
  */
@@ -219,8 +210,8 @@ static void progress_erase(void) {
  * width, and progress_erase() must overwrite the visible columns only. Caller
  * holds output_mutex. */
 /* `inflight` is snapshotted by the caller: progress_paint runs under
- * output_mutex, and taking result_mutex here would invert the one-way
- * result_mutex -> output_mutex order the rest of this file relies on. */
+ * output_mutex, and taking pool_mutex here would invert the one-way
+ * pool_mutex -> output_mutex order the rest of this file relies on. */
 static void progress_paint(int done, int total, int inflight) {
   int pct = total > 0 ? (done * 100) / total : 0;
   struct timespec now;
@@ -274,11 +265,12 @@ static void progress_paint(int done, int total, int inflight) {
  * thread, and a plain stderr write when no bar is drawn. The format attribute
  * carries the check to the callers, which is the only place it can happen once
  * the format has entered a va_list. */
-__attribute__((format(printf, 1, 2))) void progress_note(const char *fmt, ...) {
+__attribute__((format(printf, 1, 2))) static void progress_note(const char *fmt,
+                                                                ...) {
   va_list ap;
-  RESULT_LOCK();
+  POOL_LOCK();
   int inflight = progress_inflight;
-  RESULT_UNLOCK();
+  POOL_UNLOCK();
   OUTPUT_LOCK();
   int repaint = progress_live;
   int done = progress_painted;
@@ -295,17 +287,17 @@ __attribute__((format(printf, 1, 2))) void progress_note(const char *fmt, ...) {
 
 /* Repaint the current frame without advancing the count. Called from a worker
  * waiting on its child, so the elapsed and stall figures keep moving while no
- * component completes. Snapshots the counters under result_mutex and releases
+ * component completes. Snapshots the counters under pool_mutex and releases
  * it before taking output_mutex, preserving the one-way lock order. */
 static void progress_tick(void) {
   if (quiet || !plain_output() || verbose)
     return;
   if (!isatty(STDERR_FILENO))
     return;
-  RESULT_LOCK();
+  POOL_LOCK();
   int done = progress_painted;
   int inflight = progress_inflight;
-  RESULT_UNLOCK();
+  POOL_UNLOCK();
   OUTPUT_LOCK();
   if (progress_live) {
     progress_paint(done, progress_total, inflight);
@@ -416,7 +408,9 @@ static char *component_text(const struct component *c,
                                                      : ".kasld_explain");
 }
 
-const char *kasld_origin_name(int idx) {
+/* Display name of a discovered component or of an origin sentinel; "" for an
+ * index outside both. */
+static const char *kasld_origin_name(int idx) {
   if (idx == ORIGIN_ARCH_SYNTH)
     return "arch-no-kaslr";
   if (idx < 0 || idx >= num_components)
@@ -878,8 +872,29 @@ static int parse_disposition(const char *s, struct component_disposition *d) {
   return 1;
 }
 
+/* Say what capture refused as it happens, where this run shows it: an address
+ * out of range under --verbose, and a full store once, since every record after
+ * the first meets it too. */
+static void note_refusal(const struct capture_refusal *why,
+                         const struct capture_source *src) {
+  if (!why->detail[0] || quiet)
+    return;
+  if (why->reason == DISCARD_CAPACITY) {
+    static int noted;
+    POOL_LOCK();
+    int first = !noted;
+    noted = 1;
+    POOL_UNLOCK();
+    if (first)
+      progress_note("[-] %s", why->detail);
+  } else if (verbose) {
+    fprintf(stderr, "[parser] dropped %s (origin=%s)\n", why->detail,
+            src->name[0] ? src->name : "?");
+  }
+}
+
 static int handle_component_line(struct component_log *clog,
-                                 const char *comp_method, int origin,
+                                 const struct capture_source *src,
                                  const char *content, size_t len) {
   char line[MAX_LINE_LEN];
   if (len >= sizeof(line))
@@ -946,11 +961,8 @@ static int handle_component_line(struct component_log *clog,
         }
       }
     }
-    if (dropped) {
-      RESULT_LOCK();
+    if (dropped)
       kasld_discard_record(DISCARD_CAPACITY, DSRC_COMPONENT_LINES);
-      RESULT_UNLOCK();
-    }
   }
 
   /* `R` lines are a disposition (why the component produced no result). They
@@ -960,13 +972,12 @@ static int handle_component_line(struct component_log *clog,
     if (clog && line[1] == ' ' && line[2] &&
         !parse_disposition(line + 2, &clog->disposition) && verbose && !quiet)
       fprintf(stderr, "[parser] dropped malformed R line (origin=%s)\n",
-              kasld_origin_name(origin));
+              src->name);
     return 0;
   }
 
-  /* Origin (provenance) is the component's discovery slot — captured at the
-   * orchestrator since it owns the subprocess identity. `S` lines are scalar
-   * system facts; everything else is an address record. */
+  /* `S` lines are scalar system facts and `C` lines direct constraints;
+   * everything else is an address record. */
   /* Rejections are recorded by whichever site decides them, not here. stdout
    * and stderr share one pipe, so most lines reaching this point are a
    * component's human-readable output and are turned away by a prefix filter
@@ -975,10 +986,13 @@ static int handle_component_line(struct component_log *clog,
    * sense that matters, and only the rejecting site knows whether it was
    * malformed, out of bounds, or refused by a full table. */
   if (line[0] == 'S')
-    return capture_scalar(line, origin);
+    return capture_scalar(line, src);
   if (line[0] == 'C')
-    return capture_constraint(line, origin);
-  return capture_result(line, comp_method, origin);
+    return capture_constraint(line, src);
+  struct capture_refusal why;
+  int filed = capture_result(line, src, &why);
+  note_refusal(&why, src);
+  return filed;
 }
 
 /* Verbose: open a component's output block with a labelled rule, so its
@@ -1055,6 +1069,8 @@ static int run_component(const struct component *c) {
 
   const char *method_val = meta_get(&clog->meta, "method");
   const char *comp_method = method_val ? method_val : "parsed";
+  const struct capture_source src = {
+      .slot = slot, .name = c->name, .method = comp_method};
 
   if (verbose && plain_output())
     print_component_banner(c->name, comp_method);
@@ -1191,8 +1207,7 @@ static int run_component(const struct component *c) {
        * terminated stream ends on a newline that the loop below already
        * consumed, leaving buf_pos == 0 and nothing to flush. */
       if (buf_pos > 0)
-        tagged_this_run +=
-            handle_component_line(clog, comp_method, slot, buf, buf_pos);
+        tagged_this_run += handle_component_line(clog, &src, buf, buf_pos);
       break;
     }
     buf_pos += (size_t)n;
@@ -1204,8 +1219,7 @@ static int run_component(const struct component *c) {
     char *nl;
     while ((nl = memchr(buf + start, '\n', buf_pos - start)) != NULL) {
       size_t llen = (size_t)(nl - (buf + start));
-      tagged_this_run +=
-          handle_component_line(clog, comp_method, slot, buf + start, llen);
+      tagged_this_run += handle_component_line(clog, &src, buf + start, llen);
       start = (size_t)(nl - buf) + 1;
     }
     size_t left = buf_pos - start;
@@ -1215,8 +1229,7 @@ static int run_component(const struct component *c) {
      * (truncated) line so the reader makes progress instead of stalling on a
      * zero-length read, then keep reading the rest of the line. */
     if (left == sizeof(buf)) {
-      tagged_this_run +=
-          handle_component_line(clog, comp_method, slot, buf, left);
+      tagged_this_run += handle_component_line(clog, &src, buf, left);
       left = 0;
     }
 
@@ -1272,12 +1285,12 @@ static int run_component(const struct component *c) {
 }
 
 static void progress_update(void) {
-  RESULT_LOCK();
+  POOL_LOCK();
   int done = ++progress_done;
   if (progress_inflight > 0)
     progress_inflight--;
   int inflight = progress_inflight;
-  RESULT_UNLOCK();
+  POOL_UNLOCK();
 
   if (quiet || !plain_output())
     return;
@@ -1306,18 +1319,18 @@ static void progress_update(void) {
  * sequential ones that never claim a pool slot -- so the increment has to live
  * beside the call, not beside the claim. */
 static void progress_enter_component(void) {
-  RESULT_LOCK();
+  POOL_LOCK();
   progress_inflight++;
-  RESULT_UNLOCK();
+  POOL_UNLOCK();
 }
 
 /* Worker thread: claims inference components from the pool and runs them. */
 static void *inference_worker(void *arg) {
   (void)arg;
   while (1) {
-    RESULT_LOCK();
+    POOL_LOCK();
     int slot = (pool_next < pool_inf_n) ? pool_next++ : -1;
-    RESULT_UNLOCK();
+    POOL_UNLOCK();
     if (slot < 0)
       break;
     progress_enter_component();

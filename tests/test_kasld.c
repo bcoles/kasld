@@ -74,12 +74,12 @@
  * Helpers
  * ========================================================================= */
 
-/* capture_result takes the producing component's discovery slot, the way
- * run_component supplies it; register the name so provenance resolves back to
- * it the way a real run's does. */
+/* capture_result takes the component a line came from, the way run_component
+ * supplies it; register the name so provenance resolves back to it the way a
+ * real run's does. */
 static int parse_line(const char *line, const char *method,
                       const char *origin) {
-  return capture_result(line, method, test_origin(origin));
+  return capture_result(line, test_source(origin, method), NULL);
 }
 
 /* =========================================================================
@@ -1056,7 +1056,7 @@ static void test_roundtrip_base(void) {
   char buf[512];
   reset_results();
   TH_CHECK(capture_helper(emit_base_helper, buf, sizeof(buf)) == 1);
-  TH_CHECK(capture_result(buf, "parsed", test_origin("test")) == 1);
+  TH_CHECK(capture_result(buf, test_source("test", "parsed"), NULL) == 1);
   struct result *r = &results[0];
   TH_CHECK(r->type == KASLD_TYPE_VIRT);
   TH_CHECK(r->region == REGION_KERNEL_TEXT);
@@ -1070,7 +1070,7 @@ static void test_roundtrip_range(void) {
   char buf[512];
   reset_results();
   TH_CHECK(capture_helper(emit_range_helper, buf, sizeof(buf)) == 1);
-  TH_CHECK(capture_result(buf, "parsed", test_origin("test")) == 1);
+  TH_CHECK(capture_result(buf, test_source("test", "parsed"), NULL) == 1);
   struct result *r = &results[0];
   TH_CHECK(r->type == KASLD_TYPE_PHYS);
   TH_CHECK(r->region == REGION_INITRD);
@@ -1083,7 +1083,7 @@ static void test_roundtrip_top(void) {
   char buf[512];
   reset_results();
   TH_CHECK(capture_helper(emit_top_helper, buf, sizeof(buf)) == 1);
-  TH_CHECK(capture_result(buf, "parsed", test_origin("test")) == 1);
+  TH_CHECK(capture_result(buf, test_source("test", "parsed"), NULL) == 1);
   struct result *r = &results[0];
   TH_CHECK(r->type == KASLD_TYPE_PHYS);
   TH_CHECK(r->region == REGION_RAM);
@@ -1096,7 +1096,7 @@ static void test_roundtrip_sample(void) {
   char buf[512];
   reset_results();
   TH_CHECK(capture_helper(emit_sample_helper, buf, sizeof(buf)) == 1);
-  TH_CHECK(capture_result(buf, "heuristic", test_origin("test")) == 1);
+  TH_CHECK(capture_result(buf, test_source("test", "heuristic"), NULL) == 1);
   struct result *r = &results[0];
   TH_CHECK(r->type == KASLD_TYPE_VIRT);
   TH_CHECK(r->region == REGION_VMALLOC);
@@ -1109,7 +1109,7 @@ static void test_roundtrip_sized(void) {
   char buf[512];
   reset_results();
   TH_CHECK(capture_helper(emit_sized_helper, buf, sizeof(buf)) == 1);
-  TH_CHECK(capture_result(buf, "parsed", test_origin("test")) == 1);
+  TH_CHECK(capture_result(buf, test_source("test", "parsed"), NULL) == 1);
   struct result *r = &results[0];
   TH_CHECK(HAS_LO(r) && HAS_HI(r));
   TH_CHECK(r->lo == 0x100000ul);
@@ -1141,18 +1141,15 @@ static void test_disposition_capture(void) {
   verbose = 0;
   char buf[512];
   struct component_log cl;
-  /* A component's identity is its slot in the discovery table. These cases
-   * exercise the line parser, which records the slot without resolving it to a
-   * name, and each starts from a cleared log — so one slot serves for all of
-   * them. */
-  const int slot = 0;
+  /* Each case starts from a cleared log, so one source serves for all. */
+  const struct capture_source src = {0, "c", "timing"};
 
   /* mitigation: emitter returns UNAVAILABLE and the gate round-trips. */
   TH_CHECK(capture_helper(emit_mitigation_helper, buf, sizeof(buf)) ==
            KASLD_EXIT_UNAVAILABLE);
   TH_CHECK(strcmp(buf, "R cat=mitigation gate=kpti msg=\"KPTI enabled\"") == 0);
   memset(&cl, 0, sizeof(cl));
-  TH_CHECK(handle_component_line(&cl, "timing", slot, buf, strlen(buf)) == 0);
+  TH_CHECK(handle_component_line(&cl, &src, buf, strlen(buf)) == 0);
   TH_CHECK(cl.disposition.category == DISP_MITIGATION);
   TH_CHECK(strcmp(cl.disposition.gate, "kpti") == 0);
   TH_CHECK(strcmp(cl.disposition.message, "KPTI enabled") == 0);
@@ -1161,7 +1158,7 @@ static void test_disposition_capture(void) {
   TH_CHECK(capture_helper(emit_absent_helper, buf, sizeof(buf)) ==
            KASLD_EXIT_UNAVAILABLE);
   memset(&cl, 0, sizeof(cl));
-  handle_component_line(&cl, "timing", slot, buf, strlen(buf));
+  handle_component_line(&cl, &src, buf, strlen(buf));
   TH_CHECK(cl.disposition.category == DISP_ABSENT);
   TH_CHECK(cl.disposition.gate[0] == '\0');
   TH_CHECK(strcmp(cl.disposition.message, "not an Intel CPU") == 0);
@@ -1169,7 +1166,7 @@ static void test_disposition_capture(void) {
   /* inconclusive: exit 0. */
   TH_CHECK(capture_helper(emit_inconclusive_helper, buf, sizeof(buf)) == 0);
   memset(&cl, 0, sizeof(cl));
-  handle_component_line(&cl, "timing", slot, buf, strlen(buf));
+  handle_component_line(&cl, &src, buf, strlen(buf));
   TH_CHECK(cl.disposition.category == DISP_INCONCLUSIVE);
 
   /* mitigation with no gate: emitter prints nothing (bug), and a hand-built
@@ -1179,20 +1176,20 @@ static void test_disposition_capture(void) {
   TH_CHECK(buf[0] == '\0');
   memset(&cl, 0, sizeof(cl));
   const char *nogate = "R cat=mitigation msg=\"x\"";
-  handle_component_line(&cl, "timing", slot, nogate, strlen(nogate));
+  handle_component_line(&cl, &src, nogate, strlen(nogate));
   TH_CHECK(cl.disposition.category == DISP_NONE);
 
   /* Unknown category is dropped. */
   memset(&cl, 0, sizeof(cl));
   const char *bogus = "R cat=bogus msg=\"x\"";
-  handle_component_line(&cl, "timing", slot, bogus, strlen(bogus));
+  handle_component_line(&cl, &src, bogus, strlen(bogus));
   TH_CHECK(cl.disposition.category == DISP_NONE);
 
   /* A `gate=`/`cat=` substring inside the quoted message is not mistaken for a
    * field: fields come from parsed keys, so message text supplies none. */
   memset(&cl, 0, sizeof(cl));
   const char *tricky = "R cat=absent msg=\"weird cat=x gate=y text\"";
-  handle_component_line(&cl, "timing", slot, tricky, strlen(tricky));
+  handle_component_line(&cl, &src, tricky, strlen(tricky));
   TH_CHECK(cl.disposition.category == DISP_ABSENT);
   TH_CHECK(cl.disposition.gate[0] == '\0');
   TH_CHECK(strcmp(cl.disposition.message, "weird cat=x gate=y text") == 0);
@@ -1201,7 +1198,7 @@ static void test_disposition_capture(void) {
   reset_results();
   memset(&cl, 0, sizeof(cl));
   TH_CHECK(capture_helper(emit_base_helper, buf, sizeof(buf)) == 1);
-  TH_CHECK(handle_component_line(&cl, "parsed", slot, buf, strlen(buf)) == 1);
+  TH_CHECK(handle_component_line(&cl, &src, buf, strlen(buf)) == 1);
   TH_CHECK(cl.disposition.category == DISP_NONE);
 
   verbose = saved_v;
@@ -1215,7 +1212,7 @@ static void test_disposition_capture(void) {
 static void test_disposition_rejects_malformed(void) {
   int saved_v = verbose;
   verbose = 0;
-  const int slot = 0;
+  const struct capture_source src = {0, "c", "timing"};
   struct component_log cl;
 
   /* A rejected line leaves an established record untouched. Components are
@@ -1223,10 +1220,10 @@ static void test_disposition_rejects_malformed(void) {
    * on every component honouring that. */
   memset(&cl, 0, sizeof(cl));
   const char *good = "R cat=mitigation gate=kpti msg=\"KPTI active\"";
-  handle_component_line(&cl, "timing", slot, good, strlen(good));
+  handle_component_line(&cl, &src, good, strlen(good));
   TH_CHECK(cl.disposition.category == DISP_MITIGATION);
   const char *junk = "R garbage with no category at all";
-  handle_component_line(&cl, "timing", slot, junk, strlen(junk));
+  handle_component_line(&cl, &src, junk, strlen(junk));
   TH_CHECK(cl.disposition.category == DISP_MITIGATION); /* survived */
   TH_CHECK(strcmp(cl.disposition.gate, "kpti") == 0);
 
@@ -1244,7 +1241,7 @@ static void test_disposition_rejects_malformed(void) {
   };
   for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
     memset(&cl, 0, sizeof(cl));
-    handle_component_line(&cl, "timing", slot, bad[i], strlen(bad[i]));
+    handle_component_line(&cl, &src, bad[i], strlen(bad[i]));
     TH_CHECK(cl.disposition.category == DISP_NONE);
   }
 
@@ -1255,7 +1252,7 @@ static void test_disposition_rejects_malformed(void) {
   int n = snprintf(big, sizeof(big), "R cat=mitigation gate=");
   memset(big + n, 'G', DISP_GATE_LEN);
   big[n + DISP_GATE_LEN] = '\0';
-  handle_component_line(&cl, "timing", slot, big, strlen(big));
+  handle_component_line(&cl, &src, big, strlen(big));
   TH_CHECK(cl.disposition.category == DISP_NONE);
 
   memset(&cl, 0, sizeof(cl));
@@ -1263,21 +1260,21 @@ static void test_disposition_rejects_malformed(void) {
   memset(big + n, 'M', DISP_MSG_LEN);
   big[n + DISP_MSG_LEN] = '"';
   big[n + DISP_MSG_LEN + 1] = '\0';
-  handle_component_line(&cl, "timing", slot, big, strlen(big));
+  handle_component_line(&cl, &src, big, strlen(big));
   TH_CHECK(cl.disposition.category == DISP_NONE);
 
   /* Well-formed records still parse, including a message carrying text that
    * looks like other fields, and fields given in either order. */
   memset(&cl, 0, sizeof(cl));
   const char *tricky = "R cat=absent msg=\"weird cat=x gate=y text\"";
-  handle_component_line(&cl, "timing", slot, tricky, strlen(tricky));
+  handle_component_line(&cl, &src, tricky, strlen(tricky));
   TH_CHECK(cl.disposition.category == DISP_ABSENT);
   TH_CHECK(cl.disposition.gate[0] == '\0');
   TH_CHECK(strcmp(cl.disposition.message, "weird cat=x gate=y text") == 0);
 
   memset(&cl, 0, sizeof(cl));
   const char *reordered = "R msg=\"m\" gate=kpti cat=mitigation";
-  handle_component_line(&cl, "timing", slot, reordered, strlen(reordered));
+  handle_component_line(&cl, &src, reordered, strlen(reordered));
   TH_CHECK(cl.disposition.category == DISP_MITIGATION);
   TH_CHECK(strcmp(cl.disposition.gate, "kpti") == 0);
   TH_CHECK(strcmp(cl.disposition.message, "m") == 0);
@@ -3838,8 +3835,9 @@ static unsigned int discards_for(enum kasld_discard_reason reason,
  * as having emitted something invalid. */
 static void test_prose_is_not_a_rejection(void) {
   kasld_discard_reset();
-  TH_CHECK(capture_scalar("checking /proc/meminfo ...", test_origin("t")) == 0);
-  TH_CHECK(capture_constraint("found nothing", test_origin("t")) == 0);
+  TH_CHECK(capture_scalar("checking /proc/meminfo ...",
+                          test_source("t", NULL)) == 0);
+  TH_CHECK(capture_constraint("found nothing", test_source("t", NULL)) == 0);
   TH_CHECK(kasld_discard_total() == 0);
 }
 
@@ -3855,7 +3853,7 @@ static void test_scalar_rejections_are_recorded(void) {
   };
   for (unsigned i = 0; i < sizeof bad / sizeof *bad; i++) {
     kasld_discard_reset();
-    TH_CHECK(capture_scalar(bad[i], test_origin("scal")) == 0);
+    TH_CHECK(capture_scalar(bad[i], test_source("scal", NULL)) == 0);
     TH_CHECK(discards_for(DISCARD_PARSE, "scal") == 1);
   }
   /* The well-formed line is accepted, so the refusals above are the validation
@@ -3863,7 +3861,7 @@ static void test_scalar_rejections_are_recorded(void) {
   kasld_discard_reset();
   num_scalar_facts = 0;
   TH_CHECK(capture_scalar("S phys_memtotal conf=parsed value=0x1000",
-                          test_origin("scal")) == 1);
+                          test_source("scal", NULL)) == 1);
   TH_CHECK(kasld_discard_total() == 0);
 }
 
@@ -3881,13 +3879,13 @@ static void test_constraint_rejections_are_recorded(void) {
   };
   for (unsigned i = 0; i < sizeof bad / sizeof *bad; i++) {
     kasld_discard_reset();
-    TH_CHECK(capture_constraint(bad[i], test_origin("cons")) == 0);
+    TH_CHECK(capture_constraint(bad[i], test_source("cons", NULL)) == 0);
     TH_CHECK(discards_for(DISCARD_PARSE, "cons") == 1);
   }
   kasld_discard_reset();
   num_constraint_facts = 0;
   TH_CHECK(capture_constraint("C virt_page_offset >= conf=parsed value=0x1000",
-                              test_origin("cons")) == 1);
+                              test_source("cons", NULL)) == 1);
   TH_CHECK(kasld_discard_total() == 0);
 }
 
@@ -3898,9 +3896,9 @@ static void test_full_stores_are_recorded_against_the_store(void) {
   num_scalar_facts = 0;
   for (int i = 0; i < MAX_SCALAR_FACTS; i++)
     TH_CHECK(capture_scalar("S phys_memtotal conf=parsed value=0x1000",
-                            test_origin("fill")) == 1);
+                            test_source("fill", NULL)) == 1);
   TH_CHECK(capture_scalar("S phys_memtotal conf=parsed value=0x1000",
-                          test_origin("fill")) == 0);
+                          test_source("fill", NULL)) == 0);
   TH_CHECK(discards_for(DISCARD_CAPACITY, DSRC_SCALARS) == 1);
   TH_CHECK(discards_for(DISCARD_PARSE, "fill") == 0);
 
@@ -3909,13 +3907,161 @@ static void test_full_stores_are_recorded_against_the_store(void) {
   for (int i = 0; i < MAX_CONSTRAINT_FACTS; i++)
     TH_CHECK(
         capture_constraint("C virt_page_offset >= conf=parsed value=0x1000",
-                           test_origin("fill")) == 1);
+                           test_source("fill", NULL)) == 1);
   TH_CHECK(capture_constraint("C virt_page_offset >= conf=parsed value=0x1000",
-                              test_origin("fill")) == 0);
+                              test_source("fill", NULL)) == 0);
   TH_CHECK(discards_for(DISCARD_CAPACITY, DSRC_CONSTRAINT_FACTS) == 1);
   num_scalar_facts = 0;
   num_constraint_facts = 0;
 }
+
+/* Each kind of record keeps the component it came from, and an address keeps
+ * the component's method. */
+static void test_records_keep_their_source(void) {
+  test_source("first", NULL); /* so that the slot under test is not zero */
+  const struct capture_source *src = test_source("second", "timing");
+  TH_CHECK(src->slot > 0);
+  num_results = num_scalar_facts = num_constraint_facts = 0;
+  TH_CHECK(capture_result("P ram pos=base conf=parsed lo=0x100000", src, NULL));
+  TH_CHECK(capture_scalar("S phys_memtotal conf=parsed value=0x1000", src));
+  TH_CHECK(capture_constraint("C virt_page_offset >= conf=parsed value=0x1000",
+                              src));
+  TH_CHECK(origin_set_next(&results[0].origins, 0) == src->slot &&
+           origin_set_count(&results[0].origins) == 1);
+  TH_CHECK(results[0].method_set == 1u << KM_TIMING);
+  TH_CHECK(scalar_facts[0].origin == src->slot);
+  TH_CHECK(constraint_facts[0].origin == src->slot);
+  num_results = num_scalar_facts = num_constraint_facts = 0;
+}
+
+/* What was said of one line is not said again of the next. */
+static void test_refusal_describes_one_line(void) {
+  struct capture_refusal why;
+  const struct capture_source *src = test_source("one", NULL);
+  num_results = MAX_RESULTS;
+  TH_CHECK(
+      !capture_result("P ram pos=base conf=parsed lo=0x100000", src, &why));
+  TH_CHECK(why.reason == DISCARD_CAPACITY && why.detail[0] != '\0');
+  num_results = 0;
+  TH_CHECK(!capture_result("Reading /proc/iomem", src, &why));
+  TH_CHECK(why.detail[0] == '\0');
+  kasld_discard_reset();
+}
+
+static const struct capture_source *refused_src;
+static char refused_line[MAX_LINE_LEN];
+static void capture_refused_line(void) {
+  TH_CHECK(handle_component_line(NULL, refused_src, refused_line,
+                                 strlen(refused_line)) == 0);
+}
+
+/* A refusal is counted against the component whether or not it is shown, and
+ * shown where the run asks for detail: naming the record, the field and the
+ * range it missed. */
+static void test_out_of_range_refusal_is_shown_under_verbose(void) {
+  int region = 0;
+  for (int i = 1; i < REGION__COUNT && !region; i++)
+    if (!region_info[i].derive_vas && region_info[i].wire_name &&
+        region_info[i].static_vas.lo > 1)
+      region = i;
+  if (!region)
+    return; /* no region is bounded from below here, so nothing is refused */
+  const int saved_v = verbose, saved_q = quiet;
+  const enum out_format saved_f = out_format;
+  out_format = OUT_ONELINE; /* the echo of each line belongs to text */
+  refused_src = test_source("oob", "parsed");
+  snprintf(refused_line, sizeof(refused_line),
+           "V %s:it pos=base conf=parsed lo=0x1",
+           region_info[region].wire_name);
+  char want[128], err[512];
+  snprintf(want, sizeof(want),
+           "[parser] dropped V %s:it: lo=0x1 out of VAS [%#lx, %#lx]"
+           " (origin=oob)\n",
+           region_info[region].wire_name, region_info[region].static_vas.lo,
+           region_info[region].static_vas.hi);
+
+  kasld_discard_reset();
+  verbose = 1, quiet = 0;
+  capture_stderr(capture_refused_line, err, sizeof(err));
+  TH_CHECK(strcmp(err, want) == 0);
+  verbose = 0;
+  capture_stderr(capture_refused_line, err, sizeof(err));
+  TH_CHECK(err[0] == '\0');
+  verbose = 1, quiet = 1;
+  capture_stderr(capture_refused_line, err, sizeof(err));
+  TH_CHECK(err[0] == '\0');
+  TH_CHECK(discards_for(DISCARD_BOUNDS, "oob") == 3);
+  TH_CHECK(discards_for(DISCARD_PARSE, "oob") == 0);
+
+  verbose = saved_v;
+  quiet = saved_q;
+  out_format = saved_f;
+}
+
+/* A full results store is said once, though every record after it is refused
+ * and counted, and a run that is not verbose says it too. */
+static void test_full_result_store_is_said_once(void) {
+  const int saved_v = verbose, saved_q = quiet;
+  verbose = 0, quiet = 0;
+  refused_src = test_source("full", "parsed");
+  snprintf(refused_line, sizeof(refused_line),
+           "P ram pos=base conf=parsed lo=0x100000");
+  num_results = MAX_RESULTS;
+  kasld_discard_reset();
+  char err[512];
+  capture_stderr(capture_refused_line, err, sizeof(err));
+  TH_CHECK(strstr(err, "result limit") != NULL);
+  capture_stderr(capture_refused_line, err, sizeof(err));
+  TH_CHECK(err[0] == '\0');
+  TH_CHECK(discards_for(DISCARD_CAPACITY, DSRC_RESULTS) == 2);
+  TH_CHECK(discards_for(DISCARD_PARSE, "full") == 0);
+  num_results = 0;
+  verbose = saved_v;
+  quiet = saved_q;
+}
+
+#ifdef HAVE_PTHREAD
+#define FILERS 4
+#define FILED_EACH 1000
+static void *file_records(void *arg) {
+  const int id = *(const int *)arg;
+  const struct capture_source src = {id, "filer", "parsed"};
+  for (int i = 0; i < FILED_EACH; i++) {
+    char line[96];
+    snprintf(line, sizeof(line), "P ram pos=base conf=parsed lo=%#x",
+             (id * FILED_EACH + i + 1) * 0x1000);
+    if (!capture_result(line, &src, NULL))
+      return arg;
+  }
+  return NULL;
+}
+
+/* Component workers file at the same time. Each record keeps a slot of its own
+ * and the source it came with. */
+static void test_records_filed_at_once_are_all_kept(void) {
+  static char seen[FILERS * FILED_EACH];
+  pthread_t th[FILERS];
+  int ids[FILERS];
+  memset(seen, 0, sizeof(seen));
+  num_results = 0;
+  for (int i = 0; i < FILERS; i++) {
+    ids[i] = i;
+    TH_CHECK(pthread_create(&th[i], NULL, file_records, &ids[i]) == 0);
+  }
+  for (int i = 0; i < FILERS; i++) {
+    void *refused;
+    TH_CHECK(pthread_join(th[i], &refused) == 0 && refused == NULL);
+  }
+  TH_CHECK(num_results == FILERS * FILED_EACH);
+  for (int i = 0; i < num_results; i++) {
+    unsigned long n = (unsigned long)results[i].lo / 0x1000 - 1;
+    TH_CHECK(n < sizeof(seen) && !seen[n]);
+    seen[n] = 1;
+    TH_CHECK(origin_set_next(&results[i].origins, 0) == (int)(n / FILED_EACH));
+  }
+  num_results = 0;
+}
+#endif
 
 /* Scalar facts are read in an order that does not depend on which component
  * finished first, and a better source is read before a worse one. */
@@ -3938,7 +4084,8 @@ static void test_scalar_facts_order_ignores_arrival(void) {
     num_scalar_facts = 0;
     for (int i = 0; i < n; i++) {
       const int at = (start + i) % n;
-      TH_CHECK(capture_scalar(in[at].line, test_origin(in[at].from)) == 1);
+      TH_CHECK(capture_scalar(in[at].line, test_source(in[at].from, NULL)) ==
+               1);
     }
     order_scalar_facts();
     TH_CHECK(num_scalar_facts == n);
@@ -4028,6 +4175,13 @@ int main(void) {
   RUN(test_prose_is_not_a_rejection);
   RUN(test_scalar_rejections_are_recorded);
   RUN(test_constraint_rejections_are_recorded);
+  RUN(test_records_keep_their_source);
+  RUN(test_refusal_describes_one_line);
+  RUN(test_out_of_range_refusal_is_shown_under_verbose);
+  RUN(test_full_result_store_is_said_once);
+#ifdef HAVE_PTHREAD
+  RUN(test_records_filed_at_once_are_all_kept);
+#endif
   RUN(test_full_stores_are_recorded_against_the_store);
   RUN(test_scalar_facts_order_ignores_arrival);
   RUN(test_parse_base_record);
