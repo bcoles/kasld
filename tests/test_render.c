@@ -2215,73 +2215,102 @@ static void test_render_static_base_prefers_engine_window(void) {
  *   base PINNED      -- measured from a floor that is itself a lower bound, the
  *                       ceiling would carry both uncertainties while reading as
  *                       a measurement.
+ *   anchor KNOWN     -- the span is counted from the physical address mapped
+ *                       at the base: where RAM starts on some architectures,
+ *                       and unobservable on others.
  *   highmem RULED OUT -- max_pfn spans ALL RAM, but a 32-bit linear map covers
  *                       lowmem only, so on a highmem kernel it names a ceiling
  *                       past where the mapping really ends (32-bit only).
  *   meminfo READ      -- without it an unreadable /proc/meminfo is
  *                       indistinguishable from a kernel that has no highmem.
  *
- * Every value is an offset from this arch's own VAS floor, so the test states
- * real addresses on the arch under test and cannot overflow a 32-bit word. */
+ * Every virtual value is an offset from this arch's own VAS floor, so the test
+ * states real addresses on the arch under test and cannot overflow a 32-bit
+ * word. */
+
+/* A page-frame number is in the TARGET kernel's pages, so the extent is drawn
+ * with that kernel's page size: the compile-time one where the architecture
+ * admits a single size, and the observed SF_PAGE_SIZE where it admits several.
+ * The observation is staged on the latter, since the map declines to draw an
+ * extent it cannot compute soundly. */
+#ifdef pfn_to_phys
+#define DM_TGT_PAGE ((unsigned long)PAGE_SIZE_MIN)
+#else
+#define DM_TGT_PAGE 65536ul /* a 64 KiB-page target */
+#endif
+
+static void push_fact(enum kasld_scalar_fact fact, unsigned long value) {
+  scalar_facts[num_scalar_facts].fact = fact;
+  scalar_facts[num_scalar_facts].value = value;
+  scalar_facts[num_scalar_facts++].conf = CONF_PARSED;
+}
+
+/* Memory spanning [lo, hi), as the facts a run would hold. */
+static void stage_ram_span(unsigned long lo, unsigned long hi) {
+  num_scalar_facts = 0;
+  push_fact(SF_PHYS_MIN_PFN, lo / DM_TGT_PAGE);
+  push_fact(SF_PHYS_MAX_PFN, hi / DM_TGT_PAGE);
+  push_fact(SF_PHYS_MEMTOTAL, hi - lo);
+#ifndef pfn_to_phys
+  push_fact(SF_PAGE_SIZE, DM_TGT_PAGE);
+#endif
+}
+
 static void test_render_map_directmap_extent_derived(void) {
   struct summary s;
   struct test_bases sb = t_base;
-
   unsigned long step = 0x100000ul;
   unsigned long base = layout.virt_kernel_vas_start + step;
-  /* Enough pages to clear PHYS_OFFSET, plus a reach that CONTAINS the text band
-   * placed below. On a coupled arch the image sits inside the linear map, so a
-   * ceiling drawn under it would describe a layout that cannot exist and the
-   * map declines to draw the top edge at all -- which fails on those arches
-   * only, the exact shape of an assertion that passes because of what one host
-   * is. */
-  /* A page-frame count is in the TARGET kernel's pages, so the extent is drawn
-   * with that kernel's page size: the compile-time one where the architecture
-   * admits a single size, and the observed SF_PAGE_SIZE where it admits
-   * several. The test supplies the observation on the latter, since the
-   * renderer declines to draw an extent it cannot compute soundly. */
-#ifdef pfn_to_phys
-  const unsigned long tgt_page = (unsigned long)PAGE_SIZE_MIN;
-#else
-  const unsigned long tgt_page = 65536ul; /* a 64 KiB-page target */
+  /* Where boards put RAM. The third is a start left just above a boundary by
+   * firmware memory below it. */
+  static const unsigned long starts[] = {
+      0ul,          0x40000000ul,  0x40060000ul,
+#if ULONG_MAX > 0xFFFFFFFFul
+      0x80000000ul, 0x400000000ul,
 #endif
-  unsigned long pfn =
-      ((unsigned long)PHYS_OFFSET / tgt_page) + (step * 20 / tgt_page);
-  unsigned long reach = pfn * tgt_page - (unsigned long)PHYS_OFFSET;
-  unsigned long expect_end = base + reach - 1;
+  };
   char abuf[32];
 
-  snprintf(abuf, sizeof(abuf), "0x%lx", expect_end);
-
-  /* --- pinned base, meminfo read, no highmem: the ceiling is derived. --- */
   reset_results();
   reset_comp_logs();
   stage_likely_reset();
-  num_scalar_facts = 0;
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
-  scalar_facts[num_scalar_facts].fact = SF_PHYS_MAX_PFN;
-  scalar_facts[num_scalar_facts].value = pfn;
-  scalar_facts[num_scalar_facts++].conf = CONF_PARSED;
-  scalar_facts[num_scalar_facts].fact = SF_PHYS_MEMTOTAL;
-  scalar_facts[num_scalar_facts].value = reach;
-  scalar_facts[num_scalar_facts++].conf = CONF_PARSED;
-#ifndef pfn_to_phys
-  scalar_facts[num_scalar_facts].fact = SF_PAGE_SIZE;
-  scalar_facts[num_scalar_facts].value = tgt_page;
-  scalar_facts[num_scalar_facts++].conf = CONF_PARSED;
-#endif
-
   t_stage.virt_page_offset_min = base;
   t_stage.virt_page_offset_max = base; /* pinned */
+  /* Inside the reach staged below. On a coupled arch the image sits inside the
+   * linear map, so a ceiling drawn under it would describe a layout that cannot
+   * exist and the map declines to draw the top edge at all. */
   t_base.virt_min = layout.virt_kernel_vas_start + step * 10;
   t_base.virt_max = t_base.virt_min;
   t_stage.vslots = 60;
   verbose = 1;
   set_render_mode(OUT_TEXT);
-  capture_stdout(wrap_render_summary, &s);
-  TH_CHECK(strstr(render_cap, "extent derived") != NULL);
-  TH_CHECK(strstr(render_cap, abuf) != NULL);
+
+  /* --- pinned base, meminfo read, no highmem: the ceiling is derived, counted
+   * from the anchor wherever RAM starts. --- */
+  for (size_t i = 0; i < sizeof(starts) / sizeof(starts[0]); i++) {
+    unsigned long hi = starts[i] + step * 20;
+    stage_ram_span(starts[i], hi);
+    capture_stdout(wrap_render_summary, &s);
+#if LINEAR_MAP_ANCHOR == LM_ANCHOR_PHYS_OFFSET ||                              \
+    LINEAR_MAP_ANCHOR == LM_ANCHOR_DRAM_BASE
+#if LINEAR_MAP_ANCHOR == LM_ANCHOR_PHYS_OFFSET
+    unsigned long anchor = (unsigned long)PHYS_OFFSET;
+#else
+    unsigned long anchor =
+        starts[i] / LINEAR_MAP_ANCHOR_ALIGN * LINEAR_MAP_ANCHOR_ALIGN;
+#endif
+    snprintf(abuf, sizeof(abuf), "0x%lx", base + (hi - anchor) - 1);
+    TH_CHECK(strstr(render_cap, "extent derived") != NULL);
+    TH_CHECK(strstr(render_cap, abuf) != NULL);
+#else
+    TH_CHECK(strstr(render_cap, "extent derived") == NULL);
+#endif
+  }
+
+  stage_ram_span(0, step * 20);
+  snprintf(abuf, sizeof(abuf), "0x%lx", base + step * 20 - 1);
 
   /* --- same facts, base only a lower bound: no derivation. --- */
   t_stage.virt_page_offset_max = base + step;
@@ -2290,19 +2319,24 @@ static void test_render_map_directmap_extent_derived(void) {
   TH_CHECK(strstr(render_cap, abuf) == NULL);
   t_stage.virt_page_offset_max = base;
 
+#if LINEAR_MAP_ANCHOR == LM_ANCHOR_DRAM_BASE
+  /* --- RAM's start unreported: absent is not a start at 0. --- */
+  scalar_facts[0].fact = SF_NONE;
+  capture_stdout(wrap_render_summary, &s);
+  TH_CHECK(strstr(render_cap, "extent derived") == NULL);
+  scalar_facts[0].fact = SF_PHYS_MIN_PFN;
+#endif
+
 #if ULONG_MAX <= 0xFFFFFFFFul
   /* --- highmem present: max_pfn is not the linear map's reach. --- */
-  scalar_facts[num_scalar_facts].fact = SF_PHYS_LOWMEM;
-  scalar_facts[num_scalar_facts].value = reach;
-  scalar_facts[num_scalar_facts++].conf = CONF_PARSED;
+  push_fact(SF_PHYS_LOWMEM, step * 20);
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "extent derived") == NULL);
   num_scalar_facts--;
 
   /* --- meminfo unreadable: indistinguishable from no highmem, so decline. ---
    */
-  scalar_facts[1].fact = SF_PHYS_MAX_PFN; /* drop the MEMTOTAL witness */
-  scalar_facts[1].value = pfn;
+  scalar_facts[2].fact = SF_NONE; /* drop the MEMTOTAL witness */
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "extent derived") == NULL);
 #endif
@@ -4211,8 +4245,8 @@ static void test_render_oneline_with_rich_content(void) {
  * ends up printed depends on the rest of the map. What must hold is that
  * changing the target's memory changes the map -- a host-bound source could
  * not. */
-static void render_map_with_memtotal(struct summary *s,
-                                     unsigned long memtotal) {
+static void render_map_with_memtotal(struct summary *s, unsigned long memtotal,
+                                     unsigned long ram_base) {
   reset_results();
   reset_comp_logs();
   stage_likely_reset();
@@ -4233,6 +4267,17 @@ static void render_map_with_memtotal(struct summary *s,
     r->pos = POS_BASE;
     r->conf = CONF_PARSED;
     r->lo = (unsigned long)PHYS_OFFSET + 0x100000ul;
+    r->set_mask = LO_SET;
+    add_origin(r, "synthetic_test");
+    r->method_set = 1u << KM_PARSED;
+  }
+  if (ram_base) {
+    struct result *r = push_result();
+    r->type = KASLD_TYPE_PHYS;
+    r->region = REGION_RAM;
+    r->pos = POS_BASE;
+    r->conf = CONF_PARSED;
+    r->lo = ram_base;
     r->set_mask = LO_SET;
     add_origin(r, "synthetic_test");
     r->method_set = 1u << KM_PARSED;
@@ -4266,11 +4311,20 @@ static void test_render_map_ceiling_from_target_not_host(void) {
     return;
   }
 
-  render_map_with_memtotal(&s, ceiling * 2);
+  render_map_with_memtotal(&s, ceiling * 2, 0);
   snprintf(small, sizeof small, "%s", render_cap);
 
-  render_map_with_memtotal(&s, ceiling * 4);
+  render_map_with_memtotal(&s, ceiling * 4, 0);
   TH_CHECK(strcmp(small, render_cap) != 0);
+
+  /* Counted from where RAM was seen to start, which is a board's choice. */
+  {
+    const unsigned long ram = 0x200000ul;
+    char hex[40];
+    snprintf(hex, sizeof hex, "0x%lx", ceiling * 2 + ram);
+    render_map_with_memtotal(&s, ceiling * 2, ram);
+    TH_CHECK(strstr(strstr(render_cap, "Physical address space"), hex) != NULL);
+  }
 }
 
 static void test_render_excluded_ranges_are_disclosed(void) {

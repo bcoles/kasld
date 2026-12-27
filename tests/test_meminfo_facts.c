@@ -95,6 +95,37 @@ static void test_max_pfn_is_the_highest_zone_end(void) {
   TH_CHECK(!th_cap_field_is("value", 4096ul));
 }
 
+/* The lowest zone START. Zero is an answer, since RAM begins there on many
+ * machines, and an empty zone's zero is not one. */
+static void test_min_pfn_is_the_lowest_zone_start(void) {
+  int rc;
+  th_sysroot_clear();
+  th_sysroot_write("/proc/zoneinfo", ZONEINFO);
+  run(&rc);
+  TH_CHECK(strstr(th_cap, "phys_min_pfn") != NULL);
+  TH_CHECK(th_cap_field_is("value", 1ul));
+
+  th_sysroot_clear();
+  th_sysroot_write("/proc/zoneinfo", "Node 0, zone   Normal\n"
+                                     "        spanned  262144\n"
+                                     "  start_pfn:           0\n");
+  run(&rc);
+  TH_CHECK(strstr(th_cap, "phys_min_pfn") != NULL);
+  TH_CHECK(th_cap_field_is("value", 0ul));
+  TH_CHECK(th_cap_field_is("value", 262144ul));
+
+  th_sysroot_clear();
+  th_sysroot_write("/proc/zoneinfo", "Node 0, zone    DMA32\n"
+                                     "        spanned  0\n"
+                                     "  start_pfn:           0\n"
+                                     "Node 0, zone   Normal\n"
+                                     "        spanned  262144\n"
+                                     "  start_pfn:           524288\n");
+  run(&rc);
+  TH_CHECK(th_cap_field_is("value", 524288ul));
+  TH_CHECK(!th_cap_field_is("value", 0ul));
+}
+
 /* No files: nothing claimed. A component that reads nothing must say nothing
  * rather than emit a zero. */
 /* The page size from the RAM total and the page count it was rendered from.
@@ -291,6 +322,7 @@ static void test_absent_sources_emit_nothing(void) {
   TH_CHECK(strstr(th_cap, "phys_memtotal") == NULL);
   TH_CHECK(strstr(th_cap, "phys_lowmem") == NULL);
   TH_CHECK(strstr(th_cap, "phys_max_pfn") == NULL);
+  TH_CHECK(strstr(th_cap, "phys_min_pfn") == NULL);
 }
 
 int main(void) {
@@ -303,6 +335,7 @@ int main(void) {
 
   BEGIN_CATEGORY("Zone extents");
   RUN(test_max_pfn_is_the_highest_zone_end);
+  RUN(test_min_pfn_is_the_lowest_zone_start);
 
   BEGIN_CATEGORY("Absence");
   RUN(test_page_size_from_ram_totals);

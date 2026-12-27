@@ -199,33 +199,83 @@ static int locate_image_parts(const struct kasld_report *rep,
   return n;
 }
 
+/* A page-frame number of the target as a physical address, or 0 where the
+ * target's page size is not known or the address does not fit.
+ *
+ * The number counts the target kernel's pages, so the multiplier is that
+ * kernel's page size: the compile-time one only where the architecture admits a
+ * single size, and `page_size`, the observed one, otherwise. */
+static unsigned long target_pfn_addr(unsigned long pfn,
+                                     unsigned long page_size) {
+#ifdef pfn_to_phys
+  (void)page_size;
+  return pfn_to_phys(pfn);
+#else
+  return page_size && pfn <= ULONG_MAX / page_size ? pfn * page_size : 0;
+#endif
+}
+
+/* The physical address the linear map sends to its base, from where the
+ * architecture says its kernel takes it (LINEAR_MAP_ANCHOR). Returns 0 where
+ * nothing states it.
+ *
+ * `ram_lo`, read where `has_ram_lo` is set, is the start of the lowest memory
+ * zone. A kernel anchored at the base of DRAM starts that zone there. So does
+ * an older riscv64 one, which anchors at its load address and discards the
+ * memory below it.
+ *
+ * The other two answers name an address nothing here shows: arm64 displaces its
+ * anchor from RAM, and arm32 can be loaded below the first zone, where memory
+ * is reserved. */
+static int directmap_anchor(int has_ram_lo, unsigned long ram_lo,
+                            unsigned long *out) {
+#if LINEAR_MAP_ANCHOR == LM_ANCHOR_PHYS_OFFSET
+  (void)has_ram_lo;
+  (void)ram_lo;
+  *out = (unsigned long)PHYS_OFFSET;
+  return 1;
+#elif LINEAR_MAP_ANCHOR == LM_ANCHOR_DRAM_BASE
+  *out = ram_lo & ~((unsigned long)LINEAR_MAP_ANCHOR_ALIGN - 1);
+  return has_ram_lo;
+#else
+  (void)has_ram_lo;
+  (void)ram_lo;
+  (void)out;
+  return 0;
+#endif
+}
+
 /* How far the direct map reaches from a proven base: the linear mapping covers
- * physical RAM, so it spans max_pfn pages. Returns 0 where the reach cannot be
- * derived.
+ * physical RAM, from the address it is anchored at up to max_pfn. Returns 0
+ * where the reach cannot be derived.
  *
  * It is worked out here, from the base the engine resolved, rather than emitted
  * by a component as an address: it is not evidence, and a component could only
  * compute it from the compile-time PAGE_OFFSET, which need not be the running
  * kernel's.
  *
- * SF_PHYS_MAX_PFN is the kernel's own direct-map extent (/proc/zoneinfo), taken
- * at or above the sound floor. Each step is guarded against wrap: a 32-bit
- * highmem span added to a high base wraps the word and would draw a ceiling
- * BELOW the floor. */
+ * SF_PHYS_MIN_PFN and SF_PHYS_MAX_PFN are the kernel's own account of the
+ * memory it manages (/proc/zoneinfo), taken at or above the sound floor. Each
+ * step is guarded against wrap: a 32-bit highmem span added to a high base
+ * wraps the word and would draw a ceiling BELOW the floor. */
 static int directmap_end(unsigned long base, unsigned long *end) {
-  unsigned long max_pfn = 0, memtotal = 0, obs_page_size = 0;
-  int highmem = 0;
+  unsigned long min_pfn = 0, max_pfn = 0, memtotal = 0, page_size = 0;
+  int has_min = 0, highmem = 0;
   for (int i = 0; i < num_scalar_facts; i++) {
-    if (scalar_facts[i].fact == SF_PHYS_MAX_PFN &&
-        scalar_facts[i].conf >= CONF_INFERRED)
-      max_pfn = scalar_facts[i].value;
-    else if (scalar_facts[i].fact == SF_PHYS_MEMTOTAL)
-      memtotal = scalar_facts[i].value;
-    else if (scalar_facts[i].fact == SF_PHYS_LOWMEM)
+    const struct scalar_fact_record *f = &scalar_facts[i];
+    if (f->fact == SF_PHYS_MEMTOTAL)
+      memtotal = f->value;
+    else if (f->fact == SF_PHYS_LOWMEM)
       highmem = 1;
-    else if (scalar_facts[i].fact == SF_PAGE_SIZE &&
-             scalar_facts[i].conf >= CONF_INFERRED)
-      obs_page_size = scalar_facts[i].value;
+    else if (f->conf < CONF_INFERRED)
+      continue;
+    else if (f->fact == SF_PHYS_MAX_PFN)
+      max_pfn = f->value;
+    else if (f->fact == SF_PHYS_MIN_PFN) {
+      min_pfn = f->value;
+      has_min = 1;
+    } else if (f->fact == SF_PAGE_SIZE)
+      page_size = f->value;
   }
 #if ULONG_MAX <= 0xFFFFFFFFul
   /* max_pfn spans ALL RAM, highmem included, but a 32-bit linear map covers
@@ -242,31 +292,19 @@ static int directmap_end(unsigned long base, unsigned long *end) {
    * /proc/meminfo would look identical to a no-highmem kernel. With no
    * highmem, all RAM is linearly mapped and max_pfn is the reach exactly. */
   if (!memtotal || highmem)
-    max_pfn = 0;
+    return 0;
 #else
   (void)memtotal;
   (void)highmem;
 #endif
-  /* max_pfn counts the target kernel's pages, so the multiplier is that
-   * kernel's page size: the compile-time one only where the architecture
-   * admits a single size, and the observed SF_PAGE_SIZE otherwise. With
-   * neither, no extent is drawn -- an understated span would draw the direct
-   * map ending below where it really does. */
-#ifdef pfn_to_phys
-  unsigned long span = max_pfn ? pfn_to_phys(max_pfn) : 0;
-  (void)obs_page_size; /* the arch admits one page size; the constant is it */
-#else
-  unsigned long span = 0;
-  if (max_pfn && obs_page_size && max_pfn <= ULONG_MAX / obs_page_size)
-    span = max_pfn * obs_page_size;
-#endif
-  if (!span)
+  /* No extent is drawn without the page size or the anchor: a wrong one would
+   * end the direct map somewhere it does not. */
+  unsigned long top = target_pfn_addr(max_pfn, page_size), anchor;
+  if (!directmap_anchor(has_min, target_pfn_addr(min_pfn, page_size),
+                        &anchor) ||
+      top <= anchor)
     return 0;
-#if PHYS_OFFSET
-  if (span <= (unsigned long)PHYS_OFFSET)
-    return 0;
-#endif
-  unsigned long reach = span - (unsigned long)PHYS_OFFSET;
+  unsigned long reach = top - anchor;
   if (reach - 1 > ULONG_MAX - base)
     return 0;
   *end = base + reach - 1;
@@ -692,9 +730,10 @@ static struct dram_span dram_edges(void) {
  * address can lie above the top of RAM, as high MMIO routinely does.
  *
  * An observed RAM top is measured. The figure from total memory is an estimate
- * and is marked as one, so the reader can tell the two apart. It comes from the
- * evidence: SF_PHYS_MEMTOTAL is the target's figure, where asking the running
- * system would describe the machine doing the analysis. */
+ * and is marked as one, so the reader can tell the two apart. It is counted
+ * from where RAM was seen to start, or from the build's own figure, and comes
+ * from the evidence: SF_PHYS_MEMTOTAL is the target's figure, where asking the
+ * running system would describe the machine doing the analysis. */
 static void phys_ceiling(const struct dram_span *d,
                          struct kasld_phys_map *out) {
   unsigned long highest = out->n_points ? out->points[0].addr : 0;
@@ -704,8 +743,9 @@ static void phys_ceiling(const struct dram_span *d,
     out->top = 0;
     for (int i = 0; i < num_scalar_facts; i++)
       if (scalar_facts[i].fact == SF_PHYS_MEMTOTAL) {
-        if (scalar_facts[i].value)
-          out->top = (unsigned long)PHYS_OFFSET + scalar_facts[i].value;
+        unsigned long from = d->lo_seen ? d->lo : (unsigned long)PHYS_OFFSET;
+        if (scalar_facts[i].value && scalar_facts[i].value <= ULONG_MAX - from)
+          out->top = from + scalar_facts[i].value;
         break;
       }
   }

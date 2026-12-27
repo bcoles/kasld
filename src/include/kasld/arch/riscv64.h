@@ -98,6 +98,10 @@
 // wrong one.
 // arch/riscv/include/asm/page.h
 #define LINEAR_MAP_ANCHOR LM_ANCHOR_DRAM_BASE
+// The PMD_MASK above. Kernels that anchor without it agree wherever RAM starts
+// on a 2 MiB boundary, and so do those anchored at the load address, which has
+// to be on one.
+#define LINEAR_MAP_ANCHOR_ALIGN (2 * MB)
 // IMAGE_LINK_BASE: every kernel that can randomize is linked at
 // KERNEL_LINK_ADDR, the last 2 GiB of the address space, with _text one head
 // section above it. Older kernels are linked in the linear map, far below; they

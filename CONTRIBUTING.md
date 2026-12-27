@@ -918,13 +918,14 @@ where the kernel takes the anchor from the base of DRAM at boot, so only
 evidence supplies it. Where an architecture's older kernels took it from
 somewhere else, as on riscv64, the header also defines
 `DRAM_ANCHORED_PAGE_OFFSETS`, and a reconstructed base counts only if it is in
-that list. `LM_ANCHOR_LOAD_ADDR` where the kernel maps the address its image was
-loaded at; rules decline, since the anchor is then the quantity being solved
-for. `LM_ANCHOR_UNKNOWABLE` where it is displaced by an amount no unprivileged
-observation recovers — rules then decline, and there is no one-sided fallback
-because the displacement has no fixed direction. This axis has no default
-precisely because a missing answer would become `PHYS_OFFSET` and reintroduce
-the substitution it exists to prevent.
+that list; `LINEAR_MAP_ANCHOR_ALIGN` gives the boundary the kernel rounds the
+start of RAM down to, where it does. `LM_ANCHOR_LOAD_ADDR` where the kernel maps
+the address its image was loaded at; rules decline, since the anchor is then the
+quantity being solved for. `LM_ANCHOR_UNKNOWABLE` where it is displaced by an
+amount no unprivileged observation recovers — rules then decline, and there is
+no one-sided fallback because the displacement has no fixed direction. This axis
+has no default precisely because a missing answer would become `PHYS_OFFSET` and
+reintroduce the substitution it exists to prevent.
 
 **`MODULES_ANCHOR`** — what the module band's position is fixed to, as one of
 four alternatives rather than a set of booleans, so the exclusivity is

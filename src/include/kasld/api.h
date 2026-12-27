@@ -590,6 +590,11 @@ __extension__ _Static_assert(
 #error                                                                         \
     "arch header must define LINEAR_MAP_ANCHOR (LM_ANCHOR_PHYS_OFFSET / _DRAM_BASE / _LOAD_ADDR / _UNKNOWABLE)"
 #endif
+/* The boundary an LM_ANCHOR_DRAM_BASE kernel rounds the start of RAM down to
+ * before anchoring the linear map on it, or 1 where it does not round. */
+#ifndef LINEAR_MAP_ANCHOR_ALIGN
+#define LINEAR_MAP_ANCHOR_ALIGN 1ul
+#endif
 #ifndef IMAGE_BASE_RESIDUE_FIXED
 #error                                                                         \
     "arch header must define IMAGE_BASE_RESIDUE_FIXED (0 or 1) -- see its contract later in this header"
@@ -2274,6 +2279,9 @@ enum kasld_scalar_fact {
   SF_PHYS_FW_RESERVED_BASE, /* ppc64 firmware reserved region base (OPAL/RTAS)
                              */
   SF_PHYS_MAX_PFN,      /* highest spanned PFN (/proc/zoneinfo)             */
+  SF_PHYS_MIN_PFN,      /* lowest spanned PFN, from the same file. Zero is  */
+                        /* an ordinary answer: RAM starts there on many     */
+                        /* machines, so test for the fact, not its value    */
   SF_PHYS_KERNEL_ALIGN, /* CONFIG_PHYSICAL_ALIGN slot granularity (x86)     */
   SF_PAGE_SIZE,         /* host page size in bytes                          */
   SF_VIRT_RANDOMIZE_MAX_OFFSET, /* CONFIG_RANDOMIZE_BASE_MAX_OFFSET
@@ -2484,6 +2492,7 @@ static const char *const kasld_scalar_fact_wire_table[SF__COUNT] = {
     [SF_PHYS_LOWMEM] = "phys_lowmem",
     [SF_PHYS_FW_RESERVED_BASE] = "phys_fw_reserved_base",
     [SF_PHYS_MAX_PFN] = "phys_max_pfn",
+    [SF_PHYS_MIN_PFN] = "phys_min_pfn",
     [SF_PHYS_KERNEL_ALIGN] = "phys_kernel_align",
     [SF_PAGE_SIZE] = "page_size",
     [SF_VIRT_RANDOMIZE_MAX_OFFSET] = "virt_randomize_max_offset",

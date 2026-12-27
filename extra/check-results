@@ -763,6 +763,23 @@ printf '%s\n' "$tagged_lines" | while IFS= read -r line; do
           esac
         fi
         ;;
+      phys_min_pfn)
+        # The first zone starts at or below the first range iomem calls System
+        # RAM: firmware memory at the bottom of RAM is in the zone and is not
+        # listed under that name. A start above it is not where memory begins.
+        _vh=$(hex16 "$value")
+        if [ -z "$truth_ram_lo" ]; then
+          skip "S phys_min_pfn=$value — no /proc/iomem System RAM"
+        elif [ -z "$_vh" ]; then
+          skip "S phys_min_pfn=$value — unparsable"
+        # First whole RAM page: the address with its low 12 bits dropped, as hex
+        # text, for the reason phys_max_pfn avoids shell arithmetic.
+        elif hex_le "$_vh" "000${truth_ram_lo%???}"; then
+          pass "S phys_min_pfn=$value — at or below the first System RAM page"
+        else
+          fail "S phys_min_pfn=$value — above the first System RAM page (0x$truth_ram_lo)"
+        fi
+        ;;
       phys_memtotal)
         if [ -z "$truth_ram_hi" ]; then
           skip "S phys_memtotal=$value — no /proc/iomem System RAM"
