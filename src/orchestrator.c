@@ -2782,6 +2782,19 @@ static struct kasld_module_band module_band_from(const struct engine *e) {
 #endif
   return band;
 }
+
+/* The view the options asked for. */
+static struct kasld_view run_view(void) {
+  const struct kasld_view view = {
+      .format = out_format,
+      .verbose = verbose,
+      .map = map_mode,
+      .hardening = hardening_mode,
+      .style = out_style,
+  };
+  return view;
+}
+
 #ifndef KASLD_TESTING
 
 /* -------------------------------------------------------------------------
@@ -3213,6 +3226,7 @@ static int report_not_started_components(void) {
  * summary to the renderer. Resolution lives here, not in render.c — the
  * renderer is a pure consumer. */
 static int emit_summary(void) {
+  const struct kasld_view view = run_view();
   struct summary s = {0};
   order_scalar_facts();
   compute_component_stats(&s);
@@ -3237,9 +3251,9 @@ static int emit_summary(void) {
   /* cross-region derivations arrive as ordinary CONF_DERIVED component results;
    * there is no separate derive pass. */
 #ifndef KASLD_TESTING
-  return render_summary(&s, &g_report);
+  return render_summary(&s, &g_report, &view);
 #else
-  return render_summary(&s, NULL);
+  return render_summary(&s, NULL, &view);
 #endif
 }
 

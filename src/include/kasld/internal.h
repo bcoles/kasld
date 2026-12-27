@@ -135,7 +135,8 @@ static inline const char *kasld_glyph(const char *uni, const char *ascii) {
 #define GLYPH_OK kasld_glyph("\xe2\x9c\x93", "[ok]")     /* U+2713 check */
 #define GLYPH_WARN kasld_glyph("\xe2\x9a\xa0", "[warn]") /* U+26A0 warning */
 #define GLYPH_FAIL kasld_glyph("\xe2\x9c\x97", "[fail]") /* U+2717 cross */
-#define GLYPH_ARROW kasld_glyph("\xe2\x86\x92", "->")    /* U+2192 arrow */
+#define STYLE_ARROW(st) style_glyph((st), "\xe2\x86\x92", "->") /* U+2192 */
+#define GLYPH_ARROW STYLE_ARROW(&out_style)
 
 /* =========================================================================
  * Address-space constants: what this build of the architecture fixes before a
@@ -625,6 +626,18 @@ enum out_format {
   OUT_BASE, /* --base: the bare address, nothing else */
 };
 extern enum out_format out_format;
+
+/* How the reader asked for the report to be shown: the format, and how much of
+ * the report it states. Handed to the renderer, so a format reads none of the
+ * run's own state. */
+struct kasld_view {
+  enum out_format format;
+  int verbose;   /* every record and disposition, not the short form */
+  int map;       /* the address-space map, which `verbose` also draws */
+  int hardening; /* the hardening assessment */
+  struct kasld_style style;
+};
+
 extern int explain_mode;
 extern int hardening_mode;
 extern int map_mode; /* --map: draw the address-space diagram */
@@ -1035,10 +1048,11 @@ void compute_kaslr_info(struct summary *s, const struct engine *auth,
 /* Pure consumer: render an already-resolved summary. The orchestrator runs
  * the engine (compute_kaslr_info) before calling this, so the renderer never
  * triggers inference. */
-/* Renders in the selected format. Returns 1 only in OUT_BASE mode and only
+/* Renders in the format `view` names. Returns 1 only in OUT_BASE mode and only
  * when an address was printed, so --base's exit status comes from the same act
  * that produced the output rather than from a second test of the model. Every
  * other format returns 0, having nothing to say about the status. */
-int render_summary(const struct summary *s, const struct kasld_report *rep);
+int render_summary(const struct summary *s, const struct kasld_report *rep,
+                   const struct kasld_view *view);
 
 #endif /* KASLD_INTERNAL_H */

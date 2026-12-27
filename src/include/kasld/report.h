@@ -358,6 +358,11 @@ struct kasld_report_facts {
    * default, which is wrong by a factor of sixteen on a 64 KiB kernel. */
   unsigned long page_size;
   unsigned long struct_page_bytes;
+  /* How the kernel's functions are ordered in its text, and how far that is
+   * trusted; 0 where nothing said. A kernel configuration is trusted over what
+   * the order of a symbol listing suggests. */
+  enum kasld_text_order text_order;
+  enum kasld_confidence text_order_conf;
   /* The physical memory the records cover, inclusive. A flag says whether there
    * is any, because memory can start at physical 0. */
   int has_ram;

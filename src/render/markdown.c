@@ -172,7 +172,7 @@ static void md_default_remark(const struct summary *s) {
  * block: the confinement rows appear only when actually confined (otherwise the
  * values are unprivileged defaults, not restrictions). Oracle readability
  * always shown, as it is the core recon context of a report. */
-static void render_environment_markdown(void) {
+static void render_environment_markdown(const struct kasld_style *style) {
   const struct kasld_vantage *v = &kasld_env.vantage;
 
   printf("## Environment\n\n");
@@ -233,24 +233,24 @@ static void render_environment_markdown(void) {
       printf("Capability-reachable leaks:\n\n");
       shown = 1;
     }
-    printf("- `%s` %s %s\n", kasld_cap_leaks[i].cap, GLYPH_ARROW,
+    printf("- `%s` %s %s\n", kasld_cap_leaks[i].cap, STYLE_ARROW(style),
            kasld_cap_leaks[i].source);
   }
   if (shown)
     printf("\n");
 }
 
-void render_markdown(const struct summary *s) {
+void render_markdown(const struct summary *s, const struct kasld_report *rep,
+                     const struct kasld_view *view) {
   struct utsname u = kasld_env.uts;
   int have_uname = kasld_env.have_uts;
-  const struct kasld_report *rep = render_report();
 
   /* Header info */
   printf("# KASLD Results\n\n");
   if (have_uname)
     printf("**Kernel:** %s (%s%s%s)%s\n\n", u.release, u.machine,
            u.version[0] ? ", " : "", u.version,
-           (rep && rep->replay) ? " — *replayed capture*" : "");
+           rep->replay ? " — *replayed capture*" : "");
 
   /* Component outcome summary */
   if (s->stats.total > 0) {
@@ -280,12 +280,21 @@ void render_markdown(const struct summary *s) {
    * branch that returns before building it decides again for itself. */
   layout_build();
 
-  if (s->kaslr.unsupported) {
+  /* No slide in either: the image is where the build or the firmware put it. */
+  const int static_base =
+      rep->posture == RPOSTURE_UNSUPPORTED || rep->posture == RPOSTURE_DISABLED;
+
+  switch (rep->posture) {
+  case RPOSTURE_RANDOMIZED:
+    break;
+  case RPOSTURE_UNSUPPORTED:
     printf("> **KASLR is not supported on this architecture**\n\n");
-  } else if (s->kaslr.disabled) {
+    break;
+  case RPOSTURE_DISABLED:
     printf("> **KASLR is disabled** (nokaslr / RANDOMIZE_BASE=n / "
            "hibernation)\n\n");
-  } else if (s->kaslr.randomization_failed) {
+    break;
+  case RPOSTURE_FAILED:
     /* The stub relocated the image with no randomness: neither randomized nor
      * at the link-time default, so no static base line follows — the KASLR
      * Analysis table below carries the engine's windows, which are the answer.
@@ -294,6 +303,7 @@ void render_markdown(const struct summary *s) {
     printf("> **KASLR randomization did not run** (no seed / no PRNG)\n\n");
     printf("The boot stub still placed the image, so it is not at the "
            "compile-time default.\n\n");
+    break;
   }
 
   /* The same opening claim the text readout states, in this format's own
@@ -382,7 +392,7 @@ void render_markdown(const struct summary *s) {
        * gates it: it says the two bases randomize independently, which on a
        * kernel that randomized neither reads as a claim about behaviour that
        * did not occur. */
-      if (!s->kaslr.disabled && !s->kaslr.unsupported)
+      if (!static_base)
         md_metric(&n_metrics, "Phys/Virt coupling", kasld_coupling_descr());
 
       /* The sub-ranges carved out of each window's interior.
@@ -404,7 +414,7 @@ void render_markdown(const struct summary *s) {
     printf("\n");
     /* Below the table, matching the text readout: the remark judges the
      * build's default against the window the table has just reported. */
-    if (s->kaslr.disabled || s->kaslr.unsupported)
+    if (static_base)
       md_default_remark(s);
   }
 
@@ -413,7 +423,7 @@ void render_markdown(const struct summary *s) {
    * layout section carries the full detail). A reordered layout means a leaked
    * address no longer generalises through a generic System.map. */
   {
-    enum kasld_text_order to = resolve_text_order(NULL);
+    enum kasld_text_order to = rep->facts.text_order;
     if (to == TEXT_ORDER_DYNAMIC)
       printf("> **Caution:** kernel-text function order is per-boot randomized "
              "- a leak pins only that symbol; no static `System.map` resolves "
@@ -429,10 +439,11 @@ void render_markdown(const struct summary *s) {
    * block so the monospaced alignment survives markdown rendering. The block
    * takes no color whatever the run's own style is: --color -m would put ANSI
    * escapes inside it. */
-  if (verbose || map_mode) {
-    const struct kasld_style plain = {.color = 0, .unicode = out_style.unicode};
+  if (view->verbose || view->map) {
+    const struct kasld_style plain = {.color = 0,
+                                      .unicode = view->style.unicode};
     printf("## Address space\n\n```\n");
-    print_memory_map(render_report(), &plain);
+    print_memory_map(rep, &plain);
     printf("```\n\n");
   }
 
@@ -440,7 +451,7 @@ void render_markdown(const struct summary *s) {
    * produced no tagged result. The mitigation posture is in the hardening
    * report; this is the full per-component list for the deep-dive reader. The
    * answer-first default output omits it (see the text renderer). */
-  if (verbose) {
+  if (view->verbose) {
     int shown = 0;
     for (int i = 0; i < num_components; i++) {
       if (!comp_logs[i].ran)
@@ -474,7 +485,7 @@ void render_markdown(const struct summary *s) {
    */
   printf("## Evidence\n\n");
 
-  if (verbose) {
+  if (view->verbose) {
     /* Verbose: individual result rows */
     printf("| Type | Section | Address | Pos | Region | Name | Origin | Method "
            "|\n");
@@ -656,9 +667,9 @@ void render_markdown(const struct summary *s) {
     printf("\n");
   }
 
-  render_environment_markdown();
+  render_environment_markdown(&view->style);
 
   /* Hardening assessment (-H): same model as the text/json renderers. */
-  if (hardening_mode)
+  if (view->hardening)
     render_hardening_markdown();
 }

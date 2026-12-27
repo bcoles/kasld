@@ -486,7 +486,8 @@ static void render_staged_report(const struct summary *s) {
                            &wrap_render_rep.facts);
   kasld_memmap_build(&wrap_render_rep, &wrap_render_map);
   wrap_render_rep.map = &wrap_render_map;
-  render_summary(s, &wrap_render_rep);
+  const struct kasld_view view = run_view();
+  render_summary(s, &wrap_render_rep, &view);
 }
 
 static void wrap_render_summary(void *arg) {
@@ -887,7 +888,9 @@ static void test_render_vtext_speculative(void) {
 
 static int base_printed;
 static void wrap_render_base(void *arg) {
-  base_printed = render_summary((const struct summary *)arg, &wrap_render_rep);
+  const struct kasld_view view = run_view();
+  base_printed =
+      render_summary((const struct summary *)arg, &wrap_render_rep, &view);
 }
 
 /* --base prints the address --oneline gives as `text=` and nothing else,
@@ -4891,6 +4894,7 @@ static void test_report_facts(void) {
   TH_CHECK(f.page_size ==
            (PAGE_SIZE_KNOWN_AT_BUILD ? (unsigned long)PAGE_SIZE_MIN : 0));
   TH_CHECK(f.struct_page_bytes == 0);
+  TH_CHECK(f.text_order == 0);
   TH_CHECK(!f.has_ram);
   TH_CHECK(f.n_results == 0);
 
@@ -4933,11 +4937,20 @@ static void test_report_facts(void) {
   scalar_facts[3] = scalar_facts[2];
   scalar_facts[3].fact = SF_PAGE_SIZE;
   scalar_facts[3].value = (unsigned long)PAGE_SIZE_MAX;
-  num_scalar_facts = 4;
+  /* The order a listing suggests, then the one a configuration states. */
+  scalar_facts[4] = scalar_facts[1];
+  scalar_facts[4].fact = SF_TEXT_ORDER;
+  scalar_facts[4].value = TEXT_ORDER_CANONICAL;
+  scalar_facts[5] = scalar_facts[2];
+  scalar_facts[5].fact = SF_TEXT_ORDER;
+  scalar_facts[5].value = TEXT_ORDER_STATIC;
+  num_scalar_facts = 6;
   kasld_report_facts_build("testarch", &f);
   TH_CHECK(strcmp(f.machine, "testarch") == 0);
   TH_CHECK(f.page_size == (unsigned long)PAGE_SIZE_MAX);
   TH_CHECK(f.struct_page_bytes == 64);
+  TH_CHECK(f.text_order == TEXT_ORDER_STATIC);
+  TH_CHECK(f.text_order_conf == CONF_PARSED);
   TH_CHECK(f.has_ram && f.ram_lo == 0 && f.ram_hi == 0x5ffffffful);
   TH_CHECK(f.n_results == 3);
 

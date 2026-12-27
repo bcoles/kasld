@@ -11,6 +11,7 @@
 
 #include "include/kasld/internal.h"
 #include "include/kasld/render_internal.h"
+#include "include/kasld/report.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -601,9 +602,10 @@ void build_hardening_report(struct hardening_report *r) {
     r->kernel_at_default = 0;
   }
 
-  /* Kernel-text function ordering: highest-confidence SF_TEXT_ORDER wins
-   * (config supersedes the kallsyms heuristic); 0 if neither fired. */
-  r->text_order = resolve_text_order(&r->text_order_conf);
+  if (render_report()) {
+    r->text_order = render_report()->facts.text_order;
+    r->text_order_conf = render_report()->facts.text_order_conf;
+  }
 
   /* Active defenses: one row per readable gate with >= 1 gated component.
    * Full counts and the (capped) name lists are kept separately so text can

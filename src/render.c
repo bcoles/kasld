@@ -885,9 +885,10 @@ static const struct kasld_report *g_render_report;
 
 const struct kasld_report *render_report(void) { return g_render_report; }
 
-int render_summary(const struct summary *s, const struct kasld_report *rep) {
+int render_summary(const struct summary *s, const struct kasld_report *rep,
+                   const struct kasld_view *view) {
   g_render_report = rep;
-  switch (out_format) {
+  switch (view->format) {
   case OUT_JSON:
     render_json(s);
     break;
@@ -895,7 +896,7 @@ int render_summary(const struct summary *s, const struct kasld_report *rep) {
     render_oneline(rep);
     break;
   case OUT_MARKDOWN:
-    render_markdown(s);
+    render_markdown(s, rep, view);
     break;
   case OUT_BASE:
     return render_base(rep);

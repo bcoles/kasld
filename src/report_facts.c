@@ -14,8 +14,10 @@
 
 #include <string.h>
 
-/* The most trusted non-zero value the components stated for `fact`, or 0. */
-static unsigned long fact_stated(enum kasld_scalar_fact fact) {
+/* The most trusted non-zero value the components stated for `fact`, or 0. How
+ * far it is trusted goes into `*conf_out` where one is given. */
+static unsigned long fact_stated(enum kasld_scalar_fact fact,
+                                 enum kasld_confidence *conf_out) {
   unsigned long best = 0;
   enum kasld_confidence conf = CONF_UNKNOWN;
   for (int i = 0; i < num_scalar_facts; i++) {
@@ -27,6 +29,8 @@ static unsigned long fact_stated(enum kasld_scalar_fact fact) {
       conf = f->conf;
     }
   }
+  if (conf_out)
+    *conf_out = conf;
   return best;
 }
 
@@ -46,7 +50,7 @@ static unsigned long target_page_size(void) {
 #if PAGE_SIZE_KNOWN_AT_BUILD
   return (unsigned long)PAGE_SIZE_MIN;
 #else
-  return fact_stated(SF_PAGE_SIZE);
+  return fact_stated(SF_PAGE_SIZE, NULL);
 #endif
 }
 
@@ -57,7 +61,9 @@ void kasld_report_facts_build(const char *machine,
   out->page_size = target_page_size();
   /* Unlike the page size this has no architectural answer: nothing outside the
    * kernel's own BTF derives it, so it is the observation or nothing. */
-  out->struct_page_bytes = fact_stated(SF_STRUCT_PAGE_BYTES);
+  out->struct_page_bytes = fact_stated(SF_STRUCT_PAGE_BYTES, NULL);
+  const unsigned long order = fact_stated(SF_TEXT_ORDER, &out->text_order_conf);
+  out->text_order = (enum kasld_text_order)order;
   section_range(KASLD_TYPE_PHYS, "dram", REGION_UNKNOWN, &out->ram_lo,
                 &out->ram_hi);
   /* Both edges are zero where nothing matched. Either one alone may be: memory

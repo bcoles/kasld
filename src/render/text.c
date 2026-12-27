@@ -1111,10 +1111,9 @@ static void render_readout(const struct summary *s) {
 
   /* If the kernel-text function order is non-canonical, a leaked address does
    * not generalise — warn here (the headline) before an operator applies a
-   * System.map; -H carries the full detail. Resolved by max confidence (config
-   * supersedes the kallsyms heuristic); shown only when reordered. */
-  {
-    enum kasld_text_order to = resolve_text_order(NULL);
+   * System.map; -H carries the full detail. Shown only when reordered. */
+  if (render_report()) {
+    enum kasld_text_order to = render_report()->facts.text_order;
     if (to == TEXT_ORDER_DYNAMIC) {
       printf("\n  %-19s %sfunction order is per-boot randomized - a leak pins "
              "only\n",
