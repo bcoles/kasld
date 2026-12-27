@@ -104,11 +104,12 @@ retired_check 'Virtual address space (decoupled):' 'Virtual address space (decou
 retired_check 'Physical address space:' 'Physical address space (not to scale):'
 retired_check ' candidates,' ' a Candidates count'
 # The compile-time default is not a value row and no posture names a base after
-# it: it is the origin a slide is measured from, and elsewhere a remark.
+# it: it is a remark. A slide is measured from the link address, which has a row.
 retired_check 'Default image base' 'from compile-time default 0x...'
 retired_check 'Default phys base' 'from compile-time default 0x...'
 retired_check 'arch default, no randomization' 'the engine-resolved base'
 retired_check 'compile-time default, no slide' 'the engine-resolved base'
+retired_check 'Compile-time default:' 'Link address:'
 retired_check 'base not pinned to a single default' 'the engine-resolved range'
 retired_check 'assumes default config' 'the engine-resolved base'
 retired_check '(default for arch)' 'the engine-resolved base'

@@ -504,7 +504,7 @@ Kernel image base: 0xffffffff8ea00000  (guaranteed)
   Module Region Base   guaranteed  0xffffffffc0000000 - 0xffffffffc0400000    1,025 of 1,025  4 KiB
   Paging Level         guaranteed  48                                                 1 of 2  -
 
-  Compile-time default: 0xffffffff81000000
+  Link address:         0xffffffff81000000
   Virtual entropy:      ~0 of 9 bits
   Physical entropy:     ~0 of 9 bits
   Direct map entropy:   ~15 of 15 bits
@@ -935,10 +935,11 @@ kernel. It is followed by seven analysis sections:
    state that downgrades effective slot entropy to 0 bits. Fires on
    "randomization failed" boot conditions (the boot stub attempted
    KASLR but could not produce a random offset: missing entropy seed,
-   no PRNG, insufficient memory). The kernel still relocates but lands
-   at a firmware-/boot-stub-deterministic position rather than the
-   link-time default — meaningfully different from a deliberate
-   opt-out, which the main results banner already reports. The full set
+   no PRNG, insufficient memory). The position is then the same on every
+   boot of one machine. On s390 from v6.10 the boot stub picks it, away
+   from the link-time default; on arm64 and on older s390 kernels it is
+   where a deliberate opt-out leaves it. An opt-out is a separate state,
+   which the main results banner already reports. The full set
    of runtime states is catalogued in
    [kaslr.md — KASLR runtime states](kaslr.md#kaslr-runtime-states).
    Omitted when KASLR is healthy or opted out.
@@ -1152,10 +1153,11 @@ The exit status reports whether the scan *ran*, not whether the host passed:
   not an error: the KASLR window analysis and, with `-H`, the hardening report
   are still written.
 - `2` — usage error, conflicting output-format flags, a `KASLD_COMPONENT_DIR`
-  that could not be opened, or none of the components due to run could be
-  started. In the last case the summary is still written, and its windows are
-  the architecture's defaults, not a measurement; the others write the error
-  alone.
+  that could not be opened, none of the components due to run could be started,
+  or the output could not be written, as on a full disk. Where no component
+  started, the summary is still written, and its windows are the architecture's
+  defaults, not a measurement. Where the output could not be written, whatever
+  part of it arrived is incomplete. The others write the error alone.
 
 `--base` is the one mode where the status is the answer rather than metadata
 about the scan: there `0` means an address was printed and `1` means no single
@@ -1165,7 +1167,8 @@ pinned from configuration facts with no address result behind it — so in every
 other mode the status is about the scan, and in this one it is about the
 output. The band rule is unchanged: `1` is narrowed, not moved.
 
-So `0` and `1` both mean the scan is valid, and `2` means there is no scan.
+So `0` and `1` both mean the scan is valid, and `2` means there is no scan, or
+no complete report of one.
 A gate takes its verdict from the JSON and reads the status only to tell
 those two bands apart. Capture it with `|| rc=$?`: under `set -e`, which is on
 by default for a GitHub Actions `run:` step, a plain `rc=$?` on the following
@@ -1177,7 +1180,7 @@ so every gate judges the same moment rather than re-running the analysis:
 ```sh
 set -euo pipefail
 
-# Exit 1 is a healthy host; only 2 and 3 mean the scan did not happen.
+# Exit 1 is a healthy host; 2 means there is no complete report to judge.
 rc=0; kasld -j > kasld.json || rc=$?
 [ "$rc" -le 1 ] || { echo "kasld did not complete (exit $rc)"; exit "$rc"; }
 

@@ -333,8 +333,7 @@ static void render_kaslr_text(const struct kasld_report *rep,
      * above is measured from. This build's own default would state another
      * kernel's address, so an unknown one is left out. */
     if (iv && iv->has_slide)
-      printf("  %-*s 0x%016lx%s\n", KASLR_LABEL_W,
-             "Compile-time default:", iv->link,
+      printf("  %-*s 0x%016lx%s\n", KASLR_LABEL_W, "Link address:", iv->link,
              iv->link_likely ? " (" GRADE_LIKELY ")" : "");
     /* Residual entropy against what it narrows, both from the model: the two
      * figures have to come from one place or the pair can disagree. */

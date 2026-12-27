@@ -365,7 +365,7 @@ void render_markdown(const struct kasld_report *rep,
       if (iv && iv->has_slide) {
         snprintf(val, sizeof(val), "`0x%016lx`%s", iv->link,
                  iv->link_likely ? " (" GRADE_LIKELY ")" : "");
-        md_metric(&n_metrics, "Compile-time default", val);
+        md_metric(&n_metrics, "Link address", val);
       }
 
       /* Phys/virt coupling — the static classification the text readout

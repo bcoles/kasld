@@ -2197,8 +2197,9 @@ static void test_render_slide_states(void) {
         at = strstr(render_cap, link);
         if (!off) {
           TH_CHECK((at != NULL) == (state != UNKNOWN));
-          TH_CHECK((strstr(render_cap, "Compile-time default") != NULL) ==
+          TH_CHECK((strstr(render_cap, "Link address") != NULL) ==
                    (state != UNKNOWN));
+          TH_CHECK(strstr(render_cap, "Compile-time default") == NULL);
         }
       }
       set_render_mode(OUT_TEXT);
