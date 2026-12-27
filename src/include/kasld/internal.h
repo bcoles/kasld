@@ -472,9 +472,9 @@ struct kaslr_info {
   int disabled;
   int unsupported;
   /* Boot stub attempted KASLR but could not produce a random offset
-   * (no entropy seed / no PRNG / insufficient memory). Kernel was
-   * relocated to a firmware- or boot-stub-deterministic position —
-   * NOT the link-time default. Distinct from `disabled` (opt-out).
+   * (no entropy seed / no PRNG / insufficient memory). On s390
+   * from v6.10 the kernel is then at a position the boot stub picks, NOT the
+   * link-time default; on arm64 it is where `disabled` leaves it.
    * Driven by SF_VIRT_KASLR_RANDOMIZATION_FAILED. */
   int randomization_failed;
   /* Virtual KASLR */

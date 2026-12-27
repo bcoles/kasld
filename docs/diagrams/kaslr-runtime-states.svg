@@ -27,13 +27,13 @@
   <text x="64" y="146" class="qs">no: arm32, PowerPC64, RISC-V32, SPARC, +4 more</text>
 
   <rect x="48" y="190" width="372" height="74" rx="8" fill="#eceff1" stroke="#78909c" stroke-width="1.5"/>
-  <text x="64" y="214" class="q">Opted out of KASLR?</text>
+  <text x="64" y="214" class="q">Opted out, or shown to have no seed?</text>
   <text x="64" y="232" class="qs">nokaslr, RANDOMIZE_BASE=n, hibernation resume,</text>
-  <text x="64" y="248" class="qs">kexec_file, kdump elfcorehdr, non-EFI no seed</text>
+  <text x="64" y="248" class="qs">kexec_file, kdump elfcorehdr, no seed in device tree</text>
 
   <rect x="48" y="294" width="372" height="60" rx="8" fill="#eceff1" stroke="#78909c" stroke-width="1.5"/>
   <text x="64" y="320" class="q">Boot entropy source available?</text>
-  <text x="64" y="340" class="qs">EFI_RNG / FDT kaslr-seed / CPU PRNG / free memory</text>
+  <text x="64" y="340" class="qs">kaslr-seed / CPU random instruction / free memory</text>
 
   <!-- flow between decisions -->
   <path d="M234 160 L234 190" class="flow"/>
@@ -47,7 +47,7 @@
   <path d="M420 122 L556 122" class="flow"/>
   <text x="470" y="114" class="elab">no</text>
   <path d="M420 222 L556 222" class="flow"/>
-  <text x="446" y="214" class="elab">yes &#8212; opted out</text>
+  <text x="446" y="214" class="elab">yes</text>
   <path d="M420 320 L556 320" class="flow"/>
   <text x="452" y="312" class="elab">no seed</text>
 
@@ -64,8 +64,8 @@
   <!-- terminal: RANDOMIZATION FAILED (amber) -->
   <rect x="560" y="290" width="376" height="68" rx="8" fill="#fff3e0" stroke="#fb8c00" stroke-width="1.5"/>
   <text x="576" y="314" class="tt" fill="#e65100">RANDOMIZATION FAILED</text>
-  <text x="576" y="333" class="ts">0 bits, but lands at a firmware-chosen position &#8212; NOT the default.</text>
-  <text x="576" y="349" class="ts">Per-host deterministic (fingerprintable across boots).</text>
+  <text x="576" y="333" class="ts">0 bits &#183; same address every boot &#183; s390 v6.10+: NOT the default</text>
+  <text x="576" y="349" class="ts">arm64 and older s390: where DISABLED lands</text>
 
   <!-- terminal: ACTIVE (blue) -->
   <rect x="560" y="382" width="376" height="58" rx="8" fill="#e3f2fd" stroke="#1976d2" stroke-width="1.5"/>
@@ -74,7 +74,7 @@
 
   <!-- callout: the load-bearing distinction -->
   <line x1="32" y1="462" x2="928" y2="462" stroke="#ffcc80" stroke-width="1"/>
-  <text x="32" y="484" class="note" fill="#ef6c00" font-weight="700">Disabled vs Randomization-failed &#8212; same dmesg prefix, different landing.</text>
-  <text x="32" y="502" class="note">Both log <tspan class="mono">KASLR disabled</tspan>, but Disabled sits at the link-time default (safe to pin) while Failed sits at a firmware position (must NOT be pinned to default).</text>
+  <text x="32" y="484" class="note" fill="#ef6c00" font-weight="700">Disabled vs Randomization-failed &#8212; same dmesg prefix, but the landing can differ.</text>
+  <text x="32" y="502" class="note">Both log <tspan class="mono">KASLR disabled</tspan>, but Disabled sits at the link-time default, while Failed on s390 v6.10+ sits elsewhere (must NOT be pinned to default).</text>
   <text x="32" y="520" class="note">KASLD emits distinct facts &#8212; <tspan class="mono">SF_*_KASLR_DISABLED</tspan> vs <tspan class="mono">SF_*_KASLR_RANDOMIZATION_FAILED</tspan> &#8212; and the latter never sets <tspan class="mono">kaslr.disabled</tspan>.</text>
 </svg>

@@ -2374,13 +2374,15 @@ enum kasld_scalar_fact {
   /* relocatable kernel and a header nobody could read.  */
   SF_VIRT_KASLR_RANDOMIZATION_FAILED, /* 1 if the boot stub attempted    */
   /* virtual KASLR but could not produce a random virt offset. Emitters: */
-  /* arm64/riscv64 "lack of seed" and s390 "CPU has no PRNG" (current);  */
+  /* arm64 "lack of seed" and s390 "CPU has no PRNG" (current);          */
   /* arm64 "FDT remapping failure" and s390 "not enough memory" (older   */
   /* kernels). All fail BOTH axes, so they emit this and                 */
-  /* SF_PHYS_KASLR_RANDOMIZATION_FAILED together. Kernel was still       */
-  /* relocated to a firmware- or                                         */
-  /* boot-stub-determined virt position — NOT the link-time default —    */
-  /* so this signal does NOT pin a value via virt_kaslr_disabled_pin.    */
+  /* SF_PHYS_KASLR_RANDOMIZATION_FAILED together. From v6.10 the s390    */
+  /* boot stub still relocates the kernel, to a virt position that is    */
+  /* NOT the link-time default. An arm64 kernel stays at its link        */
+  /* address plus the phys load address modulo 2 MiB, which              */
+  /* arm64_text_base bounds.                                             */
+  /* So this signal does NOT pin a value via virt_kaslr_disabled_pin.    */
   /* Consumed by: the orchestrator's s->kaslr.randomization_failed flag  */
   /* + the hardening report posture section (entropy downgrade — the     */
   /* user-visible "0 entropy" claim is about virt text).                 */

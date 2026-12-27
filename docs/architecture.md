@@ -702,7 +702,7 @@ they have different implications for the inference engine:
 | **Disabled** (user/build opt-out) | `SF_VIRT_KASLR_DISABLED` + `SF_PHYS_KASLR_DISABLED` | Compile-time default on the virtual axis. On the physical axis x86_64 expects it there too, but only a kernel built without `CONFIG_RELOCATABLE` has to be: any other runs from the address the boot loader chose | `virt_kaslr_disabled_pin` pins `Q_VIRT_IMAGE_BASE` on arches that set `KASLR_DISABLED_PINS_VIRT_TEXT`; `phys_kaslr_disabled_pin` pins `Q_PHYS_IMAGE_BASE` on arches that set `KASLR_DISABLED_PINS_PHYS` — each at `CONF_INFERRED` where `CONFIG_PHYSICAL_START` and `CONFIG_PHYSICAL_ALIGN` are both parsed, and at `CONF_HEURISTIC` (likely window only) where the compile-time default has to stand in. The physical pin also needs `SF_KERNEL_NONRELOCATABLE`, without `SF_BOOT_HEADER_SYNTHESIZED`, to reach `CONF_INFERRED`; otherwise the guaranteed physical window is left to the rest of the evidence. On x86_64 `directmap_kaslr_disabled_pin` also pins the direct-map bases |
 | **Direct map unrandomized** (x86_64 `CONFIG_KASAN`) | `SF_KASAN_ENABLED` | TEXT still randomized; `page_offset` / `vmalloc` / `vmemmap` at their L4/L5 defaults | `directmap_kaslr_disabled_pin` bounds the three direct-map quantities, exactly at L5 and to a two-address span at L4 — `kaslr_memory_enabled() = kaslr_enabled() && !CONFIG_KASAN`, so KASAN suppresses `RANDOMIZE_MEMORY` even when it is configured |
 | **Unsupported** (arch never had KASLR) | both `SF_*_KASLR_DISABLED` synthesized with origin `arch-no-kaslr` | Bootloader-determined | Inert for inference (these arches set neither pin flag); lights the renderer's "KASLR not supported" banner |
-| **Randomization failed** (boot stub tried, no entropy) | `SF_VIRT_KASLR_RANDOMIZATION_FAILED` + `SF_PHYS_KASLR_RANDOMIZATION_FAILED` | Firmware-/boot-stub-deterministic, NOT the link-time default | Does not pin. Drives the hardening-report entropy downgrade and the `s390_text_no_random` upper bound |
+| **Randomization failed** (boot stub tried, no entropy) | `SF_VIRT_KASLR_RANDOMIZATION_FAILED` + `SF_PHYS_KASLR_RANDOMIZATION_FAILED` | On s390 from v6.10 boot-stub-deterministic, NOT the link-time default; on older s390 kernels that default; on arm64 the link address plus the physical load address modulo 2 MiB | Does not pin. On arm64 `arm64_text_base` caps the base there. Drives the hardening-report entropy downgrade and the `s390_text_no_random` upper bound |
 
 **Disabled.** KASLD treats the virtual and physical disable signals as
 independent scalar facts because real kernels can disable one axis without the
@@ -769,14 +769,16 @@ microblaze, openrisc — `#error` in their arch header instead.)
 
 **Randomization failed.** Distinct from disabled: the KASLR machinery was enabled
 and ran in the boot stub, but could not produce a random offset because the
-entropy source was unavailable (arm64 / riscv64 "lack of seed", arm64 "FDT
-remapping failure", s390 "CPU has no PRNG"). The kernel was still relocated to a
-firmware-/boot-stub-deterministic position — *not* the link-time default — so
-this signal MUST NOT be fed to the `_kaslr_disabled_pin` rules. The summary flag
-`kaslr.disabled` stays *false*: the engine has not pinned the kernel to a known
-address, even though no random offset was applied. The two consumers are the
-hardening-report entropy downgrade (`-H` mode) and `s390_text_no_random` (a
-conservative `C_UPPER_BOUND` on `Q_PHYS_IMAGE_BASE`).
+entropy source was unavailable (arm64 "lack of seed" and "FDT remapping
+failure", s390 "CPU has no PRNG"). From v6.10 the s390 boot stub still relocates
+the kernel, to a deterministic position that is *not* the link-time default. An
+arm64 kernel stays at its link address plus the physical load address modulo
+2 MiB, which is a window rather than a point. So this signal MUST NOT be fed to
+the `_kaslr_disabled_pin` rules. The summary flag `kaslr.disabled` stays *false*:
+the engine has not pinned the kernel to a known address, even though no random
+offset was applied. The consumers are the hardening-report entropy downgrade
+(`-H` mode), `arm64_text_base` (an upper bound on `Q_VIRT_IMAGE_BASE`) and
+`s390_text_no_random` (a conservative `C_UPPER_BOUND` on `Q_PHYS_IMAGE_BASE`).
 
 ---
 

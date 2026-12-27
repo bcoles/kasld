@@ -273,7 +273,7 @@
         "disabled": { "type": "boolean" },
         "unsupported": { "type": "boolean" },
         "randomization_failed": {
-          "description": "Distinct from `disabled`: the boot stub ran and relocated the image, only the randomness was missing, so placement is firmware-determined rather than at the link-time default.",
+          "description": "Distinct from `disabled`: KASLR was enabled and only the randomness was missing. On s390 from v6.10 the boot stub then picks a position away from the link-time default; on arm64 the virtual base stays at its link address.",
           "type": "boolean"
         },
         "virtual": { "$ref": "#/$defs/basePoint" },

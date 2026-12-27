@@ -556,28 +556,28 @@ locations in memory and making the kernel easier to locate.
 ### Randomization failure at boot
 
 Beyond the slot-count ceiling, KASLR can fail to apply *any* random
-offset at boot. The kernel emits a `KASLR disabled` dmesg line but
-continues to relocate the image to a firmware- or boot-stub-determined
-position — *not* the link-time default. The result is 0 bits of KASLR
-slot entropy, with the kernel landing at the same address on every
-boot of the same (firmware, kernel build, hardware) tuple. Known
-trigger conditions:
+offset at boot. The arm64 and s390 kernels emit a `KASLR disabled` dmesg
+line. The result is 0 bits of KASLR slot entropy, with the kernel landing at
+the same address on every boot of the same (firmware, kernel build, hardware)
+tuple. Known trigger conditions:
 
 | Arch | Trigger | dmesg line |
 |---|---|---|
-| arm64 | EFI stub finds no `EFI_RNG_PROTOCOL` and no FDT `/chosen/kaslr-seed` (`kaslr_get_seed()` returns 0) | `KASLR disabled due to lack of seed` |
+| arm64 | No FDT `/chosen/kaslr-seed` and no `RNDR` instruction. The EFI stub adds the property only where `EFI_RNG_PROTOCOL` gave it random bytes | `KASLR disabled due to lack of seed` |
 | arm64 | FDT remap failure during early KASLR init | `KASLR disabled due to FDT remapping failure` |
 | s390 | CPU lacks the PRNG (`prng_seed()` failure) | `KASLR disabled: CPU has no PRNG` |
 | s390 | Boot stub cannot allocate enough memory to apply the random offset | `KASLR disabled: not enough memory` |
-| riscv64 EFI | No `EFI_RNG_PROTOCOL` (same shape as arm64) | — (not always emitted) |
+| riscv64 | No FDT `/chosen/kaslr-seed` and no `Zkr` extension, as on arm64 | — |
 
-This state is materially different from a deliberate opt-out
-(`nokaslr` / `CONFIG_RANDOMIZE_BASE=n` / hibernation resume):
-- Opt-out → kernel at `KERNEL_VIRT_TEXT_DEFAULT`. Predictable from the
-  compile-time linker layout alone.
-- Randomization failed → kernel at firmware-determined position.
-  Predictable per-host (re-use a previously captured slide), but
-  not from compile-time information.
+Where that leaves the kernel depends on the architecture:
+- arm64 and riscv64 → the virtual base stays where a deliberate opt-out
+  (`nokaslr` / `CONFIG_RANDOMIZE_BASE=n`) leaves it: the link address, on
+  arm64 plus the physical load address modulo 2 MiB. Predictable from the
+  compile-time linker layout. The physical base is the firmware's or boot
+  loader's choice.
+- s390 → from v6.10 a position the boot stub picks, not the link-time
+  default. Predictable per-host (re-use a previously captured slide), but
+  not from compile-time information. Older kernels stay at the default.
 
 KASLD emits a distinct scalar fact for each. The
 `dmesg_kaslr_disabled` component classifies each `KASLR disabled` line
@@ -593,8 +593,8 @@ Beyond the generic `dmesg_kaslr_disabled` classifier, several components detect
 an arch-specific no-seed or nokaslr trigger directly, without relying on the
 dmesg line:
 
-* [arm64_no_seed.c](../src/components/arm64_no_seed.c) — a non-EFI, device-tree-booted arm64 system with no `/chosen/kaslr-seed` and a CPU lacking `FEAT_RNG` (RNDR): virtual KASLR is off and the kernel sits at `KERNEL_VIRT_TEXT_DEFAULT`
-* [riscv64_no_seed.c](../src/components/riscv64_no_seed.c) — a non-EFI riscv64 boot with no `/chosen/kaslr-seed` and a CPU lacking the `zkr` ISA extension: no randomization, kernel at the compile-time default
+* [arm64_no_seed.c](../src/components/arm64_no_seed.c) — a device-tree-booted arm64 system with no `/chosen/kaslr-seed` and a CPU lacking `FEAT_RNG` (RNDR): virtual KASLR is off and the kernel sits at its link address plus the physical load address modulo 2 MiB
+* [riscv64_no_seed.c](../src/components/riscv64_no_seed.c) — a riscv64 boot with no `/chosen/kaslr-seed` and a CPU lacking the `zkr` ISA extension: no randomization, kernel at the compile-time default
 * [s390_kdump_nokaslr.c](../src/components/s390_kdump_nokaslr.c) — the `elfcorehdr=` cmdline parameter, which forces KASLR off on an s390 kdump crash kernel (detection only; does not leak an address)
 * [loongarch_kexec_file_nokaslr.c](../src/components/loongarch_kexec_file_nokaslr.c) — the `kexec_file` cmdline token, which loads the LoongArch kernel at its compile-time default with KASLR off (detection only)
 
@@ -629,8 +629,9 @@ formats show a slide only where KASLR ran.
 
 `layout.virt_image_base_default` is not this address. It is where a kernel of the
 default configuration runs without KASLR (`KERNEL_VIRT_TEXT_DEFAULT`), and it is
-the same for every target the build analyses. When KASLR randomization failed the
-kernel is at neither: the engine resolves its position from observable evidence.
+the same for every target the build analyses. When KASLR randomization failed on
+s390 from v6.10 the kernel is at neither: the engine resolves its position from
+observable evidence.
 
 See also:
 
