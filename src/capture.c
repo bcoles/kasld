@@ -592,6 +592,11 @@ reject:
   return 0;
 }
 
+void capture_cut_line(const char *line, const struct capture_source *src) {
+  if (line[0] && strchr("PVSC", line[0]) && line[1] == ' ')
+    kasld_discard_record(DISCARD_PARSE, src->name);
+}
+
 /* Total order over scalar facts: by fact, most trusted first, then by value and
  * contributor. Two that tie here are identical, so an unstable qsort still
  * gives one result. */

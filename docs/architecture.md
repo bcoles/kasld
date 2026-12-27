@@ -485,6 +485,12 @@ writes the format by hand — it calls one of the emitter helpers (see
 [Emitter API](../CONTRIBUTING.md#emitter-api)), which produce the correct shape
 and reject malformed inputs at the source.
 
+A record is one line of at most 511 characters, ended by its newline. A line
+without one, because the component crashed or was killed while writing it, is
+never read as a record, and neither is any part of a longer line: a hex value cut
+short is still a hex value. Either is counted as discarded where it begins like a
+record.
+
 ---
 
 ## Coverings vs observations

@@ -163,6 +163,10 @@ int capture_result(const char *line, const struct capture_source *src,
 int capture_scalar(const char *line, const struct capture_source *src);
 int capture_constraint(const char *line, const struct capture_source *src);
 
+/* Count a line whose end is missing, where it claims to be a record. None of it
+ * is filed: a value cut short still reads as a value, and a wrong one. */
+void capture_cut_line(const char *line, const struct capture_source *src);
+
 /* Put scalar_facts[] in an order that depends on the facts alone. */
 void order_scalar_facts(void);
 

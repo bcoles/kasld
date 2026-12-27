@@ -1149,7 +1149,7 @@ static void test_disposition_capture(void) {
            KASLD_EXIT_UNAVAILABLE);
   TH_CHECK(strcmp(buf, "R cat=mitigation gate=kpti msg=\"KPTI enabled\"") == 0);
   memset(&cl, 0, sizeof(cl));
-  TH_CHECK(handle_component_line(&cl, &src, buf, strlen(buf)) == 0);
+  TH_CHECK(handle_component_line(&cl, &src, LINE_WHOLE, buf, strlen(buf)) == 0);
   TH_CHECK(cl.disposition.category == DISP_MITIGATION);
   TH_CHECK(strcmp(cl.disposition.gate, "kpti") == 0);
   TH_CHECK(strcmp(cl.disposition.message, "KPTI enabled") == 0);
@@ -1158,7 +1158,7 @@ static void test_disposition_capture(void) {
   TH_CHECK(capture_helper(emit_absent_helper, buf, sizeof(buf)) ==
            KASLD_EXIT_UNAVAILABLE);
   memset(&cl, 0, sizeof(cl));
-  handle_component_line(&cl, &src, buf, strlen(buf));
+  handle_component_line(&cl, &src, LINE_WHOLE, buf, strlen(buf));
   TH_CHECK(cl.disposition.category == DISP_ABSENT);
   TH_CHECK(cl.disposition.gate[0] == '\0');
   TH_CHECK(strcmp(cl.disposition.message, "not an Intel CPU") == 0);
@@ -1166,7 +1166,7 @@ static void test_disposition_capture(void) {
   /* inconclusive: exit 0. */
   TH_CHECK(capture_helper(emit_inconclusive_helper, buf, sizeof(buf)) == 0);
   memset(&cl, 0, sizeof(cl));
-  handle_component_line(&cl, &src, buf, strlen(buf));
+  handle_component_line(&cl, &src, LINE_WHOLE, buf, strlen(buf));
   TH_CHECK(cl.disposition.category == DISP_INCONCLUSIVE);
 
   /* mitigation with no gate: emitter prints nothing (bug), and a hand-built
@@ -1176,20 +1176,20 @@ static void test_disposition_capture(void) {
   TH_CHECK(buf[0] == '\0');
   memset(&cl, 0, sizeof(cl));
   const char *nogate = "R cat=mitigation msg=\"x\"";
-  handle_component_line(&cl, &src, nogate, strlen(nogate));
+  handle_component_line(&cl, &src, LINE_WHOLE, nogate, strlen(nogate));
   TH_CHECK(cl.disposition.category == DISP_NONE);
 
   /* Unknown category is dropped. */
   memset(&cl, 0, sizeof(cl));
   const char *bogus = "R cat=bogus msg=\"x\"";
-  handle_component_line(&cl, &src, bogus, strlen(bogus));
+  handle_component_line(&cl, &src, LINE_WHOLE, bogus, strlen(bogus));
   TH_CHECK(cl.disposition.category == DISP_NONE);
 
   /* A `gate=`/`cat=` substring inside the quoted message is not mistaken for a
    * field: fields come from parsed keys, so message text supplies none. */
   memset(&cl, 0, sizeof(cl));
   const char *tricky = "R cat=absent msg=\"weird cat=x gate=y text\"";
-  handle_component_line(&cl, &src, tricky, strlen(tricky));
+  handle_component_line(&cl, &src, LINE_WHOLE, tricky, strlen(tricky));
   TH_CHECK(cl.disposition.category == DISP_ABSENT);
   TH_CHECK(cl.disposition.gate[0] == '\0');
   TH_CHECK(strcmp(cl.disposition.message, "weird cat=x gate=y text") == 0);
@@ -1198,7 +1198,7 @@ static void test_disposition_capture(void) {
   reset_results();
   memset(&cl, 0, sizeof(cl));
   TH_CHECK(capture_helper(emit_base_helper, buf, sizeof(buf)) == 1);
-  TH_CHECK(handle_component_line(&cl, &src, buf, strlen(buf)) == 1);
+  TH_CHECK(handle_component_line(&cl, &src, LINE_WHOLE, buf, strlen(buf)) == 1);
   TH_CHECK(cl.disposition.category == DISP_NONE);
 
   verbose = saved_v;
@@ -1220,10 +1220,10 @@ static void test_disposition_rejects_malformed(void) {
    * on every component honouring that. */
   memset(&cl, 0, sizeof(cl));
   const char *good = "R cat=mitigation gate=kpti msg=\"KPTI active\"";
-  handle_component_line(&cl, &src, good, strlen(good));
+  handle_component_line(&cl, &src, LINE_WHOLE, good, strlen(good));
   TH_CHECK(cl.disposition.category == DISP_MITIGATION);
   const char *junk = "R garbage with no category at all";
-  handle_component_line(&cl, &src, junk, strlen(junk));
+  handle_component_line(&cl, &src, LINE_WHOLE, junk, strlen(junk));
   TH_CHECK(cl.disposition.category == DISP_MITIGATION); /* survived */
   TH_CHECK(strcmp(cl.disposition.gate, "kpti") == 0);
 
@@ -1241,7 +1241,7 @@ static void test_disposition_rejects_malformed(void) {
   };
   for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
     memset(&cl, 0, sizeof(cl));
-    handle_component_line(&cl, &src, bad[i], strlen(bad[i]));
+    handle_component_line(&cl, &src, LINE_WHOLE, bad[i], strlen(bad[i]));
     TH_CHECK(cl.disposition.category == DISP_NONE);
   }
 
@@ -1252,7 +1252,7 @@ static void test_disposition_rejects_malformed(void) {
   int n = snprintf(big, sizeof(big), "R cat=mitigation gate=");
   memset(big + n, 'G', DISP_GATE_LEN);
   big[n + DISP_GATE_LEN] = '\0';
-  handle_component_line(&cl, &src, big, strlen(big));
+  handle_component_line(&cl, &src, LINE_WHOLE, big, strlen(big));
   TH_CHECK(cl.disposition.category == DISP_NONE);
 
   memset(&cl, 0, sizeof(cl));
@@ -1260,21 +1260,21 @@ static void test_disposition_rejects_malformed(void) {
   memset(big + n, 'M', DISP_MSG_LEN);
   big[n + DISP_MSG_LEN] = '"';
   big[n + DISP_MSG_LEN + 1] = '\0';
-  handle_component_line(&cl, &src, big, strlen(big));
+  handle_component_line(&cl, &src, LINE_WHOLE, big, strlen(big));
   TH_CHECK(cl.disposition.category == DISP_NONE);
 
   /* Well-formed records still parse, including a message carrying text that
    * looks like other fields, and fields given in either order. */
   memset(&cl, 0, sizeof(cl));
   const char *tricky = "R cat=absent msg=\"weird cat=x gate=y text\"";
-  handle_component_line(&cl, &src, tricky, strlen(tricky));
+  handle_component_line(&cl, &src, LINE_WHOLE, tricky, strlen(tricky));
   TH_CHECK(cl.disposition.category == DISP_ABSENT);
   TH_CHECK(cl.disposition.gate[0] == '\0');
   TH_CHECK(strcmp(cl.disposition.message, "weird cat=x gate=y text") == 0);
 
   memset(&cl, 0, sizeof(cl));
   const char *reordered = "R msg=\"m\" gate=kpti cat=mitigation";
-  handle_component_line(&cl, &src, reordered, strlen(reordered));
+  handle_component_line(&cl, &src, LINE_WHOLE, reordered, strlen(reordered));
   TH_CHECK(cl.disposition.category == DISP_MITIGATION);
   TH_CHECK(strcmp(cl.disposition.gate, "kpti") == 0);
   TH_CHECK(strcmp(cl.disposition.message, "m") == 0);
@@ -3948,10 +3948,172 @@ static void test_refusal_describes_one_line(void) {
   kasld_discard_reset();
 }
 
+/* Hand `n` bytes of component output to a reader, `step` at a time as reads
+ * might return them, and end it. Returns the number of records tagged. */
+static int read_output(const char *out, size_t n, size_t step,
+                       struct component_log *clog) {
+  struct line_reader r = {.len = 0};
+  const struct capture_source *src = test_source("reader", "parsed");
+  int tagged = 0;
+  num_results = num_scalar_facts = num_constraint_facts = 0;
+  kasld_discard_reset();
+  while (n > 0) {
+    size_t take = sizeof(r.buf) - r.len;
+    TH_CHECK(take > 0); /* or a read would return nothing, and look like EOF */
+    take = take < step ? take : step;
+    take = take < n ? take : n;
+    memcpy(r.buf + r.len, out, take);
+    tagged += reader_take(&r, take, clog, src);
+    out += take;
+    n -= take;
+  }
+  reader_end(&r, clog, src);
+  TH_CHECK(tagged == num_results + num_scalar_facts + num_constraint_facts);
+  return tagged;
+}
+
+static const size_t read_steps[] = {1, 7, 100, MAX_LINE_LEN};
+#define N_READ_STEPS (sizeof(read_steps) / sizeof(read_steps[0]))
+
+/* Lines are the same however the output is divided between reads. */
+static void test_reads_need_not_end_on_a_line(void) {
+  static const char out[] = "Reading a file ...\n"
+                            "P ram:a pos=base conf=parsed lo=0x14000000\n"
+                            "\n"
+                            "S phys_memtotal conf=parsed value=0x1000\n"
+                            "C virt_page_offset >= conf=parsed value=0x1000\n";
+  for (size_t i = 0; i < N_READ_STEPS; i++) {
+    TH_CHECK(read_output(out, sizeof(out) - 1, read_steps[i], NULL) == 3);
+    TH_CHECK(num_results == 1 && num_scalar_facts == 1 &&
+             num_constraint_facts == 1);
+    TH_CHECK(results[0].lo == 0x14000000);
+    TH_CHECK(kasld_discard_total() == 0);
+  }
+}
+
+/* Output that stops partway through a line: a component that crashed, or was
+ * killed, while writing. Every line here but its newline is well formed, and
+ * would be filed if that were not looked at. */
+static void test_record_without_its_newline_is_lost(void) {
+  static const char *const cut[] = {
+      "P ram:cut pos=base conf=parsed lo=0x1400",
+      "V nosuch pos=base conf=parsed lo=0x1400",
+      "S phys_memtotal conf=parsed value=0x1000",
+      "C virt_page_offset >= conf=parsed value=0x1000",
+      "P r",
+  };
+  for (size_t i = 0; i < sizeof(cut) / sizeof(cut[0]); i++)
+    for (size_t k = 0; k < N_READ_STEPS; k++) {
+      TH_CHECK(read_output(cut[i], strlen(cut[i]), read_steps[k], NULL) == 0);
+      TH_CHECK(discards_for(DISCARD_PARSE, "reader") == 1);
+      TH_CHECK(kasld_discard_total() == 1);
+    }
+  /* A line before it is whole, and stands. */
+  static const char after[] = "P ram:a pos=base conf=parsed lo=0x100000\n"
+                              "P ram:b pos=base conf=parsed lo=0x1400";
+  TH_CHECK(read_output(after, sizeof(after) - 1, 7, NULL) == 1);
+  TH_CHECK(strcmp(results[0].name, "a") == 0);
+  TH_CHECK(kasld_discard_total() == 1);
+  /* Prose claims nothing, so nothing is lost with it. Neither is evidence lost
+   * with a disposition, but none is taken from a piece of one. */
+  struct component_log cl;
+  memset(&cl, 0, sizeof(cl));
+  TH_CHECK(read_output("Reading a fi", 12, 1, &cl) == 0);
+  TH_CHECK(read_output("R cat=absent", 12, 1, &cl) == 0);
+  TH_CHECK(cl.disposition.category == DISP_NONE);
+  TH_CHECK(kasld_discard_total() == 0);
+}
+
+/* A line of `width` characters: `head`, spaces, `tail`. */
+static size_t wide_line(char *out, size_t width, const char *head,
+                        const char *tail) {
+  size_t h = strlen(head), l = strlen(tail);
+  TH_CHECK(h + l <= width);
+  memset(out, ' ', width);
+  memcpy(out, head, h);
+  memcpy(out + width - l, tail, l);
+  out[width] = '\n';
+  return width + 1;
+}
+
+/* A line too long to hold is lost once, whatever is in it, and the line after
+ * it is read as usual. */
+static void test_line_longer_than_the_buffer(void) {
+  static const char next[] = "P ram:next pos=base conf=parsed lo=0x200000\n";
+  static const char head[] = "P ram:wide pos=base conf=parsed";
+  static char out[4 * MAX_LINE_LEN + sizeof(next)];
+  static const struct {
+    size_t width;
+    int filed;
+  } at[] = {
+      {MAX_LINE_LEN - 1, 1}, /* the widest there is room for */
+      {MAX_LINE_LEN, 0},     {MAX_LINE_LEN + 1, 0},
+      {3 * MAX_LINE_LEN, 0}, {3 * MAX_LINE_LEN + 9, 0},
+  };
+  for (size_t i = 0; i < sizeof(at) / sizeof(at[0]); i++)
+    for (size_t k = 0; k < N_READ_STEPS; k++) {
+      size_t n = wide_line(out, at[i].width, head, " lo=0x100000");
+      memcpy(out + n, next, sizeof(next) - 1);
+      n += sizeof(next) - 1;
+      TH_CHECK(read_output(out, n, read_steps[k], NULL) == 1 + at[i].filed);
+      TH_CHECK(strcmp(results[num_results - 1].name, "next") == 0);
+      TH_CHECK(kasld_discard_total() == (at[i].filed ? 0u : 1u));
+    }
+
+  /* Text a component quotes, with something like a record in the piece that
+   * starts the buffer again. */
+  static const char quoted[] = "P ram:quoted pos=base conf=parsed lo=0x7000";
+  for (int laps = 1; laps <= 3; laps++) {
+    size_t n = wide_line(out, (size_t)laps * MAX_LINE_LEN + sizeof(quoted) - 1,
+                         "found:", quoted);
+    for (size_t k = 0; k < N_READ_STEPS; k++) {
+      TH_CHECK(read_output(out, n, read_steps[k], NULL) == 0);
+      TH_CHECK(read_output(out, n - 1, read_steps[k], NULL) == 0);
+      TH_CHECK(kasld_discard_total() == 0);
+    }
+  }
+}
+
+/* What follows a NUL is never read, so the line is not whole. */
+static void test_line_with_a_nul_is_not_whole(void) {
+  static const char out[] = "P ram pos=base conf=parsed lo=0x14\00000000\n"
+                            "R cat=absent\0 msg=\"none\"\n";
+  struct component_log cl;
+  memset(&cl, 0, sizeof(cl));
+  TH_CHECK(read_output(out, sizeof(out) - 1, 7, &cl) == 0);
+  TH_CHECK(discards_for(DISCARD_PARSE, "reader") == 1);
+  TH_CHECK(cl.disposition.category == DISP_NONE);
+}
+
+/* A piece of a line is still shown: every byte of it is kept in the log. */
+static void test_pieces_of_a_line_are_logged(void) {
+  const int saved_v = verbose;
+  const enum out_format saved_f = out_format;
+  verbose = 1;
+  out_format = OUT_JSON; /* the log, without the echo that belongs to text */
+  static char out[2 * MAX_LINE_LEN + 32];
+  size_t n = wide_line(out, MAX_LINE_LEN + 5, "P start", "[end]");
+  memcpy(out + n, "P cut", 5);
+  n += 5;
+  struct component_log cl;
+  memset(&cl, 0, sizeof(cl));
+  TH_CHECK(read_output(out, n, 100, &cl) == 0);
+  TH_CHECK(cl.num_lines == 3);
+  TH_CHECK(strlen(cl.lines[0]) == MAX_LINE_LEN);
+  TH_CHECK(strcmp(cl.lines[1], "[end]") == 0);
+  TH_CHECK(strcmp(cl.lines[2], "P cut") == 0);
+  TH_CHECK(kasld_discard_total() == 2);
+  for (int i = 0; i < cl.num_lines; i++)
+    free(cl.lines[i]);
+  free(cl.lines);
+  verbose = saved_v;
+  out_format = saved_f;
+}
+
 static const struct capture_source *refused_src;
 static char refused_line[MAX_LINE_LEN];
 static void capture_refused_line(void) {
-  TH_CHECK(handle_component_line(NULL, refused_src, refused_line,
+  TH_CHECK(handle_component_line(NULL, refused_src, LINE_WHOLE, refused_line,
                                  strlen(refused_line)) == 0);
 }
 
@@ -4175,6 +4337,11 @@ int main(void) {
   RUN(test_prose_is_not_a_rejection);
   RUN(test_scalar_rejections_are_recorded);
   RUN(test_constraint_rejections_are_recorded);
+  RUN(test_reads_need_not_end_on_a_line);
+  RUN(test_record_without_its_newline_is_lost);
+  RUN(test_line_longer_than_the_buffer);
+  RUN(test_line_with_a_nul_is_not_whole);
+  RUN(test_pieces_of_a_line_are_logged);
   RUN(test_records_keep_their_source);
   RUN(test_refusal_describes_one_line);
   RUN(test_out_of_range_refusal_is_shown_under_verbose);

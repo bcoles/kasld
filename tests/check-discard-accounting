@@ -7,10 +7,8 @@
 #
 # -- end of published summary (docs/testing.md) --
 #
-# The unit tests drive the ledger API directly and they are single-threaded.
-# The build they run in does not define HAVE_PTHREAD, so DISCARD_LOCK() is a
-# no-op there and nothing in `make test` exercises the mutex at all. The
-# orchestrator, meanwhile, parses component output from a pool defaulting to one
+# The unit tests drive the ledger API directly, from one thread, so nothing in
+# them contends for its mutex. The orchestrator, meanwhile, parses component output from a pool defaulting to one
 # worker per CPU, and a rejected wire line is recorded from whichever thread
 # read it.
 #
@@ -32,7 +30,9 @@
 # The records cycle through the ways a component can lose one: an unknown
 # confidence, an unknown region, an unknown scalar fact (all parse), and an
 # address outside the region it claims (bounds). So each component contributes
-# two entries, one per reason, and kinds == 2*N.
+# two entries, one per reason, and kinds == 2*N. The last of the M is a record
+# that stops short of its newline, as one from a component that crashed does: it
+# is well formed as far as it goes, so filing it would leave the total one short.
 #
 # PROBABILISTIC, and sized deliberately. Removing the ledger's mutex and running
 # this caught the corruption in 7 invocations out of 8; an earlier, gentler
@@ -102,7 +102,7 @@ while [ "$i" -le "$NCOMP" ]; do
     # that the workers are inside the parse loop together rather than passing
     # through it one at a time.
     j=1
-    while [ "$j" -le "$NBAD" ]; do
+    while [ "$j" -lt "$NBAD" ]; do
       case $((j % 4)) in
       0) echo 'echo "V kernel_text pos=base conf=nosuchconf lo=0xffffffff81000000"' ;;
       1) echo 'echo "V nosuchregion pos=base conf=parsed lo=0xffffffff81000000"' ;;
@@ -116,6 +116,7 @@ while [ "$i" -le "$NCOMP" ]; do
       esac
       j=$((j + 1))
     done
+    echo 'printf "P ram pos=base conf=parsed lo=0x1400"'
     echo 'exit 0'
   } >"$TMP/bad$i"
   chmod +x "$TMP/bad$i"
@@ -153,7 +154,8 @@ while [ "$r" -le "$runs" ]; do
   fi
   if [ "$got_total" != "$want_total" ]; then
     note "run $r: total=$got_total, expected $want_total ($NCOMP components x $NBAD rejects)"
-    printf '  A short count is the signature of an unsynchronised ledger.\n' >&2
+    printf '  Short by one per component: a record without its newline was filed.\n' >&2
+    printf '  Any other short count is the signature of an unsynchronised ledger.\n' >&2
     exit 1
   fi
   if [ "$got_kinds" != "$want_kinds" ]; then

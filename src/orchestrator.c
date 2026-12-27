@@ -758,14 +758,6 @@ static void exclusion_summary(char *buf, size_t n) {
 }
 #endif /* !KASLD_TESTING */
 
-/* Process one component output line (content only, no trailing newline): stream
- * it to verbose stdout, capture it into the per-component log, and feed it to
- * the address/scalar parser. Returns the number of records tagged (0 or 1).
- * `content` need not be NUL-terminated; exactly `len` bytes are used. Input
- * longer than the line buffer is truncated (the parser rejects malformed
- * lines), so the single fixed copy never overflows. Called for each complete
- * line, the unterminated EOF tail, and an over-long line that fills the read
- * buffer without a newline — one place, no synthetic delimiters. */
 /* Parse the body of an `R` line (everything after "R ") into a disposition.
  * Grammar: `cat=<category> [gate=<token>] [msg="<text>"]`, emitted in that
  * order by kasld_disposition() (api.h). gate is a space-delimited token; msg is
@@ -893,14 +885,31 @@ static void note_refusal(const struct capture_refusal *why,
   }
 }
 
+/* How much of a line the reader has. Only a whole one, ended by its newline,
+ * can be a record. A hex value cut short is still a hex value, and text from
+ * the middle of a line can read like the start of a record. */
+enum line_part {
+  LINE_WHOLE,
+  LINE_CUT,  /* the start of a line, without its end */
+  LINE_REST, /* more of a line whose start was handed on as LINE_CUT */
+};
+
+/* Process one line of component output, or a piece of one (content only, no
+ * trailing newline): stream it to verbose stdout, capture it into the
+ * per-component log, and feed it to the address/scalar parser where it is
+ * whole. Returns the number of records tagged (0 or 1). `content` need not be
+ * NUL-terminated; exactly `len` bytes are used, at most MAX_LINE_LEN. */
 static int handle_component_line(struct component_log *clog,
                                  const struct capture_source *src,
-                                 const char *content, size_t len) {
-  char line[MAX_LINE_LEN];
-  if (len >= sizeof(line))
-    len = sizeof(line) - 1;
+                                 enum line_part part, const char *content,
+                                 size_t len) {
+  char line[MAX_LINE_LEN + 1];
   memcpy(line, content, len);
   line[len] = '\0';
+  /* A NUL ends the text early for every reader below, so what follows it would
+   * be dropped from a line that still looked whole. */
+  if (part == LINE_WHOLE && strlen(line) != len)
+    part = LINE_CUT;
 
   /* Echoed verbatim except for control bytes: DEL and everything below 0x20,
    * including a stray CR that would redraw the line just printed. What a filter
@@ -965,6 +974,11 @@ static int handle_component_line(struct component_log *clog,
       kasld_discard_record(DISCARD_CAPACITY, DSRC_COMPONENT_LINES);
   }
 
+  if (part == LINE_CUT)
+    capture_cut_line(line, src);
+  if (part != LINE_WHOLE)
+    return 0;
+
   /* `R` lines are a disposition (why the component produced no result). They
    * carry no address, so they are stored on the per-component log — always, not
    * only under --verbose — and never reach the address/scalar parsers. */
@@ -993,6 +1007,58 @@ static int handle_component_line(struct component_log *clog,
   int filed = capture_result(line, src, &why);
   note_refusal(&why, src);
   return filed;
+}
+
+/* Component output as it arrives: the bytes of a line whose newline has not. */
+struct line_reader {
+  char buf[MAX_LINE_LEN];
+  size_t len;
+  int overran; /* the start of this line filled the buffer and was handed on */
+};
+
+/* Take the `n` bytes just read into the free tail of the buffer, and hand on
+ * every line they complete. Returns the number of records tagged. Leaves room
+ * to read into. */
+static int reader_take(struct line_reader *r, size_t n,
+                       struct component_log *clog,
+                       const struct capture_source *src) {
+  int tagged = 0;
+  size_t start = 0;
+  const char *nl;
+  r->len += n;
+  /* memchr is length-bounded, so buf needs no NUL terminator and an embedded
+   * NUL does not hide the newline after it. */
+  while ((nl = memchr(r->buf + start, '\n', r->len - start)) != NULL) {
+    const size_t llen = (size_t)(nl - (r->buf + start));
+    tagged += handle_component_line(
+        clog, src, r->overran ? LINE_REST : LINE_WHOLE, r->buf + start, llen);
+    r->overran = 0;
+    start = (size_t)(nl - r->buf) + 1;
+  }
+  size_t left = r->len - start;
+
+  /* A line longer than the whole buffer: the only way `left` can reach its
+   * size. Hand on what there is, so the next read has somewhere to go. */
+  if (left == sizeof(r->buf)) {
+    handle_component_line(clog, src, r->overran ? LINE_REST : LINE_CUT, r->buf,
+                          left);
+    r->overran = 1;
+    left = 0;
+  }
+  if (left > 0 && start > 0)
+    memmove(r->buf, r->buf + start, left);
+  r->len = left;
+  return tagged;
+}
+
+/* The output is over, because the component finished, crashed or ran out of
+ * time. Whatever is left never got its newline. */
+static void reader_end(struct line_reader *r, struct component_log *clog,
+                       const struct capture_source *src) {
+  if (r->len > 0)
+    handle_component_line(clog, src, r->overran ? LINE_REST : LINE_CUT, r->buf,
+                          r->len);
+  r->len = 0;
 }
 
 /* Verbose: open a component's output block with a labelled rule, so its
@@ -1170,8 +1236,7 @@ static int run_component(const struct component *c) {
 
   /* Non-blocking read with poll() timeout */
   struct pollfd pfd = {.fd = pipefd[0], .events = POLLIN};
-  char buf[MAX_LINE_LEN];
-  size_t buf_pos = 0;
+  struct line_reader reader = {.len = 0};
   int timed_out = 0;
   int tagged_this_run = 0;
 
@@ -1198,46 +1263,13 @@ static int run_component(const struct component *c) {
     }
 
     /* Read available data into the free tail of the buffer. */
-    ssize_t n = read(pipefd[0], buf + buf_pos, sizeof(buf) - buf_pos);
-    if (n <= 0) {
-      /* EOF or error. Flush any unterminated tail as a final line so it
-       * reaches the parser — which rejects malformed input cleanly (return 0),
-       * surfacing a segfault-mid-line as a recordable parse failure rather than
-       * a silent drop — plus the verbose / per-component-log path. A cleanly
-       * terminated stream ends on a newline that the loop below already
-       * consumed, leaving buf_pos == 0 and nothing to flush. */
-      if (buf_pos > 0)
-        tagged_this_run += handle_component_line(clog, &src, buf, buf_pos);
-      break;
-    }
-    buf_pos += (size_t)n;
-
-    /* Hand off each complete (newline-terminated) line; the newline itself is
-     * not part of the content. memchr is length-bounded, so buf needs no NUL
-     * terminator and an embedded NUL cannot truncate a line. */
-    size_t start = 0;
-    char *nl;
-    while ((nl = memchr(buf + start, '\n', buf_pos - start)) != NULL) {
-      size_t llen = (size_t)(nl - (buf + start));
-      tagged_this_run += handle_component_line(clog, &src, buf + start, llen);
-      start = (size_t)(nl - buf) + 1;
-    }
-    size_t left = buf_pos - start;
-
-    /* A line longer than the whole buffer has no newline to split on — the
-     * only way `left` can reach the buffer size. Flush the buffered prefix as a
-     * (truncated) line so the reader makes progress instead of stalling on a
-     * zero-length read, then keep reading the rest of the line. */
-    if (left == sizeof(buf)) {
-      tagged_this_run += handle_component_line(clog, &src, buf, left);
-      left = 0;
-    }
-
-    /* Shift any remaining partial line to the front of the buffer. */
-    if (left > 0 && start > 0)
-      memmove(buf, buf + start, left);
-    buf_pos = left;
+    ssize_t n = read(pipefd[0], reader.buf + reader.len,
+                     sizeof(reader.buf) - reader.len);
+    if (n <= 0)
+      break; /* EOF or error */
+    tagged_this_run += reader_take(&reader, (size_t)n, clog, &src);
   }
+  reader_end(&reader, clog, &src);
 
   close(pipefd[0]);
 
