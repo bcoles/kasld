@@ -2297,10 +2297,11 @@ static const char *constraint_op_name(enum constraint_op op) {
  */
 static void report_one_conflict(const char *window, int q,
                                 const struct constraint *cc) {
-  fprintf(stderr,
-          "[engine %s] %s: rejected '%s 0x%lx' from %s - contradicts "
-          "higher-priority evidence\n",
-          window, quantities[q].name, constraint_op_name(cc->op), cc->value,
+  fprintf(stderr, "[engine %s] %s: rejected '%s 0x%lx", window,
+          quantities[q].name, constraint_op_name(cc->op), cc->value);
+  if (cc->op == C_EXCLUDE)
+    fprintf(stderr, " - 0x%lx", cc->value2);
+  fprintf(stderr, "' from %s - contradicts the evidence kept\n",
           cc->origin[0] ? cc->origin : "rule");
 }
 
@@ -3317,6 +3318,7 @@ static int report_not_started_components(void) {
  * renderer is a pure consumer. */
 static int emit_summary(void) {
   struct summary s = {0};
+  order_scalar_facts();
   compute_component_stats(&s);
   summarize_kaslr_state(&s);
   /* Resolution runs HERE, at the single caller, not inside the summary builder:

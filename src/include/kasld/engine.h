@@ -95,8 +95,8 @@ struct engine {
   int n_constraints;
   struct estimate est[Q__COUNT];
   int passes; /* diagnostic: passes taken to converge */
-  /* Per-quantity ids of constraints the resolver rejected as contradictory
-   * (each would force the estimate to bottom). Diagnostic only — surfaced under
+  /* Per-quantity ids of constraints the resolver overruled as contradictory
+   * (each would leave the quantity no value). Diagnostic only — surfaced under
    * --verbose for explainability; the resolved estimates above are unaffected.
    */
   uint32_t conflicts[Q__COUNT][ESTIMATE_MAX_CONFLICTS];

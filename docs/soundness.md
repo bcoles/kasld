@@ -282,6 +282,14 @@ a witness that some rule violated S or some observation violated W**, and which
 constraint was skipped names where to look. A run reports them per quantity
 under `--verbose` in the default output mode.
 
+Interior exclusions need a check of their own. One that falls inside the
+interval is accepted without moving an edge, so constraints accepted after it
+can narrow the interval into the excluded span and no single meet reaches
+bottom. Once every constraint is in, an interval whose exclusions leave it no
+candidate has those exclusions recorded as conflicts too. By theorem T2 the
+truth is a candidate whenever the obligations hold, so an interval with none is
+the same witness.
+
 One consequence for the resolver's own contract. Because skipping depends on
 what else is present, resolution is *not* monotone in the constraint set once
 a conflict does occur: adding a higher-priority contradictory constraint can
@@ -314,7 +322,8 @@ member left resolves to that address instead of a range around it. A moved edge
 rests on the bound it started from, on the residue, and on any exclusion that
 removed a member it passed, so it carries the lowest confidence among them. If
 the exclusions remove every member the evidence is contradictory: the edges stay
-where the constraints put them, and the count is zero.
+where the constraints put them, the count is zero, and the exclusions are
+recorded as conflicts.
 
 The theorem has a side-condition the accessors state and callers must honour:
 the carving floor must be the floor the estimate was resolved at. Carving with a

@@ -45,9 +45,8 @@
 //     substrate. Coverings carry their single emitting origin (they bypass the
 //     cross-source merge), so grouping by origin is the per-map split.
 //   * Requires the COMPLETE map. Coverings are emitted only by whole-map
-//     readers (the pos=extent contract), never partial leaks. If a map holds
-//     more extents than the buffer, BAIL — a dropped middle extent would
-//     synthesize a false gap.
+//     readers (the pos=extent contract), never partial leaks. Every extent is
+//     read: a dropped middle one would synthesize a false gap.
 //   * kernel_size is evidence_image_size_min() (the larger of the /boot
 //   estimate
 //     and the exact boot_params init_size; both <= the true footprint), so the
@@ -70,41 +69,36 @@
  * predicate so it is not a defined-but-unused function on coupled arches. */
 #if !TEXT_TRACKS_DIRECTMAP
 
-#define RMPE_MAX_EXTENTS 64
-
-struct rmpe_extent {
-  unsigned long lo, hi;
-  uint32_t id;
-};
+/* Is this covering a usable extent of the map `origin` emitted? */
+static int in_ram_map(const struct covering *c, const char *origin) {
+  return covering_active(c) && c->type == KASLD_TYPE_PHYS && c->hi >= c->lo &&
+         strcmp(c->origin, origin) == 0;
+}
 
 /* Carve the non-RAM gaps of ONE map (the coverings tagged `origin`) into out[].
- * Returns the count of C_EXCLUDE constraints emitted. */
+ * Returns the count of C_EXCLUDE constraints emitted.
+ *
+ * The extents are read where they lie, in any order, so a map has no size this
+ * cannot take. */
 static int carve_map_gaps(const struct evidence_set *ev, const char *origin,
                           unsigned long ksize, uint32_t ksrc,
                           enum kasld_confidence kconf, struct constraint *out,
                           int out_max) {
-  struct rmpe_extent ext[RMPE_MAX_EXTENTS];
-  int ne = 0;
+  /* The extent the run of RAM being walked ends in; at first the lowest. */
+  const struct covering *end = NULL;
   unsigned long map_ceiling = 0; /* highest RAM address in this map */
-  enum kasld_confidence mconf = CONF_PARSED;
+  enum kasld_confidence econf = kconf;
   for (int i = 0; i < ev->n_coverings; i++) {
     const struct covering *c = &ev->coverings[i];
-    if (!covering_active(c) || c->type != KASLD_TYPE_PHYS || c->hi < c->lo ||
-        strcmp(c->origin, origin) != 0)
+    if (!in_ram_map(c, origin))
       continue;
-    if (ne >= RMPE_MAX_EXTENTS)
-      return 0; /* map larger than the buffer — bail rather than fake a gap. */
-    ext[ne].lo = c->lo;
-    ext[ne].hi = c->hi;
-    ext[ne].id = c->id;
+    if (!end || c->lo < end->lo)
+      end = c;
     if (c->hi > map_ceiling)
       map_ceiling = c->hi;
-    if (c->conf < mconf)
-      mconf = c->conf;
-    ne++;
+    if (c->conf < econf)
+      econf = c->conf;
   }
-  if (ne < 2)
-    return 0; /* need at least two extents for a gap between them. */
 
   /* Safety: a kernel image cannot exceed the RAM it lives in. An implausible
    * ksize (e.g. a garbage SF_IMAGE_SIZE_MIN leak) would otherwise underflow the
@@ -112,53 +106,47 @@ static int carve_map_gaps(const struct evidence_set *ev, const char *origin,
    * single high gap excludes ALL of low memory. The map itself is the reliable
    * RAM-size reference here, so cap against it (no dependence on a separate,
    * possibly-absent memtotal fact). */
-  if (ksize > map_ceiling)
+  if (!end || ksize > map_ceiling)
     return 0;
 
-  /* Insertion-sort by low edge. */
-  for (int i = 1; i < ne; i++) {
-    struct rmpe_extent key = ext[i];
-    int j = i - 1;
-    while (j >= 0 && ext[j].lo > key.lo) {
-      ext[j + 1] = ext[j];
-      j--;
-    }
-    ext[j + 1] = key;
-  }
-
-  /* Sweep: carry the running max hi; a true gap is next.lo > cur_hi + 1. */
   int n = 0;
-  unsigned long cur_hi = ext[0].hi;
-  uint32_t cur_hi_id = ext[0].id;
-  enum kasld_confidence econf = (kconf < mconf) ? kconf : mconf;
-  for (int i = 1; i < ne && n < out_max; i++) {
-    /* cur_hi == ULONG_MAX means RAM covers up to the top of the address
-     * space, so no non-RAM gap exists above it. Guard before cur_hi + 1 to
-     * avoid the wrap to 0, which would otherwise fabricate a gap at [0, ...]
-     * and exclude low memory containing the true base (crafted/corrupt map). */
-    if (cur_hi != ULONG_MAX && ext[i].lo > cur_hi + 1) {
-      /* non-RAM gap [cur_hi + 1, ext[i].lo - 1] (both inclusive). */
-      unsigned long gap_lo = cur_hi + 1;
-      unsigned long gap_hi = ext[i].lo - 1;
-      unsigned long hole_lo = (gap_lo > ksize) ? (gap_lo - ksize + 1) : 0;
-      if (gap_hi >= hole_lo) {
-        struct constraint *c = &out[n++];
-        memset(c, 0, sizeof(*c));
-        c->q = Q_PHYS_IMAGE_BASE;
-        c->op = C_EXCLUDE;
-        c->value = hole_lo;
-        c->value2 = gap_hi;
-        c->conf = econf;
-        c->derived_from[0] = cur_hi_id;
-        c->derived_from[1] = ksrc;
-        c->lineage_count = 2;
-        snprintf(c->origin, ORIGIN_LEN, "ram_map_phys_exclude");
+  while (n < out_max) {
+    /* Extend the run over every extent that overlaps or touches it, noting the
+     * lowest that does neither. An extent reaching above the run ends above an
+     * address, so the run's end + 1 cannot wrap. */
+    const struct covering *next = NULL;
+    int extended = 0;
+    for (int i = 0; i < ev->n_coverings; i++) {
+      const struct covering *c = &ev->coverings[i];
+      if (!in_ram_map(c, origin) || c->hi <= end->hi)
+        continue;
+      if (c->lo <= end->hi + 1) {
+        end = c;
+        extended = 1;
+      } else if (!next || c->lo < next->lo) {
+        next = c;
       }
     }
-    if (ext[i].hi > cur_hi) {
-      cur_hi = ext[i].hi;
-      cur_hi_id = ext[i].id;
-    }
+    if (extended)
+      continue; /* `next` was judged against a shorter run */
+    if (!next)
+      break;
+
+    /* non-RAM gap [end->hi + 1, next->lo - 1] (both inclusive). */
+    unsigned long gap_lo = end->hi + 1;
+    unsigned long hole_lo = (gap_lo > ksize) ? (gap_lo - ksize + 1) : 0;
+    struct constraint *c = &out[n++];
+    memset(c, 0, sizeof(*c));
+    c->q = Q_PHYS_IMAGE_BASE;
+    c->op = C_EXCLUDE;
+    c->value = hole_lo;
+    c->value2 = next->lo - 1;
+    c->conf = econf;
+    c->derived_from[0] = end->id;
+    c->derived_from[1] = ksrc;
+    c->lineage_count = 2;
+    snprintf(c->origin, ORIGIN_LEN, "ram_map_phys_exclude");
+    end = next;
   }
   return n;
 }

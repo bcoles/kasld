@@ -177,6 +177,8 @@ int rule_s390_va_bits_from_config(const struct evidence_set *ev,
       continue;
     switch (o->scalar_fact) {
     case SF_KASAN_ENABLED:
+      if (have_kasan && o->conf <= kasan_conf)
+        break;
       have_kasan = 1;
       kasan = o->scalar_value;
       kasan_src = o->id;
@@ -199,7 +201,7 @@ int rule_s390_va_bits_from_config(const struct evidence_set *ev,
         struct_page = o->scalar_value;
       break;
     case SF_VIRT_KASLR_DISABLED:
-      if (o->scalar_value != 0) {
+      if (o->scalar_value != 0 && (!kaslr_off || o->conf > kaslr_off_conf)) {
         kaslr_off = 1;
         kaslr_off_src = o->id;
         kaslr_off_conf = o->conf;

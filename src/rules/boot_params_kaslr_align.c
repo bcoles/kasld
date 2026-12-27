@@ -15,8 +15,8 @@
 //   - boot_config.c / proc_config.c — CONFIG_PHYSICAL_ALIGN= line from
 //     /boot/config-$REL or /proc/config.gz (fallback when boot_params is
 //     unreadable, e.g. minimal containers).
-// Both sources emit CONF_PARSED; the engine's strongest-wins resolver
-// dedupes when both fire.
+// Where equally trusted sources disagree nothing is stated, and the
+// architecture's baseline stands.
 //
 // C_EQUALS, not a floor: CONFIG_PHYSICAL_ALIGN is the slot granularity itself.
 // The boot stub steps both slot arrays by exactly that constant -- the physical
@@ -39,7 +39,8 @@
 // toward min_alignment to permit a lesser alignment. The randomizer steps by
 // CONFIG_PHYSICAL_ALIGN regardless, so a lowered value only understates the
 // granularity -- more placements counted, less snapping -- and is then a floor
-// wearing the label of a value.
+// wearing the label of a value. That is so only where the header is the sole
+// source: a config beside it disagrees, and neither is used.
 //
 // How much room that leaves is not the same on the two x86 targets, and the
 // difference is the size of the mislabel rather than of the risk.
@@ -48,14 +49,15 @@
 // is PAGE_SHIFT + THREAD_SIZE_ORDER, and THREAD_SIZE_ORDER is 1
 // (page_32_types.h), giving 8 KiB against a 2 MiB default: 256 steps of room.
 //
-// A RAISED field is the direction nothing here detects. The drop below refuses
-// values under the architecture's minimum, which is the harmless case -- as a
-// floor such a value was dominated anyway. A value over the minimum passes
-// untouched, and since this states a value rather than a bound it would close
-// the alignment onto a grid coarser than the one the kernel used, which
-// image_base_grid_align then snaps a window onto. The boot protocol sanctions
-// modification downward only and no in-tree loader raises the field, so this
-// takes an out-of-spec loader; it is recorded because the code cannot tell.
+// A RAISED field is the direction the header alone does not show. The drop
+// below refuses values under the architecture's minimum, which is the harmless
+// case -- as a floor such a value was dominated anyway. A value over the
+// minimum passes untouched, and since this states a value rather than a bound
+// it would close the alignment onto a grid coarser than the one the kernel
+// used, which image_base_grid_align then snaps a window onto. The boot protocol
+// sanctions modification downward only and no in-tree loader raises the field,
+// so this takes an out-of-spec loader; it is recorded because the header alone
+// cannot tell.
 //
 // A value below the architecture's own minimum is dropped rather than emitted.
 // The Kconfig range starts at that minimum, so a smaller reading describes no
@@ -80,17 +82,10 @@ int rule_boot_params_kaslr_align(const struct evidence_set *ev,
                                  struct constraint *out, int out_max) {
   (void)est;
 #if defined(__x86_64__) || defined(__i386__)
-  unsigned long align = 0;
+  enum kasld_confidence conf = CONF_UNKNOWN;
   uint32_t src = 0;
-  for (int i = 0; i < ev->n_obs; i++) {
-    const struct observation *o = &ev->obs[i];
-    if (o->valid && o->value_kind == OBS_SCALAR &&
-        o->scalar_fact == SF_PHYS_KERNEL_ALIGN) {
-      align = o->scalar_value;
-      src = o->id;
-      break;
-    }
-  }
+  const unsigned long align =
+      kasld_scalar_fact_agreed(ev, SF_PHYS_KERNEL_ALIGN, &conf, &src);
 
   /* Sanity: a non-zero power of two no coarser than the widest alignment the
    * architecture admits. Both x86 targets range CONFIG_PHYSICAL_ALIGN up to
@@ -114,7 +109,7 @@ int rule_boot_params_kaslr_align(const struct evidence_set *ev,
     c->q = qs[i];
     c->op = C_EQUALS;
     c->value = align;
-    c->conf = CONF_PARSED;
+    c->conf = conf;
     c->derived_from[0] = src;
     c->lineage_count = src ? 1 : 0;
     snprintf(c->origin, ORIGIN_LEN, "boot_params_kaslr_align");

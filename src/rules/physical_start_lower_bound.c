@@ -68,7 +68,10 @@ int rule_physical_start_lower_bound(const struct evidence_set *ev,
   if (out_max < 2)
     return 0;
 
-  /* Look for a learned CONFIG_PHYSICAL_START. */
+  /* The learned CONFIG_PHYSICAL_START: the most trusted, and the lowest of
+   * equals. A config states the option as written and the setup header the
+   * address it is rounded up to, so two can differ on one kernel; both are
+   * floors, and the lower is one whichever is right. */
   unsigned long learned = 0;
   uint32_t learned_src = 0;
   enum kasld_confidence learned_conf = CONF_UNKNOWN;
@@ -77,10 +80,12 @@ int rule_physical_start_lower_bound(const struct evidence_set *ev,
     if (!o->valid || o->value_kind != OBS_SCALAR ||
         o->scalar_fact != SF_PHYSICAL_START || o->scalar_value == 0)
       continue;
+    if (learned && (o->conf < learned_conf ||
+                    (o->conf == learned_conf && o->scalar_value >= learned)))
+      continue;
     learned = o->scalar_value;
     learned_src = o->id;
     learned_conf = o->conf;
-    break;
   }
 
   unsigned long virt_floor, phys_floor;

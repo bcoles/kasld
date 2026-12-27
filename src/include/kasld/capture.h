@@ -142,6 +142,7 @@ int wire_text_ok(const char *s, int allow_spaces);
 
 int capture_result(const char *line, const char *method, int origin);
 int capture_scalar(const char *line, int origin);
+void order_scalar_facts(void);
 int capture_constraint(const char *line, int origin);
 
 #endif /* KASLD_CAPTURE_H */

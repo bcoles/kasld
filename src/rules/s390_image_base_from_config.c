@@ -91,7 +91,7 @@ int rule_s390_image_base_from_config(const struct evidence_set *ev,
       continue;
     switch (o->scalar_fact) {
     case SF_VIRT_KASLR_DISABLED:
-      if (o->scalar_value != 0) {
+      if (o->scalar_value != 0 && (!kaslr_off_id || o->conf > kaslr_off_conf)) {
         kaslr_off_id = o->id;
         kaslr_off_conf = o->conf;
       }

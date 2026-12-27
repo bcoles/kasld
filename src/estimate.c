@@ -496,8 +496,70 @@ static void edge_rests_on(uint32_t *binding, enum kasld_confidence *conf,
   }
 }
 
+/* The lowest and highest candidates of an interval: the addresses in it that no
+ * exclusion removes and, where it holds a residue, that belong to the class.
+ * Returns 0, writing nothing, when it has none.
+ *
+ * They are looked for in the carved ranges rather than in [lo, hi], because an
+ * address inside an exclusion is not a candidate. */
+static int candidate_span(enum kasld_quantity q, enum kasld_confidence floor,
+                          const struct constraint *cs, int n_cs,
+                          const struct estimate *e, unsigned long *lo,
+                          unsigned long *hi) {
+  /* n holes leave at most n + 1 ranges. A short buffer would lose the highest
+   * one, and the ceiling with it. */
+  struct range rs[ESTIMATE_MAX_WORK + 1];
+  const int n =
+      quantity_ranges(q, e, floor, cs, n_cs, rs, ESTIMATE_MAX_WORK + 1);
+  int found = 0;
+
+  for (int i = 0; i < n; i++) {
+    unsigned long first = rs[i].lo, last = rs[i].hi;
+    if (e->stride != 0 && !stride_members(rs[i].lo, rs[i].hi, e->stride,
+                                          e->stride_offset, &first, &last))
+      continue;
+    if (!found)
+      *lo = first;
+    *hi = last;
+    found = 1;
+  }
+  return found;
+}
+
+/* Add a constraint to the conflicts of a resolution, once. */
+static void record_conflict(struct resolve_result *out, uint32_t id) {
+  for (int i = 0; i < out->n_conflicts; i++)
+    if (out->conflicts[i] == id)
+      return;
+  if (out->n_conflicts < ESTIMATE_MAX_CONFLICTS)
+    out->conflicts[out->n_conflicts++] = id;
+  else
+    out->saturation |= ESTIMATE_SAT_CONFLICTS_FULL;
+}
+
+/* Record every exclusion that removes a candidate of an interval left with
+ * none.
+ *
+ * An exclusion inside the interval is accepted without changing it, so a claim
+ * accepted later can narrow the interval into the excluded span and neither
+ * meet reaches bottom. The contradiction shows only once all of them are in. */
+static void record_exclusion_conflicts(enum kasld_quantity q,
+                                       enum kasld_confidence floor,
+                                       const struct constraint *cs, int n_cs,
+                                       struct resolve_result *out) {
+  const struct estimate *e = &out->est;
+  for (int i = 0; i < n_cs; i++) {
+    if (cs[i].q != q || cs[i].op != C_EXCLUDE || (int)cs[i].conf < (int)floor)
+      continue;
+    const unsigned long a = cs[i].value > e->lo ? cs[i].value : e->lo;
+    const unsigned long b = cs[i].value2 < e->hi ? cs[i].value2 : e->hi;
+    if (a <= b && stride_intersects_interval(a, b, e->stride, e->stride_offset))
+      record_conflict(out, cs[i].id);
+  }
+}
+
 /* Move the edges of an interval holding a residue inward to its lowest and
- * highest candidates.
+ * highest candidates, `lo` and `hi`.
  *
  * A bound says nothing about the class, so an edge normally falls between two
  * members, and the span beyond the last one holds no candidate. Left there, a
@@ -505,37 +567,12 @@ static void edge_rests_on(uint32_t *binding, enum kasld_confidence *conf,
  * lo != hi, and quantity_pinned() withholds the address the evidence has
  * already settled on.
  *
- * The members are looked for in the carved ranges rather than in [lo, hi],
- * because a member inside an exclusion is not a candidate and must never be
- * named as the base. Where every member is carved away the evidence contradicts
- * itself; the edges stay as they were and the count reports none.
- *
  * No candidate is dropped, so this cannot cost the true value. */
 static void move_edges_to_candidates(enum kasld_quantity q,
                                      enum kasld_confidence floor,
                                      const struct constraint *cs, int n_cs,
-                                     struct estimate *e) {
-  /* n holes leave at most n + 1 ranges. A short buffer would lose the highest
-   * one, and the ceiling with it. */
-  struct range rs[ESTIMATE_MAX_WORK + 1];
-  const int n =
-      quantity_ranges(q, e, floor, cs, n_cs, rs, ESTIMATE_MAX_WORK + 1);
-  unsigned long lo = 0, hi = 0;
-  int found = 0;
-
-  for (int i = 0; i < n; i++) {
-    unsigned long first, last;
-    if (!stride_members(rs[i].lo, rs[i].hi, e->stride, e->stride_offset, &first,
-                        &last))
-      continue;
-    if (!found)
-      lo = first;
-    hi = last;
-    found = 1;
-  }
-  if (!found)
-    return;
-
+                                     struct estimate *e, unsigned long lo,
+                                     unsigned long hi) {
   if (lo > e->lo) {
     edge_rests_on(&e->lo_binding, &e->lo_conf,
                   span_support(q, floor, cs, n_cs, e, e->lo, lo - 1));
@@ -591,18 +628,23 @@ void estimate_resolve(enum kasld_quantity q, enum kasld_confidence floor,
   for (int k = 0; k < m; k++) {
     struct estimate trial = out->est;
     estimate_meet(&trial, qd, &cs[idx[k]]);
-    if (estimate_is_bottom(&trial, qd)) {
-      if (out->n_conflicts < ESTIMATE_MAX_CONFLICTS)
-        out->conflicts[out->n_conflicts++] = cs[idx[k]].id;
-      else
-        out->saturation |= ESTIMATE_SAT_CONFLICTS_FULL;
-    } else {
+    if (estimate_is_bottom(&trial, qd))
+      record_conflict(out, cs[idx[k]].id);
+    else
       out->est = trial;
-    }
   }
 
-  if (qd->lattice == LK_INTERVAL && out->est.stride != 0)
-    move_edges_to_candidates(q, floor, cs, n_cs, &out->est);
+  if (qd->lattice != LK_INTERVAL)
+    return;
+
+  /* Where the exclusions leave no candidate the evidence contradicts itself.
+   * The edges stay where the other claims put them, the count reports none, and
+   * the exclusions are named. */
+  unsigned long lo, hi;
+  if (!candidate_span(q, floor, cs, n_cs, &out->est, &lo, &hi))
+    record_exclusion_conflicts(q, floor, cs, n_cs, out);
+  else if (out->est.stride != 0)
+    move_edges_to_candidates(q, floor, cs, n_cs, &out->est, lo, hi);
 }
 
 /* ------------------------------------------------------------------------

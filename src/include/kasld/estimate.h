@@ -69,9 +69,10 @@ struct estimate {
   enum kasld_confidence stride_conf;
 };
 
-/* Result of resolving one quantity: the estimate plus the ids of constraints
- * rejected as contradictory (lower priority than an already-accepted
- * constraint they conflict with). */
+/* Result of resolving one quantity: the estimate plus the ids of the
+ * constraints it overrules as contradictory. Those are the ones skipped because
+ * an already-accepted constraint leaves them no room, and, where the exclusions
+ * on an interval remove its last candidate, those exclusions. */
 #ifndef ESTIMATE_MAX_CONFLICTS
 #define ESTIMATE_MAX_CONFLICTS 32
 #endif
@@ -165,9 +166,11 @@ int quantity_narrowed(enum kasld_quantity q, const struct estimate *e);
  *
  * An interval holding a residue has its edges moved inward to the first and
  * last members of the class that no exclusion removes, so a window with one
- * candidate left resolves to a pin rather than to a range around it. Where the
- * exclusions remove every member, the edges stay where the constraints put
- * them. */
+ * candidate left resolves to a pin rather than to a range around it.
+ *
+ * Where the exclusions on an interval leave no candidate, with or without a
+ * residue, the edges stay where the other constraints put them and the
+ * exclusions are recorded in out->conflicts, whatever their priority. */
 void estimate_resolve(enum kasld_quantity q, enum kasld_confidence floor,
                       const struct constraint *cs, int n_cs,
                       struct resolve_result *out);

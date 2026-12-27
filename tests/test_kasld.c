@@ -3973,6 +3973,54 @@ static void test_full_stores_are_recorded_against_the_store(void) {
   num_constraint_facts = 0;
 }
 
+/* Scalar facts are read in an order that does not depend on which component
+ * finished first, and a better source is read before a worse one. */
+static void test_scalar_facts_order_ignores_arrival(void) {
+  static const struct {
+    const char *line, *from;
+  } in[] = {
+      {"S phys_kernel_align conf=heuristic value=0x1000000", "stale"},
+      {"S phys_kernel_align conf=parsed value=0x200000", "header"},
+      {"S page_size conf=parsed value=0x1000", "header"},
+      {"S phys_kernel_align conf=parsed value=0x400000", "config"},
+  };
+  const int n = (int)(sizeof(in) / sizeof(in[0]));
+  struct scalar_fact_record want[4];
+
+  for (int i = 0; i < n; i++)
+    (void)test_origin(in[i].from); /* discovery order is fixed before a run */
+
+  for (int start = 0; start < n; start++) {
+    num_scalar_facts = 0;
+    for (int i = 0; i < n; i++) {
+      const int at = (start + i) % n;
+      TH_CHECK(capture_scalar(in[at].line, test_origin(in[at].from)) == 1);
+    }
+    order_scalar_facts();
+    TH_CHECK(num_scalar_facts == n);
+
+    int seen = 0;
+    for (int i = 0; i < n; i++)
+      if (scalar_facts[i].fact == SF_PHYS_KERNEL_ALIGN) {
+        static const unsigned long by_trust[] = {0x200000ul, 0x400000ul,
+                                                 0x1000000ul};
+        TH_CHECK(scalar_facts[i].value == by_trust[seen]);
+        seen++;
+      }
+    TH_CHECK(seen == 3);
+
+    for (int i = 0; i < n; i++) {
+      if (start == 0)
+        want[i] = scalar_facts[i];
+      TH_CHECK(scalar_facts[i].fact == want[i].fact &&
+               scalar_facts[i].value == want[i].value &&
+               scalar_facts[i].conf == want[i].conf &&
+               scalar_facts[i].origin == want[i].origin);
+    }
+  }
+  num_scalar_facts = 0;
+}
+
 static void test_fast_tightens_default_timeout(void) {
   fast_mode = 1;
   timeout_explicit = 0;
@@ -4038,6 +4086,7 @@ int main(void) {
   RUN(test_scalar_rejections_are_recorded);
   RUN(test_constraint_rejections_are_recorded);
   RUN(test_full_stores_are_recorded_against_the_store);
+  RUN(test_scalar_facts_order_ignores_arrival);
   RUN(test_parse_base_record);
   RUN(test_parse_interior_sample);
   RUN(test_parse_pos_extent);

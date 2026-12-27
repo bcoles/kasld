@@ -1190,6 +1190,64 @@ static void test_resolve_residue_never_names_an_excluded_member(void) {
   TH_CHECK(r.est.lo == b + 0x8000ul && r.est.hi == b + 0x18000ul);
 }
 
+/* An exclusion that takes the last candidate contradicts the claims that left
+ * it standing. Whichever was accepted first, the address is kept and the
+ * exclusion is named as the conflict. */
+static void test_resolve_exclusion_of_the_last_candidate_is_a_conflict(void) {
+  const unsigned long b = residue_test_base();
+  const unsigned long pin = b + 0x8000ul;
+  unsigned long v = 0;
+  struct constraint cs[] = {
+      mk_exclude(b, b + 0xfffful, CONF_PARSED, 1),
+      mk(Q_VIRT_IMAGE_BASE, C_EQUALS, pin, CONF_PARSED, 2),
+      mk_exclude(b + 0x20000ul, b + 0x2fffful, CONF_PARSED, 3),
+  };
+
+  /* The exclusion is met first and only splits the window; the pin then lands
+   * inside it. The exclusion that does not reach the pin is not at fault. */
+  struct resolve_result r = resolve_virt(cs, 3);
+  TH_CHECK(quantity_pinned(Q_VIRT_IMAGE_BASE, &r.est, &v) && v == pin);
+  TH_CHECK(r.n_conflicts == 1 && r.conflicts[0] == 1);
+
+  /* The pin is met first, and the exclusion is refused outright. */
+  cs[0].conf = CONF_INFERRED;
+  r = resolve_virt(cs, 3);
+  TH_CHECK(quantity_pinned(Q_VIRT_IMAGE_BASE, &r.est, &v) && v == pin);
+  TH_CHECK(r.n_conflicts == 1 && r.conflicts[0] == 1);
+
+  /* Below the floor of the run it is no part of the answer. */
+  estimate_resolve(Q_VIRT_IMAGE_BASE, CONF_PARSED, cs, 3, &r);
+  TH_CHECK(r.n_conflicts == 0);
+
+  /* Two bounds that close on a range inside it are contradicted the same way,
+   * and the range is kept. */
+  const struct constraint bounds[] = {
+      mk_exclude(b, b + 0xfffful, CONF_PARSED, 1),
+      mk(Q_VIRT_IMAGE_BASE, C_LOWER_BOUND, b + 0x4000ul, CONF_DERIVED, 2),
+      mk(Q_VIRT_IMAGE_BASE, C_UPPER_BOUND, b + 0x5000ul, CONF_DERIVED, 3),
+  };
+  r = resolve_virt(bounds, 3);
+  TH_CHECK(r.est.lo == b + 0x4000ul && r.est.hi == b + 0x5000ul);
+  TH_CHECK(r.n_conflicts == 1 && r.conflicts[0] == 1);
+
+  /* On a residue, every exclusion that takes a member is named and one that
+   * falls between members is not. */
+  const struct constraint residue[] = {
+      mk(Q_VIRT_IMAGE_BASE, C_LOWER_BOUND, b, CONF_PARSED, 1),
+      mk(Q_VIRT_IMAGE_BASE, C_UPPER_BOUND, b + 0x1fffful, CONF_PARSED, 2),
+      mk_stride(Q_VIRT_IMAGE_BASE, pin, 0x10000ul, 3),
+      mk_exclude(b + 0x7000ul, b + 0x9ffful, CONF_INFERRED, 4),
+      mk_exclude(b + 0x10000ul, b + 0x10ffful, CONF_INFERRED, 5),
+      mk_exclude(b + 0x17000ul, b + 0x19ffful, CONF_INFERRED, 6),
+  };
+  r = resolve_virt(residue, 5);
+  TH_CHECK(r.n_conflicts == 0);
+  r = resolve_virt(residue, 6);
+  TH_CHECK(r.est.lo == b && r.est.hi == b + 0x1fffful);
+  TH_CHECK(r.n_conflicts == 2);
+  TH_CHECK(r.conflicts[0] == 4 && r.conflicts[1] == 6);
+}
+
 /* A moved edge is trusted no further than the weaker of the bound it started
  * from and the residue that moved it, and names that one. */
 static void test_resolve_residue_moved_edge_trust(void) {
@@ -1327,6 +1385,7 @@ int main(void) {
   RUN(test_resolve_stronger_wins);
   RUN(test_resolve_priority_flips_with_confidence);
   RUN(test_resolve_deterministic_and_no_conflict);
+  RUN(test_resolve_exclusion_of_the_last_candidate_is_a_conflict);
   RUN(test_estimate_at_trust_floor);
 
   BEGIN_CATEGORY("Consumer value-access (quantity_ranges/slots)");

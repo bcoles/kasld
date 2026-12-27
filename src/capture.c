@@ -579,6 +579,31 @@ reject:
   return 0;
 }
 
+/* Total order over scalar facts: by fact, most trusted first, then by value and
+ * contributor. Two that tie here are identical, so an unstable qsort still
+ * gives one result. */
+static int scalar_fact_cmp(const void *va, const void *vb) {
+  const struct scalar_fact_record *a = (const struct scalar_fact_record *)va;
+  const struct scalar_fact_record *b = (const struct scalar_fact_record *)vb;
+  if (a->fact != b->fact)
+    return (int)a->fact - (int)b->fact;
+  if (a->conf != b->conf)
+    return (int)b->conf - (int)a->conf;
+  if (a->value != b->value)
+    return a->value < b->value ? -1 : 1;
+  return a->origin - b->origin;
+}
+
+/* Put scalar_facts[] in an order that depends on the facts alone. Records are
+ * appended as components finish, which varies between runs, and a consumer that
+ * takes the first record of a fact would take whichever component won. In this
+ * order it takes the most trusted. */
+void order_scalar_facts(void) {
+  if (num_scalar_facts > 1)
+    qsort(scalar_facts, (size_t)num_scalar_facts, sizeof(scalar_facts[0]),
+          scalar_fact_cmp);
+}
+
 /* Parse one `C <quantity> <op> conf=<c> value=0x<hex>` record into
  * constraint_facts[]. Returns 1 on capture, 0 on reject (unknown quantity,
  * unsupported/unknown op, bad conf or value, full table). Mirrors

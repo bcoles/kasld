@@ -4349,6 +4349,120 @@ static void test_engine_id_spaces_are_disjoint(void) {
 #endif
 }
 
+/* Two trusted sources that disagree, in every order they can arrive.
+ *
+ * A boot loader may lower the setup header's kernel_alignment, so on a kernel
+ * built with a 16 MiB alignment the header can state 2 MiB beside a config that
+ * states 16. The same config states CONFIG_PHYSICAL_START as written, below the
+ * address it is rounded up to, while the header states the rounded address. All
+ * four are honest, components finish in any order, and the unrandomized base is
+ * the config's start rounded by the config's alignment. Rounding one source's
+ * start by the other's alignment names an address the kernel is not at. */
+static void test_full_engine_x86_64_disagreeing_alignment_sound(void) {
+#if defined(__x86_64__)
+  static const struct {
+    enum kasld_scalar_fact fact;
+    unsigned long value;
+  } facts[] = {
+      {SF_PHYSICAL_START, 0x1100000ul},    /* config, as written */
+      {SF_PHYS_KERNEL_ALIGN, 0x1000000ul}, /* config */
+      {SF_PHYS_KERNEL_ALIGN, 0x200000ul},  /* header, lowered */
+      {SF_PHYSICAL_START, 0x2000000ul},    /* header, rounded */
+  };
+  const unsigned long t_virt = 0xffffffff82000000ul, t_phys = 0x2000000ul;
+  struct estimate first[Q__COUNT];
+  int orders = 0;
+
+  for (int code = 0; code < 256; code++) {
+    const int at[4] = {code & 3, (code >> 2) & 3, (code >> 4) & 3, code >> 6};
+    if (((1 << at[0]) | (1 << at[1]) | (1 << at[2]) | (1 << at[3])) != 0xf)
+      continue;
+
+    static struct engine e;
+    engine_init(&e);
+    add_scalar(&e, SF_VIRT_KASLR_DISABLED, 1);
+    add_scalar(&e, SF_PHYS_KASLR_DISABLED, 1);
+    add_scalar(&e, SF_KERNEL_NONRELOCATABLE, 1);
+    for (int i = 0; i < 4; i++)
+      add_scalar(&e, facts[at[i]].fact, facts[at[i]].value);
+
+    int nr = 0, nv = 0;
+    const rule_fn *rules = engine_rules(&nr);
+    const verdict_fn *vrules = engine_verdict_rules(&nv);
+    engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
+
+    const struct estimate *vt = &e.est[Q_VIRT_IMAGE_BASE];
+    const struct estimate *pt = &e.est[Q_PHYS_IMAGE_BASE];
+    TH_CHECK(vt->lo <= t_virt && t_virt <= vt->hi);
+    TH_CHECK(pt->lo <= t_phys && t_phys <= pt->hi);
+
+    if (orders++ == 0)
+      memcpy(first, e.est, sizeof(first));
+    for (int q = 0; q < Q__COUNT; q++)
+      TH_CHECK(e.est[q].lo == first[q].lo && e.est[q].hi == first[q].hi);
+  }
+  TH_CHECK(orders == 24);
+#endif
+}
+
+/* A less trusted statement of a fact changes nothing beside a better one.
+ *
+ * Facts reach the engine with the most trusted first, so a rule that keeps the
+ * last it reads keeps the worst: a leftover config overruling the running
+ * kernel's own. Every fact that more than one source states is paired with a
+ * weaker, contradicting copy, on every architecture. */
+static void test_full_engine_weaker_duplicate_fact_changes_nothing(void) {
+  static const struct {
+    enum kasld_scalar_fact fact;
+    unsigned long value, weaker;
+  } facts[] = {
+      {SF_VIRT_KASLR_DISABLED, 1, 1},
+      {SF_PHYS_KASLR_DISABLED, 1, 1},
+      {SF_KASAN_ENABLED, 0, 1},
+      {SF_KMSAN_ENABLED, 0, 1},
+      {SF_PAGE_SIZE, PAGE_SIZE_MIN, PAGE_SIZE_MAX},
+#if defined(__x86_64__) || defined(__i386__)
+      {SF_PHYSICAL_START, 0x1000000ul, 0x2000000ul},
+      {SF_PHYS_KERNEL_ALIGN, 0x200000ul, 0x1000000ul},
+#endif
+#if defined(__s390x__)
+      {SF_VIRT_KERNEL_IMAGE_BASE, 0x3ffe0000000ul, 0},
+#endif
+  };
+  const int n = (int)(sizeof(facts) / sizeof(facts[0]));
+  static struct engine alone, both;
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+
+  for (int weak = -1; weak < n; weak++) {
+    struct engine *e = weak < 0 ? &alone : &both;
+    engine_init(e);
+    add_scalar(e, SF_PHYS_MEMTOTAL, 0x7f000000ul);
+    add_scalar(e, SF_PHYS_MAX_PFN, 0x80000000ul / PAGE_SIZE_MIN - 1);
+    add_scalar(e, SF_STRUCT_PAGE_BYTES, 64);
+    for (int i = 0; i < n; i++) {
+      add_scalar(e, facts[i].fact, facts[i].value);
+      if (i != weak)
+        continue;
+      struct observation o;
+      memset(&o, 0, sizeof(o));
+      o.value_kind = OBS_SCALAR;
+      o.scalar_fact = facts[i].fact;
+      o.scalar_value = facts[i].weaker;
+      o.conf = CONF_HEURISTIC;
+      evidence_add(&e->ev, &o);
+    }
+    engine_run_full(e, rules, nr, vrules, nv);
+    if (weak < 0)
+      continue;
+    for (int q = 0; q < Q__COUNT; q++)
+      TH_CHECK(both.est[q].lo == alone.est[q].lo &&
+               both.est[q].hi == alone.est[q].hi &&
+               both.est[q].stride == alone.est[q].stride);
+  }
+}
+
 int main(void) {
   TEST_SUITE("test_engine_integration");
 
@@ -4422,6 +4536,8 @@ int main(void) {
   RUN(test_full_engine_s390_image_relative_band_still_derives);
   RUN(test_full_engine_i686_kaslr_shape);
   RUN(test_full_engine_robust_to_outlier);
+  RUN(test_full_engine_x86_64_disagreeing_alignment_sound);
+  RUN(test_full_engine_weaker_duplicate_fact_changes_nothing);
   RUN(test_full_engine_ppc_kernel_end_tightens);
   RUN(test_full_engine_ppc_memory_limit_caps_dram);
   RUN(test_full_engine_initrd_above_kernel_upper_bound);

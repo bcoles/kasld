@@ -1048,8 +1048,8 @@ static void test_reconcile_concrete_base(void) {
  * the buffer with one valid harmless constraint and returns
  * ENGINE_RULE_MAX_EMIT + 1 — the engine should clamp the count to the cap
  * and set ENGINE_SAT_RULE_EMIT_OVERFLOW. The lie is the canonical way to
- * exercise the cap from outside the engine (no rule legitimately wants more
- * than the cap allows). */
+ * exercise the clamp from outside the engine: a rule that respects its buffer
+ * can never return more than it was offered. */
 static int sat_rule_lies_about_emit(const struct evidence_set *ev,
                                     const struct estimate *est,
                                     struct constraint *out, int out_max) {
@@ -1082,6 +1082,46 @@ static void test_engine_saturation_rule_emit_overflow(void) {
                                &quantities[Q_VIRT_IMAGE_BASE]));
   TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo <= e.est[Q_VIRT_IMAGE_BASE].hi);
   TH_CHECK(e.n_constraints <= ENGINE_RULE_MAX_EMIT); /* clamp held */
+}
+
+/* A rule with more to say than it has room for, stopping where the buffer ends
+ * as every rule does. */
+static int want_exclusions;
+static int emit_exclusions(const struct evidence_set *ev,
+                           const struct estimate *est, struct constraint *out,
+                           int out_max) {
+  (void)ev;
+  int n = 0;
+  for (; n < want_exclusions && n < out_max; n++) {
+    struct constraint *c = &out[n];
+    memset(c, 0, sizeof(*c));
+    c->q = Q_VIRT_IMAGE_BASE;
+    c->op = C_EXCLUDE;
+    c->value = est[Q_VIRT_IMAGE_BASE].lo + 0x10000ul * (unsigned long)(n + 1);
+    c->value2 = c->value + 0xffful;
+    c->conf = CONF_PARSED;
+    snprintf(c->origin, ORIGIN_LEN, "emit_exclusions");
+  }
+  return n;
+}
+
+/* Claims a rule had no room for are reported, and a rule that exactly fills its
+ * room has lost none. */
+static void test_engine_reports_claims_a_rule_had_no_room_for(void) {
+  static struct engine e;
+  const rule_fn rules[] = {emit_exclusions};
+
+  want_exclusions = ENGINE_RULE_MAX_EMIT;
+  engine_init(&e);
+  engine_run(&e, rules, 1);
+  TH_CHECK(e.n_constraints == ENGINE_RULE_MAX_EMIT);
+  TH_CHECK(!(e.saturation & ENGINE_SAT_RULE_EMIT_OVERFLOW));
+
+  want_exclusions = ENGINE_RULE_MAX_EMIT + 8;
+  engine_init(&e);
+  engine_run(&e, rules, 1);
+  TH_CHECK(e.n_constraints == ENGINE_RULE_MAX_EMIT);
+  TH_CHECK(e.saturation & ENGINE_SAT_RULE_EMIT_OVERFLOW);
 }
 
 /* Verdict-rule sibling: lies about how many verdicts it produced. The
@@ -2442,6 +2482,44 @@ static void test_ram_map_covering_below_floor_is_gated(void) {
   add_ram_covering_conf(&e3.ev, r2lo, r2hi, "firmware_memmap", CONF_PARSED);
   engine_run_full_floored(&e3, CONF_INFERRED, rules, 1, NULL, 0);
   TH_CHECK(has_phys_exclude(&e3));
+#endif
+}
+
+/* Every gap in a RAM map is carved, however many extents the map is split into
+ * and whatever order they arrive in. The map here is a hundred extents of 8 MiB
+ * and one far above them, each touching the next but for five holes. */
+static void test_ram_map_gaps_found_in_a_fragmented_map(void) {
+#if !TEXT_TRACKS_DIRECTMAP
+  enum { EXTENTS = 100, GAPS = 5, RUN_LEN = EXTENTS / GAPS };
+  const unsigned long size = 0x800000ul, hole = 0x2000000ul;
+  const unsigned long image = 0x1000000ul;
+  const unsigned long low = (unsigned long)PHYS_OFFSET + 0x4000000ul;
+  const unsigned long run = RUN_LEN * size + hole;
+  const rule_fn rules[] = {rule_ram_map_phys_exclude};
+  static struct engine e;
+
+  engine_init(&e);
+  struct observation is = mk_scalar(SF_IMAGE_SIZE_MIN, image, CONF_PARSED);
+  evidence_add(&e.ev, &is);
+  for (unsigned long k = 0; k < EXTENTS; k++) {
+    const unsigned long i = (k * 37) % EXTENTS; /* each once, scattered */
+    const unsigned long lo = low + i * size + (i / RUN_LEN) * hole;
+    add_ram_covering(&e.ev, lo, lo + size - 1, "firmware_memmap");
+  }
+  add_ram_covering(&e.ev, low + GAPS * run, low + GAPS * run + size - 1,
+                   "firmware_memmap");
+  engine_run(&e, rules, 1);
+
+  TH_CHECK(e.n_constraints == GAPS);
+  for (unsigned long g = 1; g <= GAPS; g++) {
+    int found = 0;
+    for (int i = 0; i < e.n_constraints; i++)
+      if (e.constraints[i].op == C_EXCLUDE &&
+          e.constraints[i].value == low + g * run - hole - image + 1 &&
+          e.constraints[i].value2 == low + g * run - 1)
+        found++;
+    TH_CHECK(found == 1);
+  }
 #endif
 }
 
@@ -10888,6 +10966,7 @@ int main(void) {
   RUN(test_engine_saturation_clean);
   RUN(test_engine_saturation_constraints_full);
   RUN(test_engine_saturation_rule_emit_overflow);
+  RUN(test_engine_reports_claims_a_rule_had_no_room_for);
   RUN(test_engine_saturation_vrule_emit_overflow);
   RUN(test_engine_saturation_verdicts_full);
   RUN(test_engine_saturation_curation_unsettled);
@@ -10987,6 +11066,7 @@ int main(void) {
   RUN(test_initrd_phys_exclude);
   RUN(test_phys_reservation_exclude);
   RUN(test_ram_map_phys_exclude);
+  RUN(test_ram_map_gaps_found_in_a_fragmented_map);
   RUN(test_ram_map_covering_below_floor_is_gated);
   RUN(test_cmdline_phys_exclude);
   RUN(test_cmdline_mem_phys_ceiling);

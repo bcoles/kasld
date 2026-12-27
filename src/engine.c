@@ -287,8 +287,11 @@ void engine_run_full_floored(struct engine *e, enum kasld_confidence floor,
     memcpy(snap, e->est, sizeof(snap));
 
     for (int r = 0; r < n_rules; r++) {
-      struct constraint tmp[ENGINE_RULE_MAX_EMIT];
-      int k = rules[r](&e->ev, e->est, tmp, ENGINE_RULE_MAX_EMIT);
+      /* One slot over the cap. A rule stops where its buffer ends and returns
+       * what it wrote, so only a claim in the spare slot shows that it had more
+       * to say. */
+      struct constraint tmp[ENGINE_RULE_MAX_EMIT + 1];
+      int k = rules[r](&e->ev, e->est, tmp, ENGINE_RULE_MAX_EMIT + 1);
       if (k > ENGINE_RULE_MAX_EMIT) {
         k = ENGINE_RULE_MAX_EMIT;
         e->saturation |= ENGINE_SAT_RULE_EMIT_OVERFLOW;

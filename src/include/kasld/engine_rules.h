@@ -75,7 +75,10 @@ static inline int kasld_emit_va_band_verdicts(const struct evidence_set *ev,
 }
 
 /* First non-zero OBS_SCALAR value for `fact`, or 0. Reports its confidence and
- * source id via the out-params when found. */
+ * source id via the out-params when found. Scalar facts reach the engine with
+ * the most trusted first (order_scalar_facts), so the first is the best; where
+ * equally trusted sources can state different values, use
+ * kasld_scalar_fact_agreed(). */
 static inline unsigned long
 kasld_scalar_fact_value(const struct evidence_set *ev,
                         enum kasld_scalar_fact fact,
@@ -95,7 +98,8 @@ kasld_scalar_fact_value(const struct evidence_set *ev,
 }
 
 /* The non-zero value of `fact` that its most trusted observations agree on, or
- * 0 where there is none or they disagree. *conf is their confidence.
+ * 0 where there is none or they disagree. *conf is their confidence, and *src
+ * (may be NULL) the id of one of them.
  *
  * For a fact that several sources state independently and that must be either
  * right or absent. Arrival order decides nothing here: a stale file read first
@@ -104,8 +108,9 @@ kasld_scalar_fact_value(const struct evidence_set *ev,
 static inline unsigned long
 kasld_scalar_fact_agreed(const struct evidence_set *ev,
                          enum kasld_scalar_fact fact,
-                         enum kasld_confidence *conf) {
+                         enum kasld_confidence *conf, uint32_t *src) {
   unsigned long value = 0;
+  uint32_t id = 0;
   int found = 0, agreed = 0;
 
   *conf = CONF_UNKNOWN;
@@ -117,11 +122,14 @@ kasld_scalar_fact_agreed(const struct evidence_set *ev,
     if (!found || o->conf > *conf) {
       value = o->scalar_value;
       *conf = o->conf;
+      id = o->id;
       found = agreed = 1;
     } else if (o->conf == *conf && o->scalar_value != value) {
       agreed = 0;
     }
   }
+  if (src)
+    *src = agreed ? id : 0;
   if (agreed)
     return value;
   *conf = CONF_UNKNOWN;
@@ -263,6 +271,13 @@ kasld_page_size_observed(const struct evidence_set *ev,
  * was written, which is below the address wherever it is not aligned. Without a
  * power-of-two alignment the answer is unknown, never the raw value.
  *
+ * Several sources state each half, and one kernel's can differ. A boot loader
+ * may lower the alignment in the setup header, so an alignment its sources
+ * disagree on is not used: rounding a config's start by a lowered alignment
+ * names an address the kernel is not at. A start is compared after rounding,
+ * since the header states the rounded address and a config the option as
+ * written. Starts that still differ name no address.
+ *
  * `*conf` (may be NULL) receives the weaker of the two confidences, and
  * `*start_src` / `*align_src` (either may be NULL) the two observations. All
  * are cleared where the return is 0. */
@@ -273,13 +288,30 @@ kasld_load_physical_addr(const struct evidence_set *ev,
   enum kasld_confidence ps_conf = CONF_UNKNOWN, al_conf = CONF_UNKNOWN;
   uint32_t ps_src = 0, al_src = 0;
   unsigned long addr = 0;
-  unsigned long ps =
-      kasld_scalar_fact_value(ev, SF_PHYSICAL_START, &ps_conf, &ps_src);
-  unsigned long align =
-      kasld_scalar_fact_value(ev, SF_PHYS_KERNEL_ALIGN, &al_conf, &al_src);
+  int found = 0, agreed = 0;
+  const unsigned long align =
+      kasld_scalar_fact_agreed(ev, SF_PHYS_KERNEL_ALIGN, &al_conf, &al_src);
+  const int usable = align && (align & (align - 1)) == 0;
 
-  if (ps && align && (align & (align - 1)) == 0 && ps <= ~0ul - (align - 1))
-    addr = (ps + align - 1) & ~(align - 1);
+  for (int i = 0; usable && i < ev->n_obs; i++) {
+    const struct observation *o = &ev->obs[i];
+    if (!o->valid || o->value_kind != OBS_SCALAR ||
+        o->scalar_fact != SF_PHYSICAL_START || o->scalar_value == 0)
+      continue;
+    const unsigned long at = o->scalar_value <= ~0ul - (align - 1)
+                                 ? (o->scalar_value + align - 1) & ~(align - 1)
+                                 : 0;
+    if (!found || o->conf > ps_conf) {
+      addr = at;
+      ps_conf = o->conf;
+      ps_src = o->id;
+      found = agreed = 1;
+    } else if (o->conf == ps_conf && at != addr) {
+      agreed = 0;
+    }
+  }
+  if (!agreed)
+    addr = 0;
   if (conf)
     *conf = addr ? kasld_conf_min(ps_conf, al_conf) : CONF_UNKNOWN;
   if (start_src)
@@ -411,7 +443,8 @@ static inline int kasld_image_link_base(const struct evidence_set *ev,
   *out = kasld_link_base_from_vmalloc(ev, base, conf);
   return *out != 0;
 #else
-  unsigned long linked = kasld_scalar_fact_agreed(ev, SF_VIRT_LINK_BASE, conf);
+  unsigned long linked =
+      kasld_scalar_fact_agreed(ev, SF_VIRT_LINK_BASE, conf, NULL);
   if (linked && q == Q_VIRT_IMAGE_BASE) {
     *out = linked;
     return 1;
