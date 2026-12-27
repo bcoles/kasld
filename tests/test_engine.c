@@ -8993,6 +8993,87 @@ static void test_firmware_memmap_holes(void) {
 #endif
 }
 
+/* kaslr_randomized_conflict: the boot stub's record that it randomized the
+ * kernel overrules a claim that KASLR is off, so nothing pins the default base.
+ *
+ * Arch-general: the rule compares two facts and reads no address. The base is
+ * checked only where a disabled fact pins one, which is also what makes the
+ * last case a control -- without the record the same evidence does pin. */
+static void test_kaslr_randomized_conflict(void) {
+  static const struct {
+    enum kasld_confidence ran; /* CONF_UNKNOWN: no record */
+    unsigned long ran_value;
+    enum kasld_confidence off;
+    int stands; /* whether the disabled facts survive */
+  } cases[] = {
+      {CONF_PARSED, 1, CONF_PARSED, 0},    {CONF_PARSED, 1, CONF_HEURISTIC, 0},
+      {CONF_HEURISTIC, 1, CONF_PARSED, 1}, /* less trusted than the claim */
+      {CONF_PARSED, 0, CONF_PARSED, 1},    /* states nothing */
+      {CONF_UNKNOWN, 0, CONF_PARSED, 1},
+  };
+  const rule_fn rules[] = {rule_virt_kaslr_disabled_pin,
+                           rule_phys_kaslr_disabled_pin};
+  const verdict_fn vrules[] = {rule_kaslr_randomized_conflict};
+
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    static struct engine e;
+    engine_init(&e);
+    struct observation virt =
+        mk_scalar(SF_VIRT_KASLR_DISABLED, 1, cases[i].off);
+    struct observation phys =
+        mk_scalar(SF_PHYS_KASLR_DISABLED, 1, cases[i].off);
+    struct observation ps =
+        mk_scalar(SF_PHYSICAL_START, 0x1000000ul, CONF_PARSED);
+    struct observation al =
+        mk_scalar(SF_PHYS_KERNEL_ALIGN, 0x200000ul, CONF_PARSED);
+    uint32_t virt_id = evidence_add(&e.ev, &virt);
+    uint32_t phys_id = evidence_add(&e.ev, &phys);
+    uint32_t ps_id = evidence_add(&e.ev, &ps);
+    evidence_add(&e.ev, &al);
+    if (cases[i].ran != CONF_UNKNOWN) {
+      struct observation ran =
+          mk_scalar(SF_KASLR_RANDOMIZED, cases[i].ran_value, cases[i].ran);
+      evidence_add(&e.ev, &ran);
+    }
+
+    engine_run_full(&e, rules, 2, vrules, 1);
+
+    for (int o = 0; o < e.ev.n_obs; o++) {
+      if (e.ev.obs[o].id == virt_id || e.ev.obs[o].id == phys_id)
+        TH_CHECK(e.ev.obs[o].valid == cases[i].stands);
+      if (e.ev.obs[o].id == ps_id)
+        TH_CHECK(e.ev.obs[o].valid == 1); /* says nothing about KASLR */
+    }
+
+    int pins = 0;
+    for (int c = 0; c < e.n_constraints; c++)
+      pins += e.constraints[c].op == C_EQUALS &&
+              e.constraints[c].q == Q_VIRT_IMAGE_BASE;
+    if (!cases[i].stands)
+      TH_CHECK(pins == 0);
+#if defined(__x86_64__)
+    else
+      TH_CHECK(pins == 1);
+#endif
+  }
+}
+
+/* A record beneath the run's floor rules on nothing: the guaranteed run is
+ * decided by what is in scope for it. */
+static void test_kaslr_randomized_conflict_below_floor_is_gated(void) {
+  const verdict_fn vrules[] = {rule_kaslr_randomized_conflict};
+  static struct engine e;
+  engine_init(&e);
+  struct observation ran = mk_scalar(SF_KASLR_RANDOMIZED, 1, CONF_HEURISTIC);
+  struct observation off = mk_scalar(SF_VIRT_KASLR_DISABLED, 1, CONF_HEURISTIC);
+  evidence_add(&e.ev, &ran);
+  evidence_add(&e.ev, &off);
+  engine_run_full_floored(&e, CONF_INFERRED, NULL, 0, vrules, 1);
+  TH_CHECK(e.ev.n_verdicts == 0);
+  engine_run_full(&e, NULL, 0, vrules, 1);
+  TH_CHECK(e.ev.n_verdicts == 1); /* in scope: the ruling lands */
+}
+
 /* ram_map_nonram_conflict: a region whose claim IS "not System RAM" is dropped
  * when a RAM map places it inside System RAM.
  *
@@ -11014,6 +11095,8 @@ int main(void) {
   RUN(test_kernel_image_phys_bound_lower_conf);
   RUN(test_highmem_32bit_bound);
   RUN(test_firmware_memmap_holes);
+  RUN(test_kaslr_randomized_conflict);
+  RUN(test_kaslr_randomized_conflict_below_floor_is_gated);
   RUN(test_ram_map_nonram_conflict);
   RUN(test_ram_map_nonram_conflict_no_map);
   RUN(test_ram_map_nonram_conflict_below_floor_is_gated);

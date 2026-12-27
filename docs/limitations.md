@@ -82,6 +82,12 @@ readable through `uname`, so the keying identifies the intended kernel; it does
 not establish who wrote the file. An unkeyed `/boot/config` is already treated
 as a best-effort fallback and cannot move the guaranteed window.
 
+A release-keyed configuration can also describe a kernel that is not running,
+where a build tree was reconfigured or a kernel rebuilt under the same release.
+On x86 its claim that KASLR is off is dropped where the boot stub's own record
+in `/sys/kernel/boot_params/data` says that the kernel was randomized. Nothing
+checks its other settings that way.
+
 The practical form of the assumption: a result describes the tree the run read.
 Where that tree was assembled by someone else — a captured bundle, a container
 image, a `/proc` entry mounted over — the result is a statement about that tree,
