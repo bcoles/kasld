@@ -278,17 +278,23 @@ void render_markdown(const struct kasld_report *rep,
     break;
   case RPOSTURE_DISABLED:
     printf("> **KASLR is disabled** (nokaslr / RANDOMIZE_BASE=n / "
-           "hibernation)\n\n");
+           "hibernation / no seed)\n\n");
     break;
   case RPOSTURE_FAILED:
-    /* The stub relocated the image with no randomness: neither randomized nor
+    /* The stub ran with no randomness: not randomized, and not certain to be
      * at the link-time default, so no static base line follows — the KASLR
      * Analysis table below carries the engine's windows, which are the answer.
      * Stated so the report is not silent about a posture only -1 and -H would
      * otherwise reveal. */
-    printf("> **KASLR randomization did not run** (no seed / no PRNG)\n\n");
-    printf("The boot stub still placed the image, so it is not at the "
+    printf("> **KASLR randomization did not run** (no PRNG / not enough "
+           "memory)\n\n");
+    printf("The boot stub still placed the image, so it may not be at the "
            "compile-time default.\n\n");
+    break;
+  case RPOSTURE_LIKELY_DISABLED:
+    printf("> **KASLR is likely disabled** (according to ");
+    render_likely_off_by(rep->components);
+    printf(")\n\n");
     break;
   }
 

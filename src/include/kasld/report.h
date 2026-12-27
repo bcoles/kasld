@@ -296,10 +296,17 @@ struct kasld_report_quantity {
  * runs across a reboot that changed it remain comparable. */
 enum kasld_posture {
   RPOSTURE_RANDOMIZED = 0, /* KASLR ran */
-  RPOSTURE_DISABLED,    /* deliberately off: nokaslr, RANDOMIZE_BASE=n, ... */
-  RPOSTURE_UNSUPPORTED, /* the architecture has no KASLR */
-  RPOSTURE_FAILED       /* the stub ran with no randomness to place with */
+  RPOSTURE_DISABLED,       /* off: nokaslr, RANDOMIZE_BASE=n, no seed, ... */
+  RPOSTURE_UNSUPPORTED,    /* the architecture has no KASLR */
+  RPOSTURE_FAILED,         /* the stub ran with no randomness to place with */
+  RPOSTURE_LIKELY_DISABLED /* off, on evidence that proves nothing */
 };
+
+/* Whether the image can have moved from its link address, as far as anything
+ * proven says. A displacement means something only here. */
+static inline int kasld_posture_admits_slide(enum kasld_posture p) {
+  return p == RPOSTURE_RANDOMIZED || p == RPOSTURE_LIKELY_DISABLED;
+}
 
 /* A concrete value picked for a quantity, supplied by the caller.
  *

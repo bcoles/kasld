@@ -307,6 +307,7 @@ hardening.hardware_side_channels.[].component
 hardening.hardware_side_channels.[].discloses
 hardening.hardware_side_channels.[].hardware
 hardening.hardware_side_channels.[].succeeded
+kaslr.likely_disabled
 kaslr.inferred.excluded
 kaslr.inferred.excluded.[].max
 kaslr.inferred.excluded.[].min

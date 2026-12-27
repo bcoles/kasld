@@ -582,10 +582,13 @@ Where that leaves the kernel depends on the architecture:
 KASLD emits a distinct scalar fact for each. The
 `dmesg_kaslr_disabled` component classifies each `KASLR disabled` line
 by its reason and emits `SF_VIRT_KASLR_DISABLED` +
-`SF_PHYS_KASLR_DISABLED` (opt-out — both axes off) or
-`SF_VIRT_KASLR_RANDOMIZATION_FAILED` + `SF_PHYS_KASLR_RANDOMIZATION_FAILED` (machinery failed). Only the former
-pair drives the engine's `virt_kaslr_disabled_pin` and
-`phys_kaslr_disabled_pin` rules. See
+`SF_PHYS_KASLR_DISABLED` (opt-out — both axes off),
+`SF_VIRT_KASLR_DISABLED` + `SF_PHYS_KASLR_RANDOMIZATION_FAILED` (arm64 with no
+seed — the virtual base is un-slid) or
+`SF_VIRT_KASLR_RANDOMIZATION_FAILED` + `SF_PHYS_KASLR_RANDOMIZATION_FAILED`
+(s390 — machinery failed). Only the disabled facts drive the engine's
+`virt_kaslr_disabled_pin` and `phys_kaslr_disabled_pin` rules, neither of which
+applies to arm64. See
 [docs/kaslr.md — KASLR runtime states](kaslr.md#kaslr-runtime-states)
 for the full state taxonomy.
 

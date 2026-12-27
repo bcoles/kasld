@@ -916,10 +916,11 @@ static void render_readout(const struct kasld_report *rep,
    * apply, Candidates and Align carry the table's own mark for a cell with
    * nothing to report rather than a fabricated count.
    *
-   * Randomization-failed is not the disabled posture -- the boot stub did
-   * relocate the image, so it sits at neither a random base nor the link-time
-   * default -- but all three want the same treatment here: say which kind of
-   * system this is, then report the engine's windows. */
+   * Randomization-failed is not the disabled posture -- the boot stub can have
+   * relocated the image, to a base that is neither random nor the link-time
+   * default -- and likely-disabled is not either, but all of them want the same
+   * treatment here: say which kind of system this is, then report the engine's
+   * windows. */
   switch (rep->posture) {
   case RPOSTURE_RANDOMIZED:
     break;
@@ -928,14 +929,20 @@ static void render_readout(const struct kasld_report *rep,
     break;
   case RPOSTURE_DISABLED:
     printf("%sKASLR is disabled on this kernel%s "
-           "(nokaslr / RANDOMIZE_BASE=n / hibernation).\n\n",
+           "(nokaslr / RANDOMIZE_BASE=n / hibernation / no seed).\n\n",
            style_color(st, C_YELLOW), style_color(st, C_RESET));
     break;
   case RPOSTURE_FAILED:
     printf("%sKASLR randomization did not run on this kernel%s "
-           "(no seed / no PRNG).\nThe boot stub still placed the image, so it "
-           "is not at the compile-time default.\n\n",
+           "(no PRNG / not enough memory).\nThe boot stub still placed the "
+           "image, so it may not be at the compile-time default.\n\n",
            style_color(st, C_YELLOW), style_color(st, C_RESET));
+    break;
+  case RPOSTURE_LIKELY_DISABLED:
+    printf("%sKASLR is likely disabled on this kernel%s, according to ",
+           style_color(st, C_YELLOW), style_color(st, C_RESET));
+    render_likely_off_by(rep->components);
+    printf(".\n\n");
     break;
   }
 
@@ -1131,14 +1138,24 @@ void render_text(const struct kasld_report *rep,
     printf("\n");
     verbose_default_remark(rep->facts.default_base, st);
   } else if (rep->posture == RPOSTURE_FAILED) {
-    /* The stub relocated the image with no randomness: neither randomized nor
+    /* The stub ran with no randomness: not randomized, and not certain to be
      * at the link-time default. Stated here so the verbose report is not
      * silent about a posture only -1 and -H would otherwise reveal; the
      * resolved bases below remain the answer. */
     printf("%s** KASLR randomization did not run **%s\n\n",
            style_color(st, C_YELLOW), style_color(st, C_RESET));
-    printf("The boot stub still placed the image, so it is not at the "
+    printf("The boot stub still placed the image, so it may not be at the "
            "compile-time default.\n\n");
+  } else if (rep->posture == RPOSTURE_LIKELY_DISABLED) {
+    printf("%s** KASLR is likely disabled **%s\n\n", style_color(st, C_YELLOW),
+           style_color(st, C_RESET));
+    printf("According to:\n");
+    const struct kasld_report_components *ran = rep->components;
+    for (int i = 0; i < ran->n_kaslr_likely_off_by; i++)
+      printf("  %s\n", ran->kaslr_likely_off_by[i][0]
+                           ? ran->kaslr_likely_off_by[i]
+                           : "(unknown)");
+    printf("\n");
   }
 
   /* One block per (type, section, region) — cross-source confirmations of the

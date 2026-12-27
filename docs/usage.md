@@ -616,7 +616,7 @@ arch=x86_64 kaslr=on text=0xffffffffa2e00000 stext=na slide=+0x21e00000(56832819
 | Key | Meaning |
 | --- | --- |
 | `arch` | kernel machine (`uname`), or `unknown`. On a replay, the captured kernel's |
-| `kaslr` | `on` \| `off` \| `unsupported` \| `failed` (`failed` = randomization failed at boot: effective 0 bits, deterministic per boot — distinct from `off`, a deliberate opt-out at the link-time default) |
+| `kaslr` | `on` \| `off` \| `likely-off` \| `unsupported` \| `failed` (`failed` = randomization failed at boot: effective 0 bits, deterministic per boot — distinct from `off`, which leaves the kernel where it was linked to run. `likely-off` = the only evidence that KASLR is off proves nothing, such as a config that may belong to another kernel) |
 | `text` | virtual image base (`_text`); engine-resolved, never a leak. This is the best concrete answer, which may rest on a sub-floor signal; the line carries no speculative marker, so read `slots` alongside it — `slots=1` means one surviving candidate, i.e. proven |
 | `stext` | virtual `_stext`, when it differs from the image base |
 | `slide` | virtual KASLR slide, signed `±0xHEX(decimal)`, measured from the address the running kernel was linked at. `na` where that address is not known, or is only likely while `text` is proven, which is always the case on arm64 once `slots=1` |
@@ -933,13 +933,13 @@ kernel. It is followed by seven analysis sections:
 
 1. **KASLR posture** (only when degraded) — surfaces a runtime KASLR
    state that downgrades effective slot entropy to 0 bits. Fires on
-   "randomization failed" boot conditions (the boot stub attempted
-   KASLR but could not produce a random offset: missing entropy seed,
-   no PRNG, insufficient memory). The position is then the same on every
-   boot of one machine. On s390 from v6.10 the boot stub picks it, away
-   from the link-time default; on arm64 and on older s390 kernels it is
-   where a deliberate opt-out leaves it. An opt-out is a separate state,
-   which the main results banner already reports. The full set
+   "randomization failed" boot conditions (the s390 boot stub attempted
+   KASLR but could not produce a random offset: no PRNG, insufficient
+   memory). The position is then the same on every boot of one machine.
+   From v6.10 the boot stub picks it, away from the link-time default; on
+   older kernels it is where a deliberate opt-out leaves it. KASLR being
+   off, or likely off, is a separate state, which the main results banner
+   already reports. The full set
    of runtime states is catalogued in
    [kaslr.md — KASLR runtime states](kaslr.md#kaslr-runtime-states).
    Omitted when KASLR is healthy or opted out.
@@ -1011,7 +1011,8 @@ offset from `_text`, so a leaked address pins only its own symbol and a generic
 
 In JSON, the assessment is the top-level `hardening` object, with fields
 `exposure`, `kaslr_posture` (`state` is one of
-`active` / `disabled` / `unsupported` / `randomization_failed`),
+`active` / `disabled` / `unsupported` / `randomization_failed`, where `active`
+means that nothing proves otherwise),
 `active_defenses`, `confirmed_mitigations`, `lockdown`,
 `available_hardening`, `patched_vulnerabilities`, `compile_time_surface`,
 `hardware_side_channels`, `no_mitigation`, and `text_order` — the last present
@@ -1131,8 +1132,12 @@ The fields a gate keys on:
   column and follows the same rule, so it can differ between two runs against
   one host: a run that read the slot granularity reports `false` where a run
   that could not reports `true`.
-- `.kaslr.disabled` / `.kaslr.unsupported` — booleans: KASLR opted out, or not
-  applicable to the arch/config.
+- `.kaslr.disabled` / `.kaslr.unsupported` — booleans: KASLR proven to be off,
+  or not applicable to the arch/config.
+- `.kaslr.likely_disabled` — present, and `true`, only where the evidence that
+  KASLR is off proves nothing: an unkeyed `/boot/config` may belong to another
+  kernel. `.kaslr.disabled` stays `false` there, so a gate that is meant to fail
+  on a suspicion as well tests both.
 - `.hardening.patched_vulnerabilities.possibly_unpatched` — CVE-class components
   that *succeeded*. A behavioural signal, not a version check: KASLD never trusts
   `uname`, so this is "a CVE-class leak worked here", never "the kernel is
@@ -1188,8 +1193,9 @@ rc=0; kasld -j > kasld.json || rc=$?
 bits=$(jq '.kaslr.inferred.entropy_bits' kasld.json)
 [ "$bits" -ge 12 ] || { echo "KASLR regressed: $bits guaranteed bits"; exit 1; }
 
-# Fail if KASLR is off (disabled, or unsupported for this arch/config).
-if jq -e '.kaslr.disabled or .kaslr.unsupported' kasld.json >/dev/null; then
+# Fail if KASLR is off or likely off, or unsupported for this arch/config.
+if jq -e '.kaslr | .disabled or .likely_disabled or .unsupported' \
+  kasld.json >/dev/null; then
   echo "KASLR not active"; exit 1
 fi
 

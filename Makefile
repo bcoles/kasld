@@ -1641,10 +1641,12 @@ FUZZ_BINS    := $(addprefix $(FUZZ_OUT)/,$(FUZZ_TARGETS))
 
 # A harness names the parser it drives by #including the source file holding
 # it, so most of the program arrives through that one translation unit. What
-# does not is the estimate lattice, the quantity table and the report builder:
-# the orchestrator reads all three, they live in their own objects, and a
-# harness that includes orchestrator.c will not link without them.
-FUZZ_SRCS    := src/estimate.c src/quantities.c src/report.c
+# does not is the estimate lattice, the quantity table, the report builder and
+# the reader of the KASLR state: the orchestrator uses all four, they live in
+# their own objects, and a harness that includes orchestrator.c will not link
+# without them.
+FUZZ_SRCS    := src/estimate.c src/quantities.c src/report.c \
+                src/report_components.c
 
 # Everything a harness could pull in through its #include, plus the headers
 # those read. Prerequisites, not inputs: the sources arrive through the

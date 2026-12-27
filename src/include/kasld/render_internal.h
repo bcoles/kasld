@@ -53,6 +53,11 @@ void json_print_escaped(const char *s);
 struct component_stats;
 void render_component_tally(const struct component_stats *st);
 
+/* The components that said KASLR is off without proving it, by name, separated
+ * by commas. */
+struct kasld_report_components;
+void render_likely_off_by(const struct kasld_report_components *ran);
+
 /* Canonical section iteration order (NULL-terminated), shared by all modes. */
 extern const char *const kasld_render_sections[];
 

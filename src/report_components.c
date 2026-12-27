@@ -36,6 +36,35 @@ static void count_outcome(struct component_stats *st,
   }
 }
 
+enum kasld_kaslr_claim kasld_kaslr_claim(const struct scalar_fact_record *facts,
+                                         int n, int i) {
+  const struct scalar_fact_record *f = &facts[i];
+  if (!f->value)
+    return KASLR_CLAIM_NONE;
+  if (f->fact == SF_VIRT_KASLR_RANDOMIZATION_FAILED)
+    return KASLR_CLAIM_FAILED;
+  if (f->fact != SF_VIRT_KASLR_DISABLED)
+    return KASLR_CLAIM_NONE;
+  for (int k = 0; k < n; k++)
+    if (facts[k].fact == SF_KASLR_RANDOMIZED && facts[k].value &&
+        (int)facts[k].conf >= (int)f->conf)
+      return KASLR_CLAIM_NONE;
+  return (int)f->conf >= (int)KASLD_SOUND_FLOOR ? KASLR_CLAIM_OFF
+                                                : KASLR_CLAIM_LIKELY_OFF;
+}
+
+/* One state from the claims. A claim that is only likely settles nothing that a
+ * proven one speaks to, so it is asked last. */
+enum kasld_posture kasld_posture_of(const struct kaslr_info *k) {
+  if (k->unsupported)
+    return RPOSTURE_UNSUPPORTED;
+  if (k->disabled)
+    return RPOSTURE_DISABLED;
+  if (k->randomization_failed)
+    return RPOSTURE_FAILED;
+  return k->likely_disabled ? RPOSTURE_LIKELY_DISABLED : RPOSTURE_RANDOMIZED;
+}
+
 void kasld_report_components_build(const struct component_log *logs, int n,
                                    const struct scalar_fact_record *facts,
                                    int n_facts,
@@ -57,13 +86,20 @@ void kasld_report_components_build(const struct component_log *logs, int n,
     d->given = &logs[i].disposition;
   }
   for (int i = 0; i < n_facts; i++) {
-    if (!facts[i].value)
-      continue;
     const char *by = kasld_report_component_name(out, facts[i].origin);
-    if (facts[i].fact == SF_VIRT_KASLR_DISABLED)
+    switch (kasld_kaslr_claim(facts, n_facts, i)) {
+    case KASLR_CLAIM_OFF:
       out->kaslr_off_by[out->n_kaslr_off_by++] = by;
-    else if (facts[i].fact == SF_VIRT_KASLR_RANDOMIZATION_FAILED)
+      break;
+    case KASLR_CLAIM_LIKELY_OFF:
+      out->kaslr_likely_off_by[out->n_kaslr_likely_off_by++] = by;
+      break;
+    case KASLR_CLAIM_FAILED:
       out->kaslr_failed_by[out->n_kaslr_failed_by++] = by;
+      break;
+    case KASLR_CLAIM_NONE:
+      break;
+    }
   }
 }
 

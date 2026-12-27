@@ -306,20 +306,20 @@ and KASLD reports them distinctly:
 | **Active** | One of `valid_slots` positions chosen uniformly | Full (`log2(valid_slots)`) | Subsumed by KASLR — placement is randomized within the bootloader-determined range |
 | **Disabled** | The arch's compile-time default text base; on arm64, less than 2 MiB above it | 0 bits — fully predictable | None — opt-out is honoured before the bootloader chooses |
 | **Unsupported** | Bootloader-determined physical address; virtual address is hardware-fixed (e.g. `PAGE_OFFSET + TEXT_OFFSET` on arm32) | 0 bits — arch has no KASLR machinery | Whatever entropy the bootloader's placement policy provides — often per-boot deterministic |
-| **Randomization failed** | On s390 from v6.10, a position the boot stub picks, *not* the link-time default; on arm64 and older s390 kernels, the same position as *disabled* | 0 bits — boot stub skipped the random offset | Whatever entropy the deterministic fallback path provides — typically the lowest aligned slot the firmware allocator returns, identical across boots on the same hardware |
+| **Randomization failed** | On s390 from v6.10, a position the boot stub picks, *not* the link-time default; on older s390 kernels, the same position as *disabled* | 0 bits — boot stub skipped the random offset | Whatever entropy the deterministic fallback path provides — typically the lowest aligned slot the firmware allocator returns, identical across boots on the same hardware |
 
 The path a boot takes to each state — and the load-bearing *disabled* vs
 *randomization failed* distinction — at a glance:
 
-![KASLR runtime-state decision flow: whether the architecture has KASLR machinery, whether KASLR was opted out or an arm64 or riscv64 device tree carried no seed, and whether a boot entropy source was available select one of unsupported, disabled, randomization-failed, or active; three yield zero bits but do not all land at the same position](diagrams/kaslr-runtime-states.svg)
+![KASLR runtime-state decision flow: whether the architecture has KASLR machinery, whether KASLR was opted out or an arm64 or riscv64 boot had no seed, and whether a boot entropy source was available select one of unsupported, disabled, randomization-failed, or active; three yield zero bits but do not all land at the same position](diagrams/kaslr-runtime-states.svg)
 
 The four states are entered by different mechanisms:
 
 - **Active** — the default for any KASLR-supporting arch when the
   entropy source is available and not opted out.
 
-- **Disabled** is reached by an explicit opt-out, or by a boot whose device tree
-  shows that nothing supplied a seed:
+- **Disabled** is reached by an explicit opt-out, or by an arm64 or riscv64 boot
+  to which nothing supplied a seed:
   - `nokaslr` on the kernel cmdline (every KASLR-supporting arch).
   - `CONFIG_RANDOMIZE_BASE=n` at build time.
   - Hibernation resume on x86 (the kernel must land at the same
@@ -335,7 +335,11 @@ The four states are entered by different mechanisms:
     alone, so without one the kernel runs at its link address. The EFI
     stub adds the property only when the firmware gave it random bytes,
     so its absence says the same on an EFI boot. The physical base is
-    wherever the firmware or boot loader put the image.
+    wherever the firmware or boot loader put the image. An arm64 kernel also
+    logs `KASLR disabled due to lack of seed`, which is the only evidence on
+    an ACPI boot, where there is no device tree to read. Older kernels log
+    `KASLR disabled due to FDT remapping failure` too; the early-init rewrite
+    in later kernels dropped that path. riscv64 logs no such line.
 
   On arm64 the seed supplies only the part of the virtual offset above
   2 MiB; the rest is the physical load address modulo 2 MiB. With KASLR
@@ -354,12 +358,6 @@ The four states are entered by different mechanisms:
   - s390 boot stub (older kernels): not enough memory to place the
     randomized kernel (dmesg: `KASLR disabled: not enough memory`); the
     v6.4 decompressor-reservation rework dropped this path.
-  - arm64, where the kernel log is the only evidence of a missing seed
-    (dmesg: `KASLR disabled due to lack of seed`), as on an ACPI boot,
-    which has no device tree to read. Older kernels also log `KASLR
-    disabled due to FDT remapping failure`; the early-init rewrite in
-    later kernels dropped that path. Either way the virtual base is where
-    *disabled* leaves it. riscv64 logs no such line.
 
 The dmesg line in this state begins with the same `KASLR
 disabled` prefix as a deliberate opt-out — distinguishing them
@@ -369,6 +367,16 @@ nothing in the line tells the two apart, so the signal cannot be read as a
 pin-to-default. KASLD records this state as its own fact, distinct from a
 deliberate opt-out: it does not set the summary's KASLR-disabled flag, and it
 does not pin the image base from the signal.
+
+KASLD reports *disabled* only where something proves it. A `/boot/config` whose
+name carries no release may belong to another kernel, so where it is the only
+sign that KASLR is off, the state is reported as *likely disabled*, naming the
+component that read it. The compile-time default is then the likely base, and the
+guaranteed window is as wide as it would be without the file.
+
+On x86 the boot stub records whether it randomized the kernel, in `KASLR_FLAG`
+of `boot_params.hdr.loadflags`. Where that record can be read it settles the
+state, whatever a configuration says.
 
 Per-host fingerprintability: in the *randomization failed* state, the
 position is deterministic per (firmware, kernel build, hardware)

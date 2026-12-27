@@ -44,7 +44,7 @@
  * docs/kasld.schema.json describes exactly this version and pins it as a
  * `const`, so the two cannot disagree; tests/check-json-schema compares them.
  */
-#define KASLD_JSON_SCHEMA_VERSION "1.7"
+#define KASLD_JSON_SCHEMA_VERSION "1.8"
 
 /* =========================================================================
  * Constants
@@ -468,13 +468,22 @@ struct component_log {
 /* =========================================================================
  * KASLR analysis summary
  * ========================================================================= */
+/* Sound floor for the guaranteed window: inputs below this are out of scope, so
+ * the window is derived purely from >= floor signals. CONF_INFERRED admits
+ * parsed/derived/inferred (proven); heuristic/timing/brute reach the likely
+ * window only. The two-window POLICY (which floors, what they mean) is stated
+ * by the orchestrator, which runs the engine at this one; the engine is
+ * floor-agnostic. What the report states as fact takes the same floor. */
+#define KASLD_SOUND_FLOOR CONF_INFERRED
+
 struct kaslr_info {
   int disabled;
+  /* Evidence below the sound floor says it is off. */
+  int likely_disabled;
   int unsupported;
   /* Boot stub attempted KASLR but could not produce a random offset
-   * (no entropy seed / no PRNG / insufficient memory). On s390
-   * from v6.10 the kernel is then at a position the boot stub picks, NOT the
-   * link-time default; on arm64 it is where `disabled` leaves it.
+   * (no PRNG / insufficient memory, on s390). From v6.10 the kernel is then at
+   * a position the boot stub picks, NOT the link-time default.
    * Driven by SF_VIRT_KASLR_RANDOMIZATION_FAILED. */
   int randomization_failed;
   /* Virtual KASLR */

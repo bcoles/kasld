@@ -361,10 +361,7 @@ stage_item(struct kasld_report *r, enum kasld_quantity q, const char *label,
 static void test_build_report(const struct summary *s, struct kasld_report *r) {
   struct kasld_report_quantity *it;
   memset(r, 0, sizeof(*r));
-  r->posture = s->kaslr.unsupported            ? RPOSTURE_UNSUPPORTED
-               : s->kaslr.disabled             ? RPOSTURE_DISABLED
-               : s->kaslr.randomization_failed ? RPOSTURE_FAILED
-                                               : RPOSTURE_RANDOMIZED;
+  r->posture = kasld_posture_of(&s->kaslr);
   r->phys_only = s->decoupled_note;
 
   it = stage_item(r, Q_VIRT_IMAGE_BASE, "Virtual Image Base", t_base.virt_min,
@@ -5448,8 +5445,8 @@ static void test_report_components(void) {
    * the physical side alone. */
   const struct scalar_fact_record said[] = {
       {SF_VIRT_KASLR_DISABLED, 1, CONF_PARSED, 7},
-      {SF_VIRT_KASLR_DISABLED, 1, CONF_PARSED, 3},
-      {SF_VIRT_KASLR_DISABLED, 1, CONF_HEURISTIC, ORIGIN_NONE},
+      {SF_VIRT_KASLR_DISABLED, 1, CONF_HEURISTIC, 3},
+      {SF_VIRT_KASLR_DISABLED, 1, CONF_PARSED, ORIGIN_NONE},
       {SF_VIRT_KASLR_DISABLED, 0, CONF_PARSED, 4},
       {SF_PHYS_KASLR_DISABLED, 1, CONF_PARSED, 5},
       {SF_VIRT_KASLR_RANDOMIZATION_FAILED, 0, CONF_PARSED, 1},
@@ -5469,10 +5466,11 @@ static void test_report_components(void) {
   TH_CHECK(strcmp(c.dispositions[1].component, "probe7") == 0);
   TH_CHECK(strcmp(c.dispositions[1].given->gate, "kpti") == 0);
 
-  TH_CHECK(c.n_kaslr_off_by == 3);
+  TH_CHECK(c.n_kaslr_off_by == 2);
   TH_CHECK(strcmp(c.kaslr_off_by[0], "probe6") == 0);
-  TH_CHECK(strcmp(c.kaslr_off_by[1], "probe2") == 0);
-  TH_CHECK(strcmp(c.kaslr_off_by[2], "") == 0);
+  TH_CHECK(strcmp(c.kaslr_off_by[1], "") == 0);
+  TH_CHECK(c.n_kaslr_likely_off_by == 1);
+  TH_CHECK(strcmp(c.kaslr_likely_off_by[0], "probe2") == 0);
   TH_CHECK(c.n_kaslr_failed_by == 1);
   TH_CHECK(strcmp(c.kaslr_failed_by[0], "probe5") == 0);
 
@@ -5583,13 +5581,15 @@ static void test_report_facts(void) {
   kasld_env.uts = saved_uts_val;
 
   /* Every posture has its own word. */
-  for (int i = 0; i < 4; i++) {
+  for (int i = 0; i < 5; i++) {
     static const char *const word[] = {" kaslr=on ", " kaslr=off ",
-                                       " kaslr=unsupported ", " kaslr=failed "};
+                                       " kaslr=unsupported ", " kaslr=failed ",
+                                       " kaslr=likely-off "};
     memset(&s, 0, sizeof(s));
     s.kaslr.disabled = i == 1;
     s.kaslr.unsupported = i == 2;
     s.kaslr.randomization_failed = i == 3;
+    s.kaslr.likely_disabled = i == 4;
     capture_stdout(wrap_render_summary, &s);
     TH_CHECK(strstr(render_cap, word[i]) != NULL);
   }
@@ -7688,11 +7688,10 @@ static void wrap_render_hardening_markdown(void *a) {
   render_hardening_markdown(stage_report_sections(), &out_style);
 }
 
-/* The posture section describes the state the report resolved. A device-tree
- * arm64 boot with no seed supplies both signals at once: the kernel log says
- * randomization failed, and the missing seed says the image was not moved.
- * Opted-out outranks failed, so no format may go on to say that the kernel is
- * away from its link-time default. */
+/* The posture section describes the state the report resolved. A log that spans
+ * two boots supplies both signals at once: KASLR off in one, and failing in the
+ * other. Off outranks failed, so no format may go on to say that the kernel can
+ * be away from its link-time default. */
 static void test_render_posture_section_follows_the_state(void) {
   if (!KASLR_SUPPORTED)
     return;
@@ -7706,8 +7705,8 @@ static void test_render_posture_section_follows_the_state(void) {
     TH_CHECK((strstr(render_cap, "\"kernel_at_link_time_default\": true") !=
               NULL) == opted_out);
     capture_stdout(wrap_render_hardening_text, NULL);
-    TH_CHECK((strstr(render_cap, "NOT at the link-time default") != NULL) ==
-             !opted_out);
+    TH_CHECK((strstr(render_cap, "may not be at the link-time default") !=
+              NULL) == !opted_out);
     capture_stdout(wrap_render_hardening_markdown, NULL);
     TH_CHECK((strstr(render_cap, "andomization failed") != NULL) == !opted_out);
   }
@@ -8106,6 +8105,141 @@ static void test_render_json_states_each_kaslr_flag(void) {
     s.kaslr.unsupported = cases[i].unsupported;
     capture_stdout(wrap_render_summary, &s);
     TH_CHECK(strstr(render_cap, cases[i].want) != NULL);
+  }
+  set_render_mode(OUT_TEXT);
+  num_scalar_facts = 0;
+}
+
+/* The state is weighed, not merely present: evidence below the sound floor is
+ * likely and never fact, any proven state outranks it, and a record that the
+ * kernel was randomized overrules a claim that it was not. The summary and the
+ * names beside it are read through one function, and asked together here. */
+static void test_kaslr_state_weighs_the_evidence(void) {
+  static const enum kasld_scalar_fact OFF = SF_VIRT_KASLR_DISABLED,
+                                      FAILED =
+                                          SF_VIRT_KASLR_RANDOMIZATION_FAILED,
+                                      RAN = SF_KASLR_RANDOMIZED;
+  const struct {
+    struct scalar_fact_record f[3];
+    int n;
+    enum kasld_posture want;
+    int off, likely, failed;
+  } cases[] = {
+      {{{OFF, 1, CONF_PARSED, 0}}, 1, RPOSTURE_DISABLED, 1, 0, 0},
+      {{{OFF, 1, CONF_INFERRED, 0}}, 1, RPOSTURE_DISABLED, 1, 0, 0},
+      {{{OFF, 1, CONF_HEURISTIC, 0}}, 1, RPOSTURE_LIKELY_DISABLED, 0, 1, 0},
+      {{{OFF, 0, CONF_HEURISTIC, 0}}, 1, RPOSTURE_RANDOMIZED, 0, 0, 0},
+      /* Weak evidence beside proven evidence, in either order. */
+      {{{OFF, 1, CONF_HEURISTIC, 0}, {OFF, 1, CONF_PARSED, 1}},
+       2,
+       RPOSTURE_DISABLED,
+       1,
+       1,
+       0},
+      {{{OFF, 1, CONF_HEURISTIC, 0}, {FAILED, 1, CONF_PARSED, 1}},
+       2,
+       RPOSTURE_FAILED,
+       0,
+       1,
+       1},
+      /* The boot stub's own record. */
+      {{{OFF, 1, CONF_PARSED, 0}, {RAN, 1, CONF_PARSED, 1}},
+       2,
+       RPOSTURE_RANDOMIZED,
+       0,
+       0,
+       0},
+      {{{RAN, 1, CONF_PARSED, 1}, {OFF, 1, CONF_HEURISTIC, 0}},
+       2,
+       RPOSTURE_RANDOMIZED,
+       0,
+       0,
+       0},
+      {{{OFF, 1, CONF_PARSED, 0}, {RAN, 0, CONF_PARSED, 1}},
+       2,
+       RPOSTURE_DISABLED,
+       1,
+       0,
+       0},
+      {{{OFF, 1, CONF_PARSED, 0}, {RAN, 1, CONF_HEURISTIC, 1}},
+       2,
+       RPOSTURE_DISABLED,
+       1,
+       0,
+       0},
+  };
+  static struct component_log logs[2];
+  static struct kasld_report_components c;
+
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    struct summary s;
+    memset(&s, 0, sizeof(s));
+    memcpy(scalar_facts, cases[i].f, sizeof(cases[i].f));
+    num_scalar_facts = cases[i].n;
+    summarize_kaslr_state(&s);
+    s.kaslr.unsupported = 0; /* the arch's answer, which outranks them all */
+    TH_CHECK(kasld_posture_of(&s.kaslr) == cases[i].want);
+    s.kaslr.unsupported = 1;
+    TH_CHECK(kasld_posture_of(&s.kaslr) == RPOSTURE_UNSUPPORTED);
+
+    kasld_report_components_build(logs, 2, scalar_facts, num_scalar_facts, &c);
+    TH_CHECK(c.n_kaslr_off_by == cases[i].off);
+    TH_CHECK(c.n_kaslr_likely_off_by == cases[i].likely);
+    TH_CHECK(c.n_kaslr_failed_by == cases[i].failed);
+  }
+  num_scalar_facts = 0;
+}
+
+/* Likely-disabled is stated in every format as likely, with who said it, and
+ * the report otherwise reads as for a kernel nothing is proven about: the
+ * image can have moved, so a slide is still drawn. */
+static void test_render_likely_disabled(void) {
+  static const struct {
+    enum out_format fmt;
+    int verb;
+    const char *want;
+  } modes[] = {
+      {OUT_TEXT, 0,
+       "KASLR is likely disabled on this kernel, according to old_config, "
+       "(unknown).\n"},
+      {OUT_TEXT, 1,
+       "** KASLR is likely disabled **\n\nAccording to:\n  old_config\n"
+       "  (unknown)\n"},
+      {OUT_MARKDOWN, 0,
+       "> **KASLR is likely disabled** (according to old_config, (unknown))\n"},
+      {OUT_ONELINE, 0, " kaslr=likely-off "},
+      {OUT_JSON, 0,
+       "\"disabled\": false,\n    \"unsupported\": false,\n"
+       "    \"randomization_failed\": false,\n"
+       "    \"likely_disabled\": true"},
+  };
+  struct summary s;
+
+  for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
+    for (int weak = 1; weak >= 0; weak--) {
+      set_rich_render_state(&s);
+      num_scalar_facts = 0;
+      hr_seed_comp("old_config", OUTCOME_NO_RESULT);
+      hr_seed_fact(SF_VIRT_KASLR_DISABLED, 1, "old_config");
+      hr_seed_fact(SF_VIRT_KASLR_DISABLED, 1, "old_config");
+      scalar_facts[1].origin = ORIGIN_NONE;
+      scalar_facts[0].conf = scalar_facts[1].conf =
+          weak ? CONF_HEURISTIC : CONF_PARSED;
+      s.kaslr.likely_disabled = weak;
+      s.kaslr.disabled = !weak;
+      verbose = modes[i].verb;
+      set_render_mode(modes[i].fmt);
+      capture_stdout(wrap_render_summary, &s);
+      verbose = 0;
+      TH_CHECK((strstr(render_cap, modes[i].want) != NULL) == weak);
+      TH_CHECK((strstr(render_cap, "likely disabled") != NULL ||
+                strstr(render_cap, "likely-off") != NULL ||
+                strstr(render_cap, "likely_disabled") != NULL) == weak);
+      if (weak) {
+        TH_CHECK(strstr(render_cap, "KASLR is disabled") == NULL);
+        TH_CHECK(strstr(render_cap, "\"disabled\": true") == NULL);
+      }
+    }
   }
   set_render_mode(OUT_TEXT);
   num_scalar_facts = 0;
@@ -9573,6 +9707,8 @@ int main(void) {
   RUN(test_render_text_names_who_saw_kaslr_off);
   RUN(test_render_json_follows_the_report_and_the_view);
   RUN(test_render_json_states_each_kaslr_flag);
+  RUN(test_kaslr_state_weighs_the_evidence);
+  RUN(test_render_likely_disabled);
   RUN(test_hardening_posture_kaslr_disabled);
   RUN(test_hardening_zero_valued_fact_is_not_an_opt_out);
   RUN(test_hardening_disabled_outranks_randomization_failed);

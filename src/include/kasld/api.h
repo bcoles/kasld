@@ -2295,7 +2295,8 @@ enum kasld_scalar_fact {
   SF_EFI_PRESENT,         /* 1 if /sys/firmware/efi exists (EFI boot)         */
   SF_VIRT_KASLR_DISABLED, /* 1 if a detector observed VIRTUAL KASLR off       */
                           /* (nokaslr cmdline, !CONFIG_RANDOMIZE_BASE, riscv64*/
-                          /* no FDT seed, dmesg "KASLR disabled", hibernation,*/
+                          /* / arm64 no seed, dmesg "KASLR disabled",         */
+                          /* hibernation,                                     */
                           /* arch-no-kaslr synth on !KASLR_SUPPORTED). Pinned */
   /* by virt_kaslr_disabled_pin to KERNEL_VIRT_TEXT_DEFAULT*/
   /* on arches where KASLR_DISABLED_PINS_VIRT_TEXT holds.  */
@@ -2374,24 +2375,22 @@ enum kasld_scalar_fact {
   /* relocatable kernel and a header nobody could read.  */
   SF_VIRT_KASLR_RANDOMIZATION_FAILED, /* 1 if the boot stub attempted    */
   /* virtual KASLR but could not produce a random virt offset. Emitters: */
-  /* arm64 "lack of seed" and s390 "CPU has no PRNG" (current);          */
-  /* arm64 "FDT remapping failure" and s390 "not enough memory" (older   */
-  /* kernels). All fail BOTH axes, so they emit this and                 */
+  /* s390 "CPU has no PRNG" (current) and "not enough memory" (older     */
+  /* kernels). Both fail BOTH axes, so they emit this and                */
   /* SF_PHYS_KASLR_RANDOMIZATION_FAILED together. From v6.10 the s390    */
   /* boot stub still relocates the kernel, to a virt position that is    */
-  /* NOT the link-time default. An arm64 kernel stays at its link        */
-  /* address plus the phys load address modulo 2 MiB, which              */
-  /* arm64_text_base bounds.                                             */
+  /* NOT the link-time default. An arm64 boot with no seed is            */
+  /* SF_VIRT_KASLR_DISABLED instead: it runs un-slid.                    */
   /* So this signal does NOT pin a value via virt_kaslr_disabled_pin.    */
   /* Consumed by: the orchestrator's s->kaslr.randomization_failed flag  */
   /* + the hardening report posture section (entropy downgrade — the     */
   /* user-visible "0 entropy" claim is about virt text).                 */
   SF_PHYS_KASLR_RANDOMIZATION_FAILED, /* 1 if the boot stub attempted    */
-  /* physical KASLR but could not produce a random phys offset (current  */
-  /* emitters: same as the virt variant, all four affect both axes; a    */
-  /* future detector for "EFI_RNG_PROTOCOL unavailable" on EFI arm64 /   */
-  /* riscv64 emits this alone — virt KASLR there is independent via      */
-  /* the DTB seed and may have succeeded). Kernel was relocated by the   */
+  /* physical KASLR but could not produce a random phys offset. Emitters: */
+  /* those of the virt variant; an arm64 boot with no seed, beside        */
+  /* SF_VIRT_KASLR_DISABLED; and "EFI_RNG_PROTOCOL unavailable" on EFI    */
+  /* arm64 / riscv64, alone — virt KASLR there is independent via         */
+  /* the DTB seed and may have succeeded. Kernel was relocated by the     */
   /* EFI stub or boot-stub fallback to a deterministic phys position.    */
   /* Consumed by: s390_text_no_random (low-memory upper bound on s390    */
   /* phys text from the boot stub's nokaslr_text_lma path) and the       */

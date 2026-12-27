@@ -32,9 +32,10 @@
 //
 // Keys, in order:
 //   arch      kernel machine (uname), or `unknown`
-//   kaslr     on | off | unsupported | failed  (failed = randomization failed
-//             at boot: effective 0 bits, deterministic per boot — distinct from
-//             off, a deliberate opt-out at the link-time default)
+//   kaslr     on | off | likely-off | unsupported | failed  (failed =
+//             randomization failed at boot: effective 0 bits, deterministic per
+//             boot — distinct from off, where nothing was drawn; likely-off =
+//             off, on evidence that proves nothing)
 //   text      virtual image base (_text), per the value grammar above; never a
 //             raw leak consensus
 //   stext     virtual _stext, when it differs from the image base
@@ -161,7 +162,7 @@ static void oneline_quantity(const char *key,
  * what says the base is proven, and a reader applies that to the slide too. */
 static void oneline_slide(const char *key, const struct kasld_report *rep,
                           const struct kasld_report_quantity *q) {
-  if (!q || !q->has_slide || rep->posture != RPOSTURE_RANDOMIZED ||
+  if (!q || !q->has_slide || !kasld_posture_admits_slide(rep->posture) ||
       (q->slide_likely && q->guaranteed.candidates == 1)) {
     printf(" %s=na", key);
     return;
@@ -172,8 +173,8 @@ static void oneline_slide(const char *key, const struct kasld_report *rep,
 
 /* The posture's word on this line. `failed` is the boot stub attempting KASLR
  * without a random offset to place with: effective slot entropy 0, position
- * deterministic per boot. Distinct from `off`, a deliberate opt-out that leaves
- * the kernel at the link-time default. */
+ * deterministic per boot. Distinct from `off`, which leaves the kernel where it
+ * was linked to run. */
 static const char *posture_word(enum kasld_posture posture) {
   switch (posture) {
   case RPOSTURE_UNSUPPORTED:
@@ -182,6 +183,8 @@ static const char *posture_word(enum kasld_posture posture) {
     return "off";
   case RPOSTURE_FAILED:
     return "failed";
+  case RPOSTURE_LIKELY_DISABLED:
+    return "likely-off";
   case RPOSTURE_RANDOMIZED:
     break;
   }

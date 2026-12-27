@@ -118,7 +118,10 @@ row='
   src:    (if (.replay | type) == "boolean" then
              (if .replay then "replay" else "live" end)
            else "?" end),
-  kaslr:  (.hardening.kaslr_posture.state // "active"),
+  # Off on weak evidence only is marked beside `disabled`, and the state field
+  # stays "active".
+  kaslr:  (if .kaslr.likely_disabled == true then "likely_disabled"
+           else (.hardening.kaslr_posture.state // "active") end),
   vbits:  guar_bits(.kaslr.inferred; .kaslr.virtual),
   pbits:  guar_bits(.kaslr.inferred_physical; .kaslr.physical),
   leaks:  (.hardening.exposure.succeeded // 0),

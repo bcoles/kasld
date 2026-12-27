@@ -2,9 +2,9 @@
 //
 // Search kernel log for messages stating KASLR is disabled.
 //
-// Two distinct kernel-side states surface through nearly identical
-// "KASLR disabled" / "KASLR is disabled" dmesg lines. The semantics are
-// different and the engine consumes them via different scalar facts:
+// Distinct kernel-side states surface through nearly identical "KASLR
+// disabled" / "KASLR is disabled" dmesg lines. The semantics are different and
+// the engine consumes them via different scalar facts:
 //
 // (1) Definitive opt-out — kernel sits at KERNEL_VIRT_TEXT_DEFAULT.
 //     Triggers: user passed nokaslr (or kernel forced it off for an
@@ -23,35 +23,43 @@
 //   LoongArch:
 //     KASLR is disabled.
 //
-// (2) Randomization machinery failed — no random offset was applied.
-//     From v6.10 the s390 boot stub still relocates the kernel, to a
-//     deterministic position that is NOT the link-time default; older
-//     s390 kernels stay at that default. An arm64 kernel stays at its
-//     link address plus the physical load address modulo 2 MiB
-//     (MIN_KIMG_ALIGN), whichever reason it logs. The line does not say
-//     which applies, so the engine MUST NOT pin to default from this
-//     signal.
-//     Wire facts: SF_VIRT_KASLR_RANDOMIZATION_FAILED +
-//     SF_PHYS_KASLR_RANDOMIZATION_FAILED. The four "KASLR disabled
-//     due to/...: CPU has no PRNG/...: not enough memory" reasons
-//     matched here fail both axes in the kernel's own boot stub, so
-//     both facts are emitted.
-//     Engine effect: hardening-report entropy downgrade (consumes
-//     SF_VIRT, since the user-visible "0 entropy" claim is about
-//     virt text), the un-slid ceiling of arm64_text_base (consumes
-//     SF_VIRT), s390-specific phys_image_base inference (consumes
-//     SF_PHYS).
+// (2) No seed on arm64 — nothing to randomize with, on either axis.
+//     The kernel stays at its link address plus the physical load address
+//     modulo 2 MiB (MIN_KIMG_ALIGN), which is where an opt-out leaves an
+//     arm64 kernel too. arm64_no_seed states the same from the device tree;
+//     this line is the only witness where that cannot be read, as on an
+//     ACPI boot.
+//     Wire facts: SF_VIRT_KASLR_DISABLED +
+//     SF_PHYS_KASLR_RANDOMIZATION_FAILED. The physical side is not
+//     "disabled": the EFI stub asked for randomness and got none, and what
+//     loaded the image chose where.
+//     Engine effect: the un-slid ceiling of arm64_text_base. No rule pins
+//     an arm64 base from it.
 //
-//   ARM64 (arch/arm64/kernel/setup.c / kaslr.c — EFI stub):
+//   ARM64 (arch/arm64/kernel/kaslr.c):
 //     KASLR disabled due to lack of seed
 //     KASLR disabled due to FDT remapping failure  (older kernels; the
 //       pi/kaslr_early.c rewrite dropped this path)
+//
+// (3) Randomization machinery failed on s390 — no random offset was applied.
+//     From v6.10 the boot stub still relocates the kernel, to a
+//     deterministic position that is NOT the link-time default; older
+//     kernels stay at that default. The line does not say which applies, so
+//     the engine MUST NOT pin to default from this signal.
+//     Wire facts: SF_VIRT_KASLR_RANDOMIZATION_FAILED +
+//     SF_PHYS_KASLR_RANDOMIZATION_FAILED. Both reasons fail both axes in
+//     the kernel's own boot stub, so both facts are emitted.
+//     Engine effect: hardening-report entropy downgrade (consumes
+//     SF_VIRT, since the user-visible "0 entropy" claim is about
+//     virt text), s390-specific phys_image_base inference (consumes
+//     SF_PHYS).
+//
 //   S390 (arch/s390/boot/kaslr.c — boot stub):
 //     KASLR disabled: CPU has no PRNG
 //     KASLR disabled: not enough memory  (older kernels; removed in the
 //       v6.4 decompressor-reservation rework)
 //
-// (3) EFI_RNG_PROTOCOL unavailable — PHYS-ONLY randomization failure.
+// (4) EFI_RNG_PROTOCOL unavailable — PHYS-ONLY randomization failure.
 //     The EFI stub couldn't get random bytes from EFI_RNG_PROTOCOL,
 //     so phys placement falls back to the PE/COFF loader's choice
 //     (firmware-determined per machine). VIRTUAL KASLR is independent
@@ -94,12 +102,13 @@
 #include <unistd.h>
 
 KASLD_EXPLAIN("Searches dmesg for messages indicating KASLR was disabled or "
-              "could not be enabled. Distinguishes three states: definitive "
+              "could not be enabled. Distinguishes four states: definitive "
               "opt-out (nokaslr / hibernation / arch override) where the "
-              "kernel sits at the compile-time default text base; "
-              "randomization failure (missing entropy seed, no PRNG, "
+              "kernel sits at the compile-time default text base; an arm64 "
+              "boot with no entropy seed, where it sits where an opt-out "
+              "leaves it; randomization failure on s390 (no PRNG, "
               "insufficient memory) where no random offset was applied and "
-              "the position depends on the architecture; and EFI_RNG_"
+              "the position depends on the kernel; and EFI_RNG_"
               "PROTOCOL unavailable, where only PHYSICAL randomization "
               "failed (virt KASLR via DTB seed / arch RNG is independent "
               "and may have succeeded). Access is gated by dmesg_restrict.");
@@ -114,6 +123,7 @@ KASLD_META("method:detection\n"
 
 struct match_ctx {
   bool opt_out;     /* KASLR definitively off; kernel at link-time default. */
+  bool no_seed;     /* arm64 had no seed: un-slid, as for an opt-out.       */
   bool rand_failed; /* KASLR was enabled, randomization did not run.        */
   bool efi_rng_unavailable; /* EFI stub couldn't get random bytes from        */
                             /* EFI_RNG_PROTOCOL — phys placement only,        */
@@ -126,13 +136,17 @@ static int on_match(const char *line, void *ctx) {
   if (!strstr(line, "KASLR disabled") && !strstr(line, "KASLR is disabled"))
     return 1;
 
+  /* The two arm64 lines: no seed was found, so no offset was added. */
+  if (strstr(line, "KASLR disabled due to lack of seed") ||
+      strstr(line, "KASLR disabled due to FDT remapping failure")) {
+    m->no_seed = true;
+    return 1;
+  }
+
   /* Randomization-machinery-failed variants: no random offset was applied.
    * This is NOT a pin-to-default signal. The s390 boot stub may have relocated
-   * the kernel all the same, and an arm64 base carries the physical load
-   * address modulo 2 MiB. */
-  if (strstr(line, "KASLR disabled due to lack of seed") ||
-      strstr(line, "KASLR disabled due to FDT remapping failure") ||
-      strstr(line, "KASLR disabled: CPU has no PRNG") ||
+   * the kernel all the same. */
+  if (strstr(line, "KASLR disabled: CPU has no PRNG") ||
       strstr(line, "KASLR disabled: not enough memory")) {
     m->rand_failed = true;
     return 1;
@@ -172,7 +186,7 @@ static int on_match_efi(const char *line, void *ctx) {
 }
 
 int main(void) {
-  struct match_ctx m = {false, false, false};
+  struct match_ctx m = {false, false, false, false};
 
   kasld_info("searching dmesg for 'KASLR disabled' or 'KASLR is disabled' ...");
   int ds = dmesg_search("KASLR ", on_match, &m);
@@ -180,7 +194,7 @@ int main(void) {
   kasld_info("searching dmesg for 'EFI_RNG_PROTOCOL unavailable' ...");
   int ds2 = dmesg_search("EFI_RNG_PROTOCOL ", on_match_efi, &m);
 
-  if (!m.opt_out && !m.rand_failed && !m.efi_rng_unavailable) {
+  if (!m.opt_out && !m.no_seed && !m.rand_failed && !m.efi_rng_unavailable) {
     if (ds < 0 && ds2 < 0)
       return KASLD_EXIT_NOPERM;
     kasld_err("KASLR disabled indicator not found in dmesg");
@@ -196,16 +210,22 @@ int main(void) {
     kasld_emit_scalar(SF_PHYS_KASLR_DISABLED, 1, CONF_PARSED);
   }
 
+  if (m.no_seed) {
+    kasld_info("no KASLR seed was found, so no random offset was applied");
+    /* An opt-out in the same log already states the virtual side. */
+    if (!m.opt_out)
+      kasld_emit_scalar(SF_VIRT_KASLR_DISABLED, 1, CONF_PARSED);
+    kasld_emit_scalar(SF_PHYS_KASLR_RANDOMIZATION_FAILED, 1, CONF_PARSED);
+  }
+
   if (m.rand_failed) {
     kasld_info("Kernel attempted KASLR but randomization did not run "
                "(no random offset applied)");
     /* Distinct from SF_*_KASLR_DISABLED: KERNEL_VIRT_TEXT_DEFAULT cannot be
-     * pinned, for the reasons given at the match above. Every dmesg-side
-     * "KASLR disabled" reason matched here ("lack of seed", "FDT
-     * remapping failure", "CPU has no PRNG", "not enough memory") fails
-     * BOTH the virt and the phys randomization paths in the boot stub's
-     * own code — neither axis got a random offset — so both facts are
-     * emitted. */
+     * pinned, for the reasons given at the match above. Both reasons
+     * matched here ("CPU has no PRNG", "not enough memory") fail BOTH the
+     * virt and the phys randomization paths in the boot stub's own code —
+     * neither axis got a random offset — so both facts are emitted. */
     kasld_emit_scalar(SF_VIRT_KASLR_RANDOMIZATION_FAILED, 1, CONF_PARSED);
     kasld_emit_scalar(SF_PHYS_KASLR_RANDOMIZATION_FAILED, 1, CONF_PARSED);
   }

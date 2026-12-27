@@ -75,13 +75,12 @@
  * KIMAGE_VADDR(48) + this == VIRT_TEXT_MAX_DEFAULT_CONFIG. */
 /* The no-SLIDE signal, in either of the two forms that establish it.
  *
- * SF_VIRT_KASLR_DISABLED is the opt-out: the boot stub skipped relocation
- * altogether. SF_VIRT_KASLR_RANDOMIZATION_FAILED is the weaker statement that
- * it relocated but applied no random offset, and on this architecture that has
- * exactly one mechanism -- kaslr_early_init found neither an FDT seed nor
- * RNDR and returned zero, leaving the displacement as the physical-placement
- * residue alone. Both therefore bound the base by the same un-slid ceiling
- * plus ARM64_PHYS_GRAFT_MAX.
+ * SF_VIRT_KASLR_DISABLED is an opt-out or a boot with no seed: with neither an
+ * FDT seed nor RNDR, kaslr_early_init returned zero, leaving the displacement
+ * as the physical-placement residue alone. SF_VIRT_KASLR_RANDOMIZATION_FAILED
+ * is the weaker statement that the stub relocated but applied no random offset,
+ * and on this architecture that could have no other mechanism. Both therefore
+ * bound the base by the same un-slid ceiling plus ARM64_PHYS_GRAFT_MAX.
  *
  * Neither licenses a PIN: the residue is unknown within that span, which is
  * why this rule emits an upper bound and the generic pin-to-default rule is

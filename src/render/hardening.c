@@ -488,19 +488,18 @@ void render_hardening_text(const struct kasld_report *rep,
   /* ---- Section 0: KASLR posture downgrade ----
    *
    * Surfaces SF_VIRT_KASLR_RANDOMIZATION_FAILED: the kernel attempted
-   * virtual KASLR at boot but could not produce a random offset (no
-   * entropy seed, no PRNG, insufficient memory). The boot stub still
-   * relocated the image but skipped the random component, leaving the
-   * kernel at a firmware-/boot-stub-deterministic virt position.
+   * virtual KASLR at boot but could not produce a random offset (no PRNG,
+   * insufficient memory). The boot stub can still have relocated the image,
+   * but skipped the random component, leaving the kernel at a
+   * firmware-/boot-stub-deterministic virt position.
    * Effective KASLR slot entropy is 0 bits — same address on every
    * boot of this (firmware, kernel build, hardware) tuple. Distinct from
    * SF_VIRT_KASLR_DISABLED (kernel at link-time default), shown by the main
    * results banner.
    *
-   * Drawn from the resolved posture and not from the witnesses: one boot can
-   * supply both signals -- a device-tree arm64 kernel with no seed logs the
-   * failure and also runs unmoved -- and disabled outranks failed, so there the
-   * statements below would be false. */
+   * Drawn from the resolved posture and not from the witnesses: a log that
+   * spans two boots can supply both signals, and disabled outranks failed, so
+   * there the statements below would be false. */
   if (hr->posture == HR_POSTURE_RANDOMIZATION_FAILED) {
     printf("%sKASLR posture:%s\n", style_color(st, C_BOLD),
            style_color(st, C_RESET));
@@ -514,7 +513,7 @@ void render_hardening_text(const struct kasld_report *rep,
     printf("  Effective KASLR slot entropy: %s0 bits%s "
            "(kernel at firmware-determined position).\n",
            style_color(st, C_YELLOW), style_color(st, C_RESET));
-    printf("  %sNote: the kernel is NOT at the link-time default. The "
+    printf("  %sNote: the kernel may not be at the link-time default. The "
            "position is deterministic per (firmware, kernel build, "
            "hardware) - an operator with a previously-captured slide on "
            "this machine can re-use it on subsequent boots without "

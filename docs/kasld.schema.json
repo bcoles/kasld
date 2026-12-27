@@ -30,7 +30,7 @@
   "properties": {
     "schema_version": {
       "description": "Format version of this document, MAJOR.MINOR. Not the tool's version.",
-      "const": "1.7"
+      "const": "1.8"
     },
     "version": {
       "description": "The kasld binary's version. A `-dev` suffix is not unique to a commit.",
@@ -270,10 +270,17 @@
       "additionalProperties": false,
       "required": ["disabled", "unsupported", "randomization_failed"],
       "properties": {
-        "disabled": { "type": "boolean" },
+        "disabled": {
+          "description": "KASLR is proven to be off. Evidence that only suggests it leaves this false and is stated in `likely_disabled`.",
+          "type": "boolean"
+        },
+        "likely_disabled": {
+          "description": "Present and true where the only evidence that KASLR is off proves nothing, such as a kernel configuration that may belong to another kernel. Absent where any runtime state is proven.",
+          "const": true
+        },
         "unsupported": { "type": "boolean" },
         "randomization_failed": {
-          "description": "Distinct from `disabled`: KASLR was enabled and only the randomness was missing. On s390 from v6.10 the boot stub then picks a position away from the link-time default; on arm64 the virtual base stays at its link address.",
+          "description": "Distinct from `disabled`: KASLR was enabled and only the randomness was missing. On s390 from v6.10 the boot stub then picks a position away from the link-time default. An arm64 or riscv64 boot with no seed runs where it was linked to run, so it is `disabled`.",
           "type": "boolean"
         },
         "virtual": { "$ref": "#/$defs/basePoint" },
@@ -598,7 +605,7 @@
           }
         },
         "kaslr_posture": {
-          "description": "`state` is mutually exclusive, prioritised unsupported > disabled > randomization_failed > active, so a consumer can switch on it directly. `detected_by` lists the randomization-failure witnesses regardless of the resolved state.",
+          "description": "`state` is mutually exclusive, prioritised unsupported > disabled > randomization_failed > active, so a consumer can switch on it directly. `active` means nothing proves otherwise: read `kaslr.likely_disabled` for evidence that suggests it. `detected_by` lists the randomization-failure witnesses regardless of the resolved state.",
           "type": "object",
           "additionalProperties": false,
           "required": [

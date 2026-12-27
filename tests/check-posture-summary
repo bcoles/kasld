@@ -109,6 +109,10 @@ jq 'del(.kaslr.inferred.slots) | del(.kaslr.inferred.entropy_bits)' \
 jq 'del(.kaslr.inferred_physical.slots) | del(.kaslr.inferred_physical.entropy_bits)' \
   "$TMP/web01.json" >"$TMP/punc05.json"
 
+# Off on weak evidence only: the mark sits beside `disabled`, and the state field
+# stays "active".
+jq '.kaslr.likely_disabled = true' "$TMP/web01.json" >"$TMP/likely06.json"
+
 # An action carrying the markdown cell delimiter. The host label is a filename
 # and the fix text is free-form, so a `|` reaches the table from either; both
 # run through the same escape.
@@ -142,6 +146,11 @@ fi
 off=$("$TOOL" --json "$TMP/off03.json" 2>/dev/null)
 echo "$off" | jq -e '.[0].kaslr == "disabled" and .[0].vbits == 0' >/dev/null ||
   fail "disabled host row wrong (kaslr/vbits)"
+
+# Off on weak evidence only is its own state in the table, not "active".
+likely=$("$TOOL" --json "$TMP/likely06.json" 2>/dev/null)
+echo "$likely" | jq -e '.[0].kaslr == "likely_disabled"' >/dev/null ||
+  fail "likely-disabled host is not shown as such"
 
 # An uncounted window is not a base pinned at 0 bits. Asserted on BOTH axes and
 # in every format: --json states null, the three tabular formats withhold the

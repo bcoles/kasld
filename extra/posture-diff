@@ -209,7 +209,11 @@ posture='
   def guar_bits($w; $p):
     if ($w | type) == "object" then $w.entropy_bits else $p.entropy_bits end;
 {
-  kaslr:        (.hardening.kaslr_posture.state // "active"),
+  # Off on weak evidence only is marked beside `disabled`, and the state field
+  # stays "active". Read here as a state of its own, or a host whose config says
+  # KASLR is not built would compare as unchanged.
+  kaslr:        (if .kaslr.likely_disabled == true then "likely_disabled"
+                 else (.hardening.kaslr_posture.state // "active") end),
   guar_bits:    guar_bits(.kaslr.inferred; .kaslr.virtual),
   pguar_bits:   guar_bits(.kaslr.inferred_physical; .kaslr.physical),
   unpatched:    ([(.hardening.patched_vulnerabilities.possibly_unpatched // [])[].component] | sort),
@@ -222,13 +226,15 @@ c_posture=$(jq "$posture" "$cur") || exit 2
 
 # Emit one line per regression; empty output means the posture held or improved.
 findings=$(jq -rn --argjson b "$b_posture" --argjson c "$c_posture" '
-  # KASLR posture worse-ness: active is best; a disabled / failed kernel is
-  # worse. unsupported is arch-fixed (cannot change on the same host).
+  # KASLR posture worse-ness: active is best; a kernel that is likely disabled
+  # is worse, and a disabled / failed one worse again. unsupported is arch-fixed
+  # (cannot change on the same host).
   # A state outside this set has NO rank. Scoring it as the best would let a
   # move into an unrecognised state read as no regression -- the one direction
   # a gate must not get wrong -- so an unrankable CHANGE is reported instead,
   # while an unrankable state that stayed put is not a change at all.
-  def rank: {"active": 2, "randomization_failed": 1, "disabled": 1, "unsupported": 0}[.];
+  def rank: {"active": 3, "likely_disabled": 2, "randomization_failed": 1,
+             "disabled": 1, "unsupported": 0}[.];
   # An axis one side did not count cannot be subtracted from the other. Treated
   # exactly as an unrankable posture state is: the CHANGE is reported, while two
   # uncounted snapshots are not a change at all. Reporting it is what keeps the

@@ -587,6 +587,12 @@ Key rules for cross-region derivation:
   extent contains it, and is invalidated. Regions forbidden for the other
   reason — a reservation carved out of RAM, such as crashkernel or SWIOTLB — sit
   inside RAM by construction and are deliberately not tested.
+- **`kaslr_randomized_conflict`** — emits a `V_INVALID` verdict against a claim
+  that KASLR is off where the x86 boot stub recorded that it randomized the
+  kernel (`SF_KASLR_RANDOMIZED`), if the record is at least as trusted. A
+  configuration can sit at a release-keyed path and describe another build, and
+  the pin it licenses would then exclude the true base. The reported state
+  follows the same ruling.
 - **`phys_reservation_exclude`** — carves the band whose image would overlap a
   region the kernel image provably cannot occupy. "Provably" rests on one of
   two arguments, which `phys_kernel_forbidden_reason()` keeps apart because
@@ -702,7 +708,7 @@ they have different implications for the inference engine:
 | **Disabled** (user/build opt-out) | `SF_VIRT_KASLR_DISABLED` + `SF_PHYS_KASLR_DISABLED` | Compile-time default on the virtual axis. On the physical axis x86_64 expects it there too, but only a kernel built without `CONFIG_RELOCATABLE` has to be: any other runs from the address the boot loader chose | `virt_kaslr_disabled_pin` pins `Q_VIRT_IMAGE_BASE` on arches that set `KASLR_DISABLED_PINS_VIRT_TEXT`; `phys_kaslr_disabled_pin` pins `Q_PHYS_IMAGE_BASE` on arches that set `KASLR_DISABLED_PINS_PHYS` — each at `CONF_INFERRED` where `CONFIG_PHYSICAL_START` and `CONFIG_PHYSICAL_ALIGN` are both parsed, and at `CONF_HEURISTIC` (likely window only) where the compile-time default has to stand in. The physical pin also needs `SF_KERNEL_NONRELOCATABLE`, without `SF_BOOT_HEADER_SYNTHESIZED`, to reach `CONF_INFERRED`; otherwise the guaranteed physical window is left to the rest of the evidence. On x86_64 `directmap_kaslr_disabled_pin` also pins the direct-map bases |
 | **Direct map unrandomized** (x86_64 `CONFIG_KASAN`) | `SF_KASAN_ENABLED` | TEXT still randomized; `page_offset` / `vmalloc` / `vmemmap` at their L4/L5 defaults | `directmap_kaslr_disabled_pin` bounds the three direct-map quantities, exactly at L5 and to a two-address span at L4 — `kaslr_memory_enabled() = kaslr_enabled() && !CONFIG_KASAN`, so KASAN suppresses `RANDOMIZE_MEMORY` even when it is configured |
 | **Unsupported** (arch never had KASLR) | both `SF_*_KASLR_DISABLED` synthesized with origin `arch-no-kaslr` | Bootloader-determined | Inert for inference (these arches set neither pin flag); lights the renderer's "KASLR not supported" banner |
-| **Randomization failed** (boot stub tried, no entropy) | `SF_VIRT_KASLR_RANDOMIZATION_FAILED` + `SF_PHYS_KASLR_RANDOMIZATION_FAILED` | On s390 from v6.10 boot-stub-deterministic, NOT the link-time default; on older s390 kernels that default; on arm64 the link address plus the physical load address modulo 2 MiB | Does not pin. On arm64 `arm64_text_base` caps the base there. Drives the hardening-report entropy downgrade and the `s390_text_no_random` upper bound |
+| **Randomization failed** (boot stub tried, no entropy) | `SF_VIRT_KASLR_RANDOMIZATION_FAILED` + `SF_PHYS_KASLR_RANDOMIZATION_FAILED` | On s390 from v6.10 boot-stub-deterministic, NOT the link-time default; on older s390 kernels that default | Does not pin. Drives the hardening-report entropy downgrade and the `s390_text_no_random` upper bound |
 
 **Disabled.** KASLD treats the virtual and physical disable signals as
 independent scalar facts because real kernels can disable one axis without the
@@ -768,17 +774,28 @@ supported" banner. (Arches KASLD refuses to build at all — sparc, sh, m68k,
 microblaze, openrisc — `#error` in their arch header instead.)
 
 **Randomization failed.** Distinct from disabled: the KASLR machinery was enabled
-and ran in the boot stub, but could not produce a random offset because the
-entropy source was unavailable (arm64 "lack of seed" and "FDT remapping
-failure", s390 "CPU has no PRNG"). From v6.10 the s390 boot stub still relocates
-the kernel, to a deterministic position that is *not* the link-time default. An
-arm64 kernel stays at its link address plus the physical load address modulo
-2 MiB, which is a window rather than a point. So this signal MUST NOT be fed to
-the `_kaslr_disabled_pin` rules. The summary flag `kaslr.disabled` stays *false*:
-the engine has not pinned the kernel to a known address, even though no random
-offset was applied. The consumers are the hardening-report entropy downgrade
-(`-H` mode), `arm64_text_base` (an upper bound on `Q_VIRT_IMAGE_BASE`) and
-`s390_text_no_random` (a conservative `C_UPPER_BOUND` on `Q_PHYS_IMAGE_BASE`).
+and ran in the s390 boot stub, but could not produce a random offset ("CPU has no
+PRNG", and on older kernels "not enough memory"). From v6.10 the boot stub still
+relocates the kernel, to a deterministic position that is *not* the link-time
+default. So this signal MUST NOT be fed to the `_kaslr_disabled_pin` rules. The
+summary flag `kaslr.disabled` stays *false*: the engine has not pinned the kernel
+to a known address, even though no random offset was applied. The consumers are
+the hardening-report entropy downgrade (`-H` mode) and `s390_text_no_random` (a
+conservative `C_UPPER_BOUND` on `Q_PHYS_IMAGE_BASE`).
+
+An arm64 boot with no seed is *disabled*, not this: the kernel runs at its link
+address plus the physical load address modulo 2 MiB, where an opt-out leaves it.
+`arm64_no_seed` reads that from the device tree and `dmesg_kaslr_disabled` from
+the log, and `arm64_text_base` caps `Q_VIRT_IMAGE_BASE` by it. That is a window
+rather than a point, so nothing pins it.
+
+**Likely disabled.** The state is weighed as the windows are. A disabled fact
+below the sound floor, which `boot_config` and `hibernation_nokaslr` emit when
+the configuration they read is not keyed to the running release, shapes the
+likely window and never the guaranteed one, and is reported as *likely disabled*:
+`kaslr.disabled` stays *false* and `kaslr.likely_disabled` is set. Any proven
+state outranks it. `kasld_kaslr_claim()` is the one reader of the facts, for the
+summary and for the names each format prints beside it.
 
 ---
 

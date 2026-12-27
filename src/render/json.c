@@ -673,6 +673,11 @@ void render_json(const struct kasld_report *rep,
    * kernel from an active one. */
   printf("    \"randomization_failed\": %s",
          rep->components->n_kaslr_failed_by ? "true" : "false");
+  /* The resolved state and not the bare claim: beside a proven state the weak
+   * evidence changes nothing. `disabled` stays false, so a consumer that reads
+   * only that field is told what is proven. */
+  if (rep->posture == RPOSTURE_LIKELY_DISABLED)
+    printf(",\n    \"likely_disabled\": true");
 
   /* A concrete vtext while the guaranteed window is still a RANGE means the
    * base came from a sub-sound-floor leak: it is a speculative best-guess, not

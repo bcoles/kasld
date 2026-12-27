@@ -562,7 +562,7 @@ static const char *layout_row_slide(enum kasld_posture posture,
                                     const struct kasld_report_quantity *it,
                                     const struct kasld_report_window *w,
                                     char *buf, size_t bufsz) {
-  if (posture != RPOSTURE_RANDOMIZED)
+  if (!kasld_posture_admits_slide(posture))
     return NULL;
   if (!it->has_slide || w->candidates != 1 || !w->has_lo || !w->has_hi)
     return NULL;
@@ -803,6 +803,13 @@ void render_component_tally(const struct component_stats *st) {
   for (size_t i = 0; i < sizeof(parts) / sizeof(parts[0]); i++)
     if (parts[i].n)
       printf(", %d %s", parts[i].n, parts[i].what);
+}
+
+void render_likely_off_by(const struct kasld_report_components *ran) {
+  for (int i = 0; i < ran->n_kaslr_likely_off_by; i++)
+    printf("%s%s", i ? ", " : "",
+           ran->kaslr_likely_off_by[i][0] ? ran->kaslr_likely_off_by[i]
+                                          : "(unknown)");
 }
 
 /* -------------------------------------------------------------------------

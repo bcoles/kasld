@@ -101,6 +101,10 @@ mk badschema '.schema_version = "x"'
 mk noschema  'del(.schema_version)'
 # A posture state outside the ranked set. Reported when it changes, silent when
 # it does not; never scored as the best state, which would pass a real move.
+# Off on weak evidence only: the state field stays "active" and the mark beside
+# `disabled` carries it, so a gate that read the state alone would pass a host
+# whose config says KASLR is not built.
+mk likely   '.kaslr.likely_disabled = true'
 mk unranked '.hardening.kaslr_posture.state = "quarantined"'
 # A window the engine could not count: the emitter states its range and no
 # count. 0 would be a base pinned exactly -- the strongest claim on the scale --
@@ -176,6 +180,11 @@ want 1 "$base" "$TMP/pentropy.json" "physical entropy dropped"
 want 1 "$base" "$TMP/cve.json" "new CVE-class leak"
 want 1 "$base" "$TMP/defoff.json" "defense turned off"
 want 1 "$base" "$TMP/posture.json" "KASLR posture downgraded"
+want 1 "$base" "$TMP/likely.json" "KASLR likely turned off"
+finding "$base" "$TMP/likely.json" "active -> likely_disabled" "likely-off is named"
+want 1 "$TMP/likely.json" "$TMP/posture.json" "likely off, then proven off"
+want 0 "$TMP/likely.json" "$TMP/likely.json" "likely off in both"
+want 0 "$TMP/likely.json" "$base" "likely off, then active"
 want 1 "$base" "$TMP/unranked.json" "KASLR posture moved to an unrankable state"
 # An axis one side did not count: reported when it CHANGES, silent when both
 # sides are uncounted -- the treatment an unrankable posture state already gets.

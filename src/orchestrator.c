@@ -1378,17 +1378,6 @@ const struct result *select_anchor(enum kasld_addr_type type,
  * test -- in a build with no engine. */
 static struct kasld_module_band module_band_from(const struct engine *e);
 
-/* Sound floor for the guaranteed window: inputs below this are out of scope, so
- * the window is derived purely from >= floor signals. CONF_INFERRED admits
- * parsed/derived/inferred (proven); heuristic/timing/brute reach the likely
- * window only. The two-window POLICY (which floors, what they mean) lives here;
- * the engine is floor-agnostic.
- *
- * Outside the engine-only block: this names a confidence level and has no
- * engine dependency, and the projection above -- which every build compiles --
- * counts candidates at this floor. */
-#define KASLD_SOUND_FLOOR CONF_INFERRED
-
 /* Snapshot of the LIKELY resolution (floor CONF_BRUTE — all signals): the est +
  * constraints quantity_slots() needs, plus the resolver's rejected-constraint
  * (conflict) set so the likely window's conflicts can be reported symmetrically
@@ -1619,14 +1608,7 @@ void compute_kaslr_info(struct summary *s, const struct engine *auth,
   if (auth && report) {
     struct kasld_report_point pts[Q__COUNT];
     struct kasld_resolution_view gv, lv;
-    enum kasld_posture posture = RPOSTURE_RANDOMIZED;
-
-    if (s->kaslr.unsupported)
-      posture = RPOSTURE_UNSUPPORTED;
-    else if (s->kaslr.disabled)
-      posture = RPOSTURE_DISABLED;
-    else if (s->kaslr.randomization_failed)
-      posture = RPOSTURE_FAILED;
+    const enum kasld_posture posture = kasld_posture_of(&s->kaslr);
 
     memset(pts, 0, sizeof(pts));
     /* The direct map's residual is measured against the budget window, which is
@@ -1791,19 +1773,27 @@ void summarize_kaslr_state(struct summary *s) {
    * DTB seed) wouldn't set this flag — the renderer would still show "KASLR
    * active" because virt randomization succeeded. */
   s->kaslr.disabled = 0;
+  s->kaslr.likely_disabled = 0;
   s->kaslr.randomization_failed = 0;
   for (int i = 0; i < num_scalar_facts; i++) {
-    if (scalar_facts[i].fact == SF_VIRT_KASLR_DISABLED &&
-        scalar_facts[i].value != 0)
+    switch (kasld_kaslr_claim(scalar_facts, num_scalar_facts, i)) {
+    case KASLR_CLAIM_OFF:
       s->kaslr.disabled = 1;
-    else if (scalar_facts[i].fact == SF_VIRT_KASLR_RANDOMIZATION_FAILED &&
-             scalar_facts[i].value != 0)
+      break;
+    case KASLR_CLAIM_LIKELY_OFF:
+      s->kaslr.likely_disabled = 1;
+      break;
+    case KASLR_CLAIM_FAILED:
       /* Track the virt-side failure: the renderer's "0 entropy / kernel
        * at firmware-determined position" claim is about virt text. A
        * phys-only randomization failure (future EFI_RNG_PROTOCOL detector)
        * wouldn't trip this — virt KASLR via DTB seed could still have
        * full entropy. */
       s->kaslr.randomization_failed = 1;
+      break;
+    case KASLR_CLAIM_NONE:
+      break;
+    }
   }
 }
 
