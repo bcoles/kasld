@@ -4191,7 +4191,7 @@ static void *file_records(void *arg) {
   for (int i = 0; i < FILED_EACH; i++) {
     char line[96];
     snprintf(line, sizeof(line), "P ram pos=base conf=parsed lo=%#x",
-             (id * FILED_EACH + i + 1) * 0x1000);
+             (unsigned int)(id * FILED_EACH + i + 1) * 0x1000);
     if (!capture_result(line, &src, NULL))
       return arg;
   }
