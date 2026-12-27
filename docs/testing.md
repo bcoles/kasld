@@ -58,7 +58,7 @@ KASLD_NATIVE=1 tests/replay tests/fixtures/x86_64/* tests/fixtures/x86_32/*
 
 ```sh
 make check          # runs `make test` then prints "OK: host test suite passed."
-make test           # build + run all test drivers (54), then the lint guards
+make test           # build + run all test drivers, then the lint guards
 make lint           # just the static guards (no test-binary build)
 ```
 

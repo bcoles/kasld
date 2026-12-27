@@ -927,13 +927,15 @@ no one-sided fallback because the displacement has no fixed direction. This axis
 has no default precisely because a missing answer would become `PHYS_OFFSET` and
 reintroduce the substitution it exists to prevent.
 
-**`MODULES_ANCHOR`** — what the module band's position is fixed to, as one of
-four alternatives rather than a set of booleans, so the exclusivity is
-structural. `MOD_ANCHOR_FIXED` for a fixed range independent of image and map;
+**`MODULES_ANCHOR`** — what the module band's position is fixed to, as a
+single value rather than a set of booleans, so the exclusivity is structural.
+`MOD_ANCHOR_FIXED` for a fixed range independent of image and map;
 `MOD_ANCHOR_PAGE_OFFSET` for a fixed delta from `PAGE_OFFSET`, which also needs
 `MODULES_START_FOR` / `MODULES_END_FOR`; `MOD_ANCHOR_TEXT` where the band slides
 with text KASLR; `MOD_ANCHOR_BRACKETS_TEXT` for a window centred on the image,
-`MODULES_BRACKET_TEXT` wide either side.
+`MODULES_BRACKET_TEXT` wide either side. `MOD_ANCHOR_RUNTIME` where which of
+these applies depends on the kernel that booted, so a rule has to establish the
+anchor from evidence before deriving anything from it.
 
 **`TEXT_TRACKS_DIRECTMAP`** — whether a physical bound may propagate to the
 virtual text base. **`DIRECTMAP_STATIC`** — whether a direct-map base
@@ -1096,7 +1098,7 @@ separate question: a permissive answer to one does not license the others.
 | `PAGE_OFFSET_MIN` / `PAGE_OFFSET_MAX` | literal addresses | Which linear-map bases the architecture admits — equal values mean this build knows the target's base |
 | `PAGE_SIZE_MIN` / `PAGE_SIZE_MAX` | literal sizes | Which page sizes the architecture admits — equal values mean this build knows the target's page size, and only then may a page-frame number be converted with a constant |
 | `LINEAR_MAP_ANCHOR` | `LM_ANCHOR_PHYS_OFFSET` / `LM_ANCHOR_DRAM_BASE` / `LM_ANCHOR_LOAD_ADDR` / `LM_ANCHOR_UNKNOWABLE` | Where the physical address that maps to `PAGE_OFFSET` comes from |
-| `MODULES_ANCHOR` | `MOD_ANCHOR_FIXED` / `MOD_ANCHOR_PAGE_OFFSET` / `MOD_ANCHOR_TEXT` / `MOD_ANCHOR_BRACKETS_TEXT` | What the module band's position is fixed to |
+| `MODULES_ANCHOR` | `MOD_ANCHOR_FIXED` / `MOD_ANCHOR_PAGE_OFFSET` / `MOD_ANCHOR_TEXT` / `MOD_ANCHOR_BRACKETS_TEXT` / `MOD_ANCHOR_RUNTIME` | What the module band's position is fixed to |
 | `TEXT_TRACKS_DIRECTMAP` | 0 / 1 | Whether kernel text slides with the linear map |
 | `DIRECTMAP_STATIC` | 0 / 1 | Whether the compile-time direct-map projection holds at runtime |
 | `IMAGE_BASE_RESIDUE_FIXED` | 0 / 1 | Whether `_text`'s residue modulo `KASLR_VIRT_ALIGN` is an architectural constant rather than config-dependent |
