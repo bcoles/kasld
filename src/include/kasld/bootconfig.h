@@ -6,9 +6,10 @@
 // Every component that reads a config from disk opens it here. Reads route
 // through the kasld_* wrappers, so it is KASLD_SYSROOT-aware. Release-keyed
 // paths are tried first (bound to the running kernel), the unkeyed /boot/config
-// last and flagged, so callers can hold its facts below the guaranteed floor. A
-// file that the boot stub's record proves to be another kernel's is passed
-// over.
+// last. That one is flagged as weak, and so is any file beside a kernel that
+// publishes its own config, so callers can hold its facts below the guaranteed
+// floor. A file that the boot stub's record proves to be another kernel's is
+// passed over.
 // ---
 // <bcoles@gmail.com>
 
@@ -70,17 +71,32 @@ __attribute__((unused)) static FILE *kasld_open_config_at(const char *path) {
   return fp;
 }
 
+/* Whether the running kernel publishes its own config. Being able to open it is
+ * the whole question: what it says is proc_config's to read. */
+__attribute__((unused)) static int kasld_kernel_publishes_config(void) {
+  int fd = kasld_open(PROC_CONFIG_GZ, O_RDONLY);
+  if (fd < 0)
+    return 0;
+  close(fd);
+  return 1;
+}
+
 /* Open the kernel config file. Release-keyed paths are tried FIRST — they are
  * installed by the running kernel's own package for this exact uname release,
  * so their Kconfig answers describe the running kernel. The unkeyed
  * /boot/config is tried LAST as a best-effort fallback: it carries no release
- * binding (it may be a leftover from another kernel or a rescue image), so when
- * it is the match, *is_unkeyed (if non-NULL) is set to 1 and callers demote its
- * facts below the guaranteed floor. A file proven foreign is passed over at
- * either kind of path, and the next one tried. */
-__attribute__((unused)) static FILE *kasld_open_boot_config(int *is_unkeyed) {
-  if (is_unkeyed)
-    *is_unkeyed = 0;
+ * binding (it may be a leftover from another kernel or a rescue image). A file
+ * proven foreign is passed over at either kind of path, and the next one tried.
+ *
+ * *is_weak (if non-NULL) is set to 1 where the file proves nothing about the
+ * running kernel, and callers demote its facts below the guaranteed floor. That
+ * is the unkeyed file, and any file where the kernel publishes its own config:
+ * the one on disk is then a copy, which can be stale at any path, and where the
+ * two differ the kernel's own is right. */
+__attribute__((unused)) static FILE *kasld_open_boot_config(int *is_weak) {
+  const int own = kasld_kernel_publishes_config();
+  if (is_weak)
+    *is_weak = own;
   kasld_boot_config_denied = 0;
 
   struct utsname uts;
@@ -108,43 +124,30 @@ __attribute__((unused)) static FILE *kasld_open_boot_config(int *is_unkeyed) {
 
   /* Last resort: the unkeyed /boot/config (no release binding). */
   FILE *fp = kasld_open_config_at("/boot/config");
-  if (fp && is_unkeyed)
-    *is_unkeyed = 1;
+  if (fp && is_weak)
+    *is_weak = 1;
   return fp;
 }
 
 /* Value of a "CONFIG_<KEY>=<number>" option (strtoul base 0, so decimal or
  * 0x-hex), or 0 if the config is unreadable or the option is absent/malformed.
  * `key` must include the trailing '=' (e.g. "CONFIG_PAGE_OFFSET="). Sets
- * *is_unkeyed per kasld_open_boot_config. */
+ * *is_weak per kasld_open_boot_config. */
 __attribute__((unused)) static unsigned long
-kasld_config_get_ulong(const char *key, int *is_unkeyed) {
-  FILE *fp = kasld_open_boot_config(is_unkeyed);
+kasld_config_get_ulong(const char *key, int *is_weak) {
+  FILE *fp = kasld_open_boot_config(is_weak);
   if (!fp)
     return 0;
 
-  const size_t keylen = strlen(key);
-  char buf[256];
-  unsigned long out = 0;
-  while (fgets(buf, sizeof(buf), fp) != NULL) {
-    if (strncmp(buf, key, keylen) == 0) {
-      char *end;
-      unsigned long val = strtoul(buf + keylen, &end, 0);
-      if (end != buf + keylen && val > 0) {
-        out = val;
-        break;
-      }
-    }
-  }
+  unsigned long out = kconfig_get_ulong(fp, key);
   fclose(fp);
   return out;
 }
 
 /* CONFIG_RANDOMIZE_BASE_MAX_OFFSET (MIPS/LoongArch KASLR offset mask), or 0. */
 __attribute__((unused)) static unsigned long
-kasld_read_randomize_max_offset(int *is_unkeyed) {
-  return kasld_config_get_ulong("CONFIG_RANDOMIZE_BASE_MAX_OFFSET=",
-                                is_unkeyed);
+kasld_read_randomize_max_offset(int *is_weak) {
+  return kasld_config_get_ulong("CONFIG_RANDOMIZE_BASE_MAX_OFFSET=", is_weak);
 }
 
 /* CONFIG_PAGE_OFFSET (the configured virt_page_offset / VMSPLIT on arches where
@@ -152,8 +155,8 @@ kasld_read_randomize_max_offset(int *is_unkeyed) {
  * virt_page_offset cannot be overridden at runtime — the consuming rule gates
  * on PAGE_OFFSET_FROM_CONFIG, NOT this reader. */
 __attribute__((unused)) static unsigned long
-kasld_read_config_page_offset(int *is_unkeyed) {
-  return kasld_config_get_ulong("CONFIG_PAGE_OFFSET=", is_unkeyed);
+kasld_read_config_page_offset(int *is_weak) {
+  return kasld_config_get_ulong("CONFIG_PAGE_OFFSET=", is_weak);
 }
 
 #endif /* KASLD_BOOTCONFIG_H */

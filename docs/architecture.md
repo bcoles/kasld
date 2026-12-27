@@ -792,9 +792,10 @@ rather than a point, so nothing pins it.
 
 **Likely disabled.** The state is weighed as the windows are. A disabled fact
 below the sound floor, which `boot_config` and `hibernation_nokaslr` emit when
-the configuration they read is not keyed to the running release, shapes the
-likely window and never the guaranteed one, and is reported as *likely disabled*:
-`kaslr.disabled` stays *false* and `kaslr.likely_disabled` is set. Any proven
+the configuration they read is not keyed to the running release or the kernel
+provides its own in `/proc/config.gz`, shapes the likely window and never the
+guaranteed one, and is reported as *likely disabled*: `kaslr.disabled` stays
+*false* and `kaslr.likely_disabled` is set. Any proven
 state outranks it. `kasld_kaslr_claim()` is the one reader of the facts, for the
 summary and for the names each format prints beside it.
 

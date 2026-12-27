@@ -79,8 +79,10 @@ release-keyed path is installed by the running kernel's own package — which
 holds on a host, where `/boot` and the kernel are the same system's, and does
 not hold for an image that merely contains a file of that name. The release is
 readable through `uname`, so the keying identifies the intended kernel; it does
-not establish who wrote the file. An unkeyed `/boot/config` is already treated
-as a best-effort fallback and cannot move the guaranteed window.
+not establish who wrote the file. Where `/proc/config.gz` can be opened, a
+configuration on disk is only a copy of it and cannot move the guaranteed
+window. Neither can an unkeyed `/boot/config` anywhere, which is a best-effort
+fallback.
 
 A release-keyed configuration can also describe a kernel that is not running,
 where a build tree was reconfigured or a kernel rebuilt under the same release.
@@ -88,7 +90,8 @@ On x86 such a file is ignored, and the next path tried, where it has
 `CONFIG_RANDOMIZE_BASE` unset and the boot stub's own record in
 `/sys/kernel/boot_params/data` says that the kernel was randomized. A file that
 is wrong only about something else is not detected, and neither is one on another
-architecture or where that record cannot be read.
+architecture or where that record cannot be read. The guarantee then rests on the
+file, unless the kernel provides `/proc/config.gz`.
 
 The practical form of the assumption: a result describes the tree the run read.
 Where that tree was assembled by someone else — a captured bundle, a container

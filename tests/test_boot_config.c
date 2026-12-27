@@ -400,11 +400,40 @@ static void test_opened_config_is_at_its_start(void) {
   stage_identity();
   stage_boot_record(1);
   write_file(keyed, "CONFIG_PAGE_OFFSET=0xb0000000\nCONFIG_RANDOMIZE_BASE=y\n");
-  int is_unkeyed = 1;
-  TH_CHECK(kasld_read_config_page_offset(&is_unkeyed) == 0xb0000000ul);
-  TH_CHECK(is_unkeyed == 0);
+  int is_weak = 1;
+  TH_CHECK(kasld_read_config_page_offset(&is_weak) == 0xb0000000ul);
+  TH_CHECK(is_weak == 0);
   rm_file(keyed);
   rm_file(KASLD_BOOT_PARAMS_PATH);
+}
+
+/* Where the kernel publishes its own config, a file on disk is a copy that can
+ * be stale, and the two are never compared. Nothing in the copy is proven then,
+ * whatever its path says. That the kernel's own can be opened settles it: this
+ * reader does not decompress it. */
+static void test_config_beside_the_kernels_own_is_heuristic(void) {
+  static const char *const paths[] = {
+      "/boot/config-" STAGED_RELEASE,
+      "/lib/modules/" STAGED_RELEASE "/build/.config",
+      "/lib/modules/" STAGED_RELEASE "/config",
+      "/boot/config",
+  };
+  stage_identity();
+  for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
+    write_file(paths[i], CFG);
+    write_file(PROC_CONFIG_GZ, "not read here");
+    run_capture();
+    TH_CHECK(strstr(cap, "virt_kaslr_disabled conf=heuristic") != NULL);
+    TH_CHECK(strstr(cap, "physical_start conf=heuristic") != NULL);
+    TH_CHECK(strstr(cap, "conf=parsed") == NULL);
+
+    /* Without it the path decides, as before. */
+    rm_file(PROC_CONFIG_GZ);
+    run_capture();
+    TH_CHECK((strstr(cap, "conf=parsed") != NULL) ==
+             (strcmp(paths[i], "/boot/config") != 0));
+    rm_file(paths[i]);
+  }
 }
 
 int main(void) {
@@ -423,5 +452,6 @@ int main(void) {
   RUN(test_contradicted_config_is_passed_over);
   RUN(test_config_behind_a_contradicted_one_is_read);
   RUN(test_opened_config_is_at_its_start);
+  RUN(test_config_beside_the_kernels_own_is_heuristic);
   return TEST_DONE();
 }

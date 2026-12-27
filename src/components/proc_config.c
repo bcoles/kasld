@@ -44,8 +44,6 @@
 #include <zlib.h>
 #endif
 
-#define PROC_CONFIG_GZ "/proc/config.gz"
-
 KASLD_EXPLAIN(
     "Reads /proc/config.gz (requires CONFIG_IKCONFIG_PROC) to determine "
     "whether KASLR is compiled in (CONFIG_RANDOMIZE_BASE) and to extract "
@@ -228,18 +226,16 @@ static void emit_randomize_base(FILE *fp) {
   }
 }
 
-int main(void) {
-  FILE *fp = open_proc_config();
-  if (!fp)
-    return proc_config_exit;
-
+/* State everything the config says. This is the running kernel's own, so all of
+ * it is proven. */
+static void state_config(FILE *fp) {
 #if PAGE_OFFSET_FROM_CONFIG
   /* Detect PAGE_OFFSET (32-bit vmsplit). CONFIG_PAGE_OFFSET equals the runtime
    * page_offset only on PAGE_OFFSET_FROM_CONFIG arches (x86_32, arm32, ppc32);
    * pinning Q_PAGE_OFFSET to it via page_offset_from_landmark's C_EQUALS would
    * exclude the truth on arches whose CONFIG_PAGE_OFFSET differs from the
    * running base.
-   * (The properly gated scalar path is bootconfig_facts ->
+   * (The properly gated scalar path is SF_VIRT_CONFIG_PAGE_OFFSET ->
    * page_offset_from_config.) */
   unsigned long virt_page_offset = get_kconfig_page_offset(fp);
   if (virt_page_offset) {
@@ -248,6 +244,15 @@ int main(void) {
                       NULL, CONF_PARSED);
   }
 #endif
+
+  /* The two facts bootconfig_facts states from a config on disk, which proves
+   * nothing beside this one. Stated on every architecture, as there: the
+   * consuming rule gates. */
+  unsigned long v;
+  if ((v = kconfig_get_ulong(fp, "CONFIG_RANDOMIZE_BASE_MAX_OFFSET=")))
+    kasld_emit_scalar(SF_VIRT_RANDOMIZE_MAX_OFFSET, v, CONF_PARSED);
+  if ((v = kconfig_get_ulong(fp, "CONFIG_PAGE_OFFSET=")))
+    kasld_emit_scalar(SF_VIRT_CONFIG_PAGE_OFFSET, v, CONF_PARSED);
 
   /* CONFIG_PHYSICAL_START (x86 LOAD_PHYSICAL_ADDR) — see boot_config.c. */
   unsigned long phys_start = get_kconfig_physical_start(fp);
@@ -319,8 +324,13 @@ int main(void) {
                s390_image_base ? "" : " (absent: identity-mapped layout)");
     kasld_emit_scalar(SF_VIRT_KERNEL_IMAGE_BASE, s390_image_base, CONF_PARSED);
   }
+}
 
+int main(void) {
+  FILE *fp = open_proc_config();
+  if (!fp)
+    return proc_config_exit;
+  state_config(fp);
   fclose(fp);
-
   return 0;
 }

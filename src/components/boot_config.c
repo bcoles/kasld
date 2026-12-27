@@ -71,8 +71,8 @@ static void emit_randomize_base(FILE *fp, enum kasld_confidence cfg_conf) {
 }
 
 int main(void) {
-  int is_unkeyed = 0;
-  FILE *fp = kasld_open_boot_config(&is_unkeyed);
+  int is_weak = 0;
+  FILE *fp = kasld_open_boot_config(&is_weak);
   if (!fp) {
     if (kasld_boot_config_denied) {
       kasld_err("kernel config present but not readable");
@@ -88,9 +88,11 @@ int main(void) {
    * the s390 layout discriminator, ...), so a stale file could exclude the true
    * base from the guaranteed window. Demote every fact from that source below
    * the guaranteed floor — it then shapes only the likely window. Release-keyed
-   * paths are bound to the running kernel and stay at CONF_PARSED. A file that
-   * the boot stub's record contradicts was not opened at all. */
-  enum kasld_confidence cfg_conf = is_unkeyed ? CONF_HEURISTIC : CONF_PARSED;
+   * paths are bound to the running kernel and stay at CONF_PARSED, unless the
+   * kernel publishes its own config: proc_config then states all of this from
+   * the better source. A file that the boot stub's record contradicts was not
+   * opened at all. */
+  enum kasld_confidence cfg_conf = is_weak ? CONF_HEURISTIC : CONF_PARSED;
 
 #if PAGE_OFFSET_FROM_CONFIG
   /* Detect PAGE_OFFSET (32-bit vmsplit). CONFIG_PAGE_OFFSET equals the runtime
@@ -154,7 +156,7 @@ int main(void) {
    */
   /* Emitted either way, as in proc_config: a consumer asking whether the stack
    * size is the small one needs the negative to be an answer. CONFIG_KMSAN
-   * sizes the same stacks on s390 and is read beside it. An unkeyed file
+   * sizes the same stacks on s390 and is read beside it. A weak file
    * carries cfg_conf below the sound floor, so a stale config's "not set"
    * shapes only the likely window. */
   {

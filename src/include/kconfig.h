@@ -18,6 +18,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* The running kernel's own config, where it was built with
+ * CONFIG_IKCONFIG_PROC. */
+#define PROC_CONFIG_GZ "/proc/config.gz"
+
 /* Check if a kernel config option is set (CONFIG_FOO=y).
  * Rewinds fp before searching. Returns 1 if set, 0 otherwise. */
 __attribute__((unused)) static int is_kconfig_set(FILE *fp,
@@ -34,6 +38,27 @@ __attribute__((unused)) static int is_kconfig_set(FILE *fp,
       return 1;
   }
 
+  return 0;
+}
+
+/* Value of a "CONFIG_<KEY>=<number>" option (strtoul base 0, so decimal or
+ * 0x-hex), or 0 if the option is absent or malformed. `key` must include the
+ * trailing '=' (e.g. "CONFIG_PAGE_OFFSET="). */
+__attribute__((unused)) static unsigned long
+kconfig_get_ulong(FILE *fp, const char *key) {
+  const size_t keylen = strlen(key);
+  char buf[BUFSIZ];
+
+  rewind(fp);
+
+  while (fgets(buf, sizeof(buf), fp) != NULL) {
+    if (strncmp(buf, key, keylen) == 0) {
+      char *end;
+      unsigned long val = strtoul(buf + keylen, &end, 0);
+      if (end != buf + keylen && val > 0)
+        return val;
+    }
+  }
   return 0;
 }
 

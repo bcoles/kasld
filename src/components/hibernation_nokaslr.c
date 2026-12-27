@@ -91,10 +91,10 @@ int main(void) {
 
   /* CONFIG_HIBERNATION=y must be compiled in for the kernel to act on
    * resume=. Without it the parameter is ignored and KASLR is not affected.
-   * The shared reader tries release-keyed paths first and flags the unkeyed
-   * /boot/config, which has no binding to the running kernel. */
-  int is_unkeyed = 0;
-  FILE *fp = kasld_open_boot_config(&is_unkeyed);
+   * The shared reader tries release-keyed paths first and flags a file that
+   * proves nothing about the running kernel. */
+  int is_weak = 0;
+  FILE *fp = kasld_open_boot_config(&is_weak);
   if (!fp) {
     if (kasld_boot_config_denied) {
       kasld_err("boot config present but not readable");
@@ -117,11 +117,11 @@ int main(void) {
    * resume. The kernel loaded at the compile-time defaults; both axes are
    * off. virt_kaslr_disabled_pin / phys_kaslr_disabled_pin each gate by
    * its arch macro (KASLR_DISABLED_PINS_VIRT_TEXT / KASLR_DISABLED_PINS_PHYS) +
-   * window-containment. A stale/foreign unkeyed /boot/config could carry
+   * window-containment. A stale/foreign file flagged as weak could carry
    * CONFIG_HIBERNATION=y while the running kernel differs, so its verdict is
    * held below the guaranteed floor (CONF_HEURISTIC) — it cannot forge the
-   * pin-to-default C_EQUALS; a release-keyed config stays authoritative. */
-  enum kasld_confidence conf = is_unkeyed ? CONF_HEURISTIC : CONF_PARSED;
+   * pin-to-default C_EQUALS; any other config stays authoritative. */
+  enum kasld_confidence conf = is_weak ? CONF_HEURISTIC : CONF_PARSED;
   kasld_info("hibernation resume detected with CONFIG_HIBERNATION=y; KASLR "
              "disabled");
 

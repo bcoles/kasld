@@ -369,10 +369,12 @@ deliberate opt-out: it does not set the summary's KASLR-disabled flag, and it
 does not pin the image base from the signal.
 
 KASLD reports *disabled* only where something proves it. A `/boot/config` whose
-name carries no release may belong to another kernel, so where it is the only
-sign that KASLR is off, the state is reported as *likely disabled*, naming the
-component that read it. The compile-time default is then the likely base, and the
-guaranteed window is as wide as it would be without the file.
+name carries no release may belong to another kernel, and any configuration on
+disk may be stale where the kernel provides its own in `/proc/config.gz`. Where
+such a file is the only sign that KASLR is off, the state is reported as *likely
+disabled*, naming the component that read it. The compile-time default is then
+the likely base, and the guaranteed window is as wide as it would be without the
+file.
 
 On x86 the boot stub records whether it randomized the kernel, in `KASLR_FLAG`
 of `boot_params.hdr.loadflags`. Where that record can be read it settles the

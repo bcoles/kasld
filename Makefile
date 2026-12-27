@@ -994,6 +994,13 @@ $(TEST_BOOTCFG_BIN): $(TEST_DIR)/test_boot_config.c $(SRC_DIR)/components/boot_c
 	$(call ccv,CCLD,$@)
 	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_boot_config.c -o $@
 
+# proc_config facts: #includes the component (main renamed) and hands it an open
+# config, so no decompressor is needed to assert what it states.
+TEST_PROCCFG_BIN := $(TEST_OBJ_DIR)/test_proc_config
+$(TEST_PROCCFG_BIN): $(TEST_DIR)/test_proc_config.c $(SRC_DIR)/components/proc_config.c $(HDRS) | $(TEST_OBJ_DIR)
+	$(call ccv,CCLD,$@)
+	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_proc_config.c -o $@
+
 # dmesg_kaslr_disabled classification: #includes the component (main renamed),
 # driven over a staged KASLD_SYSROOT /var/log/dmesg to assert only whitelisted
 # opt-out phrases pin to default and unrecognized lines emit nothing.
@@ -1326,6 +1333,7 @@ TEST_ALL_BINS := $(TEST_BIN) \
   $(TEST_DMESG_BIN) \
   $(TEST_BACKTRACE_BIN) \
   $(TEST_BOOTCFG_BIN) \
+  $(TEST_PROCCFG_BIN) \
   $(TEST_KASLRDIS_BIN) \
   $(TEST_MEMSIZES_BIN) \
   $(TEST_EFIMAP_BIN) \
