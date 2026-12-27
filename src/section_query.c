@@ -25,36 +25,64 @@ const char *result_section(const struct result *r) {
   return region_info[r->region].section_name;
 }
 
-int in_bounds(const struct result *r) {
-  return result_in_bounds(r, &module_band);
+int result_in_bounds(const struct result *r,
+                     const struct kasld_module_band *mods) {
+  if (!r || r->region == REGION_UNKNOWN || r->region >= REGION__COUNT)
+    return 0;
+  const struct region_info *ri = &region_info[r->region];
+  unsigned long vlo, vhi;
+  if (ri->derive_vas) {
+    ri->derive_vas(mods, &vlo, &vhi);
+  } else {
+    vlo = ri->static_vas.lo;
+    vhi = ri->static_vas.hi;
+    /* Open VAS (0..ULONG_MAX) is "accept anything"; full-zero is "no
+     * constraint" (used by regions whose VAS spans the whole address
+     * space, like REGION_RAM). */
+    if (vlo == 0 && vhi == 0)
+      return 1;
+  }
+  if (HAS_LO(r) && (r->lo < vlo || r->lo > vhi))
+    return 0;
+  if (HAS_HI(r) && (r->hi < vlo || r->hi > vhi))
+    return 0;
+  if (HAS_SAMPLE(r) && (r->sample < vlo || r->sample > vhi))
+    return 0;
+  return 1;
+}
+
+int in_bounds(const struct kasld_report_facts *facts, const struct result *r) {
+  return result_in_bounds(r, &facts->modules);
 }
 
 /* Span of the in-bounds results in a (type, section, optional region_filter).
  * The filter scope MUST match what the caller displays, so the reported span
  * describes the same records the consumer sees — the same requirement the
  * consensus helpers carry. */
-void section_range(enum kasld_addr_type type, const char *section,
+void section_range(const struct kasld_report_facts *facts,
+                   enum kasld_addr_type type, const char *section,
                    enum kasld_region region_filter, unsigned long *out_lo,
                    unsigned long *out_hi) {
-  section_range_above(type, section, region_filter, 0, out_lo, out_hi);
+  section_range_above(facts, type, section, region_filter, 0, out_lo, out_hi);
 }
 
 /* The same span, over the addresses at or above `floor`: a section proven to
  * start there holds nothing lower, whatever a record says. Of a record that
  * straddles the floor only the upper end counts, so both ends of the result are
  * addresses some record states. */
-void section_range_above(enum kasld_addr_type type, const char *section,
+void section_range_above(const struct kasld_report_facts *facts,
+                         enum kasld_addr_type type, const char *section,
                          enum kasld_region region_filter, unsigned long floor,
                          unsigned long *out_lo, unsigned long *out_hi) {
   unsigned long lo = 0, hi = 0;
   int found = 0;
-  for (int i = 0; i < num_results; i++) {
-    const struct result *r = &results[i];
+  for (int i = 0; i < facts->n_results; i++) {
+    const struct result *r = &facts->results[i];
     if (r->type != type || strcmp(result_section(r), section) != 0)
       continue;
     if (region_filter != REGION_UNKNOWN && r->region != region_filter)
       continue;
-    if (!in_bounds(r))
+    if (!in_bounds(facts, r))
       continue;
     unsigned long rlo =
         HAS_LO(r) ? r->lo : (HAS_SAMPLE(r) ? r->sample : anchor_addr(r));
@@ -108,19 +136,20 @@ void section_range_above(enum kasld_addr_type type, const char *section,
  * the printed source/conflict counts always describe the same record.
  */
 static const struct result *
-section_consensus_pick(enum kasld_addr_type type, const char *section,
+section_consensus_pick(const struct kasld_report_facts *facts,
+                       enum kasld_addr_type type, const char *section,
                        enum kasld_region region_filter) {
   const struct result *anchor = NULL;
   int best_w = -1;
   int best_is_base = 0;
   unsigned long best_addr = 0;
-  for (int i = 0; i < num_results; i++) {
-    const struct result *r = &results[i];
+  for (int i = 0; i < facts->n_results; i++) {
+    const struct result *r = &facts->results[i];
     if (r->type != type || strcmp(result_section(r), section) != 0)
       continue;
     if (region_filter != REGION_UNKNOWN && r->region != region_filter)
       continue;
-    if (!in_bounds(r))
+    if (!in_bounds(facts, r))
       continue;
     int w = conf_weight(r->conf);
     int is_base = (r->pos == POS_BASE);
@@ -143,18 +172,19 @@ section_consensus_pick(enum kasld_addr_type type, const char *section,
   return anchor;
 }
 
-void section_evidence(enum kasld_addr_type type, const char *section,
+void section_evidence(const struct kasld_report_facts *facts,
+                      enum kasld_addr_type type, const char *section,
                       enum kasld_region region_filter,
                       struct section_evidence *out) {
   int edge_w = -1, sample_w = -1;
   memset(out, 0, sizeof(*out));
-  for (int i = 0; i < num_results; i++) {
-    const struct result *r = &results[i];
+  for (int i = 0; i < facts->n_results; i++) {
+    const struct result *r = &facts->results[i];
     if (r->type != type || strcmp(result_section(r), section) != 0)
       continue;
     if (region_filter != REGION_UNKNOWN && r->region != region_filter)
       continue;
-    if (!in_bounds(r))
+    if (!in_bounds(facts, r))
       continue;
     const int w = conf_weight(r->conf);
     if (HAS_LO(r) || HAS_HI(r)) {
@@ -191,10 +221,11 @@ void section_evidence(enum kasld_addr_type type, const char *section,
  *
  * Returns 0 when the group states no edge at all; the caller then has an extent
  * to report rather than a position. */
-int section_edge_addr(enum kasld_addr_type type, const char *section,
+int section_edge_addr(const struct kasld_report_facts *facts,
+                      enum kasld_addr_type type, const char *section,
                       enum kasld_region region_filter, unsigned long *out) {
   struct section_evidence ev;
-  section_evidence(type, section, region_filter, &ev);
+  section_evidence(facts, type, section, region_filter, &ev);
   if (!ev.edge)
     return 0;
   *out = anchor_addr(ev.edge);
@@ -203,17 +234,18 @@ int section_edge_addr(enum kasld_addr_type type, const char *section,
 
 /* A record may credit several components (merged provenance), and several
  * records the same one: the set holds each once. */
-int section_sources(enum kasld_addr_type type, const char *section,
+int section_sources(const struct kasld_report_facts *facts,
+                    enum kasld_addr_type type, const char *section,
                     enum kasld_region region_filter, struct origin_set *out) {
   int n = 0;
   memset(out, 0, sizeof(*out));
-  for (int i = 0; i < num_results; i++) {
-    const struct result *r = &results[i];
+  for (int i = 0; i < facts->n_results; i++) {
+    const struct result *r = &facts->results[i];
     if (r->type != type || strcmp(result_section(r), section) != 0)
       continue;
     if (region_filter != REGION_UNKNOWN && r->region != region_filter)
       continue;
-    if (!in_bounds(r))
+    if (!in_bounds(facts, r))
       continue;
     origin_set_union(out, &r->origins);
     n++;
@@ -221,19 +253,21 @@ int section_sources(enum kasld_addr_type type, const char *section,
   return n;
 }
 
-int section_source_count(enum kasld_addr_type type, const char *section,
+int section_source_count(const struct kasld_report_facts *facts,
+                         enum kasld_addr_type type, const char *section,
                          enum kasld_region region_filter) {
   struct origin_set seen;
-  section_sources(type, section, region_filter, &seen);
+  section_sources(facts, type, section, region_filter, &seen);
   return origin_set_count(&seen);
 }
 
-int section_records(enum kasld_addr_type type, const char *section,
+int section_records(const struct kasld_report_facts *facts,
+                    enum kasld_addr_type type, const char *section,
                     enum kasld_region region_filter,
                     const struct result **out) {
   int n = 0;
-  for (int i = 0; i < num_results; i++) {
-    const struct result *r = &results[i];
+  for (int i = 0; i < facts->n_results; i++) {
+    const struct result *r = &facts->results[i];
     if (r->type != type || strcmp(result_section(r), section) != 0)
       continue;
     if (region_filter != REGION_UNKNOWN && r->region != region_filter)
@@ -250,11 +284,12 @@ int section_records(enum kasld_addr_type type, const char *section,
   return n;
 }
 
-int section_regions(enum kasld_addr_type type, const char *section,
+int section_regions(const struct kasld_report_facts *facts,
+                    enum kasld_addr_type type, const char *section,
                     enum kasld_region *out) {
   int n = 0;
-  for (int i = 0; i < num_results; i++) {
-    const struct result *r = &results[i];
+  for (int i = 0; i < facts->n_results; i++) {
+    const struct result *r = &facts->results[i];
     if (r->type != type || strcmp(result_section(r), section) != 0)
       continue;
     int seen = 0;
@@ -270,16 +305,17 @@ int section_regions(enum kasld_addr_type type, const char *section,
  * record — every in-bounds record is a bare interior sample. Such a section
  * has no single "base": the samples corroborate an extent, they do not compete
  * for one address, so consensus/conflict counting does not apply to it. */
-int section_is_interior_only(enum kasld_addr_type type, const char *section,
+int section_is_interior_only(const struct kasld_report_facts *facts,
+                             enum kasld_addr_type type, const char *section,
                              enum kasld_region region_filter) {
   int found = 0;
-  for (int i = 0; i < num_results; i++) {
-    const struct result *r = &results[i];
+  for (int i = 0; i < facts->n_results; i++) {
+    const struct result *r = &facts->results[i];
     if (r->type != type || strcmp(result_section(r), section) != 0)
       continue;
     if (region_filter != REGION_UNKNOWN && r->region != region_filter)
       continue;
-    if (!in_bounds(r))
+    if (!in_bounds(facts, r))
       continue;
     if (HAS_LO(r) || HAS_HI(r))
       return 0; /* an edge claim exists → not interior-only */
@@ -301,12 +337,13 @@ int section_is_interior_only(enum kasld_addr_type type, const char *section,
  * The filter scope MUST match what the displayed records use, so the
  * printed `==>` line is computed over the same set the user sees.
  */
-void section_consensus_info(enum kasld_addr_type type, const char *section,
+void section_consensus_info(const struct kasld_report_facts *facts,
+                            enum kasld_addr_type type, const char *section,
                             enum kasld_region region_filter,
                             const char **best_method, int *n_sources,
                             int *n_conflicts, int *interior_only) {
   const struct result *anchor =
-      section_consensus_pick(type, section, region_filter);
+      section_consensus_pick(facts, type, section, region_filter);
   if (!anchor) {
     *best_method = "unknown";
     *n_sources = 0;
@@ -319,8 +356,9 @@ void section_consensus_info(enum kasld_addr_type type, const char *section,
    * components found this region", not the records that happen to share the
    * winning address (which undercounts when they corroborate at different
    * points). */
-  *n_sources = section_source_count(type, section, region_filter);
-  *interior_only = section_is_interior_only(type, section, region_filter);
+  *n_sources = section_source_count(facts, type, section, region_filter);
+  *interior_only =
+      section_is_interior_only(facts, type, section, region_filter);
 
   /* Conflicts count genuine disagreements about the region's base: distinct
    * lo-edge (base) addresses beyond the first. Interior-only sections have no
@@ -335,13 +373,13 @@ void section_consensus_info(enum kasld_addr_type type, const char *section,
   }
   unsigned long bases[MAX_RESULTS];
   int nb = 0;
-  for (int i = 0; i < num_results; i++) {
-    const struct result *r = &results[i];
+  for (int i = 0; i < facts->n_results; i++) {
+    const struct result *r = &facts->results[i];
     if (r->type != type || strcmp(result_section(r), section) != 0)
       continue;
     if (region_filter != REGION_UNKNOWN && r->region != region_filter)
       continue;
-    if (!in_bounds(r) || !HAS_LO(r))
+    if (!in_bounds(facts, r) || !HAS_LO(r))
       continue;
     int dup = 0;
     for (int j = 0; j < nb; j++)
@@ -358,9 +396,10 @@ void section_consensus_info(enum kasld_addr_type type, const char *section,
 /* Anchor address for a (type, section, optional region_filter). See
  * section_consensus_pick for the selection rule; returns 0 when no
  * in-bounds record matches. */
-unsigned long section_consensus(enum kasld_addr_type type, const char *section,
+unsigned long section_consensus(const struct kasld_report_facts *facts,
+                                enum kasld_addr_type type, const char *section,
                                 enum kasld_region region_filter) {
   const struct result *anchor =
-      section_consensus_pick(type, section, region_filter);
+      section_consensus_pick(facts, type, section, region_filter);
   return anchor ? anchor_addr(anchor) : 0;
 }

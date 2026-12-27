@@ -151,18 +151,6 @@ struct kasld_layout {
   unsigned long virt_image_base_default;
 };
 
-/* The addresses a module may occupy, inclusive. MODULES_START/END until the
- * engine has resolved, then the band the resolved anchor implies: on some
- * architectures modules follow the image or PAGE_OFFSET.
- *
- * Kept outside the report model because result_in_bounds() checks module
- * addresses against it before the model is built. The orchestrator hands the
- * same band to the model, which is where the output takes it from. */
-struct kasld_module_band {
-  unsigned long lo;
-  unsigned long hi;
-};
-
 /* The discard ledger: what left the pipeline, and why. Its own translation
  * unit -- a leaf that takes only its own lock and does no I/O. */
 #include "discard.h"
@@ -347,12 +335,6 @@ extern const struct region_info region_info[REGION__COUNT];
 /* =========================================================================
  * Runtime helpers
  * ========================================================================= */
-
-/* True iff every set bound on `r` lies within the region's runtime VAS
- * (resolved per region_info[r->region]). Returns false for REGION_UNKNOWN
- * (forgotten-region-assignment safe). */
-int result_in_bounds(const struct result *r,
-                     const struct kasld_module_band *mods);
 
 /* Trust ranking for confidences. PARSED=6, DERIVED=5, INFERRED=4,
  * HEURISTIC=3, TIMING=2, BRUTE=1, UNKNOWN=0. */
@@ -804,7 +786,9 @@ struct kasld_vantage {
    * reported, which is what the kernel checks anyway. */
   char group_names[KASLD_N_GROUPS][64];
 };
-void kasld_gather_vantage(struct kasld_vantage *v);
+/* `release` completes the oracle paths that are named for the kernel; "" where
+ * it is not known. */
+void kasld_gather_vantage(struct kasld_vantage *v, const char *release);
 
 /* Group → the kasld leak source it gates. The discretionary complement to the
  * sources a capability opens (report_environment.h): several sources answer to
@@ -871,14 +855,12 @@ struct kasld_environment {
                   .ngroups = -1},                                              \
   }
 
-extern struct kasld_environment kasld_env;
-
-/* Take the environment: the hardening settings and this process's vantage
- * within them, at one instant. Called once, before any component runs. */
-void kasld_env_snapshot(void);
+/* Take the environment into `env`: the hardening settings and this process's
+ * vantage within them, at one instant. Called once, before any component runs.
+ */
+void kasld_env_snapshot(struct kasld_environment *env);
 
 extern const struct kasld_layout layout;
-extern struct kasld_module_band module_band;
 
 /* Indexed by discovery slot; see struct component_log. Iterate against
  * num_components and skip slots whose `ran` is 0. */

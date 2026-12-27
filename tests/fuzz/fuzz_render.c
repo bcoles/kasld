@@ -26,10 +26,11 @@
 #include "../../src/discard.c"
 #include "../../src/meta.c"
 #include "../../src/orchestrator.c"
-/* The component child's exec path, which orchestrator.c reaches between fork
- * and exec. A translation unit of its own in the program, so this one names it
- * beside the orchestrator that calls it. */
+/* Of what orchestrator.c calls, the component child's exec path, which it
+ * reaches between fork and exec, and the check that a record lies where its
+ * region can be. Each is a translation unit of its own in the program. */
 #include "../../src/region_info.c"
+#include "../../src/section_query.c"
 #include "../../src/self_exec.c"
 
 #include <stdint.h>

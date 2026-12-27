@@ -771,9 +771,6 @@ void kasld_report_build(struct kasld_resolution_view guaranteed,
     if (points) {
       it->has_unrandomized = points[q].has_unrandomized;
       it->unrandomized = points[q].unrandomized;
-      it->has_band = points[q].has_band;
-      it->band_lo = points[q].band_lo;
-      it->band_hi = points[q].band_hi;
     }
 
     /* The concrete base, reconciled against what was resolved.

@@ -695,7 +695,7 @@ static void oracle_route(const struct kasld_vantage *v, const char *path,
                  (unsigned long)st.st_gid, acl, nacl, anc, r);
 }
 
-void kasld_gather_vantage(struct kasld_vantage *v) {
+void kasld_gather_vantage(struct kasld_vantage *v, const char *release) {
   memset(v, 0, sizeof(*v));
   v->container = detect_container();
 
@@ -710,10 +710,9 @@ void kasld_gather_vantage(struct kasld_vantage *v) {
     v->cap_bnd = st.cap_bnd[0] ? strtoull(st.cap_bnd, NULL, 16) : 0;
   }
   /* Resolved and probed here rather than where they are printed: the two
-   * release-suffixed paths need the identity taken at the top of
-   * kasld_env_snapshot(), and every format has to answer from one moment. A
-   * run with no identity probes the bare prefix, which is not a file. */
-  const char *release = kasld_env.have_uts ? kasld_env.uts.release : "";
+   * release-suffixed paths need the identity kasld_env_snapshot() takes first,
+   * and every format has to answer from one moment. A run with no identity
+   * probes the bare prefix, which is not a file. */
   char machine_id[33];
   int have_machine_id = read_machine_id(machine_id);
   for (int i = 0; i < KASLD_N_ORACLES; i++) {
@@ -789,9 +788,9 @@ void kasld_gather_vantage(struct kasld_vantage *v) {
     v->selinux = enf[0] == '1' ? SELINUX_ENFORCING : SELINUX_PERMISSIVE;
 }
 
-void kasld_env_snapshot(void) {
+void kasld_env_snapshot(struct kasld_environment *env) {
   /* Identity first, with the rest: one acquisition for every format. */
-  kasld_env.have_uts = (kasld_uname(&kasld_env.uts) == 0);
-  read_hardening_state(&kasld_env.hardening);
-  kasld_gather_vantage(&kasld_env.vantage);
+  env->have_uts = (kasld_uname(&env->uts) == 0);
+  read_hardening_state(&env->hardening);
+  kasld_gather_vantage(&env->vantage, env->have_uts ? env->uts.release : "");
 }

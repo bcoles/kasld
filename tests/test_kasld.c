@@ -1445,6 +1445,14 @@ static void test_result_in_bounds_follows_the_module_band(void) {
   r.set_mask = SAMPLE_SET;
   TH_CHECK(result_in_bounds(&r, &covers) == 1);
   TH_CHECK(result_in_bounds(&r, &above) == !TEXT_TRACKS_DIRECTMAP);
+  /* A range is in the band only where both its ends are. */
+  r.pos = POS_BASE;
+  r.lo = va;
+  r.hi = covers.hi;
+  r.set_mask = LO_SET | HI_SET;
+  TH_CHECK(result_in_bounds(&r, &covers) == 1);
+  r.hi = covers.hi + 1;
+  TH_CHECK(result_in_bounds(&r, &covers) == !TEXT_TRACKS_DIRECTMAP);
 }
 
 /* =========================================================================
@@ -2225,31 +2233,36 @@ static void test_compute_kaslr_info_directmap_base_by_level(void) {
 #endif
 }
 
-/* The band the model states for modules is the engine's, whole, and no other
- * quantity states one. Where text tracks the direct map, module addresses are
- * checked against the same band: were the two to part, the map could leave out
- * part of the span an address was accepted from. */
-static void test_compute_kaslr_info_module_band_reaches_the_model(void) {
-  struct kasld_module_band sv = module_band;
-  struct summary s = {0};
-  struct kasld_report rep;
-  struct engine e;
-  memset(&e, 0, sizeof(e));
-
-  module_band.lo = (unsigned long)MODULES_START + 0x1000ul;
-  module_band.hi = (unsigned long)MODULES_START + 0x9000ul;
+/* The report's band for modules is the one it was given, whole, and it is the
+ * one its records are checked against. Were the two to part, the map could
+ * leave out part of the span an address was accepted from. */
+static void test_report_checks_records_against_its_own_band(void) {
+  const unsigned long va = (unsigned long)MODULES_START + 0x2000ul;
+  const struct kasld_module_band covers = {va - 0x1000ul, va + 0x7000ul};
+  const struct kasld_module_band above = {va + 0x1000ul, va + 0x2000ul};
+  struct kasld_report_facts f;
   reset_results();
-  compute_kaslr_info(&s, &e, NULL, NULL, &rep);
-  for (int i = 0; i < rep.n_quantities; i++) {
-    const struct kasld_report_quantity *it = &rep.quantities[i];
-    TH_CHECK(it->has_band == (it->q == Q_MODULE_BASE));
-    if (it->has_band) {
-      TH_CHECK(it->band_lo == module_band.lo);
-      TH_CHECK(it->band_hi == module_band.hi);
-    }
-  }
-  TH_CHECK(kasld_report_find(&rep, Q_MODULE_BASE) != NULL);
-  module_band = sv;
+  struct result *r = &results[num_results++];
+  result_init(r);
+  r->type = KASLD_TYPE_VIRT;
+  r->region = REGION_MODULE;
+  r->pos = POS_INTERIOR;
+  r->conf = CONF_PARSED;
+  r->sample = va;
+  r->set_mask = SAMPLE_SET;
+
+  kasld_report_facts_build(NULL, &covers, &f);
+  TH_CHECK(f.modules.lo == covers.lo && f.modules.hi == covers.hi);
+  TH_CHECK(in_bounds(&f, r));
+  TH_CHECK(section_consensus(&f, KASLD_TYPE_VIRT, "module", REGION_MODULE) ==
+           va);
+  /* As with the check itself, a band elsewhere turns the record away only where
+   * modules follow the direct map. */
+  kasld_report_facts_build(NULL, &above, &f);
+  TH_CHECK(in_bounds(&f, r) == !TEXT_TRACKS_DIRECTMAP);
+  TH_CHECK(section_consensus(&f, KASLD_TYPE_VIRT, "module", REGION_MODULE) ==
+           (TEXT_TRACKS_DIRECTMAP ? 0 : va));
+  reset_results();
 }
 
 /* discard_project_engine(): the engine records what it discarded in its own
@@ -2840,7 +2853,7 @@ static void test_vantage_container_absent_then_present(void) {
 
   /* Nothing staged: not a container, and every oracle unreadable. */
   th_sysroot_clear();
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(v.container == NULL);
   /* A staged tree answers UNKNOWN rather than ABSENT for what it does not
    * hold: the tree is a capture, and a capture cannot tell an absent source
@@ -2851,25 +2864,25 @@ static void test_vantage_container_absent_then_present(void) {
   /* The docker marker is an empty file -- its existence is the signal. */
   th_sysroot_clear();
   th_sysroot_write("/.dockerenv", NULL);
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(v.container != NULL && strcmp(v.container, "docker") == 0);
 
   th_sysroot_clear();
   th_sysroot_write("/run/.containerenv", NULL);
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(v.container != NULL && strcmp(v.container, "podman") == 0);
 
   /* No marker file, but a cgroup naming the runtime. */
   th_sysroot_clear();
   th_sysroot_write("/proc/self/cgroup", "0::/kubepods/besteffort/podabc\n");
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(v.container != NULL && strcmp(v.container, "kubernetes") == 0);
 
   /* /proc/1/cgroup is consulted when /proc/self/cgroup says nothing. */
   th_sysroot_clear();
   th_sysroot_write("/proc/self/cgroup", "0::/\n");
   th_sysroot_write("/proc/1/cgroup", "0::/lxc/ct1\n");
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(v.container != NULL && strcmp(v.container, "lxc") == 0);
 
   th_sysroot_clear();
@@ -2886,14 +2899,14 @@ static void test_vantage_container_precedence(void) {
   th_sysroot_clear();
   th_sysroot_write("/.dockerenv", NULL);
   th_sysroot_write("/proc/self/cgroup", "0::/kubepods/besteffort/podabc\n");
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(v.container != NULL && strcmp(v.container, "docker") == 0);
 
   /* Within the cgroup scan, kubepods outranks a docker substring -- a
    * kubernetes pod's cgroup path routinely contains both. */
   th_sysroot_clear();
   th_sysroot_write("/proc/self/cgroup", "0::/kubepods/docker-abc.scope\n");
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(v.container != NULL && strcmp(v.container, "kubernetes") == 0);
 
   th_sysroot_clear();
@@ -2906,14 +2919,14 @@ static void test_vantage_status_fields_absent_then_present(void) {
    * point of the -1 sentinel -- a reader must be able to tell an unreadable
    * source from a permissive one. */
   th_sysroot_clear();
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(v.seccomp == -1);
   TH_CHECK(v.no_new_privs == -1);
   TH_CHECK(v.have_caps == 0);
 
   th_sysroot_clear();
   th_sysroot_write("/proc/self/status", TH_STATUS_BODY);
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(v.seccomp == 2); /* filter mode */
   TH_CHECK(v.no_new_privs == 1);
   TH_CHECK(v.have_caps == 1);
@@ -2928,7 +2941,7 @@ static void test_vantage_status_fields_absent_then_present(void) {
    * reads 0 rather than the file being discarded whole. */
   th_sysroot_clear();
   th_sysroot_write("/proc/self/status", "CapEff:\t00000000000000ff\n");
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(v.have_caps == 1);
   TH_CHECK(v.cap_eff == 0xffULL);
   TH_CHECK(v.cap_bnd == 0);
@@ -2957,7 +2970,7 @@ static void test_vantage_identity_is_staged_not_live(void) {
 
   th_sysroot_clear();
   th_sysroot_write("/proc/self/status", body);
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(v.have_ids == 1);
   TH_CHECK(v.uid == live_uid + 1 && v.euid == live_uid + 2);
   TH_CHECK(v.gid == live_gid + 3 && v.egid == live_gid + 4);
@@ -2968,7 +2981,7 @@ static void test_vantage_identity_is_staged_not_live(void) {
    * The other fields it does carry are unaffected. */
   th_sysroot_clear();
   th_sysroot_write("/proc/self/status", "Seccomp:\t2\n");
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(v.have_ids == 0);
   TH_CHECK(v.ngroups == -1);
   TH_CHECK(v.seccomp == 2);
@@ -2978,13 +2991,13 @@ static void test_vantage_identity_is_staged_not_live(void) {
    * record naming a real uid beside a missing euid would be worse than none. */
   th_sysroot_clear();
   th_sysroot_write("/proc/self/status", "Uid:\t7\nGid:\tnotanumber\n");
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(v.have_ids == 0);
 
   /* No status file at all under a sysroot: unknown. 0 is a real uid, so the
    * absence has to be carried by have_ids and not by a value in the field. */
   th_sysroot_clear();
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(v.have_ids == 0);
   TH_CHECK(v.ngroups == -1);
 
@@ -3014,7 +3027,7 @@ static void test_vantage_group_names(void) {
   th_sysroot_write("/etc/group", "root:x:0:\n"
                                  "staff:x:1001:\n"
                                  "operators:x:1500:alice,bob\n");
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(v.ngroups == 3);
   /* Both sources name 1001. The analysed tree is the authority, so its name
    * must be the answer and the table's must not surface. */
@@ -3033,7 +3046,7 @@ static void test_vantage_group_names(void) {
   th_sysroot_write("/proc/self/status", "Uid:\t0\t0\t0\t0\n"
                                         "Gid:\t0\t0\t0\t0\n"
                                         "Groups:\t1001 3012 \n");
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(strcmp(kasld_group_name(&v, 0), "radio") == 0);
   TH_CHECK(strcmp(kasld_group_name(&v, 1), "readtracefs") == 0);
 
@@ -3060,14 +3073,14 @@ static void test_vantage_conventional_gid_not_named_from_table(void) {
   th_sysroot_clear();
   th_sysroot_write("/proc/self/status", status);
   th_sysroot_write("/etc/group", "staff:x:4:\nlog:x:1007:\n");
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(strcmp(kasld_group_name(&v, 0), "staff") == 0);
 
   /* No group database: the bionic id is named from the table, the convention
    * is left to report by number. */
   th_sysroot_clear();
   th_sysroot_write("/proc/self/status", status);
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(kasld_group_name(&v, 0) == NULL);
   TH_CHECK(strcmp(kasld_group_name(&v, 1), "log") == 0);
 
@@ -3076,7 +3089,7 @@ static void test_vantage_conventional_gid_not_named_from_table(void) {
   th_sysroot_clear();
   th_sysroot_write("/proc/self/status", status);
   th_sysroot_write("/etc/group", "adm:x:4:\n");
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(strcmp(kasld_group_name(&v, 0), "adm") == 0);
 
   /* Every row is reachable this way or the guard above is vacuous, and a
@@ -3172,7 +3185,7 @@ static void test_vantage_groups_over_cap(void) {
 
   th_sysroot_clear();
   th_sysroot_write("/proc/self/status", body);
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(v.ngroups == KASLD_N_GROUPS);
   TH_CHECK(v.groups_truncated == 1);
   TH_CHECK(v.groups[0] == 100);
@@ -3190,7 +3203,7 @@ static void test_vantage_groups_over_cap(void) {
 
   th_sysroot_clear();
   th_sysroot_write("/proc/self/status", body);
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(v.ngroups == KASLD_N_GROUPS);
   TH_CHECK(v.groups_truncated == 0);
 
@@ -3204,7 +3217,7 @@ static void test_vantage_mac_absent_then_present(void) {
    * under some policies, and reporting that as unconfined would invert the
    * finding. */
   th_sysroot_clear();
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(v.lsm_list[0] == '\0');
   TH_CHECK(v.sec_context[0] == '\0');
   TH_CHECK(v.selinux == SELINUX_UNAVAILABLE);
@@ -3214,7 +3227,7 @@ static void test_vantage_mac_absent_then_present(void) {
                    "lockdown,capability,yama,apparmor\n");
   th_sysroot_write("/proc/self/attr/current", "u:r:shell:s0\n");
   th_sysroot_write("/sys/fs/selinux/enforce", "1\n");
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(strcmp(v.lsm_list, "lockdown,capability,yama,apparmor") == 0);
   TH_CHECK(strcmp(v.sec_context, "u:r:shell:s0") == 0);
   TH_CHECK(v.selinux == SELINUX_ENFORCING);
@@ -3224,7 +3237,7 @@ static void test_vantage_mac_absent_then_present(void) {
    * and says "off" is a different answer from one that is missing. */
   th_sysroot_clear();
   th_sysroot_write("/sys/fs/selinux/enforce", "0\n");
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(v.selinux == SELINUX_PERMISSIVE);
   TH_CHECK(!kasld_vantage_mac_enforcing(&v));
 
@@ -3245,7 +3258,7 @@ static void test_vantage_oracle_readable_each_path(void) {
 
   th_sysroot_clear();
   th_sysroot_write("/etc/machine-id", mid);
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   for (int i = 0; i < KASLD_N_ORACLES; i++) {
     TH_CHECK(v.oracle_probe[i][0] != '\0');
     snprintf(probed[i], sizeof probed[i], "%s", v.oracle_probe[i]);
@@ -3255,7 +3268,7 @@ static void test_vantage_oracle_readable_each_path(void) {
     th_sysroot_clear();
     th_sysroot_write("/etc/machine-id", mid);
     th_sysroot_write(probed[i], "x\n");
-    kasld_gather_vantage(&v);
+    kasld_gather_vantage(&v, "");
     for (int j = 0; j < KASLD_N_ORACLES; j++)
       TH_CHECK((v.oracle_access[j] == ORACLE_READABLE) == (i == j));
   }
@@ -3265,7 +3278,7 @@ static void test_vantage_oracle_readable_each_path(void) {
   th_sysroot_write("/etc/machine-id", mid);
   for (int i = 0; i < KASLD_N_ORACLES; i++)
     th_sysroot_write(probed[i], "x\n");
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   for (int i = 0; i < KASLD_N_ORACLES; i++)
     TH_CHECK(v.oracle_access[i] == ORACLE_READABLE);
 
@@ -3290,7 +3303,7 @@ static void test_vantage_oracle_capture_notes(void) {
   char notes[512];
 
   th_sysroot_clear();
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   for (int i = 0; i < KASLD_N_ORACLES; i++)
     snprintf(probed[i], sizeof probed[i], "%s", v.oracle_probe[i]);
 
@@ -3304,7 +3317,7 @@ static void test_vantage_oracle_capture_notes(void) {
   th_sysroot_clear();
   th_sysroot_write("/.collect-notes", notes);
   th_sysroot_write(probed[2], "x\n");
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
 
   /* "absent" cannot separate a missing path from a policy-hidden one. */
   TH_CHECK(v.oracle_access[0] == ORACLE_UNKNOWN);
@@ -3316,7 +3329,7 @@ static void test_vantage_oracle_capture_notes(void) {
 
   /* No notes at all: nothing is claimed about any of them. */
   th_sysroot_clear();
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   for (int i = 0; i < KASLD_N_ORACLES; i++)
     TH_CHECK(v.oracle_access[i] == ORACLE_UNKNOWN);
 
@@ -3332,15 +3345,11 @@ static void test_vantage_oracle_capture_notes(void) {
 static void test_vantage_oracle_release_suffixed_paths(void) {
   struct kasld_vantage v;
   const char *release = "9.9.9-kasld-test";
-  struct kasld_environment saved = kasld_env;
   int checked = 0;
   char staged[KASLD_ORACLE_PATH_MAX];
 
-  kasld_env.have_uts = 1;
-  snprintf(kasld_env.uts.release, sizeof kasld_env.uts.release, "%s", release);
-
   th_sysroot_clear();
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, release);
   for (int i = 0; i < KASLD_N_ORACLES; i++) {
     if (kasld_oracles[i].probe != ORACLE_PROBE_RELEASE) {
       /* An unsuffixed entry must not acquire the release. */
@@ -3356,18 +3365,48 @@ static void test_vantage_oracle_release_suffixed_paths(void) {
      * probing the bare template would read the wrong path. */
     th_sysroot_clear();
     th_sysroot_write(kasld_oracles[i].path, "x\n");
-    kasld_gather_vantage(&v);
+    kasld_gather_vantage(&v, release);
     TH_CHECK(v.oracle_access[i] != ORACLE_READABLE);
 
     th_sysroot_clear();
     th_sysroot_write(staged, "x\n");
-    kasld_gather_vantage(&v);
+    kasld_gather_vantage(&v, release);
     TH_CHECK(v.oracle_access[i] == ORACLE_READABLE);
   }
   TH_CHECK(checked == 2);
 
   th_sysroot_clear();
-  kasld_env = saved;
+}
+
+/* The snapshot fills the environment it is given, and probes the paths named
+ * for the kernel under the release that same snapshot took. */
+static void test_env_snapshot_is_of_one_kernel(void) {
+  struct kasld_environment env = KASLD_ENV_UNKNOWN;
+  int checked = 0;
+  unsetenv("KASLD_UNAME_RELEASE");
+
+  th_sysroot_clear();
+  th_sysroot_write("/proc/version",
+                   "Linux version 9.9.9-kasld-test (a@b) #1\n");
+  th_sysroot_write("/proc/sys/kernel/kptr_restrict", "2\n");
+  kasld_env_snapshot(&env);
+  TH_CHECK(env.have_uts);
+  TH_CHECK(strcmp(env.uts.release, "9.9.9-kasld-test") == 0);
+  TH_CHECK(env.hardening.kptr_restrict == 2);
+  for (int i = 0; i < KASLD_N_ORACLES; i++)
+    if (kasld_oracles[i].probe == ORACLE_PROBE_RELEASE) {
+      TH_CHECK(strstr(env.vantage.oracle_path[i], "9.9.9-kasld-test") != NULL);
+      checked++;
+    }
+  TH_CHECK(checked == 2);
+
+  /* With no identity there is no release to name a path with. */
+  th_sysroot_clear();
+  kasld_env_snapshot(&env);
+  TH_CHECK(!env.have_uts);
+  TH_CHECK(!kasld_hardening_known(env.hardening.kptr_restrict));
+  for (int i = 0; i < KASLD_N_ORACLES; i++)
+    TH_CHECK(strcmp(env.vantage.oracle_path[i], kasld_oracles[i].path) == 0);
 }
 
 /* A journal row opens the active system journal in the machine's directory,
@@ -3393,7 +3432,7 @@ static void test_vantage_journal_probe_names_tree(void) {
 
     th_sysroot_clear();
     th_sysroot_write("/etc/machine-id", mid);
-    kasld_gather_vantage(&v);
+    kasld_gather_vantage(&v, "");
     TH_CHECK(strcmp(v.oracle_path[i], tree) == 0);
     TH_CHECK(strcmp(v.oracle_probe[i], want) == 0);
     TH_CHECK(strstr(v.oracle_path[i], id) == NULL);
@@ -3404,14 +3443,14 @@ static void test_vantage_journal_probe_names_tree(void) {
     th_sysroot_write("/etc/machine-id", mid);
     snprintf(want, sizeof want, "%s/elsewhere/x", tree);
     th_sysroot_write(want, "x\n");
-    kasld_gather_vantage(&v);
+    kasld_gather_vantage(&v, "");
     TH_CHECK(v.oracle_access[i] != ORACLE_READABLE);
 
     th_sysroot_clear();
     th_sysroot_write("/etc/machine-id", mid);
     snprintf(want, sizeof want, "%s/%s/system.journal", tree, id);
     th_sysroot_write(want, "x\n");
-    kasld_gather_vantage(&v);
+    kasld_gather_vantage(&v, "");
     TH_CHECK(v.oracle_access[i] == ORACLE_READABLE);
 
     /* A machine ID that is not one names no file, so nothing is claimed. */
@@ -3419,7 +3458,7 @@ static void test_vantage_journal_probe_names_tree(void) {
       th_sysroot_clear();
       th_sysroot_write("/etc/machine-id", bad[b]);
       th_sysroot_write(want, "x\n");
-      kasld_gather_vantage(&v);
+      kasld_gather_vantage(&v, "");
       TH_CHECK(v.oracle_probe[i][0] == '\0');
       TH_CHECK(v.oracle_access[i] == ORACLE_UNKNOWN);
     }
@@ -3681,13 +3720,13 @@ static void test_vantage_user_namespace(void) {
   for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
     th_sysroot_clear();
     th_sysroot_write("/proc/self/uid_map", cases[i].map);
-    kasld_gather_vantage(&v);
+    kasld_gather_vantage(&v, "");
     TH_CHECK(v.userns == cases[i].want);
   }
 
   /* No map at all: unknown, never the initial namespace. */
   th_sysroot_clear();
-  kasld_gather_vantage(&v);
+  kasld_gather_vantage(&v, "");
   TH_CHECK(v.userns == KASLD_USERNS_UNKNOWN);
 
   /* Storage nobody filled reads as unknown too. */
@@ -4527,7 +4566,7 @@ int main(void) {
   RUN(test_compute_kaslr_info_engine_pin_overrides_raw_anchor);
   RUN(test_compute_kaslr_info_page_size_reaches_the_model);
   RUN(test_compute_kaslr_info_counts_reach_the_model);
-  RUN(test_compute_kaslr_info_module_band_reaches_the_model);
+  RUN(test_report_checks_records_against_its_own_band);
   RUN(test_compute_kaslr_info_likely_window_reaches_the_model);
   RUN(test_compute_kaslr_info_falls_back_to_kernel_text);
   RUN(test_compute_kaslr_info_no_anchors_yields_zero_vtext);
@@ -4562,6 +4601,7 @@ int main(void) {
   RUN(test_vantage_oracle_readable_each_path);
   RUN(test_vantage_oracle_capture_notes);
   RUN(test_vantage_oracle_release_suffixed_paths);
+  RUN(test_env_snapshot_is_of_one_kernel);
   RUN(test_vantage_journal_probe_names_tree);
   RUN(test_route_from_dac_follows_kernel_order);
   RUN(test_acl_decode_is_little_endian);

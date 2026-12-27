@@ -33,6 +33,7 @@
 #include "include/kasld/report_components.h"
 #include "include/kasld/report_discards.h"
 #include "include/kasld/report_hardening.h"
+#include "include/kasld/section_query.h"
 #include "include/kasld/self_exec.h"
 
 #include <dirent.h>
@@ -84,14 +85,14 @@ static int num_skip_patterns;
 /* The observing environment. Unknown until kasld_env_snapshot() takes it, so a
  * consumer that runs before the snapshot — or in a harness that never takes one
  * — sees "not observed" and not "not hardened". */
-struct kasld_environment kasld_env = KASLD_ENV_UNKNOWN;
+static struct kasld_environment kasld_env = KASLD_ENV_UNKNOWN;
 
 /* True when no structured output format is selected (plain text mode) */
 #define plain_output() (out_format == OUT_TEXT)
 
 /* The architecture's own range until emit_summary() moves it to where the
  * engine placed the modules. */
-struct kasld_module_band module_band = {MODULES_START, MODULES_END};
+static struct kasld_module_band module_band = {MODULES_START, MODULES_END};
 
 /* Constants used only by the orchestrator */
 #define KASLD_PATH_MAX 4096
@@ -1317,7 +1318,7 @@ static void run_phase(const struct phase *p) {
 #endif /* !KASLD_TESTING */
 
 /* =========================================================================
- * Post-processing: bounds validation, anchor selection, KASLR summary
+ * Post-processing: anchor selection, KASLR summary
  * =========================================================================
  *
  * What collection produced, turned into what the renderers read: every record
@@ -1325,32 +1326,6 @@ static void run_phase(const struct phase *p) {
  * per (type, region), the engine is resolved, and the slide and entropy the
  * summary carries are computed from it.
  */
-
-int result_in_bounds(const struct result *r,
-                     const struct kasld_module_band *mods) {
-  if (!r || r->region == REGION_UNKNOWN || r->region >= REGION__COUNT)
-    return 0;
-  const struct region_info *ri = &region_info[r->region];
-  unsigned long vlo, vhi;
-  if (ri->derive_vas) {
-    ri->derive_vas(mods, &vlo, &vhi);
-  } else {
-    vlo = ri->static_vas.lo;
-    vhi = ri->static_vas.hi;
-    /* Open VAS (0..ULONG_MAX) is "accept anything"; full-zero is "no
-     * constraint" (used by regions whose VAS spans the whole address
-     * space, like REGION_RAM). */
-    if (vlo == 0 && vhi == 0)
-      return 1;
-  }
-  if (HAS_LO(r) && (r->lo < vlo || r->lo > vhi))
-    return 0;
-  if (HAS_HI(r) && (r->hi < vlo || r->hi > vhi))
-    return 0;
-  if (HAS_SAMPLE(r) && (r->sample < vlo || r->sample > vhi))
-    return 0;
-  return 1;
-}
 
 const struct result *select_anchor(enum kasld_addr_type type,
                                    enum kasld_region region) {
@@ -1683,12 +1658,6 @@ void compute_kaslr_info(struct summary *s, const struct engine *auth,
       }
     }
 #endif
-    /* Every address a module may occupy. Where text tracks the direct map,
-     * module addresses are checked against this same band, so the map never
-     * draws one narrower than the addresses it lists. */
-    pts[Q_MODULE_BASE].has_band = 1;
-    pts[Q_MODULE_BASE].band_lo = module_band.lo;
-    pts[Q_MODULE_BASE].band_hi = module_band.hi;
     if (s->kaslr.vtext) {
       pts[Q_VIRT_IMAGE_BASE].present = 1;
       pts[Q_VIRT_IMAGE_BASE].value = s->kaslr.vtext;
@@ -3126,7 +3095,7 @@ static int emit_summary(void) {
   compute_kaslr_info(&s, &g_auth_engine, g_have_likely ? &g_likely : NULL,
                      g_have_config ? &g_config : NULL, &g_report);
   kasld_report_facts_build(kasld_env.have_uts ? kasld_env.uts.machine : NULL,
-                           &g_report.facts);
+                           &module_band, &g_report.facts);
   kasld_report_components_build(comp_logs, num_components, scalar_facts,
                                 num_scalar_facts, &g_components);
   g_report.components = &g_components;
@@ -3337,7 +3306,7 @@ int main(int argc, char *argv[]) {
    * The banner and the system-config block live behind --verbose (or
    * --hardening, which consumes the same state in its own report); the default
    * text mode renders a tight readout instead. Both render the snapshot. */
-  kasld_env_snapshot();
+  kasld_env_snapshot(&kasld_env);
   if (verbose && !quiet && plain_output()) {
     render_banner(&kasld_env, &out_style);
     render_system_config(&kasld_env, kasld_fact_source() == KASLD_FACTS_CAPTURE,

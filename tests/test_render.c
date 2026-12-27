@@ -442,13 +442,8 @@ static void test_build_report(const struct summary *s, struct kasld_report *r) {
     sv->guaranteed.candidates = 1;
   }
 
-  it = stage_item(r, Q_MODULE_BASE, "Module Region Base",
-                  t_stage.virt_module_min, t_stage.virt_module_max,
-                  t_stage.virt_module_slots, 0, 0);
-  /* From `module_band`, as the orchestrator states it. */
-  it->has_band = 1;
-  it->band_lo = module_band.lo;
-  it->band_hi = module_band.hi;
+  stage_item(r, Q_MODULE_BASE, "Module Region Base", t_stage.virt_module_min,
+             t_stage.virt_module_max, t_stage.virt_module_slots, 0, 0);
 }
 
 /* The Sources count on the evidence row naming `label`, and `pos` where given
@@ -489,10 +484,23 @@ static struct kasld_report_discards wrap_render_discards;
 static struct hardening_report wrap_render_hardening;
 static struct kasld_memmap wrap_render_map;
 
+/* What the collected records state, for a question asked of them directly. */
+static const struct kasld_report_facts *collected(void) {
+  static struct kasld_report_facts f;
+  kasld_report_facts_build(NULL, &module_band, &f);
+  return &f;
+}
+
+/* Build the map of a report whose windows the test staged itself. */
+static void build_memmap(struct kasld_report *rep, struct kasld_memmap *mm) {
+  rep->facts = *collected();
+  kasld_memmap_build(rep, mm);
+}
+
 /* Add the sections built from the collected records and the environment. */
 static const struct kasld_report *stage_report_sections(void) {
   kasld_report_facts_build(kasld_env.have_uts ? kasld_env.uts.machine : NULL,
-                           &wrap_render_rep.facts);
+                           &module_band, &wrap_render_rep.facts);
   if (t_stage.default_base)
     wrap_render_rep.facts.default_base = t_stage.default_base;
   kasld_report_components_build(comp_logs, num_components, scalar_facts,
@@ -3126,7 +3134,7 @@ static void test_memmap_places_image_sections(void) {
   push_image_section(KASLD_TYPE_PHYS, REGION_KERNEL_DATA, pb + 0x200000ul,
                      pb + 0x2ffffful);
 
-  kasld_memmap_build(&rep, &mm);
+  build_memmap(&rep, &mm);
   TH_CHECK(vm->n_parts == 3);
   TH_CHECK(vm->parts[0].addr == vb && !vm->parts[0].derived);
   TH_CHECK(vm->parts[1].region == REGION_KERNEL_DATA);
@@ -3139,17 +3147,17 @@ static void test_memmap_places_image_sections(void) {
 
   /* An unproven base on either side places nothing. */
   report_image_bases(&rep, vb, vb, pb, pb + 0x1000000ul);
-  kasld_memmap_build(&rep, &mm);
+  build_memmap(&rep, &mm);
   TH_CHECK(vm->n_parts == 0);
   report_image_bases(&rep, vb, vb + 0x1000000ul, pb, pb);
-  kasld_memmap_build(&rep, &mm);
+  build_memmap(&rep, &mm);
   TH_CHECK(vm->n_parts == 0);
   report_image_bases(&rep, vb, vb, pb, pb);
 
   /* Two sources disagreeing about data leave bss alone placed. */
   push_image_section(KASLD_TYPE_PHYS, REGION_KERNEL_DATA, pb + 0x210000ul,
                      pb + 0x2fffffful);
-  kasld_memmap_build(&rep, &mm);
+  build_memmap(&rep, &mm);
   TH_CHECK(vm->n_parts == 2 && vm->parts[1].region == REGION_KERNEL_BSS);
 
   /* Further from the base than an image can reach: not one piece. */
@@ -3157,7 +3165,7 @@ static void test_memmap_places_image_sections(void) {
   push_image_section(KASLD_TYPE_PHYS, REGION_KERNEL_DATA,
                      pb + KASLD_MAX_IMAGE_SIZE,
                      pb + KASLD_MAX_IMAGE_SIZE + 0xffful);
-  kasld_memmap_build(&rep, &mm);
+  build_memmap(&rep, &mm);
   TH_CHECK(vm->n_parts == 0);
 
   reset_results();
@@ -3184,7 +3192,7 @@ static void test_memmap_regions_take_their_own_windows(void) {
   t_base.virt_max = base + step * 9;
   memset(&rep, 0, sizeof(rep));
   test_build_report(&s, &rep);
-  kasld_memmap_build(&rep, &mm);
+  build_memmap(&rep, &mm);
 
   for (int i = 0; i < mm.virt.n_regions; i++) {
     const struct kasld_vregion *r = &mm.virt.regions[i];
@@ -3215,7 +3223,7 @@ static void test_memmap_drops_text_below_the_base_floor(void) {
   report_image_bases(&rep, vb, vb + step * 2, 0, 0);
   map_test_push(REGION_KERNEL_IMAGE, vb - step * 8);
   map_test_push(REGION_KERNEL_TEXT, vb + step * 3);
-  kasld_memmap_build(&rep, &mm);
+  build_memmap(&rep, &mm);
   TH_CHECK(mm.virt.regions[1].id == VR_KERNEL_IMAGE);
   TH_CHECK(mm.virt.regions[1].start == vb);
   TH_CHECK(mm.virt.regions[1].leak_lo == vb + step * 3);
@@ -3227,13 +3235,13 @@ static void test_memmap_drops_text_below_the_base_floor(void) {
   map_test_push(REGION_KERNEL_TEXT, vb - step * 8);
   results[0].hi = vb + step;
   results[0].set_mask |= HI_SET;
-  kasld_memmap_build(&rep, &mm);
+  build_memmap(&rep, &mm);
   TH_CHECK(mm.virt.regions[1].leak_lo == vb + step);
 
   /* With nothing else seen, the band states no leak at all. */
   reset_results();
   map_test_push(REGION_KERNEL_IMAGE, vb - step * 8);
-  kasld_memmap_build(&rep, &mm);
+  build_memmap(&rep, &mm);
   TH_CHECK(mm.virt.regions[1].leak_lo == 0 && !mm.virt.regions[1].occupied);
 
   reset_results();
@@ -4655,9 +4663,9 @@ static void test_render_text_marks_a_stale_address(void) {
                          "probe_live");
   /* One end of the address space or the other is no kernel address. */
   struct result *stale = stage_directmap_sample(0, "probe_stale");
-  if (in_bounds(stale))
+  if (in_bounds(collected(), stale))
     stale->sample = ULONG_MAX;
-  TH_CHECK(!in_bounds(stale));
+  TH_CHECK(!in_bounds(collected(), stale));
   /* A region with nothing else to show has no block. */
   struct result *alone = push_result();
   *alone = *stale;
@@ -4707,7 +4715,7 @@ static void test_render_json_groups_and_derived(void) {
   stage_directmap_sample(layout.virt_kernel_vas_start + 0x1000000ul,
                          "probe_live");
   struct result *stale = stage_directmap_sample(0, "probe_stale");
-  if (in_bounds(stale))
+  if (in_bounds(collected(), stale))
     stale->sample = ULONG_MAX;
   struct result *alone = push_result();
   *alone = *stale;
@@ -4805,23 +4813,29 @@ static void test_section_records_and_sources(void) {
   stage_ram_record(0x400000ul, "probe_other")->region = REGION_INITRD;
   stage_ram_record(0x500000ul, "probe_virt")->type = KASLD_TYPE_VIRT;
 
-  TH_CHECK(section_records(KASLD_TYPE_PHYS, "dram", REGION_RAM, in) == 3);
+  TH_CHECK(section_records(collected(), KASLD_TYPE_PHYS, "dram", REGION_RAM,
+                           in) == 3);
   TH_CHECK(in[0]->lo == 0x100000ul && in[1]->lo == 0x200000ul &&
            in[2]->lo == 0x300000ul);
-  TH_CHECK(section_records(KASLD_TYPE_PHYS, "dram", REGION_UNKNOWN, in) == 4);
-  TH_CHECK(section_records(KASLD_TYPE_PHYS, "text", REGION_UNKNOWN, in) == 0);
+  TH_CHECK(section_records(collected(), KASLD_TYPE_PHYS, "dram", REGION_UNKNOWN,
+                           in) == 4);
+  TH_CHECK(section_records(collected(), KASLD_TYPE_PHYS, "text", REGION_UNKNOWN,
+                           in) == 0);
 
-  TH_CHECK(section_sources(KASLD_TYPE_PHYS, "dram", REGION_RAM, &from) == 3);
+  TH_CHECK(section_sources(collected(), KASLD_TYPE_PHYS, "dram", REGION_RAM,
+                           &from) == 3);
   TH_CHECK(origin_set_count(&from) == 3);
   TH_CHECK(!origin_set_has(&from, test_origin("probe_other")));
-  TH_CHECK(section_sources(KASLD_TYPE_PHYS, "text", REGION_UNKNOWN, &from) ==
-           0);
+  TH_CHECK(section_sources(collected(), KASLD_TYPE_PHYS, "text", REGION_UNKNOWN,
+                           &from) == 0);
   TH_CHECK(origin_set_count(&from) == 0);
 
   /* A record of no region is out of bounds whatever its address. */
   stage_ram_record(0x600000ul, "probe_nowhere")->region = REGION_UNKNOWN;
-  TH_CHECK(section_records(KASLD_TYPE_PHYS, "", REGION_UNKNOWN, in) == 1);
-  TH_CHECK(section_sources(KASLD_TYPE_PHYS, "", REGION_UNKNOWN, &from) == 0);
+  TH_CHECK(section_records(collected(), KASLD_TYPE_PHYS, "", REGION_UNKNOWN,
+                           in) == 1);
+  TH_CHECK(section_sources(collected(), KASLD_TYPE_PHYS, "", REGION_UNKNOWN,
+                           &from) == 0);
   TH_CHECK(origin_set_count(&from) == 0);
 }
 
@@ -4843,20 +4857,22 @@ static void test_section_evidence(void) {
 
   reset_results();
   reset_comp_logs();
-  section_evidence(KASLD_TYPE_PHYS, "dram", REGION_RAM, &ev);
+  section_evidence(collected(), KASLD_TYPE_PHYS, "dram", REGION_RAM, &ev);
   TH_CHECK(!ev.edge && !ev.sample);
-  TH_CHECK(!section_edge_addr(KASLD_TYPE_PHYS, "dram", REGION_RAM, &at));
+  TH_CHECK(!section_edge_addr(collected(), KASLD_TYPE_PHYS, "dram", REGION_RAM,
+                              &at));
 
   stage_ram_sample(0x500000ul, "probe_weak")->conf = CONF_HEURISTIC;
   stage_ram_sample(0x400000ul, "probe_first");
   stage_ram_sample(0x300000ul, "probe_second");
-  section_evidence(KASLD_TYPE_PHYS, "dram", REGION_RAM, &ev);
+  section_evidence(collected(), KASLD_TYPE_PHYS, "dram", REGION_RAM, &ev);
   TH_CHECK(!ev.edge && origin_set_count(&ev.edge_sources) == 0);
   /* The strongest stands for the kind, the first of those that tie. */
   TH_CHECK(ev.sample && ev.sample->sample == 0x400000ul);
   TH_CHECK(ev.sample_lo == 0x300000ul && ev.sample_hi == 0x500000ul);
   TH_CHECK(origin_set_count(&ev.sample_sources) == 3);
-  TH_CHECK(!section_edge_addr(KASLD_TYPE_PHYS, "dram", REGION_RAM, &at));
+  TH_CHECK(!section_edge_addr(collected(), KASLD_TYPE_PHYS, "dram", REGION_RAM,
+                              &at));
 
   stage_ram_record(0x100000ul, "probe_guess")->conf = CONF_HEURISTIC;
   stage_ram_record(0x200000ul, "probe_first");
@@ -4867,21 +4883,22 @@ static void test_section_evidence(void) {
   /* Another region of the section, and the same region of the other type. */
   stage_ram_record(0x600000ul, "probe_other")->region = REGION_INITRD;
   stage_ram_sample(0x700000ul, "probe_virt")->type = KASLD_TYPE_VIRT;
-  section_evidence(KASLD_TYPE_PHYS, "dram", REGION_RAM, &ev);
+  section_evidence(collected(), KASLD_TYPE_PHYS, "dram", REGION_RAM, &ev);
   TH_CHECK(ev.edge && ev.edge->lo == 0x200000ul);
   TH_CHECK(origin_set_count(&ev.edge_sources) == 3);
   TH_CHECK(!origin_set_has(&ev.edge_sources, test_origin("probe_other")));
   TH_CHECK(ev.sample_lo == 0x300000ul && ev.sample_hi == 0x500000ul);
   TH_CHECK(origin_set_count(&ev.sample_sources) == 3);
-  TH_CHECK(section_edge_addr(KASLD_TYPE_PHYS, "dram", REGION_RAM, &at));
+  TH_CHECK(
+      section_edge_addr(collected(), KASLD_TYPE_PHYS, "dram", REGION_RAM, &at));
   TH_CHECK(at == 0x200000ul);
-  section_evidence(KASLD_TYPE_PHYS, "dram", REGION_UNKNOWN, &ev);
+  section_evidence(collected(), KASLD_TYPE_PHYS, "dram", REGION_UNKNOWN, &ev);
   TH_CHECK(origin_set_has(&ev.edge_sources, test_origin("probe_other")));
 
   /* A record out of bounds establishes nothing. */
   reset_results();
   stage_ram_record(0x100000ul, "probe_nowhere")->region = REGION_UNKNOWN;
-  section_evidence(KASLD_TYPE_PHYS, "", REGION_UNKNOWN, &ev);
+  section_evidence(collected(), KASLD_TYPE_PHYS, "", REGION_UNKNOWN, &ev);
   TH_CHECK(!ev.edge && !ev.sample);
 }
 
@@ -4892,15 +4909,15 @@ static void test_section_regions(void) {
 
   reset_results();
   reset_comp_logs();
-  TH_CHECK(section_regions(KASLD_TYPE_PHYS, "dram", in) == 0);
+  TH_CHECK(section_regions(collected(), KASLD_TYPE_PHYS, "dram", in) == 0);
   stage_ram_record(0x900000ul, "probe")->region = REGION_INITRD;
   stage_ram_record(0x800000ul, "probe")->type = KASLD_TYPE_VIRT;
   stage_ram_record(0x700000ul, "probe")->region = REGION_MMIO;
   stage_ram_record(0x200000ul, "probe");
   stage_ram_record(0x100000ul, "probe")->region = REGION_INITRD;
-  TH_CHECK(section_regions(KASLD_TYPE_PHYS, "dram", in) == 2);
+  TH_CHECK(section_regions(collected(), KASLD_TYPE_PHYS, "dram", in) == 2);
   TH_CHECK(in[0] == REGION_INITRD && in[1] == REGION_RAM);
-  TH_CHECK(section_regions(KASLD_TYPE_PHYS, "mmio", in) == 1);
+  TH_CHECK(section_regions(collected(), KASLD_TYPE_PHYS, "mmio", in) == 1);
   TH_CHECK(in[0] == REGION_MMIO);
 }
 
@@ -5475,7 +5492,7 @@ static void test_report_facts(void) {
   stage_likely_reset();
   num_scalar_facts = 0;
   memset(&f, 0xff, sizeof(f)); /* the builder clears what it is given */
-  kasld_report_facts_build(NULL, &f);
+  kasld_report_facts_build(NULL, &module_band, &f);
   TH_CHECK(f.machine == NULL);
   TH_CHECK(f.page_size ==
            (PAGE_SIZE_KNOWN_AT_BUILD ? (unsigned long)PAGE_SIZE_MIN : 0));
@@ -5531,7 +5548,7 @@ static void test_report_facts(void) {
   scalar_facts[5].fact = SF_TEXT_ORDER;
   scalar_facts[5].value = TEXT_ORDER_STATIC;
   num_scalar_facts = 6;
-  kasld_report_facts_build("testarch", &f);
+  kasld_report_facts_build("testarch", &module_band, &f);
   TH_CHECK(strcmp(f.machine, "testarch") == 0);
   TH_CHECK(f.page_size == (unsigned long)PAGE_SIZE_MAX);
   TH_CHECK(f.struct_page_bytes == 64);
@@ -5540,7 +5557,7 @@ static void test_report_facts(void) {
   TH_CHECK(f.has_ram && f.ram_lo == 0 && f.ram_hi == 0x5ffffffful);
   TH_CHECK(f.results == results && f.n_results == 3 && f.n_derived == 0);
   results[1].conf = CONF_DERIVED;
-  kasld_report_facts_build("testarch", &f);
+  kasld_report_facts_build("testarch", &module_band, &f);
   TH_CHECK(f.n_results == 3 && f.n_derived == 1);
 
   /* The line prints those facts, and the run's own record of the machine. */
@@ -6368,7 +6385,9 @@ static void test_render_text_kernel_region_promotion(void) {
 
 static void wrap_readout_leaks(void *arg) {
   (void)arg;
-  readout_print_leaks(&out_style);
+  static struct kasld_report rep;
+  rep.facts = *collected();
+  readout_print_leaks(&rep, &out_style);
 }
 
 /* A directmap finding built from distinct interior samples plus a coexisting
@@ -6473,8 +6492,8 @@ static void test_section_consensus_lowest_among_ties(void) {
     r->method_set = 1u << KM_PARSED;
   }
   /* All three pass in_bounds, being above PAGE_OFFSET. */
-  TH_CHECK(section_consensus(KASLD_TYPE_VIRT, "directmap", REGION_UNKNOWN) ==
-           lo);
+  TH_CHECK(section_consensus(collected(), KASLD_TYPE_VIRT, "directmap",
+                             REGION_UNKNOWN) == lo);
 }
 
 static void test_section_consensus_prefers_pos_base(void) {
@@ -6507,8 +6526,8 @@ static void test_section_consensus_prefers_pos_base(void) {
   add_origin(r_base, "synth");
   r_base->method_set = 1u << KM_PARSED;
 
-  TH_CHECK(section_consensus(KASLD_TYPE_VIRT, "text", REGION_UNKNOWN) ==
-           base_addr);
+  TH_CHECK(section_consensus(collected(), KASLD_TYPE_VIRT, "text",
+                             REGION_UNKNOWN) == base_addr);
 }
 
 static void test_section_consensus_higher_conf_wins(void) {
@@ -6538,14 +6557,14 @@ static void test_section_consensus_higher_conf_wins(void) {
   add_origin(r_p, "synth");
   r_p->method_set = 1u << KM_PARSED;
 
-  TH_CHECK(section_consensus(KASLD_TYPE_VIRT, "directmap", REGION_UNKNOWN) ==
-           hi_parsed);
+  TH_CHECK(section_consensus(collected(), KASLD_TYPE_VIRT, "directmap",
+                             REGION_UNKNOWN) == hi_parsed);
 }
 
 static void test_section_consensus_empty(void) {
   reset_results();
-  TH_CHECK(section_consensus(KASLD_TYPE_VIRT, "directmap", REGION_UNKNOWN) ==
-           0);
+  TH_CHECK(section_consensus(collected(), KASLD_TYPE_VIRT, "directmap",
+                             REGION_UNKNOWN) == 0);
 }
 
 /* The "dram" section bundles multiple regions (ram, initrd, crashkernel,
@@ -6575,14 +6594,14 @@ static void test_section_consensus_per_subgroup_scope(void) {
   ck->set_mask = SAMPLE_SET;
 
   /* Section-wide pick: layer 2 prefers POS_BASE → initrd record wins. */
-  TH_CHECK(section_consensus(KASLD_TYPE_PHYS, "dram", REGION_UNKNOWN) ==
-           0x6300000ul);
+  TH_CHECK(section_consensus(collected(), KASLD_TYPE_PHYS, "dram",
+                             REGION_UNKNOWN) == 0x6300000ul);
   /* Subgroup pick on crashkernel: scoped to that region only. */
-  TH_CHECK(section_consensus(KASLD_TYPE_PHYS, "dram", REGION_CRASHKERNEL) ==
-           0x20000000ul);
+  TH_CHECK(section_consensus(collected(), KASLD_TYPE_PHYS, "dram",
+                             REGION_CRASHKERNEL) == 0x20000000ul);
   /* Subgroup pick on initrd: scoped to that region only. */
-  TH_CHECK(section_consensus(KASLD_TYPE_PHYS, "dram", REGION_INITRD) ==
-           0x6300000ul);
+  TH_CHECK(section_consensus(collected(), KASLD_TYPE_PHYS, "dram",
+                             REGION_INITRD) == 0x6300000ul);
 }
 
 static void test_render_json_with_memory_kaslr(void) {
@@ -7507,24 +7526,27 @@ static void test_section_interior_only_and_conflicts(void) {
    * conflict. */
   stage_vt_interior(vt + 0x1000, "comp_a");
   stage_vt_interior(vt + 0x5000, "comp_b");
-  TH_CHECK(section_is_interior_only(KASLD_TYPE_VIRT, sec, REGION_UNKNOWN) == 1);
-  TH_CHECK(section_source_count(KASLD_TYPE_VIRT, sec, REGION_UNKNOWN) == 2);
-  section_consensus_info(KASLD_TYPE_VIRT, sec, REGION_UNKNOWN, &bm, &ns, &nc,
-                         &io);
+  TH_CHECK(section_is_interior_only(collected(), KASLD_TYPE_VIRT, sec,
+                                    REGION_UNKNOWN) == 1);
+  TH_CHECK(section_source_count(collected(), KASLD_TYPE_VIRT, sec,
+                                REGION_UNKNOWN) == 2);
+  section_consensus_info(collected(), KASLD_TYPE_VIRT, sec, REGION_UNKNOWN, &bm,
+                         &ns, &nc, &io);
   TH_CHECK(io == 1 && ns == 2 && nc == 0);
 
   /* Add a base from a third component: no longer interior-only, still no
    * conflict (a base and interior samples above it agree), 3 sources. */
   stage_vt_base(vt, "comp_c");
-  TH_CHECK(section_is_interior_only(KASLD_TYPE_VIRT, sec, REGION_UNKNOWN) == 0);
-  section_consensus_info(KASLD_TYPE_VIRT, sec, REGION_UNKNOWN, &bm, &ns, &nc,
-                         &io);
+  TH_CHECK(section_is_interior_only(collected(), KASLD_TYPE_VIRT, sec,
+                                    REGION_UNKNOWN) == 0);
+  section_consensus_info(collected(), KASLD_TYPE_VIRT, sec, REGION_UNKNOWN, &bm,
+                         &ns, &nc, &io);
   TH_CHECK(io == 0 && ns == 3 && nc == 0);
 
   /* A second, differing base is a genuine disagreement: one conflict. */
   stage_vt_base(vt + 0x100000, "comp_d");
-  section_consensus_info(KASLD_TYPE_VIRT, sec, REGION_UNKNOWN, &bm, &ns, &nc,
-                         &io);
+  section_consensus_info(collected(), KASLD_TYPE_VIRT, sec, REGION_UNKNOWN, &bm,
+                         &ns, &nc, &io);
   TH_CHECK(io == 0 && nc == 1);
 
   reset_results();

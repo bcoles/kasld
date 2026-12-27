@@ -89,7 +89,7 @@ for f in src/render.c src/render/*.c; do
   if [ "$n" -gt "$want" ]; then
     printf '  FAIL: %s acquires %s target facts, allowed %s\n' "$f" "$n" "$want"
     printf '        the run acquires; the renderer formats. Read it from the\n'
-    printf '        summary, the report model or kasld_env.\n'
+    printf '        report model.\n'
     fail=1
   elif [ "$n" -lt "$want" ]; then
     printf '  FAIL: %s now acquires %s, allowed %s — lower the allowance\n' \

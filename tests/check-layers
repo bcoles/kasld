@@ -5,9 +5,8 @@
 # and calls or reads another file's symbols only where its layer may use that
 # one's: the engine and the model never reach into orchestration, and a renderer
 # draws from the model alone. Read from the compiled objects, so a reference
-# made through a macro or an inline function counts as the reference it is. The
-# references that still cross a layer are listed by name; a new one fails, and
-# so does a listed one that is gone
+# made through a macro or an inline function counts as the reference it is.
+# There is no list of exceptions
 #
 # -- end of published summary (docs/testing.md) --
 #
@@ -62,7 +61,8 @@ render render/markdown render/oneline render/text
 orchestration orchestrator self_exec
 '
 
-# "<layer> <layer it may use>...". A layer always uses itself.
+# "<layer> <layer it may use>...". A layer always uses itself. Where a crossing
+# turns out to be right, this is what is wrong.
 MAY_USE='
 vocabulary
 acquisition vocabulary
@@ -70,14 +70,6 @@ engine vocabulary
 model vocabulary acquisition engine
 render vocabulary model
 orchestration vocabulary acquisition engine model render
-'
-
-# References that cross a layer, as "<from> <to> <symbol>...". Each is one still
-# to be moved, not one that was reviewed and accepted: if a crossing turns out
-# to be right, the layer rule above is what is wrong. A pair may span lines.
-ALLOW='
-environment orchestrator kasld_env
-section_query orchestrator module_band result_in_bounds
 '
 
 NM=${NM:-nm}
@@ -142,7 +134,6 @@ fi
 
 printf '%s\n' "$LAYERS" >"$tmp/layers"
 printf '%s\n' "$MAY_USE" >"$tmp/may"
-printf '%s\n' "$ALLOW" >"$tmp/allow"
 
 awk '
   FILENAME ~ /\/layers$/ {
@@ -154,8 +145,6 @@ awk '
   }
   FILENAME ~ /\/may$/   { for (i = 2; i <= NF; i++) may[$1, $i] = 1
                           uses[$1] = $0; sub(/^[^ ]* */, "", uses[$1]); next }
-  FILENAME ~ /\/allow$/ { for (i = 3; i <= NF; i++) allow[$1 " " $2 " " $i] = 1
-                          next }
   FILENAME ~ /\/objects$/ {
     unit[$1] = $2
     if (!($2 in present)) nunits++
@@ -186,23 +175,13 @@ awk '
       to = owner[sym]; nref++
       lf = layer[from]; lt = layer[to]
       if (lf == "" || lt == "" || lf == lt || (lf, lt) in may) continue
-      k = from " " to " " sym
-      if (k in allow) { used[k] = 1; nleft++; continue }
       bad("src/" from ".c (" lf ") uses " sym " from src/" to ".c (" lt ")",
           lf " may use: " (uses[lf] == "" ? "nothing" : uses[lf]))
     }
-    for (k in allow)
-      if (!(k in used)) {
-        split(k, a, " ")
-        bad("ALLOW lists " a[3] " from " a[2] " in " a[1] \
-              ", which does not cross a layer",
-            "remove it, so the list names exactly what is left")
-      }
-    printf "%d %d %d\n", nunits, nref, nleft > counts
+    printf "%d %d\n", nunits, nref > counts
     exit (nbad > 0)
   }
-' counts="$tmp/counts" "$tmp/layers" "$tmp/may" "$tmp/allow" "$tmp/objects" \
-  "$tmp/syms" >"$tmp/out"
+' counts="$tmp/counts" "$tmp/layers" "$tmp/may" "$tmp/objects" "$tmp/syms" >"$tmp/out"
 rc=$?
 
 if [ "$rc" -ne 0 ]; then
@@ -210,5 +189,5 @@ if [ "$rc" -ne 0 ]; then
   guard_fail "a file reaches a layer it may not use, or the lists here are out of step"
   exit 1
 fi
-read -r nunits nref nleft <"$tmp/counts"
-guard_ok "$nunits units, every rule counted as one; $nref references between them, $nleft left to move"
+read -r nunits nref <"$tmp/counts"
+guard_ok "$nunits units, every rule counted as one; $nref references between them"

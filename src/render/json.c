@@ -167,13 +167,13 @@ static void render_component_meta_json(const struct component_meta *m) {
 static void render_json_group(const struct kasld_report *rep,
                               enum kasld_addr_type gt, const char *gs,
                               enum kasld_region gr) {
-  unsigned long consensus = section_consensus(gt, gs, gr);
+  unsigned long consensus = section_consensus(&rep->facts, gt, gs, gr);
   unsigned long lo, hi;
-  section_range(gt, gs, gr, &lo, &hi);
+  section_range(&rep->facts, gt, gs, gr, &lo, &hi);
 
   const char *bm;
   int ns, nc, io;
-  section_consensus_info(gt, gs, gr, &bm, &ns, &nc, &io);
+  section_consensus_info(&rep->facts, gt, gs, gr, &bm, &ns, &nc, &io);
 
   printf("    {\n");
   printf("      \"type\": \"%c\",\n", kasld_type_wire(gt));
@@ -242,7 +242,8 @@ static void render_json_group(const struct kasld_report *rep,
         }
     }
     printf("],\n");
-    printf("          \"valid\": %s\n", in_bounds(r) ? "true" : "false");
+    printf("          \"valid\": %s\n",
+           in_bounds(&rep->facts, r) ? "true" : "false");
     printf("        }");
   }
   printf("\n      ]\n");
@@ -1022,10 +1023,12 @@ void render_json(const struct kasld_report *rep,
   for (size_t t = 0; t < sizeof(type_order) / sizeof(type_order[0]); t++) {
     for (int si = 0; section_order[si]; si++) {
       enum kasld_region in[REGION__COUNT];
-      const int n = section_regions(type_order[t], section_order[si], in);
+      const int n =
+          section_regions(&rep->facts, type_order[t], section_order[si], in);
       for (int k = 0; k < n; k++) {
         struct origin_set from;
-        if (!section_sources(type_order[t], section_order[si], in[k], &from))
+        if (!section_sources(&rep->facts, type_order[t], section_order[si],
+                             in[k], &from))
           continue;
         if (!first_group)
           printf(",\n");

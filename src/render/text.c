@@ -74,10 +74,10 @@ static void print_group(const struct kasld_report *rep,
     return;
 
   const struct result *in[MAX_RESULTS];
-  const int n_in = section_records(type, section, region, in);
+  const int n_in = section_records(&rep->facts, type, section, region, in);
   int valid_count = 0;
   for (int k = 0; k < n_in; k++)
-    valid_count += in_bounds(in[k]);
+    valid_count += in_bounds(&rep->facts, in[k]);
   if (!valid_count)
     return;
 
@@ -114,7 +114,7 @@ static void print_group(const struct kasld_report *rep,
 
     unsigned long a = anchor_addr(r);
 
-    const int live = in_bounds(r);
+    const int live = in_bounds(&rep->facts, r);
     printf("  %s0x%016lx%s  %s%s %s(", style_color(st, live ? C_GREEN : C_RED),
            a, style_color(st, C_RESET), rn, pos_note(r),
            style_color(st, C_DIM));
@@ -140,7 +140,8 @@ static void print_group(const struct kasld_report *rep,
   if (n_addrs == 1) {
     const char *bm;
     int ns, nc, io;
-    section_consensus_info(type, section, region, &bm, &ns, &nc, &io);
+    section_consensus_info(&rep->facts, type, section, region, &bm, &ns, &nc,
+                           &io);
     /* A lone interior sample is a point inside the region, not its base — say
      * so, rather than presenting it as the resolved address. */
     printf("  %s==>%s 0x%016lx  %s(method: %s, %s%d source%s)%s\n",
@@ -150,7 +151,8 @@ static void print_group(const struct kasld_report *rep,
   } else if (n_addrs > 1) {
     const char *bm;
     int ns, nc, io;
-    section_consensus_info(type, section, region, &bm, &ns, &nc, &io);
+    section_consensus_info(&rep->facts, type, section, region, &bm, &ns, &nc,
+                           &io);
     char hbuf[32];
     unsigned long span = addrs[n_addrs - 1] - addrs[0];
     if (io) {
@@ -166,7 +168,8 @@ static void print_group(const struct kasld_report *rep,
              ns == 1 ? "" : "s", human_size(span, hbuf, sizeof(hbuf)),
              style_color(st, C_RESET));
     } else {
-      unsigned long consensus = section_consensus(type, section, region);
+      unsigned long consensus =
+          section_consensus(&rep->facts, type, section, region);
       /* nc is a genuine competing-base count (0 for the multi-segment dram/mmio
        * coverings and for corroborating interior/top records), so it is printed
        * only when a real disagreement exists. */
@@ -406,11 +409,11 @@ static void render_derived_text(const struct kasld_report *rep) {
       char nb[KASLD_DECIMAL_MAX];
       printf("  %-24s0x%016lx - 0x%016lx  (~%s slots, %s)%s\n", label, r->lo,
              r->hi, kasld_decimal(slots, nb, sizeof(nb)), result_method(r),
-             in_bounds(r) ? "" : " [stale]");
+             in_bounds(&rep->facts, r) ? "" : " [stale]");
     } else {
       unsigned long a = anchor_addr(r);
       printf("  %-24s0x%016lx%s  (%s)%s\n", label, a, pos_note(r),
-             result_method(r), in_bounds(r) ? "" : " [stale]");
+             result_method(r), in_bounds(&rep->facts, r) ? "" : " [stale]");
     }
   }
 
@@ -433,7 +436,8 @@ static void render_derived_text(const struct kasld_report *rep) {
 static const char *const ev_hdr[] = {"Region", "Position", "Address",
                                      "Sources"};
 
-static int readout_print_leaks(const struct kasld_style *st) {
+static int readout_print_leaks(const struct kasld_report *rep,
+                               const struct kasld_style *st) {
   /* Regions worth surfacing in the headline list. */
   struct {
     enum kasld_addr_type type;
@@ -480,7 +484,7 @@ static int readout_print_leaks(const struct kasld_style *st) {
   for (int k = 0; k < n_int && nf + 1 < (int)(sizeof(found) / sizeof(found[0]));
        k++) {
     struct section_evidence ev;
-    section_evidence(interesting[k].type,
+    section_evidence(&rep->facts, interesting[k].type,
                      region_info[interesting[k].region].section_name,
                      interesting[k].region, &ev);
     origin_set_union(&all, &ev.edge_sources);
@@ -1005,7 +1009,7 @@ static void render_readout(const struct kasld_report *rep,
              style_color(st, C_RESET));
   }
 
-  readout_print_leaks(st);
+  readout_print_leaks(rep, st);
 
   /* If the kernel-text function order is non-canonical, a leaked address does
    * not generalise — warn here (the headline) before an operator applies a
@@ -1147,7 +1151,8 @@ void render_text(const struct kasld_report *rep,
   for (size_t t = 0; t < sizeof(type_order) / sizeof(type_order[0]); t++) {
     for (int si = 0; section_order[si]; si++) {
       enum kasld_region in[REGION__COUNT];
-      const int n = section_regions(type_order[t], section_order[si], in);
+      const int n =
+          section_regions(&rep->facts, type_order[t], section_order[si], in);
       for (int k = 0; k < n; k++)
         print_group(rep, type_order[t], section_order[si], in[k], st);
     }

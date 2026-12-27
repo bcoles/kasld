@@ -118,14 +118,15 @@ static void virt_bounds(const struct kasld_report *rep, unsigned long *floor,
 /* Where one address space places a section of the image, from records stating
  * an edge. Returns 0 where none does, or where two disagree about its start:
  * neither can then be preferred. `hi` is 0 where no end was stated. */
-static int section_edges(enum kasld_addr_type type, enum kasld_region region,
+static int section_edges(const struct kasld_report_facts *facts,
+                         enum kasld_addr_type type, enum kasld_region region,
                          unsigned long *lo, unsigned long *hi) {
   int found = 0;
   *lo = *hi = 0;
-  for (int i = 0; i < num_results; i++) {
-    const struct result *r = &results[i];
+  for (int i = 0; i < facts->n_results; i++) {
+    const struct result *r = &facts->results[i];
     if (r->type != type || r->region != region || !HAS_LO(r) ||
-        r->conf < CONF_PARSED || !in_bounds(r))
+        r->conf < CONF_PARSED || !in_bounds(facts, r))
       continue;
     if (found && r->lo != *lo)
       return 0;
@@ -171,9 +172,9 @@ static int locate_image_parts(const struct kasld_report *rep,
   for (size_t k = 0; k < sizeof(wanted) / sizeof(wanted[0]); k++) {
     unsigned long lo, hi, base = vbase;
     int derived = 0;
-    if (!section_edges(KASLD_TYPE_VIRT, wanted[k], &lo, &hi)) {
+    if (!section_edges(&rep->facts, KASLD_TYPE_VIRT, wanted[k], &lo, &hi)) {
       if (!base_resolved(pbase) ||
-          !section_edges(KASLD_TYPE_PHYS, wanted[k], &lo, &hi))
+          !section_edges(&rep->facts, KASLD_TYPE_PHYS, wanted[k], &lo, &hi))
         continue;
       base = pbase->guaranteed.lo;
       derived = 1;
@@ -317,8 +318,8 @@ static struct kasld_vregion directmap_region(const struct kasld_report *rep) {
   /* The section also carries vmalloc, vmemmap and addresses known only to lie
    * below the image, none of which show where the direct map is, so the band
    * takes the records whose source named the direct map. */
-  section_range(KASLD_TYPE_VIRT, "directmap", REGION_DIRECTMAP, &r.leak_lo,
-                &r.leak_hi);
+  section_range(&rep->facts, KASLD_TYPE_VIRT, "directmap", REGION_DIRECTMAP,
+                &r.leak_lo, &r.leak_hi);
   r.base = kasld_report_find(rep, Q_PAGE_OFFSET);
 
   /* The floor is the low edge of the engine's window, which is the base itself
@@ -351,12 +352,12 @@ static struct kasld_vregion directmap_region(const struct kasld_report *rep) {
 static struct kasld_vregion module_region(const struct kasld_report *rep) {
   struct kasld_vregion r = {.id = VR_MODULES, .parent = VR_NONE};
 
-  section_range(KASLD_TYPE_VIRT, "module", REGION_UNKNOWN, &r.leak_lo,
-                &r.leak_hi);
+  section_range(&rep->facts, KASLD_TYPE_VIRT, "module", REGION_UNKNOWN,
+                &r.leak_lo, &r.leak_hi);
   r.base = kasld_report_find(rep, Q_MODULE_BASE);
   r.base_known = base_resolved(r.base);
   r.occupied = r.leak_lo != 0;
-  if (!r.base || !r.base->has_band)
+  if (!r.base)
     return r;
 
   /* The band covers every address a module may occupy, wherever one has been
@@ -364,8 +365,8 @@ static struct kasld_vregion module_region(const struct kasld_report *rep) {
    * the band as well: the band's own floor is the lowest any admitted
    * configuration uses. */
   unsigned long base_floor = kasld_report_proven(r.base)->lo;
-  r.start = r.base->band_lo;
-  r.end = r.base->band_hi;
+  r.start = rep->facts.modules.lo;
+  r.end = rep->facts.modules.hi;
   if (base_floor > r.start && base_floor <= r.end)
     r.start = base_floor;
   return r;
@@ -380,8 +381,8 @@ static struct kasld_vregion image_region(const struct kasld_report *rep) {
   r.base_known = base_resolved(r.base);
   /* Nothing in the image lies below its base, so a text record under the base's
    * proven floor is wrong about where it is and must not stretch the band. */
-  section_range_above(KASLD_TYPE_VIRT, "text", REGION_UNKNOWN, r.start,
-                      &r.leak_lo, &r.leak_hi);
+  section_range_above(&rep->facts, KASLD_TYPE_VIRT, "text", REGION_UNKNOWN,
+                      r.start, &r.leak_lo, &r.leak_hi);
   r.occupied = r.leak_lo != 0 || r.base_known;
   return r;
 }
@@ -395,12 +396,14 @@ static int place_memory_regions(const struct kasld_report *rep,
                                 unsigned long dmap_base,
                                 struct kasld_virt_map *out) {
   unsigned long vm_lo, vm_hi, vmm_lo, vmm_hi, any_lo, any_hi;
-  section_range(KASLD_TYPE_VIRT, "directmap", REGION_VMALLOC, &vm_lo, &vm_hi);
-  section_range(KASLD_TYPE_VIRT, "directmap", REGION_VMEMMAP, &vmm_lo, &vmm_hi);
+  section_range(&rep->facts, KASLD_TYPE_VIRT, "directmap", REGION_VMALLOC,
+                &vm_lo, &vm_hi);
+  section_range(&rep->facts, KASLD_TYPE_VIRT, "directmap", REGION_VMEMMAP,
+                &vmm_lo, &vmm_hi);
   /* An address classified only by falling below the image may belong to any of
    * the three, so it is evidence about none of them in particular. */
-  section_range(KASLD_TYPE_VIRT, "directmap", REGION_DIRECTMAP_BAND, &any_lo,
-                &any_hi);
+  section_range(&rep->facts, KASLD_TYPE_VIRT, "directmap",
+                REGION_DIRECTMAP_BAND, &any_lo, &any_hi);
 
   /* The report carries these two only where the architecture randomizes them,
    * which is where the three share a span. */
@@ -636,12 +639,14 @@ static int states_boundary(const struct result *r,
 
 /* A marker's consensus address: the lowest of the bases seen, or the highest of
  * the tops. Returns 0 where no record states the edge. */
-static int boundary_addr(const struct boundary_marker *m, unsigned long *out) {
+static int boundary_addr(const struct kasld_report_facts *facts,
+                         const struct boundary_marker *m, unsigned long *out) {
   int top = m->edge == BE_HI, found = 0;
 
-  for (int i = 0; i < num_results; i++) {
-    const struct result *r = &results[i];
-    if (r->type != KASLD_TYPE_PHYS || !in_bounds(r) || !states_boundary(r, m))
+  for (int i = 0; i < facts->n_results; i++) {
+    const struct result *r = &facts->results[i];
+    if (r->type != KASLD_TYPE_PHYS || !in_bounds(facts, r) ||
+        !states_boundary(r, m))
       continue;
     unsigned long a = top ? r->hi : r->lo;
     if (!found || (top ? a > *out : a < *out))
@@ -658,9 +663,10 @@ static void add_point(struct kasld_phys_map *out, struct kasld_phys_point p) {
 
 /* Every physical address the map shows, highest first: the image, the boundary
  * markers, then one entry per remaining address. */
-static void collect_phys_points(struct kasld_phys_map *out) {
+static void collect_phys_points(const struct kasld_report_facts *facts,
+                                struct kasld_phys_map *out) {
   unsigned long addr =
-      section_consensus(KASLD_TYPE_PHYS, "text", REGION_UNKNOWN);
+      section_consensus(facts, KASLD_TYPE_PHYS, "text", REGION_UNKNOWN);
   if (addr)
     add_point(out, (struct kasld_phys_point){.addr = addr,
                                              .marker = "kernel",
@@ -669,7 +675,7 @@ static void collect_phys_points(struct kasld_phys_map *out) {
 
   for (int b = 0; b < N_BOUNDARY_MARKERS; b++) {
     const struct boundary_marker *m = &boundary_markers[b];
-    if (boundary_addr(m, &addr))
+    if (boundary_addr(facts, m, &addr))
       add_point(out, (struct kasld_phys_point){.addr = addr,
                                                .marker = m->label,
                                                .region = m->region,
@@ -681,9 +687,9 @@ static void collect_phys_points(struct kasld_phys_map *out) {
    * belong here have open VAS (static_vas={0,ULONG_MAX}); virtual-only regions
    * have a kernel-VAS-bounded static_vas/derive_vas that rejects sub-ULONG_MAX
    * physical addresses. */
-  for (int i = 0; i < num_results; i++) {
-    const struct result *r = &results[i];
-    if (r->type != KASLD_TYPE_PHYS || !in_bounds(r))
+  for (int i = 0; i < facts->n_results; i++) {
+    const struct result *r = &facts->results[i];
+    if (r->type != KASLD_TYPE_PHYS || !in_bounds(facts, r))
       continue;
     /* A record that states a marker's edge is already shown as that marker. One
      * on the same region that states the other edge, or only a sample, is not.
@@ -719,10 +725,10 @@ struct dram_span {
   int lo_seen, hi_seen;
 };
 
-static struct dram_span dram_edges(void) {
+static struct dram_span dram_edges(const struct kasld_report_facts *facts) {
   struct dram_span d = {.lo = 0ul, .hi = ULONG_MAX};
-  d.lo_seen = boundary_addr(&boundary_markers[BM_RAM_BASE], &d.lo);
-  d.hi_seen = boundary_addr(&boundary_markers[BM_RAM_TOP], &d.hi);
+  d.lo_seen = boundary_addr(facts, &boundary_markers[BM_RAM_BASE], &d.lo);
+  d.hi_seen = boundary_addr(facts, &boundary_markers[BM_RAM_TOP], &d.hi);
   return d;
 }
 
@@ -832,9 +838,9 @@ static void place_dram_bands(const struct kasld_report *rep,
 
 static void build_phys(const struct kasld_report *rep,
                        struct kasld_phys_map *out) {
-  struct dram_span d = dram_edges();
+  struct dram_span d = dram_edges(&rep->facts);
 
-  collect_phys_points(out);
+  collect_phys_points(&rep->facts, out);
   phys_ceiling(&d, out);
 
   /* Top to bottom. The bands outside DRAM exist only where something was seen

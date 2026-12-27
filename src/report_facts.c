@@ -55,9 +55,13 @@ static unsigned long target_page_size(void) {
 }
 
 void kasld_report_facts_build(const char *machine,
+                              const struct kasld_module_band *modules,
                               struct kasld_report_facts *out) {
   memset(out, 0, sizeof(*out));
   out->machine = machine;
+  out->modules = *modules;
+  out->results = results;
+  out->n_results = num_results;
   out->page_size = target_page_size();
   out->default_base = layout.virt_image_base_default;
   /* Unlike the page size this has no architectural answer: nothing outside the
@@ -65,13 +69,11 @@ void kasld_report_facts_build(const char *machine,
   out->struct_page_bytes = fact_stated(SF_STRUCT_PAGE_BYTES, NULL);
   const unsigned long order = fact_stated(SF_TEXT_ORDER, &out->text_order_conf);
   out->text_order = (enum kasld_text_order)order;
-  section_range(KASLD_TYPE_PHYS, "dram", REGION_UNKNOWN, &out->ram_lo,
+  section_range(out, KASLD_TYPE_PHYS, "dram", REGION_UNKNOWN, &out->ram_lo,
                 &out->ram_hi);
   /* Both edges are zero where nothing matched. Either one alone may be: memory
    * starts at physical 0 on x86 and s390. */
   out->has_ram = out->ram_lo || out->ram_hi;
-  out->results = results;
-  out->n_results = num_results;
   for (int i = 0; i < num_results; i++)
     if (results[i].conf == CONF_DERIVED)
       out->n_derived++;

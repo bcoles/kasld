@@ -1,7 +1,8 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Region-class predicates shared by the rules. Depends only on the region enum
-// in api.h. #ifndef-guarded against redefinition by internal.h.
+// Region-class predicates shared by the rules, and the band modules lie in.
+// Depends only on the region enum in api.h. #ifndef-guarded against
+// redefinition by internal.h.
 // ---
 // <bcoles@gmail.com>
 
@@ -9,6 +10,14 @@
 #define KASLD_REGIONS_H
 
 #include "api.h"
+
+/* The addresses a module may occupy, inclusive. MODULES_START/END until the
+ * engine has resolved, then the band the resolved anchor implies: on some
+ * architectures modules follow the image or PAGE_OFFSET. */
+struct kasld_module_band {
+  unsigned long lo;
+  unsigned long hi;
+};
 
 #ifndef KASLD_REGION_PREDICATES
 #define KASLD_REGION_PREDICATES 1

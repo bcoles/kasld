@@ -52,17 +52,6 @@ const char *human_size(unsigned long bytes, char *buf, size_t bufsz) {
   return buf;
 }
 
-/* -------------------------------------------------------------------------
- * Result-model helpers
- *
- * Mirror the orchestrator's anchor_addr() and the result_in_bounds()
- * convention. A merged record carries method_set (the union of its
- * contributors' methods); the single display value is the strongest method
- * present, which stays consistent with the record's resolved confidence.
- * -------------------------------------------------------------------------
- */
-/* anchor_addr() is defined as a static inline in kasld/internal.h. */
-
 /* The oracle rows' two vocabularies, defined once so no format can invent a
  * third. Both answer the same axis: `status` is the machine token, `answer` the
  * human phrasing that keeps the row readable as a reply to "Readable <path>:".

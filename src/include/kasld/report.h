@@ -23,6 +23,7 @@
 #include "constraint.h"
 #include "estimate.h"
 #include "quantity.h"
+#include "regions.h"
 
 /* How many excluded sub-ranges an item retains for display. `n_excluded` counts
  * every hole, so a format can always say how many exist even when it cannot
@@ -285,13 +286,6 @@ struct kasld_report_quantity {
    * architecture randomizes no region bases. */
   int has_unrandomized;
   unsigned long unrandomized;
-
-  /* Every address the region may occupy, inclusive. The windows above say where
-   * the region can START, so a band reaches past them. Stated for the module
-   * region, whose band is a relation to the image or to PAGE_OFFSET rather than
-   * a quantity of its own. */
-  int has_band;
-  unsigned long band_lo, band_hi;
 };
 
 /* What kind of system this is, with respect to randomization.
@@ -337,12 +331,10 @@ struct kasld_report_point {
    * value, and a denominator is known in runs that resolved no base. */
   unsigned long entropy_top;
 
-  /* The region's base un-randomized, and the band it may occupy, carried into
-   * the item as they stand. Read whether or not `present` is set. */
+  /* The region's base un-randomized, carried into the item as it stands. Read
+   * whether or not `present` is set. */
   int has_unrandomized;
   unsigned long unrandomized;
-  int has_band;
-  unsigned long band_lo, band_hi;
 };
 
 struct kasld_memmap;
@@ -373,6 +365,12 @@ struct kasld_report_facts {
    * is any, because memory can start at physical 0. */
   int has_ram;
   unsigned long ram_lo, ram_hi;
+  /* Every address a module may occupy: a relation to the image or to
+   * PAGE_OFFSET, not a quantity, and reaching past the window of the module
+   * base, which says only where the region can START. The records are checked
+   * against this band and the map draws it, so the map never draws one narrower
+   * than the addresses it lists. */
+  struct kasld_module_band modules;
   /* The records themselves, in the order they were first seen, held by
    * reference. They are what is left after merging: neither the count
    * components emitted nor a tally of distinct leaks. */
@@ -525,6 +523,7 @@ void kasld_report_build(struct kasld_resolution_view guaranteed,
  * `machine` is the caller's, NULL where it is not known, and is held by
  * reference. */
 void kasld_report_facts_build(const char *machine,
+                              const struct kasld_module_band *modules,
                               struct kasld_report_facts *out);
 
 #endif /* KASLD_REPORT_H */

@@ -58,7 +58,7 @@ static void print_summary_row(const struct kasld_report *rep,
   const char *name = group_display_name(type, section, region);
   char hbuf[32];
   struct origin_set sources;
-  if (!section_sources(type, section, region, &sources))
+  if (!section_sources(&rep->facts, type, section, region, &sources))
     return;
 
   /* What kind of address a group resolves to. A group carrying an edge
@@ -72,14 +72,15 @@ static void print_summary_row(const struct kasld_report *rep,
    * are multi-segment coverings where every segment carries its own base,
    * so the covering IS the answer and a single address would misreport
    * it. Same rule the json group objects use. */
-  int interior_only = section_is_interior_only(type, section, region);
+  int interior_only =
+      section_is_interior_only(&rep->facts, type, section, region);
   int covering = strcmp(section, "dram") == 0 || strcmp(section, "mmio") == 0;
   unsigned long lo, hi;
-  section_range(type, section, region, &lo, &hi);
+  section_range(&rep->facts, type, section, region, &lo, &hi);
 
   unsigned long edge = 0;
   int has_edge = !covering && !interior_only &&
-                 section_edge_addr(type, section, region, &edge);
+                 section_edge_addr(&rep->facts, type, section, region, &edge);
   if (has_edge)
     printf("| %s | `0x%016lx` | ", name, edge);
   else if (hi && hi != lo)
@@ -87,7 +88,7 @@ static void print_summary_row(const struct kasld_report *rep,
            human_size(hi - lo, hbuf, sizeof(hbuf)));
   else
     printf("| %s | `0x%016lx` | ", name,
-           section_consensus(type, section, region));
+           section_consensus(&rep->facts, type, section, region));
   if (origin_set_count(&sources))
     md_print_sources(rep, &sources);
   else
@@ -114,7 +115,8 @@ static void md_record_row(const struct kasld_report *rep,
   md_print_cell(r->name);
   printf(" | ");
   md_print_sources(rep, &r->origins);
-  printf(" | %s%s |\n", result_method(r), in_bounds(r) ? "" : " (stale)");
+  printf(" | %s%s |\n", result_method(r),
+         in_bounds(&rep->facts, r) ? "" : " (stale)");
 }
 
 /* The "no slide" image-base report, shared by the KASLR-unsupported and
@@ -474,7 +476,7 @@ void render_markdown(const struct kasld_report *rep,
     for (int t = 0; type_order[t] != KASLD_TYPE_UNKNOWN; t++) {
       for (int si = 0; section_order[si]; si++) {
         const struct result *in[MAX_RESULTS];
-        int n = section_records(type_order[t], section_order[si],
+        int n = section_records(&rep->facts, type_order[t], section_order[si],
                                 REGION_UNKNOWN, in);
         for (int k = 0; k < n; k++)
           md_record_row(rep, in[k]);
