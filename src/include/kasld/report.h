@@ -406,6 +406,9 @@ struct kasld_report {
   /* How the components fared (report_components.h), or NULL where that was not
    * built. */
   const struct kasld_report_components *components;
+  /* The evidence the run threw away (report_discards.h), or NULL where that was
+   * not built. */
+  const struct kasld_report_discards *discards;
   /* The environment the run observed from, taken before the first component
    * ran. Held by reference. */
   const struct kasld_environment *environment;

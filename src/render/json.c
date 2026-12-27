@@ -13,6 +13,7 @@
 #include "include/kasld/render_internal.h"
 #include "include/kasld/report.h"
 #include "include/kasld/report_components.h"
+#include "include/kasld/report_discards.h"
 #include "include/kasld/report_environment.h"
 
 #include <stdio.h>
@@ -119,6 +120,37 @@ static const char *outcome_name(enum component_outcome o) {
     return "not_started";
   }
   return "unknown";
+}
+
+/* What a component declares about itself, each key once: a string where it has
+ * one value, an array where the component repeated it. */
+static void render_component_meta_json(const struct component_meta *m) {
+  printf(",\n      \"meta\": {\n");
+  for (int i = 0; i < m->num_entries; i++) {
+    const char *key = m->entries[i].key;
+    int before = 0, n = 0;
+    for (int j = 0; j < m->num_entries; j++)
+      if (strcmp(m->entries[j].key, key) == 0) {
+        before += j < i;
+        n++;
+      }
+    if (before) /* printed with the first of them */
+      continue;
+
+    printf("%s        ", i ? ",\n" : "");
+    json_print_escaped(key);
+    printf(": %s", n > 1 ? "[" : "");
+    for (int j = i; j < m->num_entries; j++) {
+      if (strcmp(m->entries[j].key, key) != 0)
+        continue;
+      if (j > i)
+        printf(", ");
+      json_print_escaped(m->entries[j].value);
+    }
+    if (n > 1)
+      printf("]");
+  }
+  printf("\n      }");
 }
 
 /* One group per (type, section, region).
@@ -509,30 +541,22 @@ void render_json(const struct kasld_report *rep,
    * the distinct (reason, source) pairs the breakdown holds, and `truncated`
    * says the two disagree because the ledger filled. */
   printf("  \"discarded\": {\n");
-  printf("    \"total\": %u,\n", kasld_discard_total());
-  printf("    \"kinds\": %d,\n", kasld_discard_count());
-  printf("    \"truncated\": %s,\n",
-         kasld_discard_truncated() ? "true" : "false");
+  const struct kasld_report_discards *discards = rep->discards;
+  printf("    \"total\": %u,\n", discards->total);
+  printf("    \"kinds\": %d,\n", discards->n_entries);
+  printf("    \"truncated\": %s,\n", discards->truncated ? "true" : "false");
   printf("    \"entries\": [");
-  /* Separator counts what was EMITTED, not the loop index: the accessor is
-   * contracted to return NULL out of range, and keying the comma off `i` would
-   * put one before the first entry if any were ever skipped -- malformed JSON
-   * from a defensive branch. */
-  int emitted = 0;
-  for (int i = 0; i < kasld_discard_count(); i++) {
-    const struct kasld_discard *d = kasld_discard_at(i);
-    if (!d)
-      continue;
-    printf("%s\n      {\"reason\": \"%s\", \"source\": ", emitted ? "," : "",
-           kasld_discard_reason_name(d->reason));
+  for (int i = 0; i < discards->n_entries; i++) {
+    const struct kasld_report_discard *d = &discards->entries[i];
+    printf("%s\n      {\"reason\": \"%s\", \"source\": ", i ? "," : "",
+           d->reason);
     if (d->source[0])
       json_print_escaped(d->source);
     else
       printf("null");
     printf(", \"count\": %u}", d->count);
-    emitted++;
   }
-  printf("%s]\n  },\n", emitted ? "\n    " : "");
+  printf("%s]\n  },\n", discards->n_entries ? "\n    " : "");
 
   /* layout */
   printf("  \"layout\": {\n");
@@ -1064,10 +1088,10 @@ void render_json(const struct kasld_report *rep,
     printf(",\n");
     printf("  \"components\": [\n");
     int first = 1;
-    for (int i = 0; i < num_components; i++) {
-      if (!comp_logs[i].ran)
+    for (int i = 0; i < rep->components->n_slots; i++) {
+      const struct component_log *cl = &rep->components->slots[i];
+      if (!cl->ran)
         continue;
-      struct component_log *cl = &comp_logs[i];
       if (!first)
         printf(",\n");
       first = 0;
@@ -1099,49 +1123,8 @@ void render_json(const struct kasld_report *rep,
         printf(",\n      \"explain\": ");
         json_print_escaped(cl->explain);
       }
-      if (cl->meta.num_entries > 0) {
-        printf(",\n      \"meta\": {\n");
-        /* Build meta object: single values as strings, multiple as arrays */
-        int first_key = 1;
-        for (int j = 0; j < cl->meta.num_entries; j++) {
-          /* Check if this key was already emitted */
-          int already = 0;
-          for (int k = 0; k < j; k++) {
-            if (strcmp(cl->meta.entries[k].key, cl->meta.entries[j].key) == 0) {
-              already = 1;
-              break;
-            }
-          }
-          if (already)
-            continue;
-
-          /* Count values for this key */
-          const char *vals[16];
-          int nvals =
-              meta_get_all(&cl->meta, cl->meta.entries[j].key, vals, 16);
-
-          if (!first_key)
-            printf(",\n");
-          first_key = 0;
-
-          printf("        ");
-          json_print_escaped(cl->meta.entries[j].key);
-          printf(": ");
-
-          if (nvals == 1) {
-            json_print_escaped(vals[0]);
-          } else {
-            printf("[");
-            for (int v = 0; v < nvals; v++) {
-              if (v > 0)
-                printf(", ");
-              json_print_escaped(vals[v]);
-            }
-            printf("]");
-          }
-        }
-        printf("\n      }");
-      }
+      if (cl->meta.num_entries > 0)
+        render_component_meta_json(&cl->meta);
       if (view->verbose && cl->num_lines > 0) {
         printf(",\n      \"output\": [\n");
         for (int j = 0; j < cl->num_lines; j++) {
@@ -1166,13 +1149,13 @@ void render_json(const struct kasld_report *rep,
   {
     printf("  \"excluded_components\": [");
     int first = 1;
-    for (int i = 0; i < num_components; i++) {
-      if (comp_logs[i].ran || comp_logs[i].exclusion == CEX_NONE)
+    for (int i = 0; i < rep->components->n_slots; i++) {
+      const struct component_log *cl = &rep->components->slots[i];
+      if (cl->ran || cl->exclusion == CEX_NONE)
         continue;
       printf("%s\n    {\"name\": ", first ? "" : ",");
-      json_print_escaped(comp_logs[i].name);
-      printf(", \"reason\": \"%s\"}",
-             component_exclusion_name(comp_logs[i].exclusion));
+      json_print_escaped(cl->name);
+      printf(", \"reason\": \"%s\"}", component_exclusion_name(cl->exclusion));
       first = 0;
     }
     printf("%s],\n", first ? "" : "\n  ");

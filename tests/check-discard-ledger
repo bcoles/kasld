@@ -3,7 +3,7 @@
 #
 # check-discard-ledger — every reason in the discard vocabulary has a wire
 # name, no layer keeps a private drop-counter beside the ledger, and the
-# renderers read it through its accessors
+# discards reach the JSON output through the report
 #
 # -- end of published summary (docs/testing.md) --
 #
@@ -29,8 +29,9 @@
 #      drop-counter. A `saturation`-style bitmap in the orchestrator is the
 #      shape the ledger replaced; a new one is the same divergence starting
 #      over.
-#   3. The renderers read the ledger through its accessors rather than reaching
-#      into its storage, so the storage stays swappable.
+#   3. The report's section takes every part of the ledger, and the JSON
+#      renderer prints every part of the section, so neither step loses a
+#      discard on its way to the output.
 #
 # What it deliberately does NOT check: that every site which drops a record
 # calls kasld_discard_record(). That is not decidable by grep -- a discard is a
@@ -46,12 +47,14 @@ set -u
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 SRC="$ROOT/src"
 HDR="$SRC/include/kasld/discard.h"
-# The ledger spans four files now, and each check belongs to one of them: the
-# reason enum and the DSRC_ names are declared in the header, the ledger itself
-# implements reason_name(), the orchestrator reports and details the entries,
-# and capacity sites exist wherever a fixed-size store fills.
+# Each check belongs to one file: the reason enum and the DSRC_ names are
+# declared in the header, the ledger itself implements reason_name(), the
+# orchestrator reports and details the entries, the report's section copies them
+# for the renderers, and capacity sites exist wherever a fixed-size store fills.
 ORCH="$SRC/orchestrator.c"
 LEDGER="$SRC/discard.c"
+SECTION="$SRC/report_discards.c"
+JSON="$SRC/render/json.c"
 CAP_SITES="$SRC/orchestrator.c $SRC/capture.c"
 
 if [ -t 1 ] || [ -n "${KASLD_COLOR:-}" ]; then
@@ -131,21 +134,22 @@ for m in $(grep -oE '^#define (DSRC_[A-Z_]+)' "$HDR" | awk '{print $2}'); do
     note "$m has no arm in discard_capacity_detail(); its entry would print bare"
 done
 
-# --- 4. renderers use the accessors, not the storage -------------------------
-for f in "$SRC"/render.c "$SRC"/render/*.c; do
-  [ -f "$f" ] || continue
-  if grep -q 'discard_ledger\[' "$f"; then
-    note "$(basename "$f") indexes discard_ledger[] directly; use kasld_discard_at()"
-  fi
+# --- 4. the discards reach the machine interface ------------------------------
+# The gap that motivated the ledger was that no discard reached the JSON output.
+# There are two steps to it, and either can drop a part: the report's section
+# reads the ledger, and the renderer prints the section.
+for a in kasld_discard_count kasld_discard_at kasld_discard_reason_name \
+  kasld_discard_total kasld_discard_truncated; do
+  grep -q "$a(" "$SECTION" ||
+    note "report_discards.c does not call $a(); the report states less than the ledger holds"
 done
-
-# The JSON renderer is the machine interface, and the gap that motivated the
-# ledger was precisely that no discard reached it. Assert it still does.
-grep -q 'kasld_discard_total' "$SRC/render/json.c" ||
-  note "render/json.c no longer reports the discard total; the machine interface cannot see dropped evidence"
+for m in total truncated n_entries entries; do
+  grep -qE "discards->$m([^a-z_]|\$)" "$JSON" ||
+    note "render/json.c does not print discards->$m; the machine interface cannot see dropped evidence"
+done
 
 if [ "$fail" -ne 0 ]; then
   exit 1
 fi
-printf '%scheck-discard-ledger: OK%s (%s reasons named, one ledger, renderers use the accessors)\n' \
+printf '%scheck-discard-ledger: OK%s (%s reasons named, one ledger, carried whole into the JSON output)\n' \
   "$GREEN" "$RESET" "$n_reason"

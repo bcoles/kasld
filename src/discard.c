@@ -10,8 +10,8 @@
 // each layer reporting it on its own channel or not at all.
 //
 // A leaf: nothing here takes another lock or does I/O, which is what lets it be
-// written from the component worker threads and read by the renderers without
-// the callers coordinating.
+// written from the component worker threads and read by the report without the
+// callers coordinating.
 // ---
 // <bcoles@gmail.com>
 

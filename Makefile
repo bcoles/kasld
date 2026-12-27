@@ -362,7 +362,7 @@ REPORT_SRC     := $(SRC_DIR)/report.c
 # The report's facts, read from the collected records. Apart from report.c so
 # that the builder of the quantities links without them.
 FACTS_SRC      := $(SRC_DIR)/report_facts.c $(SRC_DIR)/report_components.c \
-                  $(SRC_DIR)/report_environment.c
+                  $(SRC_DIR)/report_discards.c $(SRC_DIR)/report_environment.c
 # Renderer translation units: one per output mode (text, json, markdown,
 # oneline) plus the SECTION renderers a mode includes rather than replaces
 # (hardening, map). The wildcard means adding either kind (e.g. src/render/
@@ -797,8 +797,8 @@ ORCH_OBJS := $(OBJ_DIR)/orchestrator.o $(OBJ_DIR)/self_exec.o \
     $(OBJ_DIR)/capture.o $(OBJ_DIR)/discard.o $(OBJ_DIR)/meta.o \
     $(OBJ_DIR)/environment.o $(OBJ_DIR)/render.o $(OBJ_DIR)/report.o \
     $(OBJ_DIR)/report_facts.o $(OBJ_DIR)/report_components.o \
-    $(OBJ_DIR)/report_environment.o $(OBJ_DIR)/memmap.o \
-    $(OBJ_DIR)/section_query.o \
+    $(OBJ_DIR)/report_discards.o $(OBJ_DIR)/report_environment.o \
+    $(OBJ_DIR)/memmap.o $(OBJ_DIR)/section_query.o \
     $(RENDER_MODE_OBJS) $(OBJ_DIR)/region_info.o $(ENGINE_OBJS)
 
 # The components are linked in, so this link reaches zlib where a component

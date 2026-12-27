@@ -79,7 +79,7 @@ that `make test` builds and runs is `TEST_ALL_BINS` in the Makefile.
 | `test_engine` | every rule in `src/rules/` over synthetic evidence | engine core + all rules |
 | `test_engine_integration` | the full production rule registry against leak-bearing evidence | engine core + `engine_rules.c` + all rules |
 | `test_kasld` | orchestrator internals (parse, merge, anchor select), the engine→layout projection, the environment gatherer, region_info | `orchestrator.c` / `capture.c` / `discard.c` / `meta.c` / `environment.c` / `region_info.c` under `-DKASLD_TESTING` |
-| `test_render` | the renderers (text / json / markdown / oneline / hardening / map) and the address-space model the map is drawn from | `render.c` / `render/*.c` / `memmap.c` / `report_facts.c` / `report_components.c` / `report_environment.c` under `-DKASLD_TESTING` |
+| `test_render` | the renderers (text / json / markdown / oneline / hardening / map) and the address-space model the map is drawn from | `render.c` / `render/*.c` / `memmap.c` / `report_facts.c` / `report_components.c` / `report_discards.c` / `report_environment.c` under `-DKASLD_TESTING` |
 | `test_align` | the text-base floor helpers (`kasld_floor_aligned_suboffset` / `kasld_floor_text_base`) | `api.h` (header-only) |
 | `test_text_order` | the kernel-text ordering classifier (`classify_text_order`) | `text_order.h` (header-only) |
 | `test_dmesg_layout` | the riscv `print_vm_layout` dump parser | `components/dmesg_mem_init_kernel_layout.c` (`#include`d, `main` renamed) |
@@ -185,7 +185,7 @@ note below, and is derived from whether that note exists.
 | `check-rule-purity` | an engine rule is a function of its arguments: no rule object holds writable data, and none calls anything but the engine and the string, memory and sorting functions of libc |
 | `check-extent-callers` | only reviewed whole-map components call `kasld_result_extent` (the covering-completeness contract; a partial map would carve a false gap) |
 | `check-covering-consumers` | every rule reading `ev->coverings[]` is reviewed and calls `covering_active()` first — the read end of the same contract; the floor gate demotes a below-floor map by clearing its valid bit, and a rule that never asks carries it into the guaranteed window regardless of what it emits |
-| `check-discard-ledger` | every reason in the discard vocabulary has a wire name, no layer keeps a private drop-counter beside the ledger, and the renderers read it through its accessors † |
+| `check-discard-ledger` | every reason in the discard vocabulary has a wire name, no layer keeps a private drop-counter beside the ledger, and the discards reach the JSON output through the report † |
 | `check-discard-accounting` | the shipped binary counts discards exactly with its worker pool running — N components × M bad wire records must total N×M in N kinds † |
 | `check-discard-report` | the ledger's two renderings (`--verbose` and `-j`) agree with each other and with a store actually driven past its caps † |
 | `check-scalar-seed-order` | the arch's compile-time KASLR-off facts are seeded into `scalar_facts[]` before the phase loop, and only `capture_scalar()` and `seed_arch_kaslr_facts()` append to it † |
@@ -335,7 +335,7 @@ accumulate indefinitely, with nothing ever failing.
 
 **`check-discard-ledger`** — Every reason in the discard vocabulary has a wire
 name, no layer keeps a private drop-counter beside the ledger, and the
-renderers read it through its accessors — a run that discarded evidence
+discards reach the JSON output through the report — a run that discarded evidence
 resolved from a subset of what was available, so a consumer unable to see the
 discard reads a bounded answer as a complete one.
 

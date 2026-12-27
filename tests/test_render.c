@@ -41,6 +41,7 @@
 #include "../src/region_info.c"
 #include "../src/report.c"
 #include "../src/report_components.c"
+#include "../src/report_discards.c"
 #include "../src/report_environment.c"
 #include "../src/report_facts.c"
 #include "../src/section_query.c"
@@ -483,6 +484,7 @@ static int evidence_sources(const char *cap, const char *label,
  * one the renderer assumes. */
 static struct kasld_report wrap_render_rep;
 static struct kasld_report_components wrap_render_components;
+static struct kasld_report_discards wrap_render_discards;
 static struct kasld_memmap wrap_render_map;
 
 /* Add the sections built from the collected records, as the orchestrator does
@@ -495,6 +497,8 @@ static void render_staged_report(void) {
   kasld_report_components_build(comp_logs, num_components, scalar_facts,
                                 num_scalar_facts, &wrap_render_components);
   wrap_render_rep.components = &wrap_render_components;
+  kasld_report_discards_build(&wrap_render_discards);
+  wrap_render_rep.discards = &wrap_render_discards;
   wrap_render_rep.environment = &kasld_env;
   kasld_memmap_build(&wrap_render_rep, &wrap_render_map);
   wrap_render_rep.map = &wrap_render_map;
@@ -5260,6 +5264,124 @@ static void test_render_oneline_page_size_from_the_axis(void) {
 #endif
 }
 
+/* The report's account of what the run threw away holds everything the ledger
+ * does, and says so where the ledger could not keep it apart. */
+static void test_report_discards(void) {
+  static struct kasld_report_discards d;
+
+  kasld_discard_reset();
+  memset(&d, 0xff, sizeof(d)); /* the builder clears what it is given */
+  kasld_report_discards_build(&d);
+  TH_CHECK(d.n_entries == 0 && d.total == 0 && !d.truncated);
+
+  kasld_discard_record(DISCARD_PARSE, "alpha");
+  kasld_discard_record(DISCARD_CURATED, NULL);
+  kasld_discard_record(DISCARD_PARSE, "alpha");
+  kasld_report_discards_build(&d);
+  TH_CHECK(d.n_entries == 2 && d.total == 3 && !d.truncated);
+  TH_CHECK(strcmp(d.entries[0].reason, "parse") == 0 &&
+           strcmp(d.entries[0].source, "alpha") == 0 &&
+           d.entries[0].count == 2);
+  TH_CHECK(strcmp(d.entries[1].reason, "curated") == 0 &&
+           d.entries[1].source[0] == '\0' && d.entries[1].count == 1);
+
+  for (int i = 0; i < MAX_DISCARDS; i++) {
+    char src[32];
+    snprintf(src, sizeof(src), "store%d", i);
+    kasld_discard_record(DISCARD_CAPACITY, src);
+  }
+  kasld_report_discards_build(&d);
+  TH_CHECK(d.n_entries == MAX_DISCARDS && d.truncated);
+  TH_CHECK(d.total == 3 + MAX_DISCARDS);
+  kasld_discard_reset();
+}
+
+/* JSON states what was thrown away, and that nothing was. */
+static void test_render_json_discards(void) {
+  struct summary s;
+
+  set_rich_render_state(&s);
+  kasld_discard_reset();
+  set_render_mode(OUT_JSON);
+  capture_stdout(wrap_render_summary, &s);
+  TH_CHECK(strstr(render_cap, "  \"discarded\": {\n    \"total\": 0,\n"
+                              "    \"kinds\": 0,\n    \"truncated\": false,\n"
+                              "    \"entries\": []\n  },\n") != NULL);
+
+  kasld_discard_record(DISCARD_BOUNDS, "alpha \"quoted\"");
+  kasld_discard_record(DISCARD_CONFLICT, NULL);
+  kasld_discard_record(DISCARD_CONFLICT, NULL);
+  capture_stdout(wrap_render_summary, &s);
+  TH_CHECK(strstr(render_cap,
+                  "  \"discarded\": {\n    \"total\": 3,\n    \"kinds\": 2,\n"
+                  "    \"truncated\": false,\n    \"entries\": [\n"
+                  "      {\"reason\": \"bounds\", \"source\": "
+                  "\"alpha \\\"quoted\\\"\", \"count\": 1},\n"
+                  "      {\"reason\": \"conflict\", \"source\": null, "
+                  "\"count\": 2}\n    ]\n  },\n") != NULL);
+
+  for (int i = 0; i < MAX_DISCARDS; i++) {
+    char src[32];
+    snprintf(src, sizeof(src), "store%d", i);
+    kasld_discard_record(DISCARD_CAPACITY, src);
+  }
+  capture_stdout(wrap_render_summary, &s);
+  TH_CHECK(strstr(render_cap, "    \"truncated\": true,\n") != NULL);
+  set_render_mode(OUT_TEXT);
+  kasld_discard_reset();
+}
+
+/* JSON lists the components that ran, each key it declared once, and those held
+ * back with the reason. A slot no decision was recorded for is in neither. */
+static void test_render_json_lists_components(void) {
+  struct summary s;
+
+  set_rich_render_state(&s);
+  reset_comp_logs();
+  struct component_log *cl = seed_comp_log("probe_ran");
+  static const struct meta_entry said[] = {{"sysctl", "one"},
+                                           {"method", "parsed"},
+                                           {"sysctl", "two"},
+                                           {"config", "THREE"},
+                                           {"sysctl", "four"}};
+  memcpy(cl->meta.entries, said, sizeof(said));
+  cl->meta.num_entries = 5;
+  static const struct {
+    const char *name;
+    enum component_exclusion why;
+  } idle[] = {{"probe_skipped", CEX_SKIP_PATTERN},
+              {"probe_trial", CEX_EXPERIMENTAL},
+              {"probe_untold", CEX_NONE}};
+  for (int i = 0; i < 3; i++) {
+    struct component_log *held_back = seed_comp_log(idle[i].name);
+    held_back->ran = 0;
+    held_back->exclusion = idle[i].why;
+  }
+  seed_comp_log("probe_also_ran");
+
+  set_render_mode(OUT_JSON);
+  capture_stdout(wrap_render_summary, &s);
+  set_render_mode(OUT_TEXT);
+  TH_CHECK(strstr(render_cap,
+                  "      \"meta\": {\n"
+                  "        \"sysctl\": [\"one\", \"two\", \"four\"],\n"
+                  "        \"method\": \"parsed\",\n"
+                  "        \"config\": \"THREE\"\n      }") != NULL);
+  TH_CHECK(strstr(render_cap, "  \"excluded_components\": [\n"
+                              "    {\"name\": \"probe_skipped\", \"reason\": "
+                              "\"skip_pattern\"},\n"
+                              "    {\"name\": \"probe_trial\", \"reason\": "
+                              "\"experimental\"}\n  ],\n") != NULL);
+  const char *ran = strstr(render_cap, "  \"components\": [\n");
+  const char *held = strstr(render_cap, "  \"excluded_components\": [");
+  TH_CHECK(ran && held && ran < held);
+  TH_CHECK(count_before("      \"name\": \"probe_ran\",\n", held) == 1);
+  TH_CHECK(count_before("      \"name\": \"probe_also_ran\",\n", held) == 1);
+  TH_CHECK(count_before("\"outcome\": ", held) == 2);
+  TH_CHECK(strstr(render_cap, "probe_untold") == NULL);
+  reset_comp_logs();
+}
+
 /* The report's account of the components: how they ended, the reasons they
  * gave, and which of them saw KASLR off. */
 static void test_report_components(void) {
@@ -9248,6 +9370,9 @@ int main(void) {
   RUN(test_render_oneline_page_size_from_the_axis);
   RUN(test_report_facts);
   RUN(test_report_components);
+  RUN(test_report_discards);
+  RUN(test_render_json_discards);
+  RUN(test_render_json_lists_components);
   RUN(test_render_oneline_tokens_are_key_value);
   RUN(test_render_oneline_region_key_needs_one_candidate);
   RUN(test_render_oneline_dmap_is_base_not_interior);

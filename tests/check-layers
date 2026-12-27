@@ -55,7 +55,7 @@ LAYERS='
 vocabulary quantities region_info
 acquisition capture discard meta environment
 engine evidence estimate engine engine_rules rules/*
-model report report_facts report_components report_environment memmap
+model report report_facts report_components report_discards report_environment memmap
 model section_query
 render render render/base render/hardening render/json render/map
 render render/markdown render/oneline render/text
@@ -87,11 +87,6 @@ render/hardening meta meta_get meta_get_all
 render/hardening orchestrator comp_logs kasld_env
 render/hardening orchestrator kasld_origin_name kasld_project_posture
 render/hardening orchestrator num_components out_style
-render/json discard kasld_discard_at kasld_discard_count
-render/json discard kasld_discard_reason_name kasld_discard_total
-render/json discard kasld_discard_truncated
-render/json meta meta_get_all
-render/json orchestrator comp_logs num_components
 '
 
 NM=${NM:-nm}

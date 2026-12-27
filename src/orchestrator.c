@@ -31,6 +31,7 @@
 #include "include/kasld/render_internal.h"
 #include "include/kasld/report.h"
 #include "include/kasld/report_components.h"
+#include "include/kasld/report_discards.h"
 #include "include/kasld/self_exec.h"
 
 #include <dirent.h>
@@ -1532,6 +1533,7 @@ static int g_have_config;
 static struct kasld_report g_report;
 #ifndef KASLD_TESTING
 static struct kasld_report_components g_components;
+static struct kasld_report_discards g_discards;
 static struct kasld_memmap g_memmap;
 #endif
 static int g_have_likely;
@@ -3201,6 +3203,8 @@ static int emit_summary(void) {
   kasld_report_components_build(comp_logs, num_components, scalar_facts,
                                 num_scalar_facts, &g_components);
   g_report.components = &g_components;
+  kasld_report_discards_build(&g_discards);
+  g_report.discards = &g_discards;
   g_report.environment = &kasld_env;
   kasld_memmap_build(&g_report, &g_memmap);
   g_report.map = &g_memmap;

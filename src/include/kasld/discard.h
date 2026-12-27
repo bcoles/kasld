@@ -27,9 +27,11 @@
  * retains. A consumer that cannot see the discard reads a bounded answer as a
  * complete one.
  *
- * So this is the single source of truth for the fact, and the renderers are its
- * only readers. Entries aggregate by (reason, source) — a hundred rejected
- * lines from one component are one entry with a count, not a hundred entries.
+ * So this is the single source of truth for the fact. The report takes its copy
+ * from here (report_discards.h) and so does the --verbose breakdown, and
+ * nothing else reads it. Entries aggregate by (reason, source) — a hundred
+ * rejected lines from one component are one entry with a count, not a hundred
+ * entries.
  *
  * The engine does not write here: it is pure, records its own caps in
  * engine.saturation, and is projected in after the run.
@@ -62,10 +64,10 @@ struct kasld_discard {
  * NULL where the site has no meaningful one. */
 void kasld_discard_record(enum kasld_discard_reason reason, const char *source);
 
-/* Read side, for renderers and tests.
+/* Read side, for the report, the verbose breakdown and tests.
  *
  * Callable once the component workers have joined, which is where every reader
- * sits: the renderers and the verbose breakdown all run after collection. They
+ * sits: the report and the breakdown are both made after collection. They
  * take no lock, and kasld_discard_at() hands back a pointer into the ledger, so
  * one taken during collection would be racing whatever a worker records next.
  */
