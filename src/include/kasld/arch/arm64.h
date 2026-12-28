@@ -282,16 +282,15 @@ static inline int arm64_modern_layout_proven(unsigned long witness,
 // https://elixir.bootlin.com/linux/v6.2-rc2/source/arch/arm64/include/asm/efi.h#L72
 // SEGMENT_ALIGN is hard-coded as 64KiB:
 // https://elixir.bootlin.com/linux/v6.2-rc2/source/arch/arm64/include/asm/memory.h#L131
-// THREAD_ALIGN = 2 * THREAD_SIZE = 2 * (1 << max(PAGE_SHIFT,
-// MIN_THREAD_SHIFT=14))
-// - 4K pages (PAGE_SHIFT=12): THREAD_SHIFT=14, THREAD_ALIGN=32KiB,
-// EFI_KIMG_ALIGN=64KiB
-// - 16K pages (PAGE_SHIFT=14): THREAD_SHIFT=14, THREAD_ALIGN=32KiB,
-// EFI_KIMG_ALIGN=64KiB
-// - 64K pages (PAGE_SHIFT=16): THREAD_SHIFT=16, THREAD_ALIGN=128KiB,
-// EFI_KIMG_ALIGN=128KiB For 4K/16K (the common case), EFI_KIMG_ALIGN=64KiB. Use
-// 64KiB (0x10000) by default. On 64K-page EFI systems this is conservative
-// (128KiB actual) but still a multiple of 64 KiB, so the alignment stays sound.
+// THREAD_ALIGN is 2 * THREAD_SIZE with CONFIG_VMAP_STACK and THREAD_SIZE
+// without it. THREAD_SIZE = 1 << max(PAGE_SHIFT, MIN_THREAD_SHIFT), and
+// MIN_THREAD_SHIFT is 14, or 15 under KASAN.
+// - 4K and 16K pages: THREAD_ALIGN is at most 64KiB, so EFI_KIMG_ALIGN=64KiB
+// - 64K pages with VMAP_STACK: THREAD_ALIGN=128KiB, EFI_KIMG_ALIGN=128KiB
+// - 64K pages without it: THREAD_ALIGN=64KiB, EFI_KIMG_ALIGN=64KiB
+// Before v4.14 there is no EFI_KIMG_ALIGN and the stub steps by 64KiB on every
+// page size. The page size does not say which 64K-page kernel is running, so
+// IMAGE_ALIGN is the 64KiB (0x10000) that divides all of these.
 #define IMAGE_ALIGN 0x10000ul
 
 // IMAGE_BASE_OFFSET is the alignment residue (where _text sits within the KASLR
@@ -465,10 +464,9 @@ static inline int arm64_modern_layout_proven(unsigned long witness,
 // KASLR_VIRT_ALIGN is the alignment of the *_text address*: the finest grid the
 // virtual text base can land on, used both to snap the guaranteed base window
 // (kasld_floor_text_base and the align_down virtual ceilings) and to count
-// KASLR slots. On arm64 that grid is EFI_KIMG_ALIGN (= IMAGE_ALIGN, 64 KiB on
-// 4K/16K pages; 128 KiB on 64K pages, raised at runtime by
-// arm64_efi_kimg_align), NOT the 2 MiB seed step. The virtual text base is 64
-// KiB-granular, not 2 MiB- aligned, because arm64 builds _text from two
+// KASLR slots. On arm64 that grid is IMAGE_ALIGN, the finest EFI_KIMG_ALIGN any
+// build has, NOT the 2 MiB seed step. The virtual text base is 64 KiB-granular,
+// not 2 MiB-aligned, because arm64 builds _text from two
 // independently-randomised parts:
 //
 //   virt_text = KIMAGE_VADDR

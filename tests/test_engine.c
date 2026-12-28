@@ -7047,8 +7047,8 @@ static void test_va_bits_pin_chains_to_arm64_page_offset(void) {
 #endif /* __SIZEOF_LONG__ >= 8 (la57 / arm64 va_bits) */
 
 /* KASLR alignment quantities (LK_MAXALIGN). The arch-default baseline pins the
- * minimum granularity; boot_params (x86_64) and EFI_KIMG_ALIGN (arm64) raise it
- * from config/page_size evidence. */
+ * minimum granularity; boot_params (x86) and THREAD_SIZE (s390) raise it from
+ * config evidence. */
 
 static void test_kaslr_align_arch_default(void) {
   struct engine e;
@@ -7403,27 +7403,6 @@ static void test_kaslr_align_arch_default_matches_its_declaration(void) {
       !quantity_pinned(Q_VIRT_KASLR_ALIGN, &e.est[Q_VIRT_KASLR_ALIGN], NULL));
   TH_CHECK(
       !quantity_pinned(Q_PHYS_KASLR_ALIGN, &e.est[Q_PHYS_KASLR_ALIGN], NULL));
-#endif
-}
-
-static void test_arm64_efi_kimg_align(void) {
-  struct engine e;
-  engine_init(&e);
-  struct observation p = mk_scalar(SF_PAGE_SIZE, 65536ul, CONF_PARSED);
-  evidence_add(&e.ev, &p);
-  const rule_fn rules[] = {rule_kaslr_align_arch_default,
-                           rule_arm64_efi_kimg_align};
-  engine_run(&e, rules, 2);
-#if defined(__aarch64__)
-  /* 64K pages -> EFI_KIMG_ALIGN 128 KiB on BOTH text bases (the phys graft ties
-   * the virtual text grid to the physical one). */
-  TH_CHECK(e.est[Q_PHYS_KASLR_ALIGN].lo == 131072ul);
-  TH_CHECK(e.est[Q_VIRT_KASLR_ALIGN].lo == 131072ul);
-#else
-  /* Inert off arm64: phys align stays at the arch baseline. */
-#if defined(KERNEL_PHYS_DEFAULT)
-  TH_CHECK(e.est[Q_PHYS_KASLR_ALIGN].lo == (unsigned long)KASLR_PHYS_ALIGN);
-#endif
 #endif
 }
 
@@ -11226,7 +11205,6 @@ int main(void) {
   RUN(test_kaslr_align_from_phys_base);
   RUN(test_kaslr_align_from_phys_base_pins_the_grain);
   RUN(test_kaslr_align_arch_default_matches_its_declaration);
-  RUN(test_arm64_efi_kimg_align);
   RUN(test_ceiling_uses_resolved_align);
   RUN(test_resolved_grid_align_pins_x86_64);
   RUN(test_base_align_cross_validate);

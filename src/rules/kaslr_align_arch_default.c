@@ -8,7 +8,7 @@
 // as a dependent top. KASLR on a given arch always aligns the kernel
 // base to at least KASLR_VIRT_ALIGN (KASLR_VIRT_ALIGN by default), so this is
 // axiomatic and carries no lineage. It establishes the arch baseline alignment;
-// config-derived rules (boot_params kernel_alignment, arm64 EFI_KIMG_ALIGN)
+// config-derived rules (boot_params kernel_alignment, s390 THREAD_SIZE)
 // raise it further.
 //
 // Which OP that baseline takes is the architecture's own answer, declared as

@@ -1,7 +1,7 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Emit SF_PAGE_SIZE: the kernel page size in bytes. The arm64 EFI_KIMG_ALIGN
-// rule derives the physical slot granularity from it (4K/16K vs 64K pages).
+// Emit SF_PAGE_SIZE: the kernel page size in bytes. Rules that turn a
+// page-frame number into an address multiply by it.
 // ---
 // <bcoles@gmail.com>
 #include "include/kasld/api.h"
@@ -9,7 +9,8 @@
 #include <unistd.h>
 
 KASLD_EXPLAIN("Emits the kernel page size (sysconf _SC_PAGESIZE) as a scalar "
-              "fact; the arm64 physical-alignment rule consumes it.");
+              "fact; rules that turn page-frame numbers into addresses "
+              "consume it.");
 /* source:live — sysconf answers for the kernel executing this process. A
  * captured tree carries no page size, and the analysing host's is not the
  * captured target's: replaying an arm64 bundle on an x86_64 host would report

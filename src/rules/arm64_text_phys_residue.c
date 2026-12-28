@@ -15,8 +15,8 @@
 // kernel-image base leak therefore pins Q_VIRT_IMAGE_BASE's residue mod 2 MiB.
 // The "Kernel code" line of /proc/iomem is not one: on arm64 it starts at _text
 // or at _stext, and proc_iomem_kernel publishes it as an interior point.
-// Because the virtual text base is only IMAGE_ALIGN (EFI_KIMG_ALIGN, 64 KiB /
-// 128 KiB)-granular — not 2 MiB-aligned — this collapses
+// Because the virtual text base is only IMAGE_ALIGN (64 KiB)-granular — not
+// 2 MiB-aligned — this collapses
 // log2(2 MiB / IMAGE_ALIGN) = up to 5 bits of residual entropy.
 //
 // Soundness:

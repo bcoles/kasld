@@ -41,11 +41,11 @@ int main(void) {
    * Two derivations, tried in order of how much a container can disturb them.
    *
    * BELOW THE SOUND FLOOR either way, because both read /proc/meminfo, which
-   * is container-fakeable, and a page size at or above the floor sets the
-   * image-base alignment -- a forged one would raise that alignment and lower
-   * the guaranteed window's ceiling, narrowing in the direction that can
-   * exclude the truth. The live reader keeps serving the at-floor consumers,
-   * being trustworthy for the reason it cannot be replayed. */
+   * is container-fakeable, and a page size at or above the floor turns the top
+   * page frame into the end of RAM -- a forged one would put that end too low
+   * and lower the guaranteed window's ceiling, narrowing in the direction that
+   * can exclude the truth. The live reader keeps serving the at-floor
+   * consumers, being trustworthy for the reason it cannot be replayed. */
   {
     unsigned long ps = 0;
 #if defined(HUGEPAGE_IS_PMD_BLOCK)

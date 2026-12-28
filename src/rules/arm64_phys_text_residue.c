@@ -42,9 +42,9 @@
 //     not on the IMAGE_ALIGN grid signals a bad anchor and is skipped rather
 //     than emitted (an unaligned residue would leave no IMAGE_ALIGN-aligned
 //     base in the class and force bottom). The guaranteed physical window is
-//     IMAGE_ALIGN-granular (Q_PHYS_KASLR_ALIGN is raised only to EFI_KIMG_ALIGN
-//     = IMAGE_ALIGN, and any coarser 2 MiB phys bound is CONF_HEURISTIC /
-//     likely-only), so the residue class composes without contradicting it.
+//     IMAGE_ALIGN-granular (Q_PHYS_KASLR_ALIGN starts at IMAGE_ALIGN, and any
+//     coarser 2 MiB phys bound is CONF_HEURISTIC / likely-only), so the residue
+//     class composes without contradicting it.
 //   * Confidence inherits the observation's (single source).
 //
 // Inert when no arm64 VIRT kernel-image base observation is present. arm64

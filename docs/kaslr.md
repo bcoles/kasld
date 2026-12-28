@@ -195,8 +195,9 @@ KASLD detects the running `VA_BITS` with an mmap boundary probe
 (`mmap_arm64_va_bits`) and resolves the per-config text band and entropy
 accordingly.
 
-⁴ The arm64 text base is aligned to `EFI_KIMG_ALIGN` (64 KiB on 4K/16K pages,
-128 KiB on 64K pages), NOT the 2 MiB seed step. Under KASLR the EFI stub loads
+⁴ The arm64 text base is aligned to `EFI_KIMG_ALIGN` (64 KiB on 4K/16K pages;
+on 64K pages 128 KiB with `CONFIG_VMAP_STACK`, the default, and 64 KiB without
+it or before v4.14), NOT the 2 MiB seed step. Under KASLR the EFI stub loads
 the image at 64 KiB alignment (weaker than the 2 MiB boot protocol), and the
 kernel grafts the low 2 MiB bits of that physical address into the virtual
 KASLR displacement so text can still be mapped with 2 MiB blocks. The result is

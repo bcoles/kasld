@@ -61,12 +61,6 @@ RULES=$ROOT/src/rules
 #                                 alignment the kernel requires of PHYS_OFFSET and
 #                                 every VMSPLIT PAGE_OFFSET has. An _stext witness
 #                                 is skipped, since the head gap is a range
-#   arm64_efi_kimg_align          computed: EFI_KIMG_ALIGN from the observed page
-#                                 size. max(SEGMENT_ALIGN, THREAD_ALIGN) with
-#                                 THREAD_ALIGN 32/32/128 KiB for 4/16/64 KiB pages
-#                                 (64/64/128 under KASAN), so the mapping holds
-#                                 either way; a kernel aligning segments to 2 MiB
-#                                 is only coarser, which an at-least floor admits
 #   arm64_phys_text_residue       computed: the image base's residue mod the 2 MiB
 #                                 mapping granule. An _stext witness is skipped
 #                                 where the head gap is a range -- normalising it
@@ -291,7 +285,6 @@ RULES=$ROOT/src/rules
 #                                 floor, and L4 randomization only moves the base
 #                                 up, so the two ranges cannot meet
 ALLOW="arm32_text_residue
-arm64_efi_kimg_align
 arm64_va_bits_from_user_width
 arm64_va_bits_from_vmalloc
 riscv64_va_bits_from_vmalloc

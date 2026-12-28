@@ -2341,11 +2341,12 @@ static void test_full_engine_property_arm64(void) {
      * at any 64 KiB step, so one residue is drawn and shared by both. (phys
      * floor at 2 MiB rather than 0: a phys base of 0 is not realistic.)
      *
-     * With 64 KiB pages the step is 128 KiB where VMAP_STACK is set, which is
-     * the case drawn here: the stacks in the image are aligned to twice their
-     * size (EFI_KIMG_ALIGN, asm/efi.h). */
+     * With 64 KiB pages the step is 128 KiB where VMAP_STACK is set, since the
+     * stacks in the image are then aligned to twice their size (EFI_KIMG_ALIGN,
+     * asm/efi.h). Either build can be running, so both steps are drawn. */
     const unsigned long kimg = 0x200000ul; /* MIN_KIMG_ALIGN */
-    const unsigned long step = page == 0x10000ul ? 0x20000ul : 0x10000ul;
+    const unsigned long step =
+        page == 0x10000ul && prop_coin(&r) ? 0x20000ul : 0x10000ul;
     const unsigned long residue =
         prop_coin(&r) ? 0ul
                       : (unsigned long)(prop_rand(&r) % (kimg / step)) * step;
@@ -2420,6 +2421,31 @@ static void test_full_engine_property_arm64(void) {
     };
     prop_check_containment(&e, rules, nr, vrules, nv, chk,
                            (int)(sizeof(chk) / sizeof(chk[0])), "arm64", seed);
+  }
+#endif
+}
+
+/* An arm64 kernel with 64 KiB pages can sit on an odd multiple of 64 KiB. The
+ * EFI stub steps by 128 KiB only where the build has VMAP_STACK, which the page
+ * size does not show. A pointer into the image's first page puts the ceiling
+ * right above the base, so rounding it to 128 KiB would exclude the base. */
+static void test_full_engine_arm64_64k_pages_base_on_64k_step(void) {
+#if defined(__aarch64__)
+  const unsigned long phys = 0x40090000ul;
+  static const enum kasld_confidence floors[] = {CONF_BRUTE, CONF_INFERRED};
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+
+  for (int i = 0; i < 2; i++) {
+    struct engine e;
+    engine_init(&e);
+    add_scalar(&e, SF_PAGE_SIZE, 0x10000ul);
+    add_interior(&e, KASLD_TYPE_PHYS, REGION_KERNEL_TEXT, phys + 0x1000ul);
+    engine_run_full_floored(&e, floors[i], rules, nr, vrules, nv);
+    TH_CHECK(contains(&e.est[Q_PHYS_IMAGE_BASE], phys));
+    /* The pointer still bounds the base to its own 64 KiB slot. */
+    TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi < phys + 0x10000ul);
   }
 #endif
 }
@@ -4565,6 +4591,7 @@ int main(void) {
   RUN(test_full_engine_property_s390_floor);
   RUN(test_full_engine_property_x86_32_floor);
   RUN(test_full_engine_property_arm64);
+  RUN(test_full_engine_arm64_64k_pages_base_on_64k_step);
   RUN(test_full_engine_riscv64_top_slot_sound);
   RUN(test_full_engine_mips_link_address_off_step_sound);
   RUN(test_full_engine_riscv64_dram_base_phys_sound);
