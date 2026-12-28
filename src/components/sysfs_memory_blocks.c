@@ -181,18 +181,13 @@ int main(void) {
 
   kasld_info("memory blocks: %d online", count);
 
-  /* `lo` is the start of the lowest ONLINE memory block. A block becomes
-   * online once memory hotplug attaches it to a zone; reserved-during-boot
-   * regions (the kernel image's hotplug block, EFI runtime, memblock
-   * reservations) are typically offline or absent. On systems where
-   * firmware reserves low phys for the kernel image (the same class as
-   * dmesg_free_area_init_node / proc_zoneinfo), `lo` sits ABOVE the true
-   * phys RAM floor. Emit the lowest block start as an interior SAMPLE —
-   * a sound RAM witness, but not a floor pin. Authoritative phys floors
-   * come from sysfs_devicetree_memory, sysfs_firmware_memmap,
-   * boot_params_e820 and peers that read the full memory map. The
-   * highest block end IS sound as a TOP bound, over the complete online
-   * set. */
+  /* `lo` is the start of the lowest ONLINE memory block. The kernel marks
+   * every block present at boot online, the one holding its own image
+   * included. A block is coarser than the RAM in it: the first can start
+   * below where RAM begins, and a lower one can have been taken offline
+   * since. So `lo` is not where RAM begins, and is emitted as an interior
+   * SAMPLE rather than a base. The highest block end IS sound as a TOP
+   * bound, over the complete online set. */
   kasld_found("lowest memory block start:  0x%016lx", lo);
   kasld_result_sample(KASLD_TYPE_PHYS, REGION_RAM, lo, NULL, CONF_PARSED);
 

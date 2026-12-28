@@ -571,9 +571,11 @@ Key rules for cross-region derivation:
   where the kernel can displace the map in either direction.
 - **`kernel_image_phys_bound`** — uses `PHYS/REGION_KERNEL_BSS` witnesses (which
   sit past `_sdata`) to tighten the upper bound on `Q_PHYS_IMAGE_BASE`.
-- **`dram_floor_bound`** / **`dram_ceiling`** — use the minimum and maximum
-  observed physical addresses in DRAM regions to bound the KASLR text window
-  from both sides.
+- **`dram_floor_bound`** — bounds `Q_PHYS_IMAGE_BASE` from below, by where RAM
+  begins (the lowest `PHYS/REGION_RAM` base) and by the lowest page any memory
+  zone spans (`/proc/zoneinfo`).
+- **`dram_ceiling`** — bounds the virtual text base from above, by the highest
+  physical RAM address, where the image sits in the linear map.
 - **`text_cluster_filter`** — drops outlier `VIRT/REGION_KERNEL_TEXT` candidates
   that disagree with the cluster median by more than a slot threshold.
 - **`initrd_phys_exclude`** — emits a `C_EXCLUDE` constraint carving `PHYS`

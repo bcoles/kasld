@@ -3,16 +3,13 @@
 // Tests for proc_zoneinfo. The component is #included with its main renamed,
 // then driven over a staged KASLD_SYSROOT /proc/zoneinfo.
 //
-// The decision worth guarding is which POSITION each edge takes. /proc/zoneinfo
-// describes user-allocatable buddy-allocator zones, not the full physical RAM
-// extent: firmware and kernel reservations — including the kernel image itself
-// — live outside the published zones. So the lowest zone start is a sound RAM
-// WITNESS but not a floor, and it is emitted as an interior sample. Promoting
-// it to a base would pin the DRAM floor above the real text base wherever
-// firmware reserves the low range (ppc32 PowerMac places the kernel at physical
-// 0 with the lowest zone starting at 0x30000000). The highest zone END is a
-// sound top bound, and reaching it needs the spanned count: without it the top
-// understates RAM by everything above the last zone's start.
+// The decision worth guarding is which POSITION each edge takes. The zones span
+// the RAM the kernel took at boot, and it can leave out some below the lowest
+// zone. So the lowest zone start is not always where RAM begins, and it is
+// emitted as an interior sample: a base also says where the linear map starts
+// on some architectures. The highest zone END is a sound top bound, and
+// reaching it needs the spanned count: without it the top understates RAM by
+// everything above the last zone's start.
 //
 // Addresses are derived from the architecture's own PAGE_SIZE_MIN. Where the
 // page size is not a build constant the component declines under a captured
@@ -57,7 +54,7 @@ static unsigned long phys_of(unsigned long pfn) {
 #endif
 
 /* The lowest zone start reaches the wire as an interior SAMPLE. A base would
- * claim RAM starts there, and the reservations below the lowest zone are
+ * claim RAM starts there, and RAM the kernel left out below the lowest zone is
  * exactly what zoneinfo cannot see. */
 static void test_lowest_zone_start_is_a_sample_not_a_base(void) {
   th_sysroot_write("/proc/zoneinfo", ZONES_TWO);

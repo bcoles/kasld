@@ -14,20 +14,15 @@
 // Without spanned, the :hi result would report 0x100000000 (zone start),
 // missing the top 2 GiB of DRAM.
 //
-// Soundness: /proc/zoneinfo describes USER-ALLOCATABLE memory zones
-// (buddy-allocator state), not the full physical-RAM extent. Firmware-
-// and kernel-reserved regions (the kernel image, EFI runtime services,
-// memblock reservations) live OUTSIDE the published zones. On systems
-// where firmware reserves the low-phys range for the kernel image
-// (e.g. ppc32 PowerMac with the kernel at phys 0 and the lowest zone
-// starting at 0x30000000), treating the lowest zone start as POS_BASE
-// would pin dram_floor_bound to a bogus high floor and exclude the
-// actual text base. The lowest zone start is therefore emitted as an
-// interior SAMPLE — a sound RAM witness, but not a floor pin.
-// Authoritative phys floors come from sysfs_devicetree_memory,
-// sysfs_firmware_memmap, boot_params_e820 and peers that read the full
-// memory map. The HIGHEST zone end IS sound as a TOP bound (the largest
-// published zone end ≤ true top of RAM).
+// Soundness: a zone's span covers all the RAM the kernel took at boot
+// that falls in it, reserved or not, the kernel image included. RAM the
+// kernel left out — a no-map reservation, or on arm64 what is too far from
+// the image for the linear map — can lie below the lowest zone, so the
+// lowest zone start is not always where RAM begins. It is emitted as an
+// interior SAMPLE, not a base: on some architectures a base also says where
+// the linear map starts. No kernel image lies below it, though. That floor
+// comes from SF_PHYS_MIN_PFN, the same page number stated as a fact, which
+// dram_floor_bound reads. The HIGHEST zone end is a TOP bound.
 //
 // Example output (excerpt):
 //   Node 0, zone      DMA
@@ -189,9 +184,8 @@ int main(void) {
   unsigned long lo = lo_pfn * page_size;
   unsigned long hi = hi_use * page_size - 1;
 
-  /* lo: the start of the lowest published zone — a sound RAM witness but
-   * NOT a floor pin (reserved low memory below the lowest zone is
-   * invisible to zoneinfo; see the file header). Emit as an interior
+  /* lo: the start of the lowest zone — in RAM, but not always where RAM
+   * begins (see the file header). Emit as an interior
    * sample. hi: the end of the highest zone — a sound TOP bound (RAM
    * does not extend above the highest published zone end). The component
    * currently aggregates across zones rather than reporting per-zone

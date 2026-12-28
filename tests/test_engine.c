@@ -1778,6 +1778,91 @@ static void test_dram_floor_ignores_non_ram_dram_regions(void) {
   TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == ptop.lo);
 }
 
+/* The lowest page any zone spans is a floor on the physical base by itself. The
+ * smallest page size the architecture admits converts it, so the floor holds
+ * whatever the page size is; an observed larger one gives a second floor that
+ * is no more certain than the observation. */
+static void test_dram_floor_from_lowest_zone(void) {
+  const unsigned long ram = 0x40000000ul;
+  const unsigned long pfn = ram / (unsigned long)PAGE_SIZE_MIN;
+  struct observation z = mk_scalar(SF_PHYS_MIN_PFN, pfn, CONF_PARSED);
+  struct constraint c[4];
+  struct engine e;
+  engine_init(&e);
+  evidence_add(&e.ev, &z);
+  const int n = rule_dram_floor_bound(&e.ev, e.est, c, 4);
+
+#if PHYS_IMAGE_BASE_INDEPENDENT
+  const rule_fn rules[] = {rule_dram_floor_bound};
+  const unsigned long align = (unsigned long)KASLR_PHYS_ALIGN;
+  TH_CHECK(n == 1);
+  TH_CHECK(c[0].q == Q_PHYS_IMAGE_BASE && c[0].op == C_LOWER_BOUND);
+  TH_CHECK(c[0].value == ((ram + align - 1) & ~(align - 1)));
+  TH_CHECK(c[0].conf == CONF_PARSED);
+  engine_run(&e, rules, 1);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == c[0].value);
+  TH_CHECK(rule_dram_floor_bound(&e.ev, e.est, c, 0) == 0);
+
+  /* RAM stated to begin elsewhere: each source gives its own floor, and the
+   * higher one bounds the window. */
+  struct observation below = mk_obs(KASLD_TYPE_PHYS, REGION_RAM, ram / 2,
+                                    LO_SET, POS_BASE, CONF_PARSED);
+  evidence_add(&e.ev, &below);
+  TH_CHECK(rule_dram_floor_bound(&e.ev, e.est, c, 4) == 2);
+  TH_CHECK(rule_dram_floor_bound(&e.ev, e.est, c, 1) == 1);
+  engine_run(&e, rules, 1);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == ((ram + align - 1) & ~(align - 1)));
+
+  /* RAM that begins inside a slot: the first slot in it is the next one. */
+  engine_init(&e);
+  z = mk_scalar(SF_PHYS_MIN_PFN, pfn + 1, CONF_PARSED);
+  evidence_add(&e.ev, &z);
+  TH_CHECK(rule_dram_floor_bound(&e.ev, e.est, c, 4) == 1);
+  TH_CHECK(c[0].value == ((ram + align - 1) & ~(align - 1)) + align);
+
+  /* Page 0 is an ordinary place for RAM to begin, and bounds nothing. */
+  engine_init(&e);
+  z = mk_scalar(SF_PHYS_MIN_PFN, 0, CONF_PARSED);
+  evidence_add(&e.ev, &z);
+  TH_CHECK(rule_dram_floor_bound(&e.ev, e.est, c, 4) == 0);
+
+  /* An address the word cannot hold, whose low part is an ordinary one, and an
+   * address with no slot above it. */
+  engine_init(&e);
+  z = mk_scalar(SF_PHYS_MIN_PFN,
+                ULONG_MAX / (unsigned long)PAGE_SIZE_MIN + 1 + pfn,
+                CONF_PARSED);
+  evidence_add(&e.ev, &z);
+  TH_CHECK(rule_dram_floor_bound(&e.ev, e.est, c, 4) == 0);
+  engine_init(&e);
+  z = mk_scalar(SF_PHYS_MIN_PFN, ULONG_MAX / (unsigned long)PAGE_SIZE_MIN,
+                CONF_PARSED);
+  evidence_add(&e.ev, &z);
+  TH_CHECK(rule_dram_floor_bound(&e.ev, e.est, c, 4) == 0);
+
+#if !PAGE_SIZE_KNOWN_AT_BUILD
+  const enum kasld_confidence grades[] = {CONF_PARSED, CONF_HEURISTIC};
+  const unsigned long ps = (unsigned long)PAGE_SIZE_MIN * 4;
+  for (int i = 0; i < 2; i++) {
+    engine_init(&e);
+    z = mk_scalar(SF_PHYS_MIN_PFN, pfn, CONF_PARSED);
+    struct observation p = mk_scalar(SF_PAGE_SIZE, ps, grades[i]);
+    evidence_add(&e.ev, &z);
+    evidence_add(&e.ev, &p);
+    TH_CHECK(rule_dram_floor_bound(&e.ev, e.est, c, 4) == 2);
+    TH_CHECK(c[0].value == ((ram + align - 1) & ~(align - 1)));
+    TH_CHECK(c[0].conf == CONF_PARSED);
+    TH_CHECK(c[1].value == ((pfn * ps + align - 1) & ~(align - 1)));
+    TH_CHECK(c[1].conf == grades[i]);
+    TH_CHECK(c[1].lineage_count == 2);
+  }
+#endif
+#else
+  /* The floor under a coupled text base is not where RAM begins. */
+  TH_CHECK(n == 0);
+#endif
+}
+
 /* page_offset_from_landmark rule. */
 
 /* Pick a landmark inside Q_PAGE_OFFSET's window. A fixed +1 GiB overflowed
@@ -11408,6 +11493,7 @@ int main(void) {
   RUN(test_page_offset_text_floor);
   RUN(test_dram_floor_ignores_non_ram_dram_regions);
   RUN(test_dram_floor_no_dram);
+  RUN(test_dram_floor_from_lowest_zone);
   RUN(test_dram_ceiling);
   RUN(test_dram_ceiling_no_highmem_wrap);
   RUN(test_mmio_floor_phys_ceiling);

@@ -7,11 +7,10 @@
 // Three decisions carry soundness, and none of them is visible from the values
 // on the wire alone.
 //
-// The lowest online block start is an interior SAMPLE, not a floor. A block is
-// online once hotplug attaches it to a zone, so boot-reserved regions — the
-// kernel image's own block, EFI runtime, memblock reservations — are typically
-// offline or absent, and the lowest ONLINE block can sit above the true
-// physical RAM floor. Pinning there would put the floor above the kernel.
+// The lowest online block start is an interior SAMPLE, not a base. A block is
+// coarser than the RAM in it, so the first can start below where RAM begins,
+// and a lower one can have been taken offline. A base would state that RAM
+// begins there.
 //
 // The contiguous-run extents are sound only over the COMPLETE online set. They
 // exist so the gaps BETWEEN runs forbid a physical kernel base, and a gap is
