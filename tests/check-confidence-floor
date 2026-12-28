@@ -216,7 +216,7 @@ RULES=$ROOT/src/rules
 #   phys_reservation_exclude      computed: bases whose image would fall outside
 #                                 System RAM or inside a region it cannot occupy
 #   phys_virt_synth               page_offset = virt-phys; guaranteed (CONF_DERIVED)
-#                                 only when >= 2 independent origins corroborate,
+#                                 only when two pairs of separate addresses agree,
 #                                 else CONF_HEURISTIC (likely only)
 #   ram_map_phys_exclude          computed: the gaps in a COMPLETE RAM map. Rests
 #                                 on the map being authoritative rather than a

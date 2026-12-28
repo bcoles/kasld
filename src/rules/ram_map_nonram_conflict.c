@@ -16,7 +16,7 @@
 //   for each FORBIDDEN_NEVER_RAM PHYS observation O:
 //     drop O if some System RAM extent contains O's address
 //
-// The mirror of firmware_memmap_holes, which drops a kernel-base candidate
+// The mirror of ram_map_image_conflict, which drops a kernel-image address
 // NOT contained by System RAM. Both read the same coverings; they differ in
 // which way containment condemns the observation.
 //

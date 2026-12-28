@@ -8,33 +8,28 @@
 // kernel image cannot be, because the boot placement code loads the image only
 // into RAM and fits it wholly within one region. Such whole-map sources emit
 // their extents as coverings (pos=extent → ev->coverings[]); the wire marker IS
-// the contract, so this rule trusts every covering as a complete map and needs
-// no per-component allowlist. The known emitters today:
-//   - x86 /sys/firmware/memmap (origin "firmware_memmap"): the E820 map.
+// the contract, so this rule trusts every covering as part of a complete map.
+// What such a map can be read from:
+//   - the x86 E820 map, from /sys/firmware/memmap or from the boot_params zero
+//     page, which has it when CONFIG_FIRMWARE_MEMMAP=n hides the first.
 //     arch/x86/boot/compressed/kaslr.c skips entries != E820_TYPE_RAM and bails
 //     a region when `region.size < image_size`.
-//   - x86 boot_params zero-page E820 table (origin "boot_params_e820"): the
-//   same
-//     E820 map from a different source — available when
-//     CONFIG_FIRMWARE_MEMMAP=n hides /sys/firmware/memmap. Hard-capped at
-//     E820_MAX_ENTRIES, never partial.
-//   - device-tree /memory nodes (origin "sysfs_devicetree_memory"): each `reg`
-//     (addr,size) is passed to memblock_add() (drivers/of/fdt.c
-//     early_init_dt_scan_memory), i.e. the RAM the arm64 / riscv kernel places
-//     into — gaps between nodes are non-RAM. Arch-general: the DT arches have
-//     no /sys/firmware/memmap.
-//   - hotplug memory blocks (origin "sysfs_memory_blocks"): merged runs of
-//     online /sys/devices/system/memory blocks. Online = present RAM, and the
-//     image is unmovable / never offlined, so the gaps are absent or runtime-
-//     offlined blocks. Arch-general, block-coarse, and the only map that sees
-//     runtime offlining (a block the boot E820 / static DT still call RAM).
+//   - device-tree /memory nodes: each `reg` (addr,size) is passed to
+//     memblock_add() (drivers/of/fdt.c early_init_dt_scan_memory), i.e. the RAM
+//     the arm64 / riscv kernel places into — gaps between nodes are non-RAM.
+//     Arch-general: the DT arches have no /sys/firmware/memmap.
+//   - hotplug memory blocks: merged runs of online
+//     /sys/devices/system/memory blocks. Online = present RAM, and the image is
+//     unmovable / never offlined, so the gaps are absent or runtime-offlined
+//     blocks. Arch-general, block-coarse, and the only map that sees runtime
+//     offlining (a block the boot E820 / static DT still call RAM).
 //
 // For each gap (prev_hi, next_lo) within ONE such map:
 //   base forbidden in [prev_hi + 1 - kernel_size + 1, next_lo - 1]
 //
 // One C_EXCLUDE per gap, composing with the reservation excludes into a
-// hole-aware slot count. Complements firmware_memmap_holes (a verdict that
-// drops candidates landing in a hole): this carves the range even when no
+// hole-aware slot count. Complements ram_map_image_conflict (a verdict that
+// drops addresses landing in a hole): this carves the range even when no
 // candidate was leaked into a hole.
 //
 // Soundness:
@@ -42,8 +37,8 @@
 //     disagree (a runtime-offlined block is RAM in the boot E820 but a hole in
 //     a hotplug view); unioning would lose one map's holes or, worse,
 //     synthesize a false gap. Each map is independently complete for its own
-//     substrate. Coverings carry their single emitting origin (they bypass the
-//     cross-source merge), so grouping by origin is the per-map split.
+//     substrate. Coverings bypass the cross-source merge and keep the one
+//     source each came from, so grouping by source is the per-map split.
 //   * Requires the COMPLETE map. Coverings are emitted only by whole-map
 //     readers (the pos=extent contract), never partial leaks. Every extent is
 //     read: a dropped middle one would synthesize a false gap.
@@ -68,18 +63,18 @@
  * defined-but-unused function where the rule is inert. */
 #if PHYS_IMAGE_BASE_INDEPENDENT
 
-/* Is this covering a usable extent of the map `origin` emitted? */
-static int in_ram_map(const struct covering *c, const char *origin) {
+/* Is this covering a usable extent of the map `source` stated? */
+static int in_ram_map(const struct covering *c, int source) {
   return covering_active(c) && c->type == KASLD_TYPE_PHYS && c->hi >= c->lo &&
-         strcmp(c->origin, origin) == 0;
+         c->source == source;
 }
 
-/* Carve the non-RAM gaps of ONE map (the coverings tagged `origin`) into out[].
+/* Carve the non-RAM gaps of ONE map (the coverings `source` stated) into out[].
  * Returns the count of C_EXCLUDE constraints emitted.
  *
  * The extents are read where they lie, in any order, so a map has no size this
  * cannot take. */
-static int carve_map_gaps(const struct evidence_set *ev, const char *origin,
+static int carve_map_gaps(const struct evidence_set *ev, int source,
                           unsigned long ksize, uint32_t ksrc,
                           enum kasld_confidence kconf, struct constraint *out,
                           int out_max) {
@@ -89,7 +84,7 @@ static int carve_map_gaps(const struct evidence_set *ev, const char *origin,
   enum kasld_confidence econf = kconf;
   for (int i = 0; i < ev->n_coverings; i++) {
     const struct covering *c = &ev->coverings[i];
-    if (!in_ram_map(c, origin))
+    if (!in_ram_map(c, source))
       continue;
     if (!end || c->lo < end->lo)
       end = c;
@@ -117,7 +112,7 @@ static int carve_map_gaps(const struct evidence_set *ev, const char *origin,
     int extended = 0;
     for (int i = 0; i < ev->n_coverings; i++) {
       const struct covering *c = &ev->coverings[i];
-      if (!in_ram_map(c, origin) || c->hi <= end->hi)
+      if (!in_ram_map(c, source) || c->hi <= end->hi)
         continue;
       if (c->lo <= end->hi + 1) {
         end = c;
@@ -168,9 +163,9 @@ int rule_ram_map_phys_exclude(const struct evidence_set *ev,
   if (ksize == 0)
     return 0;
 
-  /* Process each map separately, identified by its single covering origin.
-   * Carve once per distinct origin: skip a covering whose origin already
-   * appeared earlier in the array (that map was carved on its first member). */
+  /* Process each map separately, identified by the source its extents share.
+   * Carve once per source: skip a covering whose source already appeared
+   * earlier in the array (that map was carved on its first member). */
   int n = 0;
   for (int i = 0; i < ev->n_coverings && n < out_max; i++) {
     const struct covering *c = &ev->coverings[i];
@@ -178,11 +173,11 @@ int rule_ram_map_phys_exclude(const struct evidence_set *ev,
       continue;
     int seen = 0;
     /* A gated member still counts as "this map was already handled": the
-     * whole map shares one origin and one confidence, so a below-floor map is
+     * whole map shares one source and one confidence, so a below-floor map is
      * skipped entirely rather than carved from its surviving members. */
     for (int j = 0; j < i; j++) {
       if (ev->coverings[j].type == KASLD_TYPE_PHYS &&
-          strcmp(ev->coverings[j].origin, c->origin) == 0) {
+          ev->coverings[j].source == c->source) {
         seen = 1;
         break;
       }
@@ -190,7 +185,7 @@ int rule_ram_map_phys_exclude(const struct evidence_set *ev,
     if (seen)
       continue;
     n +=
-        carve_map_gaps(ev, c->origin, ksize, ksrc, kconf, out + n, out_max - n);
+        carve_map_gaps(ev, c->source, ksize, ksrc, kconf, out + n, out_max - n);
   }
   return n;
 #endif

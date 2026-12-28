@@ -15,6 +15,7 @@
 
 #include "api.h"
 #include "constraint.h" /* struct constraint_fact_record enums */
+#include "origin_set.h" /* MAX_COMPONENTS, which components stated a record */
 #include "regions.h" /* canonical is_phys_dram_region / is_kernel_image_region */
 
 #include <limits.h>
@@ -50,17 +51,6 @@
  * Constants
  * =========================================================================
  */
-/* Upper bound on the components one run holds, built in or from a
- * KASLD_COMPONENT_DIR. Overridable at build time (-DMAX_COMPONENTS=...) for an
- * install carrying a larger set, matching the engine-side caps.
- * tests/check-component-cap fails the build when the in-tree component count
- * leaves too little headroom beneath it. A build carrying more components than
- * this fails; a directory holding more executables than this runs the first
- * MAX_COMPONENTS by name and reports the truncation. */
-#ifndef MAX_COMPONENTS
-#define MAX_COMPONENTS 512
-#endif
-/* MAX_RESULTS, struct result and the capture stores: kasld/capture.h */
 /* NAME_LEN / ORIGIN_LEN are the wire-field widths, defined once in api.h. */
 /* Captured-stdout lines are kept only for --verbose / --json output. The log
  * is grown geometrically on demand from this initial capacity; there is no
@@ -227,81 +217,10 @@ static inline const char *kasld_method_set_strongest(uint16_t set) {
   return "unknown";
 }
 
-/* Provenance: which components contributed a record.
- *
- * A component's identity is its slot in the discovery table, assigned once
- * after discovery sorts that table — so it is fixed for the run and does not
- * depend on the order components finish in. A record carries its contributors
- * as a bitset over those slots: union is a word-wise OR, membership a bit test,
- * and the contributor count a popcount. Names are resolved for display from the
- * discovery table, so a record can never name a component that was not
- * discovered.
- *
- * The set is sized to the structural maximum (every component corroborating one
- * record), which costs one bit per component rather than a name per component,
- * so raising MAX_COMPONENTS stays cheap. */
-#define ORIGIN_WORDS ((MAX_COMPONENTS + 31) / 32)
-
-struct origin_set {
-  uint32_t w[ORIGIN_WORDS];
-};
-
-static inline void origin_set_add(struct origin_set *s, int idx) {
-  if (idx >= 0 && idx < MAX_COMPONENTS)
-    s->w[idx / 32] |= 1u << (idx % 32);
-}
-
-static inline int origin_set_has(const struct origin_set *s, int idx) {
-  if (idx < 0 || idx >= MAX_COMPONENTS)
-    return 0;
-  return (s->w[idx / 32] & (1u << (idx % 32))) != 0;
-}
-
 /* The captured evidence store: the three record types a component's wire output
  * becomes, and the stores holding them. Included here rather than standing
- * alone because a result carries its provenance as an origin_set, which is a
- * bitset over discovery slots and so is defined above. */
+ * alone because it reads the set-mask bits defined above. */
 #include "capture.h"
-
-static inline void origin_set_union(struct origin_set *a,
-                                    const struct origin_set *b) {
-  for (int i = 0; i < ORIGIN_WORDS; i++)
-    a->w[i] |= b->w[i];
-}
-
-/* Index of the lowest contributor at or above `from`, or -1 when none remains.
- * Iterating from 0 walks the contributors in discovery order:
- *   for (int i = origin_set_next(&r->origins, 0); i >= 0;
- *        i = origin_set_next(&r->origins, i + 1))
- */
-static inline int origin_set_next(const struct origin_set *s, int from) {
-  if (from < 0)
-    from = 0;
-  for (int i = from; i < MAX_COMPONENTS; i++)
-    if (s->w[i / 32] & (1u << (i % 32)))
-      return i;
-  return -1;
-}
-
-static inline int origin_set_count(const struct origin_set *s) {
-  int n = 0;
-  for (int i = 0; i < ORIGIN_WORDS; i++) {
-    uint32_t v = s->w[i];
-    while (v) {
-      v &= v - 1;
-      n++;
-    }
-  }
-  return n;
-}
-
-/* Origin slots below zero name a producer that is not a discovered component.
- * A result's provenance only ever holds real component slots (every result
- * arrives on a component's wire channel); the sentinels exist for the scalar
- * facts the orchestrator synthesises itself, which still need a display name.
- */
-#define ORIGIN_NONE (-1)       /* unattributed */
-#define ORIGIN_ARCH_SYNTH (-2) /* synthesised from compile-time arch facts */
 
 /* is_phys_dram_region and is_kernel_image_region are defined once, in
  * kasld/regions.h (included above). Rules and the orchestrator share the

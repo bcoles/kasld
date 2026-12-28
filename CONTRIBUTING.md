@@ -826,9 +826,9 @@ Grade per path, not per rule, wherever the paths differ.
 `kernel_image_phys_bound` states its raw-witness ceiling at `CONF_INFERRED` —
 sound whatever the alignment turns out to be — and the tighter,
 alignment-assuming ceiling at `CONF_HEURISTIC` in the same function.
-`randomize_memory_page_offset` pins at `CONF_INFERRED` from a same-origin
-matched pair and at `CONF_HEURISTIC` from a cross-origin reconstruction that a
-mispairing could place wrongly.
+`phys_virt_synth` places the direct map at `CONF_HEURISTIC` from one pair of
+addresses, which a mispairing could place wrongly, and at `CONF_DERIVED` where
+two pairs of separate addresses agree.
 
 A pin is where this matters most. A `C_EQUALS` at or above the floor collapses
 a quantity to one value inside the guaranteed window, which is sound only where

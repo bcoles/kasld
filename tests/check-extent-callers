@@ -9,7 +9,7 @@
 #
 # kasld_result_extent() emits a pos=extent record: one member of a COMPLETE,
 # single-source RAM map (a covering). The map rules ram_map_phys_exclude and
-# firmware_memmap_holes treat the GAPS between a source's extents as known
+# ram_map_image_conflict treat the GAPS between a source's extents as known
 # non-RAM. That is only sound if the source emits its WHOLE map — a partial map
 # would synthesize a false gap and wrongly exclude real RAM (or drop a true
 # kernel-base candidate).
@@ -32,7 +32,8 @@ COMPONENTS=$ROOT/src/components
 . "$ROOT/tests/lib/guard-scope.sh"
 
 # Reviewed covering sources. Each reads a COMPLETE authoritative RAM map:
-#   boot_params_e820       x86 zero-page E820 table (hard-capped, never partial)
+#   boot_params_e820       x86 zero-page E820 table (withheld when full, since
+#                          a longer map continues in setup_data)
 #   firmware_memmap        x86 /sys/firmware/memmap (the full E820 map)
 #   sysfs_devicetree_memory  arm64/riscv DT /memory nodes (all memblock RAM)
 #   sysfs_memory_blocks    /sys hotplug blocks (every online block)

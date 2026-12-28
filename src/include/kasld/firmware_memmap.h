@@ -7,8 +7,8 @@
 // through the kasld_* sysroot wrappers (directory enumerated via kasld_opendir,
 // fields via kasld_fopen), so they honour KASLD_SYSROOT redirection.
 //
-// Read by the engine bridge, which emits these as PHYS RAM extents that the
-// firmware_memmap_holes verdict consumes. The loader is all-or-nothing: it
+// The firmware_memmap component emits these as the extents of one whole RAM
+// map, which the engine's map rules read. The loader is all-or-nothing: it
 // returns -1 (caller emits nothing) if the map cannot be captured completely,
 // because a partial covering would fabricate false gaps for gap-carving.
 // ---
@@ -51,9 +51,9 @@ kasld_memmap_first_line(const char *path, char *buf, size_t len) {
  * a numbered entry whose type/start/end could not be read or parsed, or an
  * extent value that does not fit unsigned long (i386/PAE >4 GiB truncation).
  * A covering MUST be complete — a truncated or partial map fabricates false
- * gaps that the gap-carving rules (firmware_memmap_holes, ram_map_phys_exclude)
- * turn into unsound C_EXCLUDEs — so callers MUST emit nothing on -1. Mirrors
- * the all-or-nothing covering_ok guard in boot_params_e820. */
+ * gaps, which the engine's map rules take for places the kernel cannot be — so
+ * callers MUST emit nothing on -1. Mirrors the all-or-nothing covering_ok guard
+ * in boot_params_e820. */
 __attribute__((unused)) static int
 kasld_load_ram_extents(struct kasld_ram_extent *out, int max) {
   DIR *d = kasld_opendir(KASLD_MEMMAP_BASE);

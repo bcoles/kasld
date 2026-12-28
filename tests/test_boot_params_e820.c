@@ -119,6 +119,23 @@ static void test_boot_params_e820_covering(void) {
   TH_CHECK(strstr(cap, "ram pos=top conf=parsed hi=0x13fffffff") != NULL);
 }
 
+/* The zero page holds 128 entries and a longer map continues elsewhere, so a
+ * full table may lack the RAM that follows it: neither the map nor its highest
+ * end is stated. One entry fewer and the table is the whole map. */
+static void test_boot_params_e820_full_table(void) {
+  for (int nent = 127; nent <= 128; nent++) {
+    memset(zp, 0, sizeof(zp));
+    for (int i = 0; i < nent; i++) /* 1 MiB of RAM in every 2 MiB */
+      e820_set(i, 0x1000000ULL + (unsigned long long)i * 0x200000, 0x100000,
+               E820_TYPE_RAM);
+    stage_zeropage(nent);
+    run_capture(bpe820_main);
+    TH_CHECK((strstr(cap, "ram pos=extent") != NULL) == (nent < 128));
+    TH_CHECK((strstr(cap, "ram pos=top") != NULL) == (nent < 128));
+    TH_CHECK(strstr(cap, "ram pos=base conf=parsed lo=0x1000000") != NULL);
+  }
+}
+
 /* ACPI data (type 3) and ACPI NVS (type 4) entries are emitted as forbidden
  * bands (REGION_ACPI_TABLE / REGION_ACPI_NVS). A band entirely below
  * KERNEL_PHYS_DEFAULT is skipped: the image is never placed that low, so it
@@ -149,6 +166,7 @@ int main(void) {
   TEST_SUITE("test_boot_params_e820");
   BEGIN_CATEGORY("boot_params E820 RAM covering");
   RUN(test_boot_params_e820_covering);
+  RUN(test_boot_params_e820_full_table);
   RUN(test_boot_params_e820_acpi_bands);
   return TEST_DONE();
 }

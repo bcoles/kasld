@@ -39,7 +39,7 @@
   <rect x="150" y="288" width="560" height="98" rx="7" fill="#e8f5e9" stroke="#2e7d32" stroke-width="1.4"/>
   <text class="hdr" x="164" y="308" fill="#1b5e20">struct evidence_set &#8212; what the engine reads</text>
   <text class="fld" x="164" y="326">obs[] &#183; verdicts[] &#183; coverings[]</text>
-  <text class="fld" x="164" y="343">struct observation: value_kind &#183; type &#183; region &#183; name &#183; pos &#183; conf &#183; origin</text>
+  <text class="fld" x="164" y="343">struct observation: value_kind &#183; type &#183; region &#183; name &#183; pos &#183; conf &#183; origins</text>
   <text class="fld" x="164" y="360">OBS_ADDRESS: lo &#183; hi &#183; sample &#160;&#160;&#8226;&#160;&#160; OBS_SCALAR: scalar_fact &#183; scalar_value</text>
   <text class="fld" x="164" y="377">OBS_CONSTRAINT: c_quantity &#183; c_op &#183; scalar_value (reused as the bound)</text>
   <text class="note" x="726" y="308">value_kind selects which</text>

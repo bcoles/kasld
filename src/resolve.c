@@ -133,16 +133,10 @@ static void engine_build_evidence(struct evidence_set *ev,
   const struct result *records = results_without(&excluded, &n_records);
   for (int i = 0; i < n_records; i++) {
     const struct result *r = &records[i];
-    /* The engine carries one representative origin per observation. Take the
-     * lowest contributor slot: discovery order, so the choice is the same on
-     * every run regardless of which component finished first. */
-    int origin = origin_set_next(&r->origins, 0);
-
     /* Covering members (pos=extent) are routed to the engine's coverings[],
      * not obs[]: they are complete single-source maps that bypass the
-     * cross-source merge (see struct covering and merge_records). They keep
-     * their own single origin — the merge never touched them — which is
-     * exactly what the map rules group on. */
+     * cross-source merge (see struct covering and merge_records). Each
+     * has the one contributor that stated it, which says whose map it is. */
     if (r->pos == POS_EXTENT) {
       struct covering cv;
       memset(&cv, 0, sizeof(cv));
@@ -151,7 +145,7 @@ static void engine_build_evidence(struct evidence_set *ev,
       cv.lo = r->lo;
       cv.hi = r->hi;
       cv.conf = r->conf;
-      snprintf(cv.origin, ORIGIN_LEN, "%s", kasld_origin_name(origin));
+      cv.source = origin_set_next(&r->origins, 0);
       evidence_add_covering(ev, &cv);
       continue;
     }
@@ -178,7 +172,7 @@ static void engine_build_evidence(struct evidence_set *ev,
     o.pos = r->pos;
     o.conf = r->conf;
     snprintf(o.name, NAME_LEN, "%s", r->name);
-    snprintf(o.origin, ORIGIN_LEN, "%s", kasld_origin_name(origin));
+    o.origins = r->origins;
 
     bridge_normalize_arch(&o, r);
     evidence_add(ev, &o);
@@ -194,8 +188,7 @@ static void engine_build_evidence(struct evidence_set *ev,
     o.scalar_fact = scalar_facts[i].fact;
     o.scalar_value = scalar_facts[i].value;
     o.conf = scalar_facts[i].conf;
-    snprintf(o.origin, ORIGIN_LEN, "%s",
-             kasld_origin_name(scalar_facts[i].origin));
+    origin_set_add(&o.origins, scalar_facts[i].origin);
     evidence_add(ev, &o);
   }
 
@@ -218,8 +211,7 @@ static void engine_build_evidence(struct evidence_set *ev,
     o.c_op = constraint_facts[i].op;
     o.scalar_value = constraint_facts[i].value;
     o.conf = constraint_facts[i].conf;
-    snprintf(o.origin, ORIGIN_LEN, "%s",
-             kasld_origin_name(constraint_facts[i].origin));
+    origin_set_add(&o.origins, constraint_facts[i].origin);
     evidence_add(ev, &o);
   }
 }

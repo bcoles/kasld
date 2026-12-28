@@ -65,7 +65,7 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 # sits with the store it bounds, the others with the orchestrator's own limits.
 # Searching the set rather than one path keeps a relocation from silently
 # turning this guard into one that reads nothing.
-HDRS="$ROOT/src/include/kasld/internal.h $ROOT/src/include/kasld/capture.h \
+HDRS="$ROOT/src/include/kasld/origin_set.h $ROOT/src/include/kasld/capture.h \
       $ROOT/src/include/kasld/discard.h"
 
 if [ -t 1 ] || [ -n "${KASLD_COLOR:-}" ]; then

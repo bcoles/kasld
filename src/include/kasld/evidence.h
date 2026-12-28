@@ -58,11 +58,11 @@ __extension__ _Static_assert((unsigned long)MAX_OBSERVATIONS + MAX_COVERINGS <
  *   - The VALUE is in the GAPS between extents, not at any single edge — which
  *     is why covering members carry no positional claim (pos=extent).
  * Observations flow through the cross-source merge (merge_records); coverings
- * bypass it entirely and live here, attributed to the single emitting `origin`.
- * Map rules (ram_map_phys_exclude, firmware_memmap_holes) read coverings[]. */
+ * bypass it entirely and live here, each naming the one map it belongs to: the
+ * extents of one `source` are one whole map. */
 struct covering {
-  uint32_t id;             /* lineage handle; shares the obs id space */
-  char origin[ORIGIN_LEN]; /* the single source that emitted this whole map */
+  uint32_t id; /* lineage handle; shares the obs id space */
+  int source;  /* slot of the component that stated this whole map */
   enum kasld_addr_type type;
   enum kasld_region region;
   unsigned long lo, hi; /* inclusive extent */

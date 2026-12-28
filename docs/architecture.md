@@ -234,19 +234,14 @@ The fixpoint earns its keep when one quantity's estimate is *input* to another
 rule. A worked example on x86_64, where the `vmalloc` base floor depends on the
 direct-map base (`Q_PAGE_OFFSET`):
 
-**Pass 1** — `randomize_memory_page_offset` reads a virtual and a physical
-observation of one object, from the same origin and under the same name, and
-resolves `Q_PAGE_OFFSET` from the difference:
+**Pass 1** — `page_offset_from_landmark` reads an observation of the direct-map
+base itself, such as the one `proc_kcore` takes from the segment headers of
+`/proc/kcore`, and resolves `Q_PAGE_OFFSET` to it:
 
 ```
 Q_PAGE_OFFSET    full VAS window  ->  0xffff8a0000000000
 Q_VMALLOC_BASE   weak floor, computed from the still-wide PAGE_OFFSET edge
 ```
-
-That same-origin pair is the rule's sound path. Its fallback reconstructs the
-same quantity from a direct-map sample and a RAM base across origins, which can
-mispair, so the fallback emits below the sound floor and moves the likely window
-only.
 
 **Pass 2** — `x86_64_vmalloc_base_bound` now reads the tightened `Q_PAGE_OFFSET`
 plus `max_pfn` (the direct-map span, from physical memory size) and raises the
@@ -264,7 +259,7 @@ The tight `vmalloc` floor could not have been computed in pass 1: its rule reads
 Every rule in a pass reads the estimates as they stood when the pass began, so
 rule order within a pass is irrelevant: the `vmalloc` rule derives its weak
 bound from the wide `PAGE_OFFSET` whether it runs before or after
-`randomize_memory_page_offset`, and re-emits the tight one on the next pass.
+`page_offset_from_landmark`, and re-emits the tight one on the next pass.
 Because estimates only narrow, re-emission can never undo progress.
 
 ### Soundness, monotonicity, and termination
@@ -515,12 +510,12 @@ cannot start there). A covering is therefore:
   independently complete for its own substrate.
 - **Routed out-of-band.** The orchestrator sends `pos=extent` records to a
   dedicated `coverings[]` store on the evidence set, **bypassing the merge**, and
-  tags each with its single emitting `origin`. The map rules
-  (`ram_map_phys_exclude`, `firmware_memmap_holes`, `ram_map_nonram_conflict`)
-  read `coverings[]`; the first two group by origin, because a gap is a property
-  of one map and mixing two sources' gaps is unsound. `ram_map_nonram_conflict`
-  tests membership rather than gaps, so any one extent suffices and no grouping
-  applies. No other rule sees them.
+  marks each with the one component it came from. The map rules
+  (`ram_map_phys_exclude`, `ram_map_image_conflict`, `ram_map_nonram_conflict`)
+  read `coverings[]`; the first two take each map by itself, because a gap is a
+  property of one map and mixing two sources' gaps is unsound.
+  `ram_map_nonram_conflict` tests membership rather than gaps, so any one extent
+  suffices and no grouping applies. No other rule sees them.
 
 The wire marker `pos=extent` is the whole contract — there is no per-component
 allowlist. Because a *partial* map would carve false gaps, only whole-map sources
@@ -548,7 +543,7 @@ arches that randomize or independently offset the direct-map base (x86_64 under
 `CONFIG_RANDOMIZE_MEMORY`, arm64, riscv64, s390), and the 32-bit arches whose
 `PAGE_OFFSET` follows a configurable VMSPLIT (arm32, ppc32, x86_32). The component emits two records — one `PHYS`, one `VIRT` — both
 with the same `(region, name)`. The merge pass keeps them as separate records
-(different `type`) while engine rules use the pair to derive `PAGE_OFFSET`.
+(different `type`).
 
 ### Inference-time derivation
 
@@ -559,15 +554,17 @@ derivation is sound. Estimates only ever narrow, never widen.
 Key rules for cross-region derivation:
 
 - **`phys_virt_synth`** — pairs a `VIRT/REGION_DIRECTMAP` leak with a matching
-  `PHYS` DRAM leak from the same `origin` to compute `PAGE_OFFSET = V - P`. The
-  same-`origin` pairing is the tightest signal: it identifies the same kernel
-  object across both address spaces. On riscv64 the result must also be a base
+  `PHYS` DRAM leak that the same component stated, to compute
+  `PAGE_OFFSET = V - P`. One pair may cross two objects, so it moves the likely
+  window only; two pairs of separate addresses that agree reach the guaranteed
+  one. On riscv64 the result must also be a base
   that kernels anchoring the map at DRAM use, since older ones anchor it at the
   load address and would come out 2 MiB low.
 - **`randomize_memory_page_offset`** (x86_64 only) — derives
   `virt_page_offset` (the randomized direct-map start under
-  `CONFIG_RANDOMIZE_MEMORY`) from a `VIRT/REGION_DIRECTMAP` leak and a
-  `PHYS/REGION_RAM` base record, with a 1 GiB alignment check.
+  `CONFIG_RANDOMIZE_MEMORY`) from the lowest `VIRT/REGION_DIRECTMAP` leak and
+  the lowest `PHYS/REGION_RAM` base, with a 1 GiB alignment check. Likely window
+  only: nothing shows the two are the same page.
 - **`directmap_page_offset_bounds`** — bounds `PAGE_OFFSET` from a
   `VIRT/REGION_DIRECTMAP` leak: `PAGE_OFFSET <= V_min`, and
   `PAGE_OFFSET >= V_min - phys_span`. The lower bound is not derived on arm64,
@@ -582,8 +579,9 @@ Key rules for cross-region derivation:
 - **`initrd_phys_exclude`** — emits a `C_EXCLUDE` constraint carving `PHYS`
   kernel-image candidates that fall inside a reserved interval (e.g. the initrd)
   out of `Q_PHYS_IMAGE_BASE`.
-- **`firmware_memmap_holes`** — emits a `V_INVALID` verdict against `PHYS`
-  kernel-image candidates that fall outside any System RAM range.
+- **`ram_map_image_conflict`** (x86 only) — emits a `V_INVALID` verdict against
+  `PHYS` kernel-image addresses that a System RAM map leaves out of RAM. Any
+  whole map will do, whichever component read it.
 - **`ram_map_nonram_conflict`** — the mirror of the above: a `PHYS` observation
   whose region asserts the address is *not* System RAM (an MMIO or PCI window,
   persistent memory, an ACPI region) is contradicted outright when a System RAM

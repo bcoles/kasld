@@ -15,8 +15,7 @@
 #include <string.h>
 
 static struct observation mk_obs(enum kasld_addr_type type,
-                                 enum kasld_region region, unsigned long lo,
-                                 const char *origin) {
+                                 enum kasld_region region, unsigned long lo) {
   struct observation o;
   memset(&o, 0, sizeof(o));
   o.type = type;
@@ -25,7 +24,6 @@ static struct observation mk_obs(enum kasld_addr_type type,
   o.set_mask = LO_SET;
   o.pos = POS_BASE;
   o.conf = CONF_PARSED;
-  snprintf(o.origin, ORIGIN_LEN, "%s", origin);
   return o;
 }
 
@@ -53,9 +51,9 @@ static struct observation *obs_by_id(struct evidence_set *ev, uint32_t id) {
 static void test_add_assigns_monotonic_ids(void) {
   struct evidence_set ev;
   evidence_init(&ev);
-  struct observation a = mk_obs(KASLD_TYPE_PHYS, REGION_RAM, 0x100000, "c1");
+  struct observation a = mk_obs(KASLD_TYPE_PHYS, REGION_RAM, 0x100000);
   struct observation b =
-      mk_obs(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, 0xffffffff81000000ul, "c2");
+      mk_obs(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, 0xffffffff81000000ul);
   uint32_t ia = evidence_add(&ev, &a);
   uint32_t ib = evidence_add(&ev, &b);
   TH_CHECK(ia == 1 && ib == 2); /* monotonic from 1 */
@@ -68,7 +66,7 @@ static void test_add_assigns_monotonic_ids(void) {
 static void test_resolve_no_verdicts_all_active(void) {
   struct evidence_set ev;
   evidence_init(&ev);
-  struct observation a = mk_obs(KASLD_TYPE_PHYS, REGION_RAM, 0x100000, "c1");
+  struct observation a = mk_obs(KASLD_TYPE_PHYS, REGION_RAM, 0x100000);
   uint32_t id = evidence_add(&ev, &a);
   evidence_resolve(&ev);
   struct observation *o = obs_by_id(&ev, id);
@@ -79,9 +77,8 @@ static void test_resolve_no_verdicts_all_active(void) {
 static void test_invalidate(void) {
   struct evidence_set ev;
   evidence_init(&ev);
-  struct observation a = mk_obs(KASLD_TYPE_PHYS, REGION_RAM, 0x100000, "c1");
-  struct observation b =
-      mk_obs(KASLD_TYPE_PHYS, REGION_INITRD, 0x2e000000, "c2");
+  struct observation a = mk_obs(KASLD_TYPE_PHYS, REGION_RAM, 0x100000);
+  struct observation b = mk_obs(KASLD_TYPE_PHYS, REGION_INITRD, 0x2e000000);
   uint32_t ia = evidence_add(&ev, &a);
   uint32_t ib = evidence_add(&ev, &b);
   struct verdict v = mk_invalidate(ib, "initrd_phys_avoid");
@@ -94,7 +91,7 @@ static void test_invalidate(void) {
 static void test_resolve_idempotent_and_reversible(void) {
   struct evidence_set ev;
   evidence_init(&ev);
-  struct observation a = mk_obs(KASLD_TYPE_PHYS, REGION_RAM, 0x100000, "c1");
+  struct observation a = mk_obs(KASLD_TYPE_PHYS, REGION_RAM, 0x100000);
   uint32_t id = evidence_add(&ev, &a);
   struct verdict v = mk_invalidate(id, "x");
   evidence_add_verdict(&ev, &v);
@@ -114,7 +111,7 @@ static void test_resolve_idempotent_and_reversible(void) {
 static void test_stale_verdict_ignored(void) {
   struct evidence_set ev;
   evidence_init(&ev);
-  struct observation a = mk_obs(KASLD_TYPE_PHYS, REGION_RAM, 0x100000, "c1");
+  struct observation a = mk_obs(KASLD_TYPE_PHYS, REGION_RAM, 0x100000);
   uint32_t id = evidence_add(&ev, &a);
   struct verdict v = mk_invalidate(9999, "ghost"); /* no such observation */
   evidence_add_verdict(&ev, &v);
@@ -125,14 +122,13 @@ static void test_stale_verdict_ignored(void) {
 /* Scalar observations: a component emits a non-address measurement
  * (MemTotal here). It stores, survives resolve, and can be invalidated. */
 static struct observation mk_scalar(enum kasld_scalar_fact fact,
-                                    unsigned long value, const char *origin) {
+                                    unsigned long value) {
   struct observation o;
   memset(&o, 0, sizeof(o));
   o.value_kind = OBS_SCALAR;
   o.scalar_fact = fact;
   o.scalar_value = value;
   o.conf = CONF_PARSED;
-  snprintf(o.origin, ORIGIN_LEN, "%s", origin);
   return o;
 }
 
@@ -140,7 +136,7 @@ static void test_scalar_observation(void) {
   struct evidence_set ev;
   evidence_init(&ev);
   struct observation m =
-      mk_scalar(SF_PHYS_MEMTOTAL, 12884901888ul, "proc-meminfo"); /* 12 GiB */
+      mk_scalar(SF_PHYS_MEMTOTAL, 12884901888ul); /* 12 GiB */
   uint32_t id = evidence_add(&ev, &m);
   evidence_resolve(&ev);
   struct observation *o = obs_by_id(&ev, id);
@@ -168,8 +164,8 @@ static void test_image_size_accessors(void) {
   TH_CHECK(evidence_image_size_min_or_floor(&ev) == KASLD_MIN_IMAGE_SIZE);
 
   /* Two lower bounds: min takes the LARGEST (tightest sound ceiling input). */
-  struct observation lo1 = mk_scalar(SF_IMAGE_SIZE_MIN, 0x1000000ul, "a");
-  struct observation lo2 = mk_scalar(SF_IMAGE_SIZE_MIN, 0x3000000ul, "b");
+  struct observation lo1 = mk_scalar(SF_IMAGE_SIZE_MIN, 0x1000000ul);
+  struct observation lo2 = mk_scalar(SF_IMAGE_SIZE_MIN, 0x3000000ul);
   evidence_add(&ev, &lo1);
   evidence_add(&ev, &lo2);
   evidence_resolve(&ev);
@@ -179,8 +175,8 @@ static void test_image_size_accessors(void) {
   TH_CHECK(evidence_image_size_min_or_floor(&ev) == 0x3000000ul);
 
   /* Two upper bounds: max takes the SMALLEST (tightest sound floor input). */
-  struct observation hi1 = mk_scalar(SF_IMAGE_SIZE_MAX, 0x4000000ul, "c");
-  struct observation hi2 = mk_scalar(SF_IMAGE_SIZE_MAX, 0x3000000ul, "d");
+  struct observation hi1 = mk_scalar(SF_IMAGE_SIZE_MAX, 0x4000000ul);
+  struct observation hi2 = mk_scalar(SF_IMAGE_SIZE_MAX, 0x3000000ul);
   evidence_add(&ev, &hi1);
   evidence_add(&ev, &hi2);
   evidence_resolve(&ev);
@@ -188,7 +184,7 @@ static void test_image_size_accessors(void) {
 
   /* or_floor never drops below the floor even with a tiny observed min. */
   evidence_init(&ev);
-  struct observation tiny = mk_scalar(SF_IMAGE_SIZE_MIN, 0x100000ul, "e");
+  struct observation tiny = mk_scalar(SF_IMAGE_SIZE_MIN, 0x100000ul);
   evidence_add(&ev, &tiny);
   evidence_resolve(&ev);
   TH_CHECK(evidence_image_size_min(&ev, NULL, NULL) == 0x100000ul);

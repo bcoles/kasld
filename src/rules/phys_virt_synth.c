@@ -1,13 +1,15 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Rule: synthesize virt_page_offset from same-origin directmap + DRAM leaks.
+// Rule: synthesize virt_page_offset from the directmap + DRAM leaks of one
+// component.
 //
 // A component that leaks both a
 // direct-map virtual address and a physical DRAM address pins the direct-map
 // base: virt_page_offset = virt - phys + phys_base (the linear map's physical
-// anchor — see the anchor note below). Grouping by origin and
-// taking each origin's min(directmap virt) / min(phys DRAM) yields one
-// candidate per origin; when all candidates agree within one KASLR alignment
+// anchor — see the anchor note below). Taking each component's
+// min(directmap virt) / min(phys DRAM), over every address it stated and
+// whoever else stated the same one, yields one
+// candidate per component; when all candidates agree within one KASLR alignment
 // slot the result is trustworthy. On a static-direct-map arch
 // (PAGE_OFFSET_FIXED
 // == DIRECTMAP_STATIC: the linear-map base is a compile-time constant) the true
@@ -37,8 +39,8 @@
 // on a live x86_64 (RANDOMIZE_MEMORY) host from a directmap leak — far tighter
 // than the directmap_page_offset_bounds window or the VAS-floor lower bound.
 // Reads the resolved Q_PAGE_OFFSET window (candidates must fall inside) and
-// Q_VIRT_KASLR_ALIGN (the agreement tolerance). Inert when no paired VIRT
-// directmap + PHYS RAM observation set with shared origin is present.
+// Q_VIRT_KASLR_ALIGN (the agreement tolerance). Inert when no component
+// stated both a VIRT directmap and a PHYS DRAM address.
 // ---
 // <bcoles@gmail.com>
 
@@ -48,12 +50,10 @@
 #include <limits.h>
 #include <string.h>
 
-#define SYNTH_MAX_ORIGINS 16
-
 /* PAGE_OFFSET_FIXED (from api.h, defined as DIRECTMAP_STATIC): 1 on every arch
  * whose direct-map base is a compile-time constant, 0 where it is runtime-
  * variable (x86_64 RANDOMIZE_MEMORY; arm64/riscv64/s390 RAM-/firmware-shifted).
- * On a fixed arch a within-align spread across origin candidates is pairing
+ * On a fixed arch a within-align spread across candidates is pairing
  * noise, not uncertainty about a single true value, so the cleanest candidate
  * is the base; on a variable arch a mispaired candidate can be cleaner than the
  * true base, so only the spanning window is sound. */
@@ -89,6 +89,43 @@ static int base_fits_anchor(unsigned long cand) {
 #endif
 }
 
+/* The two addresses one component's candidate was built from. */
+struct address_pair {
+  uint32_t virt, phys;
+};
+
+/* The lowest address component `source` stated in the direct map, for a virtual
+ * `type`, or in DRAM, for a physical one. NULL when it stated none. */
+static const struct observation *lowest_stated(const struct evidence_set *ev,
+                                               int source,
+                                               enum kasld_addr_type type) {
+  const struct observation *low = NULL;
+  for (int i = 0; i < ev->n_obs; i++) {
+    const struct observation *o = &ev->obs[i];
+    if (!o->valid || o->value_kind != OBS_ADDRESS || o->eff_type != type)
+      continue;
+    if (type == KASLD_TYPE_VIRT ? o->eff_region != REGION_DIRECTMAP
+                                : !is_phys_dram_region(o->eff_region))
+      continue;
+    if (!origin_set_has(&o->origins, source))
+      continue;
+    if (!low || obs_anchor(o) < obs_anchor(low))
+      low = o;
+  }
+  return low;
+}
+
+/* Whether two of the pairs were sighted apart. An address several components
+ * agree on is one record, however many state it, so pairs that share one do not
+ * bear each other out. */
+static int corroborated(const struct address_pair *pairs, int n) {
+  for (int i = 0; i < n; i++)
+    for (int j = 0; j < i; j++)
+      if (pairs[i].virt != pairs[j].virt && pairs[i].phys != pairs[j].phys)
+        return 1;
+  return 0;
+}
+
 int rule_phys_virt_synth(const struct evidence_set *ev,
                          const struct estimate *est, struct constraint *out,
                          int out_max) {
@@ -106,51 +143,29 @@ int rule_phys_virt_synth(const struct evidence_set *ev,
   if (!evidence_linear_map_anchor(ev, &lm_base))
     return 0;
 
-  struct {
-    char origin[ORIGIN_LEN];
-    unsigned long vmin, pmin;
-  } og[SYNTH_MAX_ORIGINS];
-  int n_og = 0;
-
+  /* Who stated a direct-map address: the components that can have a pair. */
+  struct origin_set stated_virt;
+  memset(&stated_virt, 0, sizeof(stated_virt));
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
-    if (!o->valid || o->value_kind != OBS_ADDRESS || o->origin[0] == '\0')
-      continue;
-    int is_vdmap =
-        (o->eff_type == KASLD_TYPE_VIRT && o->eff_region == REGION_DIRECTMAP);
-    int is_pdram =
-        (o->eff_type == KASLD_TYPE_PHYS && is_phys_dram_region(o->eff_region));
-    if (!is_vdmap && !is_pdram)
-      continue;
-
-    int j = 0;
-    for (; j < n_og; j++)
-      if (strcmp(og[j].origin, o->origin) == 0)
-        break;
-    if (j == n_og) {
-      if (n_og >= SYNTH_MAX_ORIGINS)
-        continue;
-      snprintf(og[n_og].origin, ORIGIN_LEN, "%s", o->origin);
-      og[n_og].vmin = ULONG_MAX;
-      og[n_og].pmin = ULONG_MAX;
-      j = n_og++;
-    }
-    unsigned long a = obs_anchor(o);
-    if (is_vdmap && a < og[j].vmin)
-      og[j].vmin = a;
-    if (is_pdram && a < og[j].pmin)
-      og[j].pmin = a;
+    if (o->valid && o->value_kind == OBS_ADDRESS &&
+        o->eff_type == KASLD_TYPE_VIRT && o->eff_region == REGION_DIRECTMAP)
+      origin_set_union(&stated_virt, &o->origins);
   }
 
   const struct estimate *po = &est[Q_PAGE_OFFSET];
   unsigned long cand_lo = ULONG_MAX, cand_hi = 0;
   unsigned long best = 0; /* most-aligned candidate (the true base) */
   int best_tz = -1;
-  int n_valid = 0; /* distinct origins contributing an agreeing candidate */
-  for (int j = 0; j < n_og; j++) {
-    unsigned long v = og[j].vmin, p = og[j].pmin;
-    if (v == ULONG_MAX || p == ULONG_MAX)
+  struct address_pair pairs[MAX_COMPONENTS]; /* behind each candidate */
+  int n_pairs = 0;
+  for (int s = origin_set_next(&stated_virt, 0); s >= 0;
+       s = origin_set_next(&stated_virt, s + 1)) {
+    const struct observation *virt = lowest_stated(ev, s, KASLD_TYPE_VIRT);
+    const struct observation *phys = lowest_stated(ev, s, KASLD_TYPE_PHYS);
+    if (!virt || !phys)
       continue;
+    unsigned long v = obs_anchor(virt), p = obs_anchor(phys);
     if (p < lm_base) /* below the linear-map base: not a real directmap leak */
       continue;
     if (v < p)
@@ -162,15 +177,15 @@ int rule_phys_virt_synth(const struct evidence_set *ev,
      * that isn't PMD-aligned is provably NOT the real base, which means the
      * paired (directmap virt, phys) leaks are NOT the same physical page — the
      * min/min pairing crossed two unrelated objects (e.g. a generic directmap
-     * register value vs. a CR3/BSS leak). Discard it. Same soundness invariant
-     * randomize_memory_page_offset enforces (PMD on Path 1, PUD on Path 2). */
+     * register value vs. a CR3/BSS leak). Discard it. */
     if (cand & ((2ul * 1024 * 1024) - 1))
       continue;
     if (!base_fits_anchor(cand))
       continue;
     if (!quantity_admits(Q_PAGE_OFFSET, po, cand))
       continue;
-    n_valid++;
+    pairs[n_pairs].virt = virt->id;
+    pairs[n_pairs++].phys = phys->id;
     if (cand < cand_lo)
       cand_lo = cand;
     if (cand > cand_hi)
@@ -190,13 +205,13 @@ int rule_phys_virt_synth(const struct evidence_set *ev,
   if (cand_hi - cand_lo > align) /* candidates disagree -> a bad pair */
     return 0;
 
-  /* A single origin's min(directmap)/min(phys) is not provably the same
-   * physical page, so one agreeing candidate can be a PMD-aligned mispairing.
-   * Only >= 2 independent origins converging on the same value corroborate it
+  /* One component's min(directmap)/min(phys) is not provably the same physical
+   * page, so one agreeing candidate can be a PMD-aligned mispairing. Only two
+   * pairs of separate addresses converging on the same value corroborate it
    * enough for the guaranteed window (CONF_DERIVED); a lone candidate is a
    * heuristic (CONF_HEURISTIC, likely-window only). */
   enum kasld_confidence synth_conf =
-      (n_valid >= 2) ? CONF_DERIVED : CONF_HEURISTIC;
+      corroborated(pairs, n_pairs) ? CONF_DERIVED : CONF_HEURISTIC;
 
   int n = 0;
 #if PAGE_OFFSET_FIXED

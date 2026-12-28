@@ -8,16 +8,22 @@
 // recomputed *effective* view (see evidence.h), keeping the source genuinely
 // immutable.
 //
-// Depends only on api.h, so the evidence layer builds standalone. The set-mask
-// bits and NAME_LEN are #ifndef-guarded against redefinition by internal.h.
+// An observation says which components stated it and not what they are called:
+// what an address implies follows from the address, its region and its
+// confidence, never from who reported it.
+//
+// Depends only on api.h and origin_set.h, so the evidence layer builds
+// standalone. The set-mask bits and NAME_LEN are #ifndef-guarded against
+// redefinition by internal.h.
 // ---
 // <bcoles@gmail.com>
 
 #ifndef KASLD_OBSERVATION_H
 #define KASLD_OBSERVATION_H
 
-#include "api.h"        /* NAME_LEN, ORIGIN_LEN wire-field widths */
+#include "api.h"        /* NAME_LEN wire-field width */
 #include "constraint.h" /* enum kasld_quantity, enum constraint_op (OBS_CONSTRAINT) */
+#include "origin_set.h"
 
 #include <stdint.h>
 
@@ -87,7 +93,7 @@ struct observation {
   enum constraint_op c_op;
   /* all kinds: */
   enum kasld_confidence conf;
-  char origin[ORIGIN_LEN]; /* producing component */
+  struct origin_set origins; /* every component that stated it */
 
   /* --- effective view (recomputed each round by evidence_resolve) --- */
   enum kasld_addr_type eff_type; /* OBS_ADDRESS only */

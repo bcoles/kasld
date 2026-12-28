@@ -25,6 +25,11 @@
  * rule through one macro; restating them here would be the same declaration
  * twice and would drift the moment a signature changed in one place only. */
 
+/* Components a record can come from. What a rule may ask of them is whether two
+ * are the same, so the numbers mean nothing; they lie in different words of the
+ * set that holds them. */
+enum { FROM_A = 3, FROM_B = 40, FROM_C = 77 };
+
 static struct observation mk_obs(enum kasld_addr_type type,
                                  enum kasld_region region, unsigned long addr,
                                  uint32_t set_mask, enum kasld_position pos,
@@ -2398,12 +2403,11 @@ static void test_phys_reservation_exclude(void) {
 }
 
 /* ram_map_phys_exclude: the non-RAM gaps in an authoritative complete System
- * RAM map are forbidden bands. Carves each whole-map origin (firmware_memmap +
- * device-tree); a partial-leak origin, or adjacent extents with no gap, emit
- * nothing. */
+ * RAM map are forbidden bands. Carves each whole map by itself; a partial leak,
+ * or adjacent extents with no gap, emit nothing. */
 
-__attribute__((unused)) static struct observation
-mk_ram(unsigned long lo, unsigned long hi, const char *origin) {
+__attribute__((unused)) static struct observation mk_ram(unsigned long lo,
+                                                         unsigned long hi) {
   struct observation o;
   memset(&o, 0, sizeof(o));
   o.value_kind = OBS_ADDRESS;
@@ -2413,7 +2417,6 @@ mk_ram(unsigned long lo, unsigned long hi, const char *origin) {
   o.hi = hi;
   o.set_mask = LO_SET | HI_SET;
   o.conf = CONF_PARSED;
-  snprintf(o.origin, ORIGIN_LEN, "%s", origin);
   return o;
 }
 
@@ -2421,7 +2424,7 @@ mk_ram(unsigned long lo, unsigned long hi, const char *origin) {
  * ev->coverings[], never obs[] — pos=extent is the wire contract that routes a
  * whole-map source here, bypassing the cross-source merge. */
 static uint32_t add_ram_covering_conf(struct evidence_set *ev, unsigned long lo,
-                                      unsigned long hi, const char *origin,
+                                      unsigned long hi, int source,
                                       enum kasld_confidence conf) {
   struct covering c;
   memset(&c, 0, sizeof(c));
@@ -2430,14 +2433,14 @@ static uint32_t add_ram_covering_conf(struct evidence_set *ev, unsigned long lo,
   c.lo = lo;
   c.hi = hi;
   c.conf = conf;
-  snprintf(c.origin, ORIGIN_LEN, "%s", origin);
+  c.source = source;
   return evidence_add_covering(ev, &c);
 }
 
 __attribute__((unused)) static uint32_t
 add_ram_covering(struct evidence_set *ev, unsigned long lo, unsigned long hi,
-                 const char *origin) {
-  return add_ram_covering_conf(ev, lo, hi, origin, CONF_PARSED);
+                 int source) {
+  return add_ram_covering_conf(ev, lo, hi, source, CONF_PARSED);
 }
 
 /* A covering below the run's floor is out of scope for the GUARANTEED window,
@@ -2464,8 +2467,8 @@ static void test_ram_map_covering_below_floor_is_gated(void) {
   engine_init(&e);
   struct observation is = mk_scalar(SF_IMAGE_SIZE_MIN, ksize, CONF_PARSED);
   evidence_add(&e.ev, &is);
-  add_ram_covering_conf(&e.ev, r1lo, r1hi, "firmware_memmap", CONF_HEURISTIC);
-  add_ram_covering_conf(&e.ev, r2lo, r2hi, "firmware_memmap", CONF_HEURISTIC);
+  add_ram_covering_conf(&e.ev, r1lo, r1hi, FROM_A, CONF_HEURISTIC);
+  add_ram_covering_conf(&e.ev, r2lo, r2hi, FROM_A, CONF_HEURISTIC);
   engine_run_full_floored(&e, CONF_INFERRED, rules, 1, NULL, 0);
   TH_CHECK(!has_phys_exclude(&e));
 
@@ -2475,8 +2478,8 @@ static void test_ram_map_covering_below_floor_is_gated(void) {
   engine_init(&e2);
   struct observation is2 = mk_scalar(SF_IMAGE_SIZE_MIN, ksize, CONF_PARSED);
   evidence_add(&e2.ev, &is2);
-  add_ram_covering_conf(&e2.ev, r1lo, r1hi, "firmware_memmap", CONF_HEURISTIC);
-  add_ram_covering_conf(&e2.ev, r2lo, r2hi, "firmware_memmap", CONF_HEURISTIC);
+  add_ram_covering_conf(&e2.ev, r1lo, r1hi, FROM_A, CONF_HEURISTIC);
+  add_ram_covering_conf(&e2.ev, r2lo, r2hi, FROM_A, CONF_HEURISTIC);
   engine_run_full_floored(&e2, CONF_BRUTE, rules, 1, NULL, 0);
   TH_CHECK(has_phys_exclude(&e2));
 
@@ -2486,8 +2489,8 @@ static void test_ram_map_covering_below_floor_is_gated(void) {
   engine_init(&e3);
   struct observation is3 = mk_scalar(SF_IMAGE_SIZE_MIN, ksize, CONF_PARSED);
   evidence_add(&e3.ev, &is3);
-  add_ram_covering_conf(&e3.ev, r1lo, r1hi, "firmware_memmap", CONF_PARSED);
-  add_ram_covering_conf(&e3.ev, r2lo, r2hi, "firmware_memmap", CONF_PARSED);
+  add_ram_covering_conf(&e3.ev, r1lo, r1hi, FROM_A, CONF_PARSED);
+  add_ram_covering_conf(&e3.ev, r2lo, r2hi, FROM_A, CONF_PARSED);
   engine_run_full_floored(&e3, CONF_INFERRED, rules, 1, NULL, 0);
   TH_CHECK(has_phys_exclude(&e3));
 #endif
@@ -2512,10 +2515,10 @@ static void test_ram_map_gaps_found_in_a_fragmented_map(void) {
   for (unsigned long k = 0; k < EXTENTS; k++) {
     const unsigned long i = (k * 37) % EXTENTS; /* each once, scattered */
     const unsigned long lo = low + i * size + (i / RUN_LEN) * hole;
-    add_ram_covering(&e.ev, lo, lo + size - 1, "firmware_memmap");
+    add_ram_covering(&e.ev, lo, lo + size - 1, FROM_A);
   }
   add_ram_covering(&e.ev, low + GAPS * run, low + GAPS * run + size - 1,
-                   "firmware_memmap");
+                   FROM_A);
   engine_run(&e, rules, 1);
 
   TH_CHECK(e.n_constraints == GAPS);
@@ -2543,14 +2546,14 @@ static void test_ram_map_phys_exclude(void) {
 
   /* Positive: gap carved, slot count drops. */
   /* struct engine is ~1.3 MiB (it embeds the full evidence_set), so these
-   * per-scenario engines are static — seven on the stack would overflow it.
+   * per-scenario engines are static — five on the stack would overflow it.
    * engine_init() fully resets each before use, so reuse is safe. */
   static struct engine e;
   engine_init(&e);
   struct observation is = mk_scalar(SF_IMAGE_SIZE_MIN, ksize, CONF_PARSED);
   evidence_add(&e.ev, &is);
-  add_ram_covering(&e.ev, r1lo, r1hi, "firmware_memmap");
-  add_ram_covering(&e.ev, r2lo, r2hi, "firmware_memmap");
+  add_ram_covering(&e.ev, r1lo, r1hi, FROM_A);
+  add_ram_covering(&e.ev, r2lo, r2hi, FROM_A);
   engine_run(&e, rules, 1);
   TH_CHECK(has_phys_exclude(&e));
   const struct estimate *est = &e.est[Q_PHYS_IMAGE_BASE];
@@ -2567,8 +2570,8 @@ static void test_ram_map_phys_exclude(void) {
   engine_init(&e2);
   struct observation is2 = mk_scalar(SF_IMAGE_SIZE_MIN, ksize, CONF_PARSED);
   evidence_add(&e2.ev, &is2);
-  struct observation a2 = mk_ram(r1lo, r1hi, "proc_iomem");
-  struct observation b2 = mk_ram(r2lo, r2hi, "proc_iomem");
+  struct observation a2 = mk_ram(r1lo, r1hi);
+  struct observation b2 = mk_ram(r2lo, r2hi);
   evidence_add(&e2.ev, &a2);
   evidence_add(&e2.ev, &b2);
   engine_run(&e2, rules, 1);
@@ -2579,32 +2582,10 @@ static void test_ram_map_phys_exclude(void) {
   engine_init(&e3);
   struct observation is3 = mk_scalar(SF_IMAGE_SIZE_MIN, ksize, CONF_PARSED);
   evidence_add(&e3.ev, &is3);
-  add_ram_covering(&e3.ev, r1lo, r1hi, "firmware_memmap");
-  add_ram_covering(&e3.ev, r1hi + 1, r2hi, "firmware_memmap");
+  add_ram_covering(&e3.ev, r1lo, r1hi, FROM_A);
+  add_ram_covering(&e3.ev, r1hi + 1, r2hi, FROM_A);
   engine_run(&e3, rules, 1);
   TH_CHECK(!has_phys_exclude(&e3));
-
-  /* Positive 2: arch-general — a device-tree /memory map (arches with no
-   * /sys/firmware/memmap) carves the same gap. */
-  static struct engine e4;
-  engine_init(&e4);
-  struct observation is4 = mk_scalar(SF_IMAGE_SIZE_MIN, ksize, CONF_PARSED);
-  evidence_add(&e4.ev, &is4);
-  add_ram_covering(&e4.ev, r1lo, r1hi, "sysfs_devicetree_memory");
-  add_ram_covering(&e4.ev, r2lo, r2hi, "sysfs_devicetree_memory");
-  engine_run(&e4, rules, 1);
-  TH_CHECK(has_phys_exclude(&e4));
-
-  /* Positive 3: the hotplug memory-block map (online runs) carves the same
-   * gap — the runtime view, arch-general. */
-  static struct engine e5;
-  engine_init(&e5);
-  struct observation is5 = mk_scalar(SF_IMAGE_SIZE_MIN, ksize, CONF_PARSED);
-  evidence_add(&e5.ev, &is5);
-  add_ram_covering(&e5.ev, r1lo, r1hi, "sysfs_memory_blocks");
-  add_ram_covering(&e5.ev, r2lo, r2hi, "sysfs_memory_blocks");
-  engine_run(&e5, rules, 1);
-  TH_CHECK(has_phys_exclude(&e5));
 
   /* Negative 3 (safety): a garbage ksize larger than all of RAM must not
    * over-exclude. Without the map-ceiling guard the size backoff underflows
@@ -2614,31 +2595,37 @@ static void test_ram_map_phys_exclude(void) {
   struct observation is6 =
       mk_scalar(SF_IMAGE_SIZE_MIN, ULONG_MAX / 2, CONF_PARSED);
   evidence_add(&e6.ev, &is6);
-  add_ram_covering(&e6.ev, r1lo, r1hi, "firmware_memmap");
-  add_ram_covering(&e6.ev, r2lo, r2hi, "firmware_memmap");
+  add_ram_covering(&e6.ev, r1lo, r1hi, FROM_A);
+  add_ram_covering(&e6.ev, r2lo, r2hi, FROM_A);
   engine_run(&e6, rules, 1);
   TH_CHECK(!has_phys_exclude(&e6));
 
-  /* Positive 4: two maps from DIFFERENT sources, where one firmware_memmap
-   * extent overlaps a sysfs_memory_blocks extent. The old code merged
-   * observations by (type, region, name) and re-attributed the overlapping
-   * firmware_memmap extent away from its origin, dropping it from the
-   * reconstructed map and synthesizing a false giant gap. Coverings are
-   * per-source and never merged, so each map carves only its own real gap. */
+  /* Two maps from DIFFERENT sources, where an extent of one overlaps an extent
+   * of the other. Merged by region they would lose extents to each other and
+   * show a gap neither has; each map carves only its own. */
   static struct engine e7;
   engine_init(&e7);
   struct observation is7 = mk_scalar(SF_IMAGE_SIZE_MIN, ksize, CONF_PARSED);
   evidence_add(&e7.ev, &is7);
-  /* firmware_memmap: a complete map with NO gap (adjacent extents). */
-  add_ram_covering(&e7.ev, r1lo, r1hi, "firmware_memmap");
-  add_ram_covering(&e7.ev, r1hi + 1, r2hi, "firmware_memmap");
-  /* sysfs_memory_blocks: overlaps the firmware_memmap low extent. If the two
-   * sources were merged, the firmware_memmap map would lose an extent. */
-  add_ram_covering(&e7.ev, r1lo, r1hi, "sysfs_memory_blocks");
-  add_ram_covering(&e7.ev, r1hi + 1, r2hi, "sysfs_memory_blocks");
+  /* A complete map with NO gap (adjacent extents). */
+  add_ram_covering(&e7.ev, r1lo, r1hi, FROM_A);
+  add_ram_covering(&e7.ev, r1hi + 1, r2hi, FROM_A);
+  /* Another, overlapping the first one's low extent. */
+  add_ram_covering(&e7.ev, r1lo, r1hi, FROM_B);
+  add_ram_covering(&e7.ev, r1hi + 1, r2hi, FROM_B);
   engine_run(&e7, rules, 1);
   /* Neither complete map has a gap, so nothing is excluded — no false gap. */
   TH_CHECK(!has_phys_exclude(&e7));
+
+  /* One map with a gap and one without: the second does not fill the first's. A
+   * runtime-offlined block is RAM in the map taken at boot. */
+  engine_init(&e7);
+  evidence_add(&e7.ev, &is7);
+  add_ram_covering(&e7.ev, r1lo, r1hi, FROM_A);
+  add_ram_covering(&e7.ev, r2lo, r2hi, FROM_A);
+  add_ram_covering(&e7.ev, r1lo, r2hi, FROM_B);
+  engine_run(&e7, rules, 1);
+  TH_CHECK(has_phys_exclude(&e7));
 #endif
 }
 
@@ -9165,60 +9152,74 @@ static void test_base_align_cross_validate(void) {
   TH_CHECK(e.est[Q_VIRT_KASLR_ALIGN].lo >= 0x400000ul);
 }
 
-__attribute__((unused)) static void test_randomize_memory_page_offset(void) {
-  /* x86_64-only rule (RANDOMIZE_MEMORY); the synthetic direct-map base sits
-   * 8.8 TiB above the floor, beyond a 32-bit `unsigned long`. */
-#if defined(__x86_64__)
-  struct engine e;
-  engine_init(&e);
-  struct estimate top;
-  quantities[Q_PAGE_OFFSET].init_top(&top);
-  unsigned long po = (po_lo(&top) + 0x88000000000ul) & ~((2ul << 20) - 1);
-  unsigned long phys = 0x4000000ul;
-  /* same-origin VIRT directmap + PHYS, differing by `po`. */
-  struct observation v = mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, po + phys,
-                                LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
-  snprintf(v.origin, ORIGIN_LEN, "pair");
-  struct observation p = mk_obs(KASLD_TYPE_PHYS, REGION_DIRECTMAP, phys,
-                                LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
-  snprintf(p.origin, ORIGIN_LEN, "pair");
-  evidence_add(&e.ev, &v);
-  evidence_add(&e.ev, &p);
-  const rule_fn rules[] = {rule_randomize_memory_page_offset};
-  engine_run(&e, rules, 1);
-  if (po >= po_lo(&top) && po <= po_hi(&top)) {
-    TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == po);
-    TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == po);
-  }
+/* ram_map_image_conflict: a kernel-image address outside System RAM is not one.
+ * Every whole map counts, whoever stated it, and each is judged by itself. On
+ * the architectures whose maps can leave out the kernel nothing is dropped.
+ * Addresses stay inside 32 bits so the literals fit every target width. */
+static void test_ram_map_image_conflict(void) {
+#if defined(__x86_64__) || defined(__i386__)
+  const int rules_here = 1;
+#else
+  const int rules_here = 0;
 #endif
-}
+  /* Which extents each of two maps has, of three lying apart. */
+  static const unsigned long extent[][2] = {
+      {0x01000000ul, 0x3ffffffful},
+      {0x50000000ul, 0x5ffffffful},
+      {0x70000000ul, 0x7ffffffful},
+  };
+  enum { LOW = 1, MID = 2, HIGH = 4 };
+  static const struct {
+    int map_a, map_b;
+    unsigned long addr;
+    enum kasld_region region;
+    int stands;
+  } cases[] = {
+      {LOW | HIGH, 0, 0x01000000ul, REGION_KERNEL_TEXT, 1},  /* first byte */
+      {LOW | HIGH, 0, 0x3ffffffful, REGION_KERNEL_TEXT, 1},  /* last byte */
+      {LOW | HIGH, 0, 0x40000000ul, REGION_KERNEL_TEXT, 0},  /* in the gap */
+      {LOW | HIGH, 0, 0x40000000ul, REGION_KERNEL_DATA, 0},  /* any part of */
+      {LOW | HIGH, 0, 0x40000000ul, REGION_KERNEL_IMAGE, 0}, /* the image */
+      {LOW | HIGH, 0, 0x40000000ul, REGION_RAM, 1},          /* not of it */
+      {LOW | HIGH, 0, 0x90000000ul, REGION_KERNEL_TEXT, 0},  /* above it all */
+      {0, LOW | HIGH, 0x40000000ul, REGION_KERNEL_TEXT, 0},  /* other source */
+      {LOW, LOW | MID, 0x50000000ul, REGION_KERNEL_TEXT, 0}, /* one dissents */
+      {LOW | MID, LOW, 0x50000000ul, REGION_KERNEL_TEXT, 0}, /* or the other */
+      {LOW | MID, MID | HIGH, 0x50000000ul, REGION_KERNEL_TEXT, 1}, /* both */
+      {0, 0, 0x40000000ul, REGION_KERNEL_TEXT, 1},                  /* no map */
+  };
+  const verdict_fn vrules[] = {rule_ram_map_image_conflict};
 
-static void test_firmware_memmap_holes(void) {
-#if defined(__x86_64__)
-  struct engine e;
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    static struct engine e;
+    engine_init(&e);
+    for (int x = 0; x < 3; x++) {
+      if (cases[i].map_a & (1 << x))
+        add_ram_covering(&e.ev, extent[x][0], extent[x][1], FROM_A);
+      if (cases[i].map_b & (1 << x))
+        add_ram_covering(&e.ev, extent[x][0], extent[x][1], FROM_B);
+    }
+    struct observation o =
+        mk_obs(KASLD_TYPE_PHYS, cases[i].region, cases[i].addr, SAMPLE_SET,
+               POS_INTERIOR, CONF_PARSED);
+    evidence_add(&e.ev, &o);
+    engine_run_full(&e, NULL, 0, vrules, 1);
+    TH_CHECK(e.ev.obs[0].valid == (cases[i].stands || !rules_here));
+  }
+
+  /* A map beneath the run's floor rules on nothing in it. */
+  static struct engine e;
   engine_init(&e);
-  /* Authoritative System RAM map [16M, 2G] — a covering, not an observation. */
-  add_ram_covering(&e.ev, 0x1000000ul, 0x80000000ul, "firmware_memmap");
-  /* Candidate inside RAM (kept) and one above RAM (dropped). */
-  struct observation in =
-      mk_obs(KASLD_TYPE_PHYS, REGION_KERNEL_TEXT, 0x10000000ul,
-             LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
-  uint32_t in_id = evidence_add(&e.ev, &in);
-  struct observation out_c =
-      mk_obs(KASLD_TYPE_PHYS, REGION_KERNEL_TEXT, 0x90000000ul,
-             LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
-  uint32_t out_id = evidence_add(&e.ev, &out_c);
-
-  const verdict_fn vrules[] = {rule_firmware_memmap_holes};
+  add_ram_covering_conf(&e.ev, extent[0][0], extent[0][1], FROM_A,
+                        CONF_HEURISTIC);
+  struct observation o =
+      mk_obs(KASLD_TYPE_PHYS, REGION_KERNEL_TEXT, 0x40000000ul, SAMPLE_SET,
+             POS_INTERIOR, CONF_PARSED);
+  evidence_add(&e.ev, &o);
+  engine_run_full_floored(&e, CONF_INFERRED, NULL, 0, vrules, 1);
+  TH_CHECK(e.ev.obs[0].valid == 1);
   engine_run_full(&e, NULL, 0, vrules, 1);
-
-  for (int i = 0; i < e.ev.n_obs; i++) {
-    if (e.ev.obs[i].id == in_id)
-      TH_CHECK(e.ev.obs[i].valid == 1); /* inside System RAM: kept */
-    if (e.ev.obs[i].id == out_id)
-      TH_CHECK(e.ev.obs[i].valid == 0); /* outside System RAM: dropped */
-  }
-#endif
+  TH_CHECK(e.ev.obs[0].valid == !rules_here);
 }
 
 /* kaslr_randomized_conflict: the boot stub's record that it randomized the
@@ -9305,7 +9306,7 @@ static void test_kaslr_randomized_conflict_below_floor_is_gated(void) {
 /* ram_map_nonram_conflict: a region whose claim IS "not System RAM" is dropped
  * when a RAM map places it inside System RAM.
  *
- * Arch-general, unlike firmware_memmap_holes: coverings come from the x86 E820
+ * Arch-general, unlike ram_map_image_conflict: coverings come from the x86 E820
  * views, device-tree /memory nodes and hotplug blocks alike, so the rule runs
  * everywhere and the test does too. Addresses stay inside 32 bits so the
  * literals are valid on every target width. */
@@ -9314,8 +9315,8 @@ static void test_ram_map_nonram_conflict(void) {
   engine_init(&e);
   /* A two-extent System RAM map with a device hole at [0xc0000000, 0xdfffffff]
    * between them — the shape of every x86 machine's PCI hole. */
-  add_ram_covering(&e.ev, 0x1000000ul, 0xbffffffful, "firmware_memmap");
-  add_ram_covering(&e.ev, 0xe0000000ul, 0xfffffffful, "firmware_memmap");
+  add_ram_covering(&e.ev, 0x1000000ul, 0xbffffffful, FROM_A);
+  add_ram_covering(&e.ev, 0xe0000000ul, 0xfffffffful, FROM_A);
 
   /* In the hole: a real device window, kept. */
   struct observation hole = mk_obs(KASLD_TYPE_PHYS, REGION_PCI_MMIO,
@@ -9382,7 +9383,7 @@ static void test_ram_map_nonram_conflict_below_floor_is_gated(void) {
 
   static struct engine e;
   engine_init(&e);
-  add_ram_covering_conf(&e.ev, 0x1000000ul, 0xbffffffful, "sysfs_memory_blocks",
+  add_ram_covering_conf(&e.ev, 0x1000000ul, 0xbffffffful, FROM_B,
                         CONF_HEURISTIC);
   struct observation o = mk_obs(KASLD_TYPE_PHYS, REGION_MMIO, 0x40000000ul,
                                 LO_SET, POS_BASE, CONF_PARSED);
@@ -9396,8 +9397,8 @@ static void test_ram_map_nonram_conflict_below_floor_is_gated(void) {
 
   static struct engine e2;
   engine_init(&e2);
-  add_ram_covering_conf(&e2.ev, 0x1000000ul, 0xbffffffful,
-                        "sysfs_memory_blocks", CONF_HEURISTIC);
+  add_ram_covering_conf(&e2.ev, 0x1000000ul, 0xbffffffful, FROM_B,
+                        CONF_HEURISTIC);
   struct observation o2 = mk_obs(KASLD_TYPE_PHYS, REGION_MMIO, 0x40000000ul,
                                  LO_SET, POS_BASE, CONF_PARSED);
   o2.hi = 0x40fffffful;
@@ -9409,18 +9410,16 @@ static void test_ram_map_nonram_conflict_below_floor_is_gated(void) {
       TH_CHECK(e2.ev.obs[i].valid == 0); /* unfloored: the ruling lands */
 }
 
-/* randomize_memory_page_offset Path 2: cross-origin directmap - RAM base. */
-__attribute__((unused)) static void
-test_randomize_memory_page_offset_path2(void) {
+/* randomize_memory_page_offset: lowest direct-map address - lowest RAM base. */
+__attribute__((unused)) static void test_randomize_memory_page_offset(void) {
   /* x86_64-only rule; the PUD-aligned base literal exceeds a 32-bit long. */
 #if defined(__x86_64__)
   struct engine e;
   engine_init(&e);
   unsigned long po = 0xff11000000000000ul; /* PUD-aligned, in x86_64 window */
   unsigned long pram = 0x100000ul;
-  struct observation d =
-      mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, po + pram, LO_SET | SAMPLE_SET,
-             POS_INTERIOR, CONF_PARSED); /* no origin */
+  struct observation d = mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, po + pram,
+                                LO_SET | SAMPLE_SET, POS_INTERIOR, CONF_PARSED);
   struct observation r;
   memset(&r, 0, sizeof(r));
   r.value_kind = OBS_ADDRESS;
@@ -9438,8 +9437,8 @@ test_randomize_memory_page_offset_path2(void) {
   TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) ==
            po); /* reconstructed exact base, pinned */
 
-  /* Path 2 is a cross-origin heuristic pairing (the lowest directmap sample
-   * need not map the lowest RAM base), so it is emitted BELOW the sound floor:
+  /* The lowest directmap sample need not map the lowest RAM base, so the pin is
+   * emitted BELOW the sound floor:
    * it shapes the likely window (asserted above, resolved at CONF_BRUTE) but
    * never the guaranteed one. */
   struct constraint pc[2];
@@ -9448,8 +9447,9 @@ test_randomize_memory_page_offset_path2(void) {
 #endif /* __x86_64__ */
 }
 
-/* phys_virt_synth: same-origin directmap + DRAM leaks reconstruct
- * virt_page_offset = virt - phys + PHYS_OFFSET, pinned when origins agree. */
+/* phys_virt_synth: the directmap + DRAM leaks of one component reconstruct
+ * virt_page_offset = virt - phys + PHYS_OFFSET, pinned when components agree.
+ */
 
 /* The rule needs the physical address the linear map anchors at; the
  * architecture's LINEAR_MAP_ANCHOR says where that comes from, and two of the
@@ -9483,7 +9483,7 @@ static void test_phys_virt_synth_declines_without_anchor(void) {
   struct observation vo =
       mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, v, LO_SET | SAMPLE_SET,
              POS_INTERIOR, CONF_PARSED);
-  snprintf(vo.origin, ORIGIN_LEN, "synth");
+  origin_set_add(&vo.origins, FROM_A);
   evidence_add(&e.ev, &vo);
 
   struct observation pl;
@@ -9495,7 +9495,7 @@ static void test_phys_virt_synth_declines_without_anchor(void) {
   pl.set_mask = LO_SET;
   pl.pos = POS_INTERIOR;
   pl.conf = CONF_PARSED;
-  snprintf(pl.origin, ORIGIN_LEN, "synth");
+  origin_set_add(&pl.origins, FROM_A);
   evidence_add(&e.ev, &pl);
 
   /* And the DRAM base itself, so the anchor scan would have found one. */
@@ -9508,7 +9508,7 @@ static void test_phys_virt_synth_declines_without_anchor(void) {
   db.set_mask = LO_SET;
   db.pos = POS_BASE;
   db.conf = CONF_PARSED;
-  snprintf(db.origin, ORIGIN_LEN, "iomem");
+  origin_set_add(&db.origins, FROM_C);
   evidence_add(&e.ev, &db);
 
   struct constraint out[4];
@@ -9545,7 +9545,7 @@ static void test_phys_virt_synth(void) {
   struct observation vo =
       mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, v, LO_SET | SAMPLE_SET,
              POS_INTERIOR, CONF_PARSED);
-  snprintf(vo.origin, ORIGIN_LEN, "synth");
+  origin_set_add(&vo.origins, FROM_A);
   struct observation pl; /* the paired phys leak (interior, same origin) */
   memset(&pl, 0, sizeof(pl));
   pl.value_kind = OBS_ADDRESS;
@@ -9555,7 +9555,7 @@ static void test_phys_virt_synth(void) {
   pl.set_mask = LO_SET;
   pl.pos = POS_INTERIOR;
   pl.conf = CONF_PARSED;
-  snprintf(pl.origin, ORIGIN_LEN, "synth");
+  origin_set_add(&pl.origins, FROM_A);
   struct observation db; /* the DRAM base -- the linear-map anchor */
   memset(&db, 0, sizeof(db));
   db.value_kind = OBS_ADDRESS;
@@ -9565,7 +9565,7 @@ static void test_phys_virt_synth(void) {
   db.set_mask = LO_SET;
   db.pos = POS_BASE;
   db.conf = CONF_PARSED;
-  snprintf(db.origin, ORIGIN_LEN, "dram");
+  origin_set_add(&db.origins, FROM_C);
   evidence_add(&e.ev, &vo);
   evidence_add(&e.ev, &pl);
   evidence_add(&e.ev, &db);
@@ -9578,11 +9578,15 @@ static void test_phys_virt_synth(void) {
 #endif
 }
 
-/* Corroboration gate: a single origin's min(directmap)/min(phys) pairing is not
+/* Corroboration gate: one component's min(directmap)/min(phys) pairing is not
  * provably the same physical page, so one agreeing candidate stays below the
- * sound floor (CONF_HEURISTIC, likely-only); two independent origins converging
- * on the same value corroborate it into the guaranteed window (CONF_DERIVED).
- */
+ * sound floor (CONF_HEURISTIC, likely-only). Two pairs of separate addresses
+ * converging on the same value corroborate it into the guaranteed window
+ * (CONF_DERIVED).
+ *
+ * A record names every component that stated it. Agreement therefore never
+ * takes a pair away from a component, and a pair several components agree on is
+ * still one pair. */
 static void test_phys_virt_synth_corroboration(void) {
 #if PVS_HAS_ANCHOR
   /* Bounding the base from a direct-map leak only means something where the
@@ -9606,89 +9610,118 @@ static void test_phys_virt_synth_corroboration(void) {
 #else
   const unsigned long base = 0x40000000ul;
 #endif
-  unsigned long p1 = base + 0x4000000ul, v1 = po + 0x4000000ul;
-  unsigned long p2 = base + 0x8000000ul, v2 = po + 0x8000000ul;
+  /* Two pages, and who stated the direct-map and the DRAM address of each. */
+  enum { A = 1, B = 2, C = 4 };
+  static const int slot[] = {FROM_A, FROM_B, FROM_C};
+  static const struct {
+    int virt1, phys1, virt2, phys2;
+    enum kasld_confidence conf; /* CONF_UNKNOWN: no candidate */
+  } cases[] = {
+      {A, A, 0, 0, CONF_HEURISTIC},         /* one pair */
+      {A, B, 0, 0, CONF_UNKNOWN},           /* two halves, no pair */
+      {A, A, B, B, CONF_DERIVED},           /* two pairs */
+      {A | B, B, 0, 0, CONF_HEURISTIC},     /* a half agreed on is still B's */
+      {A, A | B, 0, 0, CONF_HEURISTIC},     /* and still A's */
+      {A | B, A | B, 0, 0, CONF_HEURISTIC}, /* one pair, seen by two */
+      {A | B, B, C, C, CONF_DERIVED},       /* agreement costs no proof */
+      {A | B | C, A | B | C, C, C, CONF_HEURISTIC}, /* C's lowest is page 1 */
+  };
 
-  /* One origin -> heuristic (likely-only). */
-  {
-    struct engine e;
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    static struct engine e;
     engine_init(&e);
-    struct observation vo =
-        mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, v1, LO_SET | SAMPLE_SET,
-               POS_INTERIOR, CONF_PARSED);
-    snprintf(vo.origin, ORIGIN_LEN, "o1");
-    struct observation po1;
-    memset(&po1, 0, sizeof(po1));
-    po1.value_kind = OBS_ADDRESS;
-    po1.type = KASLD_TYPE_PHYS;
-    po1.region = REGION_RAM;
-    po1.lo = p1;
-    po1.set_mask = LO_SET;
-    po1.pos = POS_INTERIOR;
-    po1.conf = CONF_PARSED;
-    snprintf(po1.origin, ORIGIN_LEN, "o1");
-    struct observation db1; /* the DRAM base -- the linear-map anchor */
-    memset(&db1, 0, sizeof(db1));
-    db1.value_kind = OBS_ADDRESS;
-    db1.type = KASLD_TYPE_PHYS;
-    db1.region = REGION_RAM;
-    db1.lo = base;
-    db1.set_mask = LO_SET;
-    db1.pos = POS_BASE;
-    db1.conf = CONF_PARSED;
-    snprintf(db1.origin, ORIGIN_LEN, "dram");
-    evidence_add(&e.ev, &vo);
-    evidence_add(&e.ev, &po1);
-    evidence_add(&e.ev, &db1);
-    struct constraint out[3];
-    int k = rule_phys_virt_synth(&e.ev, e.est, out, 3);
-    TH_CHECK(k >= 1);
-    for (int i = 0; i < k; i++)
-      TH_CHECK(out[i].conf == CONF_HEURISTIC);
-  }
-  /* Two agreeing origins -> corroborated into the guaranteed window. */
-  {
-    struct engine e;
-    engine_init(&e);
-    struct observation obs[4];
-    obs[0] = mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, v1, LO_SET | SAMPLE_SET,
-                    POS_INTERIOR, CONF_PARSED);
-    snprintf(obs[0].origin, ORIGIN_LEN, "o1");
-    obs[2] = mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, v2, LO_SET | SAMPLE_SET,
-                    POS_INTERIOR, CONF_PARSED);
-    snprintf(obs[2].origin, ORIGIN_LEN, "o2");
-    for (int idx = 1; idx <= 3; idx += 2) {
-      memset(&obs[idx], 0, sizeof(obs[idx]));
-      obs[idx].value_kind = OBS_ADDRESS;
-      obs[idx].type = KASLD_TYPE_PHYS;
-      obs[idx].region = REGION_RAM;
-      obs[idx].set_mask = LO_SET;
-      obs[idx].pos = POS_INTERIOR;
-      obs[idx].conf = CONF_PARSED;
+    const int by[] = {cases[i].virt1, cases[i].phys1, cases[i].virt2,
+                      cases[i].phys2};
+    for (int half = 0; half < 4; half++) {
+      if (!by[half])
+        continue;
+      const unsigned long page = half < 2 ? 0x4000000ul : 0x8000000ul;
+      struct observation o =
+          half % 2 == 0 ? mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, po + page,
+                                 LO_SET | SAMPLE_SET, POS_INTERIOR, CONF_PARSED)
+                        : mk_obs(KASLD_TYPE_PHYS, REGION_RAM, base + page,
+                                 LO_SET, POS_INTERIOR, CONF_PARSED);
+      for (int s = 0; s < 3; s++)
+        if (by[half] & (1 << s))
+          origin_set_add(&o.origins, slot[s]);
+      evidence_add(&e.ev, &o);
     }
-    obs[1].lo = p1;
-    snprintf(obs[1].origin, ORIGIN_LEN, "o1");
-    obs[3].lo = p2;
-    snprintf(obs[3].origin, ORIGIN_LEN, "o2");
-    for (int i = 0; i < 4; i++)
-      evidence_add(&e.ev, &obs[i]);
-    struct observation db; /* the DRAM base -- the linear-map anchor */
-    memset(&db, 0, sizeof(db));
-    db.value_kind = OBS_ADDRESS;
-    db.type = KASLD_TYPE_PHYS;
-    db.region = REGION_RAM;
-    db.lo = base;
-    db.set_mask = LO_SET;
-    db.pos = POS_BASE;
-    db.conf = CONF_PARSED;
-    snprintf(db.origin, ORIGIN_LEN, "dram");
+    struct observation db = mk_obs(KASLD_TYPE_PHYS, REGION_RAM, base, LO_SET,
+                                   POS_BASE, CONF_PARSED); /* the anchor */
     evidence_add(&e.ev, &db);
     struct constraint out[3];
     int k = rule_phys_virt_synth(&e.ev, e.est, out, 3);
-    TH_CHECK(k >= 1);
-    for (int i = 0; i < k; i++)
-      TH_CHECK(out[i].conf == CONF_DERIVED);
+    TH_CHECK((k >= 1) == (cases[i].conf != CONF_UNKNOWN));
+    for (int c = 0; c < k; c++)
+      TH_CHECK(out[c].conf == cases[i].conf && out[c].value == po);
   }
+
+  /* Two components share the direct-map address and differ in the DRAM one: the
+   * same page, filed under two regions. One sighting of the first, so one. */
+  static struct engine e;
+  engine_init(&e);
+  struct observation v =
+      mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, po + 0x4000000ul,
+             LO_SET | SAMPLE_SET, POS_INTERIOR, CONF_PARSED);
+  origin_set_add(&v.origins, FROM_A);
+  origin_set_add(&v.origins, FROM_B);
+  evidence_add(&e.ev, &v);
+  static const enum kasld_region filed[] = {REGION_RAM, REGION_INITRD};
+  for (int i = 0; i < 2; i++) {
+    struct observation p = mk_obs(KASLD_TYPE_PHYS, filed[i], base + 0x4000000ul,
+                                  LO_SET, POS_INTERIOR, CONF_PARSED);
+    origin_set_add(&p.origins, slot[i]);
+    evidence_add(&e.ev, &p);
+  }
+  struct observation db =
+      mk_obs(KASLD_TYPE_PHYS, REGION_RAM, base, LO_SET, POS_BASE, CONF_PARSED);
+  evidence_add(&e.ev, &db);
+  struct constraint out[3];
+  int k = rule_phys_virt_synth(&e.ev, e.est, out, 3);
+  TH_CHECK(k >= 1);
+  for (int c = 0; c < k; c++)
+    TH_CHECK(out[c].conf == CONF_HEURISTIC && out[c].value == po);
+#endif
+}
+
+/* Every component's pair is weighed, however many have one. */
+static void test_phys_virt_synth_weighs_every_component(void) {
+#if PVS_HAS_ANCHOR
+  if (po_is_fixed())
+    return;
+  const unsigned long pmd = 2ul * 1024 * 1024;
+  unsigned long po = po_admissible(0);
+  if (po == 0 || (po & (pmd - 1)) != 0)
+    return;
+#if LINEAR_MAP_ANCHOR == LM_ANCHOR_PHYS_OFFSET
+  const unsigned long base = (unsigned long)PHYS_OFFSET;
+#else
+  const unsigned long base = 0x40000000ul;
+#endif
+  static struct engine e;
+  engine_init(&e);
+  struct observation db =
+      mk_obs(KASLD_TYPE_PHYS, REGION_RAM, base, LO_SET, POS_BASE, CONF_PARSED);
+  evidence_add(&e.ev, &db);
+  /* Forty whose halves lie a page out of step, then two that agree. */
+  for (int s = 0; s < 42; s++) {
+    const unsigned long page = 0x4000000ul + (unsigned long)s * pmd;
+    const unsigned long off = s < 40 ? 0x1000ul : 0;
+    struct observation v =
+        mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, po + page + off,
+               LO_SET | SAMPLE_SET, POS_INTERIOR, CONF_PARSED);
+    struct observation p = mk_obs(KASLD_TYPE_PHYS, REGION_RAM, base + page,
+                                  LO_SET, POS_INTERIOR, CONF_PARSED);
+    origin_set_add(&v.origins, s);
+    origin_set_add(&p.origins, s);
+    evidence_add(&e.ev, &v);
+    evidence_add(&e.ev, &p);
+  }
+  struct constraint out[3];
+  int k = rule_phys_virt_synth(&e.ev, e.est, out, 3);
+  TH_CHECK(k >= 1);
+  for (int c = 0; c < k; c++)
+    TH_CHECK(out[c].conf == CONF_DERIVED && out[c].value == po);
 #endif
 }
 
@@ -9746,7 +9779,7 @@ static void test_phys_virt_synth_rejects_misaligned_pair(void) {
   struct observation vo =
       mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, v, LO_SET | SAMPLE_SET,
              POS_INTERIOR, CONF_PARSED);
-  snprintf(vo.origin, ORIGIN_LEN, "mixed");
+  origin_set_add(&vo.origins, FROM_A);
   struct observation po_obs;
   memset(&po_obs, 0, sizeof(po_obs));
   po_obs.value_kind = OBS_ADDRESS;
@@ -9756,7 +9789,7 @@ static void test_phys_virt_synth_rejects_misaligned_pair(void) {
   po_obs.set_mask = LO_SET;
   po_obs.pos = POS_BASE;
   po_obs.conf = CONF_PARSED;
-  snprintf(po_obs.origin, ORIGIN_LEN, "mixed");
+  origin_set_add(&po_obs.origins, FROM_A);
   evidence_add(&e.ev, &vo);
   evidence_add(&e.ev, &po_obs);
   const rule_fn rules[] = {rule_phys_virt_synth};
@@ -9814,20 +9847,20 @@ static void test_phys_virt_synth_spread_within_align(void) {
   struct observation va =
       mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, po_true + delta,
              LO_SET | SAMPLE_SET, POS_INTERIOR, CONF_PARSED);
-  snprintf(va.origin, ORIGIN_LEN, "origA");
+  origin_set_add(&va.origins, FROM_A);
   struct observation pa =
       mk_obs(KASLD_TYPE_PHYS, REGION_RAM, p, LO_SET, POS_INTERIOR, CONF_PARSED);
-  snprintf(pa.origin, ORIGIN_LEN, "origA");
+  origin_set_add(&pa.origins, FROM_A);
   struct observation vb =
       mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, po_alt + delta,
              LO_SET | SAMPLE_SET, POS_INTERIOR, CONF_PARSED);
-  snprintf(vb.origin, ORIGIN_LEN, "origB");
+  origin_set_add(&vb.origins, FROM_B);
   struct observation pb =
       mk_obs(KASLD_TYPE_PHYS, REGION_RAM, p, LO_SET, POS_INTERIOR, CONF_PARSED);
-  snprintf(pb.origin, ORIGIN_LEN, "origB");
+  origin_set_add(&pb.origins, FROM_B);
   struct observation db =
       mk_obs(KASLD_TYPE_PHYS, REGION_RAM, base, LO_SET, POS_BASE, CONF_PARSED);
-  snprintf(db.origin, ORIGIN_LEN, "dram");
+  origin_set_add(&db.origins, FROM_C);
   evidence_add(&e.ev, &va);
   evidence_add(&e.ev, &pa);
   evidence_add(&e.ev, &vb);
@@ -9904,20 +9937,20 @@ static void test_phys_virt_synth_decoupled_window_contains_lower_truth(void) {
   struct observation va =
       mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, truth + delta,
              LO_SET | SAMPLE_SET, POS_INTERIOR, CONF_PARSED);
-  snprintf(va.origin, ORIGIN_LEN, "origA");
+  origin_set_add(&va.origins, FROM_A);
   struct observation pa =
       mk_obs(KASLD_TYPE_PHYS, REGION_RAM, p, LO_SET, POS_INTERIOR, CONF_PARSED);
-  snprintf(pa.origin, ORIGIN_LEN, "origA");
+  origin_set_add(&pa.origins, FROM_A);
   struct observation vb =
       mk_obs(KASLD_TYPE_VIRT, REGION_DIRECTMAP, mispair + delta,
              LO_SET | SAMPLE_SET, POS_INTERIOR, CONF_PARSED);
-  snprintf(vb.origin, ORIGIN_LEN, "origB");
+  origin_set_add(&vb.origins, FROM_B);
   struct observation pb =
       mk_obs(KASLD_TYPE_PHYS, REGION_RAM, p, LO_SET, POS_INTERIOR, CONF_PARSED);
-  snprintf(pb.origin, ORIGIN_LEN, "origB");
+  origin_set_add(&pb.origins, FROM_B);
   struct observation db =
       mk_obs(KASLD_TYPE_PHYS, REGION_RAM, base, LO_SET, POS_BASE, CONF_PARSED);
-  snprintf(db.origin, ORIGIN_LEN, "dram");
+  origin_set_add(&db.origins, FROM_C);
   evidence_add(&e.ev, &va);
   evidence_add(&e.ev, &pa);
   evidence_add(&e.ev, &vb);
@@ -11384,7 +11417,7 @@ int main(void) {
   RUN(test_kernel_image_phys_bound_lower_from_high_witness);
   RUN(test_kernel_image_phys_bound_lower_conf);
   RUN(test_highmem_32bit_bound);
-  RUN(test_firmware_memmap_holes);
+  RUN(test_ram_map_image_conflict);
   RUN(test_kaslr_randomized_conflict);
   RUN(test_kaslr_randomized_conflict_below_floor_is_gated);
   RUN(test_ram_map_nonram_conflict);
@@ -11408,7 +11441,6 @@ int main(void) {
   RUN(test_directmap_page_offset_base_likely_edge);
   RUN(test_directmap_page_offset_bounds_pud_aligned);
   RUN(test_randomize_memory_page_offset);
-  RUN(test_randomize_memory_page_offset_path2);
 #endif
 
   BEGIN_CATEGORY("Coupling / cluster verdicts");
@@ -11534,6 +11566,7 @@ int main(void) {
   BEGIN_CATEGORY("phys_virt_synth");
   RUN(test_phys_virt_synth);
   RUN(test_phys_virt_synth_corroboration);
+  RUN(test_phys_virt_synth_weighs_every_component);
   RUN(test_phys_virt_synth_rejects_misaligned_pair);
   RUN(test_phys_virt_synth_spread_within_align);
   RUN(test_phys_virt_synth_decoupled_window_contains_lower_truth);

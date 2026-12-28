@@ -8,7 +8,7 @@
 #
 # -- end of published summary (docs/testing.md) --
 #
-# MAX_COMPONENTS (src/include/kasld/internal.h) bounds the discovery table. A
+# MAX_COMPONENTS (src/include/kasld/origin_set.h) bounds the discovery table. A
 # build carrying more components than that fails, because the generated dispatch
 # table asserts its size against the cap. A KASLD_COMPONENT_DIR holding more
 # executables than that runs only the first MAX_COMPONENTS by name and reports
@@ -32,7 +32,7 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 COMP="$ROOT/src/components"
 # shellcheck source=tests/lib/guard-scope.sh
 . "$ROOT/tests/lib/guard-scope.sh"
-HDR="$ROOT/src/include/kasld/internal.h"
+HDR="$ROOT/src/include/kasld/origin_set.h"
 
 # Minimum free slots between the in-tree component count and the cap.
 MIN_HEADROOM=64
@@ -68,7 +68,7 @@ headroom=$((cap - n))
 if [ "$headroom" -lt "$MIN_HEADROOM" ]; then
   printf '%scheck-component-cap: FAIL%s — %d components, MAX_COMPONENTS is %d (headroom %d, want >= %d)\n' \
     "$RED" "$RESET" "$n" "$cap" "$headroom" "$MIN_HEADROOM"
-  printf '  raise MAX_COMPONENTS in src/include/kasld/internal.h\n'
+  printf '  raise MAX_COMPONENTS in src/include/kasld/origin_set.h\n'
   exit 1
 fi
 

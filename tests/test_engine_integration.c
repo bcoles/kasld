@@ -97,13 +97,11 @@ __attribute__((unused)) static void add_addr_top(struct engine *e,
 }
 
 /* An interior-position sample: a leaked pointer inside a region, not its base.
- * `origin` names the component it came from, which is what ties a virtual
- * address and a physical one to the same page. */
-__attribute__((unused)) static void add_interior_from(struct engine *e,
-                                                      enum kasld_addr_type type,
-                                                      enum kasld_region region,
-                                                      unsigned long addr,
-                                                      const char *origin) {
+ * `source` is the component it came from, which is what ties a virtual address
+ * and a physical one to the same page. */
+__attribute__((unused)) static void
+add_interior_from(struct engine *e, enum kasld_addr_type type,
+                  enum kasld_region region, unsigned long addr, int source) {
   struct observation o;
   memset(&o, 0, sizeof(o));
   o.value_kind = OBS_ADDRESS;
@@ -113,17 +111,17 @@ __attribute__((unused)) static void add_interior_from(struct engine *e,
   o.set_mask = SAMPLE_SET;
   o.pos = POS_INTERIOR;
   o.conf = CONF_PARSED;
-  snprintf(o.origin, ORIGIN_LEN, "%s", origin);
+  origin_set_add(&o.origins, source);
   evidence_add(&e->ev, &o);
 }
 
-/* The same with no origin. Models the several kernel-text function-pointer
- * leaks a real run gathers alongside the _stext base. */
+/* The same from no component in particular. Models the several kernel-text
+ * function-pointer leaks a real run gathers alongside the _stext base. */
 __attribute__((unused)) static void add_interior(struct engine *e,
                                                  enum kasld_addr_type type,
                                                  enum kasld_region region,
                                                  unsigned long addr) {
-  add_interior_from(e, type, region, addr, "");
+  add_interior_from(e, type, region, addr, ORIGIN_NONE);
 }
 
 static void add_scalar(struct engine *e, enum kasld_scalar_fact f,
@@ -2712,14 +2710,13 @@ static void test_full_engine_riscv64_linear_map_anchor_sound(void) {
     const unsigned long base = riscv64_linear_maps[i].base;
     const unsigned long anchor = riscv64_linear_maps[i].from_dram ? dram : load;
     static const unsigned long pages[] = {0x90000000ul, 0x91234000ul};
-    static const char *const origins[] = {"a", "b"};
     struct engine e;
     engine_init(&e);
     add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, dram, 0, NULL);
     for (int j = 0; j < 2; j++) {
       add_interior_from(&e, KASLD_TYPE_VIRT, REGION_DIRECTMAP,
-                        base + (pages[j] - anchor), origins[j]);
-      add_interior_from(&e, KASLD_TYPE_PHYS, REGION_RAM, pages[j], origins[j]);
+                        base + (pages[j] - anchor), j);
+      add_interior_from(&e, KASLD_TYPE_PHYS, REGION_RAM, pages[j], j);
     }
     engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
     TH_CHECK(contains(&e.est[Q_PAGE_OFFSET], base));
@@ -2765,7 +2762,6 @@ static void test_full_engine_riscv64_low_dram_page_offset_sound(void) {
  * in it, then leaks pages from up to three components. */
 static void test_full_engine_property_riscv64_linear_map(void) {
 #if (defined(__riscv) || defined(__riscv__)) && __riscv_xlen == 64
-  static const char *const origins[] = {"a", "b", "c"};
   int nr = 0, nv = 0;
   const rule_fn *rules = engine_rules(&nr);
   const verdict_fn *vrules = engine_verdict_rules(&nv);
@@ -2799,9 +2795,9 @@ static void test_full_engine_property_riscv64_linear_map(void) {
       const unsigned long p =
           load + ((unsigned long)(prop_rand(&r) % (end - load)) & ~7ul);
       add_interior_from(&e, KASLD_TYPE_VIRT, REGION_DIRECTMAP,
-                        base + (p - anchor), origins[j]);
+                        base + (p - anchor), j);
       if (prop_coin(&r))
-        add_interior_from(&e, KASLD_TYPE_PHYS, REGION_RAM, p, origins[j]);
+        add_interior_from(&e, KASLD_TYPE_PHYS, REGION_RAM, p, j);
     }
     /* Where RAM is seen to begin: as the device tree gives it, or as
      * /proc/iomem does, which lists the firmware's part as reserved. */
@@ -4419,7 +4415,6 @@ static void add_virt_at(struct engine *e, enum kasld_region region,
   o.set_mask = LO_SET | SAMPLE_SET;
   o.pos = POS_BASE;
   o.conf = CONF_PARSED;
-  snprintf(o.origin, ORIGIN_LEN, "curation_cascade");
   evidence_add(&e->ev, &o);
 }
 

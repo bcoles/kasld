@@ -104,6 +104,12 @@ static const struct evidence_set *evidence_in(enum kasld_evidence_scope s) {
   return evidence_without(NULL, 0, s);
 }
 
+/* Whether component `name`, and no other, stated `o`. */
+static int only_from(const struct observation *o, const char *name) {
+  return origin_set_count(&o->origins) == 1 &&
+         origin_set_has(&o->origins, component_slot(name));
+}
+
 /* =========================================================================
  * The captured records, as evidence
  * ========================================================================= */
@@ -135,35 +141,34 @@ static void test_every_kind_of_record_becomes_evidence(void) {
   TH_CHECK(o->lo == 0x1000ul && o->hi == 0x3000ul && o->sample == 0x2000ul);
   TH_CHECK(o->base_align == 0x400ul && o->set_mask == r->set_mask);
   TH_CHECK(o->conf == CONF_HEURISTIC);
-  TH_CHECK(strcmp(o->name, "_text") == 0 && strcmp(o->origin, "c_addr") == 0);
+  TH_CHECK(strcmp(o->name, "_text") == 0 && only_from(o, "c_addr"));
 
   o = &ev->obs[1];
   TH_CHECK(o->value_kind == OBS_SCALAR && o->scalar_fact == SF_PAGE_SIZE);
   TH_CHECK(o->scalar_value == 4096 && o->conf == CONF_DERIVED);
-  TH_CHECK(strcmp(o->origin, "c_scalar") == 0);
+  TH_CHECK(only_from(o, "c_scalar"));
 
   o = &ev->obs[2];
   TH_CHECK(o->value_kind == OBS_CONSTRAINT);
   TH_CHECK(o->c_quantity == Q_VIRT_IMAGE_BASE && o->c_op == C_UPPER_BOUND);
   TH_CHECK(o->scalar_value == 0x5000ul && o->conf == CONF_TIMING);
-  TH_CHECK(strcmp(o->origin, "c_bound") == 0);
+  TH_CHECK(only_from(o, "c_bound"));
 
   const struct covering *cv = &ev->coverings[0];
   TH_CHECK(cv->type == KASLD_TYPE_PHYS && cv->region == REGION_RAM);
   TH_CHECK(cv->lo == 0x100000ul && cv->hi == 0x1fffffful);
-  TH_CHECK(cv->conf == CONF_PARSED && strcmp(cv->origin, "c_map") == 0);
+  TH_CHECK(cv->conf == CONF_PARSED && cv->source == component_slot("c_map"));
 }
 
-/* A record several components agree on is credited to the one discovered first,
- * whichever finished first. */
-static void test_agreed_record_names_first_discovered(void) {
+/* A record several components agree on is evidence from every one of them. */
+static void test_agreed_record_is_from_everyone_who_stated_it(void) {
   reset_run();
-  test_origin("c_first");
-  test_origin("c_second");
   push_address(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, 0x1000ul, "c_second");
   push_address(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, 0x1000ul, "c_first");
   const struct evidence_set *ev = evidence_in(EV_SCOPE_ALL);
-  TH_CHECK(ev->n_obs == 1 && strcmp(ev->obs[0].origin, "c_first") == 0);
+  TH_CHECK(ev->n_obs == 1 && origin_set_count(&ev->obs[0].origins) == 2);
+  TH_CHECK(origin_set_has(&ev->obs[0].origins, component_slot("c_first")));
+  TH_CHECK(origin_set_has(&ev->obs[0].origins, component_slot("c_second")));
 }
 
 /* The leak-free scope keeps what describes the machine -- where its memory and
@@ -189,7 +194,7 @@ static void test_leak_free_scope_withholds_placement(void) {
   ev = evidence_in(EV_SCOPE_NO_LEAKS);
   TH_CHECK(ev->n_obs == 5 && ev->n_coverings == 1);
   for (int i = 0; i < ev->n_obs; i++)
-    TH_CHECK(strcmp(ev->obs[i].origin, "c_board") == 0);
+    TH_CHECK(only_from(&ev->obs[i], "c_board"));
 }
 
 /* Leaving a component out takes away what only it stated, on every channel. A
@@ -220,10 +225,10 @@ static void test_excluding_a_component_takes_what_only_it_stated(void) {
   TH_CHECK(ev->obs[0].lo == 0x2000ul && ev->obs[1].lo == 0x3000ul &&
            ev->obs[2].lo == 0x4000ul);
   TH_CHECK(ev->obs[3].value_kind == OBS_SCALAR &&
-           strcmp(ev->obs[3].origin, "c_in") == 0);
+           only_from(&ev->obs[3], "c_in"));
   TH_CHECK(ev->obs[4].value_kind == OBS_CONSTRAINT &&
-           strcmp(ev->obs[4].origin, "c_in") == 0);
-  TH_CHECK(strcmp(ev->coverings[0].origin, "c_in") == 0);
+           only_from(&ev->obs[4], "c_in"));
+  TH_CHECK(ev->coverings[0].source == component_slot("c_in"));
 
   /* With every witness gone the shared record goes too. One no component is
    * credited with has none to lose. */
@@ -256,7 +261,8 @@ static void test_excluding_a_component_takes_its_share_of_a_record(void) {
   ev = evidence_without(strong, 1, EV_SCOPE_ALL);
   TH_CHECK(ev->n_obs == 1 && ev->obs[0].conf == CONF_TIMING);
   TH_CHECK(ev->obs[0].lo == 0x1000ul);
-  TH_CHECK(strcmp(ev->obs[0].origin, "c_weak") == 0);
+  TH_CHECK(origin_set_count(&ev->obs[0].origins) == 2);
+  TH_CHECK(!origin_set_has(&ev->obs[0].origins, component_slot("c_strong")));
   ev = evidence_without(weak, 1, EV_SCOPE_ALL);
   TH_CHECK(ev->n_obs == 1 && ev->obs[0].conf == CONF_PARSED);
 
@@ -675,7 +681,7 @@ int main(void) {
 
   BEGIN_CATEGORY("the captured records, as evidence");
   RUN(test_every_kind_of_record_becomes_evidence);
-  RUN(test_agreed_record_names_first_discovered);
+  RUN(test_agreed_record_is_from_everyone_who_stated_it);
   RUN(test_leak_free_scope_withholds_placement);
   RUN(test_excluding_a_component_takes_what_only_it_stated);
   RUN(test_excluding_a_component_takes_its_share_of_a_record);

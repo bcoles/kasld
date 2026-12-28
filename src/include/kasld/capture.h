@@ -23,26 +23,25 @@
 // of the record SET and not of the order components happened to finish. Nothing
 // is inferred here.
 //
-// Included from kasld/internal.h, after struct origin_set: a result carries its
-// provenance as a bitset over component discovery slots, so the two cannot be
-// separated. Not for components -- they emit through the scalar-argument
-// helpers in api.h and the wire is the only thing that crosses.
+// Included from kasld/internal.h, whose set-mask bits say which fields of a
+// result are filled in. Not for components -- they emit through the
+// scalar-argument helpers in api.h and the wire is the only thing that crosses.
 // ---
 // <bcoles@gmail.com>
 
 #ifndef KASLD_CAPTURE_H
 #define KASLD_CAPTURE_H
 
-/* A result carries its provenance as a bitset over component discovery slots,
- * so this header needs struct origin_set and cannot stand on its own. Say so
- * here rather than let a direct include fail on an incomplete type, which names
- * a field instead of the fix. */
+/* Which fields of a result are filled in is told by the set-mask bits, so this
+ * header cannot stand on its own. Say so here rather than let a direct include
+ * fail on an undeclared bit, which names a macro instead of the fix. */
 #ifndef KASLD_INTERNAL_H
-#error "include kasld/internal.h instead; capture.h needs struct origin_set"
+#error "include kasld/internal.h instead; capture.h needs the set-mask bits"
 #endif
 
 #include "api.h"
 #include "discard.h"
+#include "origin_set.h"
 
 #include <stdint.h>
 #include <string.h>
