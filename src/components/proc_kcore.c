@@ -235,12 +235,11 @@ int main(int argc, char **argv) {
     kasld_found("direct-map base (page_offset_base) from /proc/kcore program "
                 "headers: 0x%lx",
                 directmap_base);
-    /* The exact left edge of the linear map, not merely a directmap address:
-     * emit it as the SF_VIRT_PAGE_OFFSET scalar so the engine pins
-     * Q_PAGE_OFFSET outright, rather than as a REGION_DIRECTMAP base (which
-     * memory-map projections use for __va(lowest_RAM) — an upper bound on the
-     * base). */
-    kasld_emit_scalar(SF_VIRT_PAGE_OFFSET, directmap_base, CONF_PARSED);
+    /* REGION_PAGE_OFFSET, because the value IS the left edge of the linear map.
+     * A REGION_DIRECTMAP base is __va(lowest RAM), which only bounds it from
+     * above. */
+    kasld_result_base(KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, directmap_base, NULL,
+                      CONF_PARSED);
     found = 1;
   }
 #endif

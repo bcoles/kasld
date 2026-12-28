@@ -1006,8 +1006,8 @@ __extension__ _Static_assert(
  *
  * The converse is deliberately NOT asserted. x86_32, ppc64, loongarch64 and
  * s390 all anchor at a genuinely fixed 0 and could carry PHYS_OFFSET_EXACT=1;
- * they do not today, which costs precision (page_offset_from_leak and
- * proc_kcore stay inert there) and never soundness. Promoting them is a
+ * they do not today, which costs precision (proc_kcore states no direct-map
+ * base there) and never soundness. Promoting them is a
  * deliberate per-arch decision with its own validation, not something to derive
  * from this axis. */
 __extension__ _Static_assert(!PHYS_OFFSET_EXACT ||
@@ -2264,6 +2264,13 @@ enum kasld_text_order {
  * Scalar system facts (non-address). A component emits these as `S` wire
  * records via kasld_emit_scalar(); the engine consumes them as OBS_SCALAR.
  * Closed vocabulary — add an entry, a wire token below, and a rule.
+ *
+ * A fact describes the machine, the build or how the kernel was started. It
+ * never says where KASLR put something: that is an address whatever its
+ * precision, and goes out as a `V` or `P` record of the region it locates. The
+ * window a kernel was drawn from is resolved from the facts with every located
+ * address withheld, so an address among the facts would count as known before
+ * anything leaked.
  * ========================================================================= */
 /* SF_PPC64_MMU_MODE values. The kernel prints this from radix_enabled(), the
  * same runtime feature bit that selects __vmalloc_start, so it states the LIVE
@@ -2299,10 +2306,6 @@ enum kasld_scalar_fact {
                               (MIPS/LoongArch)*/
   SF_VIRT_CONFIG_PAGE_OFFSET,   /* CONFIG_PAGE_OFFSET (VMSPLIT; authoritative
                                    arches)*/
-  SF_VIRT_PAGE_OFFSET,          /* exact runtime linear-map base
-                                   (page_offset_base), recovered from a parse —
-                                   pins Q_PAGE_OFFSET, unlike a directmap-address
-                                   leak which only upper-bounds it */
   SF_EFI_PRESENT,         /* 1 if /sys/firmware/efi exists (EFI boot)         */
   SF_VIRT_KASLR_DISABLED, /* 1 if a detector observed VIRTUAL KASLR off       */
                           /* (nokaslr cmdline, !CONFIG_RANDOMIZE_BASE, riscv64*/
@@ -2509,7 +2512,6 @@ static const char *const kasld_scalar_fact_wire_table[SF__COUNT] = {
     [SF_PAGE_SIZE] = "page_size",
     [SF_VIRT_RANDOMIZE_MAX_OFFSET] = "virt_randomize_max_offset",
     [SF_VIRT_CONFIG_PAGE_OFFSET] = "virt_config_page_offset",
-    [SF_VIRT_PAGE_OFFSET] = "virt_page_offset",
     [SF_EFI_PRESENT] = "efi_present",
     [SF_VIRT_KASLR_DISABLED] = "virt_kaslr_disabled",
     [SF_PHYS_KASLR_DISABLED] = "phys_kaslr_disabled",

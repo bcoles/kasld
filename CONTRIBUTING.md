@@ -229,6 +229,12 @@ failed to randomize) emits scalar facts via `kasld_emit_scalar()` instead of an
 address; which facts, and how the engine consumes each, are documented in
 [docs/architecture.md → KASLR runtime states](docs/architecture.md#kaslr-runtime-states).
 
+A fact never says where KASLR placed something. That is an address, however
+exactly it is known, and goes out as a record of the region it locates
+(`page_offset_base` as a `REGION_PAGE_OFFSET` base, for example). The *N* in a
+report's "1 of N" is resolved with those records withheld and the facts kept, so
+a leak sent as a fact would be counted as known beforehand.
+
 A bound a component *computes* but cannot state as a located address goes on a
 third channel: `kasld_emit_constraint(quantity, op, value, conf)` emits a `C`
 line naming a quantity from the engine's own vocabulary. It lives in

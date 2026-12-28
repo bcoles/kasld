@@ -7816,43 +7816,6 @@ static void test_page_offset_from_config(void) {
 #endif
 }
 
-/* page_offset_from_leak: a leaked exact linear-map base (SF_VIRT_PAGE_OFFSET,
- * e.g. proc_kcore's p_vaddr - p_paddr) pins Q_PAGE_OFFSET outright. Unlike the
- * config rule this is arch-agnostic — it fires wherever the fact is present. */
-
-static void test_page_offset_from_leak(void) {
-  struct engine e;
-  engine_init(&e);
-  struct estimate top;
-  quantities[Q_PAGE_OFFSET].init_top(&top);
-  /* Inside the arch window so the pin is admitted, and non-zero: the rule (like
-   * page_offset_from_config) treats 0 as "unset". s390's window starts at 0
-   * (PAGE_OFFSET==0), so fall back to po_hi(&top) there. */
-  unsigned long base = po_lo(&top) ? po_lo(&top) : po_hi(&top);
-  struct observation o = mk_scalar(SF_VIRT_PAGE_OFFSET, base, CONF_PARSED);
-  evidence_add(&e.ev, &o);
-
-  const rule_fn rules[] = {rule_page_offset_from_leak};
-  engine_run(&e, rules, 1);
-
-  TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == base); /* pinned to the exact base */
-  TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == base);
-}
-
-/* Inert without the fact: no SF_VIRT_PAGE_OFFSET leaves the honest window. */
-static void test_page_offset_from_leak_inert(void) {
-  struct engine e;
-  engine_init(&e);
-  struct estimate top;
-  quantities[Q_PAGE_OFFSET].init_top(&top);
-
-  const rule_fn rules[] = {rule_page_offset_from_leak};
-  engine_run(&e, rules, 1);
-
-  TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == po_lo(&top));
-  TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == po_hi(&top));
-}
-
 /* LOAD_PHYSICAL_ADDR is CONFIG_PHYSICAL_START rounded up to the alignment, so
  * it needs both, and it is known no better than the weaker of them. */
 static void test_load_physical_addr(void) {
@@ -11249,9 +11212,9 @@ __attribute__((unused)) static void test_riscv64_text_base_modern(void) {
 /* rule_page_offset_from_landmark: cover the two branches the pin tests miss.
  * (1) A bounded landmark (lo != hi) is a WINDOW — emitted as LOWER + UPPER, so
  *     the resolved interval keeps [lo, hi] rather than pinning to the low edge
- *     (the riscv64 SV39 probe case). (2) On x86_64 an L4/L5 directmap-floor
- *     landmark is a LOWER bound, not an exact pin: RANDOMIZE_MEMORY can place
- *     the real base above it, so the window is never collapsed to a point. */
+ *     (the riscv64 SV39 probe case). (2) On x86_64 the 4-level canonical floor
+ *     is a LOWER bound, not an exact pin: no kernel has its base there. Any
+ *     other base is one, the 5-level compile-time one included. */
 static void test_page_offset_from_landmark_window(void) {
   struct engine e;
   engine_init(&e);
@@ -11281,8 +11244,8 @@ static void test_page_offset_from_landmark_window(void) {
            out[1].value == hi);
 
 #if defined(__x86_64__)
-  /* (2) On x86_64 an L4 VAS-floor landmark is a LOWER bound, not a pin:
-   * RANDOMIZE_MEMORY can place the real base above it. */
+  /* (2) On x86_64 a landmark on the 4-level canonical floor is a LOWER bound,
+   * not a pin: the real base is above it. */
   engine_init(&e);
   struct observation f =
       mk_obs(KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, 0xffff800000000000ul, LO_SET,
@@ -11291,6 +11254,22 @@ static void test_page_offset_from_landmark_window(void) {
   n = rule_page_offset_from_landmark(&e.ev, e.est, out, 8);
   TH_CHECK(n == 1);
   TH_CHECK(out[0].op == C_LOWER_BOUND && out[0].value == 0xffff800000000000ul);
+
+  static const unsigned long exact[] = {
+      0xff11000000000000ul, /* 5-level, memory layout not randomized */
+      0xffff888000000000ul, /* 4-level, the same */
+      0xffff8b6d00000000ul, /* randomized */
+  };
+  for (size_t i = 0; i < sizeof(exact) / sizeof(exact[0]); i++) {
+    engine_init(&e);
+    struct observation b = mk_obs(KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, exact[i],
+                                  LO_SET, POS_BASE, CONF_PARSED);
+    evidence_add(&e.ev, &b);
+    n = rule_page_offset_from_landmark(&e.ev, e.est, out, 8);
+    TH_CHECK(n == 1);
+    TH_CHECK(out[0].op == C_EQUALS && out[0].value == exact[i]);
+    TH_CHECK(out[0].conf == CONF_PARSED);
+  }
 #endif
 }
 
@@ -11418,8 +11397,6 @@ int main(void) {
   RUN(test_page_offset_none);
   RUN(test_page_offset_invariant_pin);
   RUN(test_page_offset_from_config);
-  RUN(test_page_offset_from_leak);
-  RUN(test_page_offset_from_leak_inert);
   RUN(test_page_offset_from_landmark_window);
   RUN(test_directmap_page_offset_span_uses_target_page_size);
   RUN(test_directmap_page_offset_span_conf_follows_page_size);

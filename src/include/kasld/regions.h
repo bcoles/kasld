@@ -214,10 +214,10 @@ static inline int is_kernel_locating_region(enum kasld_region r) {
  * the leak reduced.
  *
  * A whitelist, not an exclusion list: a region added later is machine-
- * describing only once someone says so here. The failure direction of an
- * omission is a wider window, which understates a reduction; the failure
- * direction of a wrong inclusion is a window narrowed by the very leak it is
- * meant to be measured against, which overstates one.
+ * describing only once someone says so here. An omission leaves the window
+ * wider than the machine allowed, which overstates a reduction; a wrong
+ * inclusion narrows it by the very leak it is meant to be measured against,
+ * which hides that leak's reduction altogether.
  *
  * Deliberately NOT here, though each is physical and none is a kernel section:
  * INITRD, CMDLINE, VMCOREINFO, CRASHKERNEL, RESERVED_MEM and SWIOTLB. Every one

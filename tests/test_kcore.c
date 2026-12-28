@@ -278,10 +278,10 @@ static void test_pins_directmap_base(void) {
   };
   run_core(ph, COUNT(ph));
   TH_CHECK(reported_base(IMAGE_VA));
-  /* The exact left edge is bridged as the SF_VIRT_PAGE_OFFSET scalar, not a
-   * REGION_DIRECTMAP base (which would only upper-bound page_offset_base). */
-  TH_CHECK(strstr(cap, "S virt_page_offset conf=parsed "
-                       "value=0xffff8b6d00000000") != NULL);
+  /* The left edge itself, not a REGION_DIRECTMAP base, which would only bound
+   * it from above, and as an address, which a run without leaks withholds. */
+  TH_CHECK(strstr(cap, "V virt_page_offset pos=base conf=parsed "
+                       "lo=0xffff8b6d00000000\n") != NULL);
 }
 
 /* RAM ranges whose p_vaddr - p_paddr disagree (an unreliable p_paddr) must not
@@ -310,7 +310,8 @@ static void test_directmap_ignores_second_mappings(void) {
   };
   run_core(ph, COUNT(ph));
   TH_CHECK(reported_base(IMAGE_VA));
-  TH_CHECK(strstr(cap, "value=0xffff8b6d00000000") != NULL);
+  TH_CHECK(strstr(cap, "virt_page_offset pos=base conf=parsed "
+                       "lo=0xffff8b6d00000000\n") != NULL);
 }
 
 /* A direct-map-window header with no physical base, in either form, gives no

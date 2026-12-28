@@ -689,7 +689,6 @@ R(page_offset_from_landmark);
 R(va_bits_from_scalar);
 R(page_offset_invariant_pin);
 R(page_offset_from_config);
-R(page_offset_from_leak);
 R(directmap_page_offset_bounds);
 R(randomize_memory_page_offset);
 

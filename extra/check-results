@@ -794,21 +794,6 @@ printf '%s\n' "$tagged_lines" | while IFS= read -r line; do
           fail "S phys_memtotal=$value — exceeds top of physical RAM (0x$truth_ram_hi)"
         fi
         ;;
-      virt_page_offset)
-        # The exact left edge of the linear map. Whatever emits this pins
-        # PAGE_OFFSET outright rather than bounding it, so a wrong value
-        # mis-places the direct map and, on the architectures where text rides
-        # in it, kernel text with it. Ground truth is the same page_offset_base,
-        # derived here from /proc/kcore by this script's own reader — so the
-        # comparison is between two independent parses of the same bytes.
-        if [ -z "$truth_page_offset" ]; then
-          skip "S virt_page_offset=$value — no /proc/kcore page_offset_base"
-        elif [ "$(hex16 "$value")" = "$truth_page_offset" ]; then
-          pass "S virt_page_offset=$value — matches /proc/kcore page_offset_base"
-        else
-          fail "S virt_page_offset=$value — != page_offset_base 0x$truth_page_offset (/proc/kcore)"
-        fi
-        ;;
       physical_start)
         # The real phys base sits at physical_start + KASLR offset, so the
         # configured minimum start can never exceed the real base.

@@ -5,8 +5,10 @@
 // A REGION_PAGE_OFFSET observation
 // is a component's assertion of the directmap base / VAS origin itself —
 // CONFIG_PAGE_OFFSET from proc_config, the EFI virt-minus-phys agreement from
-// sysfs_efi_runtime_map, etc. Each such landmark pins the quantity exactly, so
-// the rule emits a C_EQUALS on Q_PAGE_OFFSET per landmark.
+// sysfs_efi_runtime_map, page_offset_base from proc_kcore, etc. Each such
+// landmark pins the quantity exactly, so the rule emits a C_EQUALS on
+// Q_PAGE_OFFSET per landmark. An address INSIDE the direct map is another
+// region, and only bounds the base (directmap_page_offset_bounds).
 //
 // A component that has only a BOUND on the base states it on the constraint
 // channel, which the anchor rules never read, so a floor does not reach this
@@ -72,13 +74,13 @@ int rule_page_offset_from_landmark(const struct evidence_set *ev,
 
     enum constraint_op op = C_EQUALS;
 #if defined(__x86_64__)
-    /* Backstop, not the primary defence. The canonical VAS floor is never an
-     * exact directmap base on x86_64 -- RANDOMIZE_MEMORY places the base at or
-     * above the compile-time value, itself above this floor -- so pinning a
-     * landmark carrying it would exclude the truth however it arrived. The L5
-     * base is admitted here too, conservatively: it can be exact when memory
-     * randomization is off, and a bound merely gives up the pin. */
-    if (val == 0xffff800000000000ul || val == 0xff11000000000000ul)
+    /* Backstop, not the primary defence. The 4-level canonical floor is never a
+     * directmap base on x86_64 -- RANDOMIZE_MEMORY places the base at or above
+     * the compile-time value, itself above this floor -- so pinning a landmark
+     * carrying it would exclude the truth however it arrived. The 5-level value
+     * 0xff11000000000000 is no such floor: it is __PAGE_OFFSET_BASE_L5, where a
+     * kernel that does not randomize its memory layout has the base. */
+    if (val == 0xffff800000000000ul)
       op = C_LOWER_BOUND;
 #endif
 

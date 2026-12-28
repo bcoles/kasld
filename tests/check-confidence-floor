@@ -205,8 +205,6 @@ RULES=$ROOT/src/rules
 #                                 only these constants; Book3E and unmodelled
 #                                 page sizes decline rather than guess
 #   page_offset_from_config       read: parsed CONFIG_PAGE_OFFSET
-#   page_offset_from_leak         read: parsed exact linear-map base (kcore
-#                                 p_vaddr-p_paddr)
 #   page_offset_invariant_pin     arch-fixed PAGE_OFFSET (MIPS CKSEG0, ppc linear
 #                                 base, etc.); ISA constant, not a guess -- gated
 #                                 on PAGE_OFFSET_INVARIANT, inert on configurable
@@ -313,7 +311,6 @@ loongarch64_module_base
 s390_thread_size_align
 module_base_ppc64_vmalloc
 page_offset_from_config
-page_offset_from_leak
 page_offset_invariant_pin
 phys_kaslr_disabled_pin
 phys_reservation_exclude
