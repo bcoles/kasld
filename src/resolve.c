@@ -125,6 +125,11 @@ static void engine_build_evidence(struct evidence_set *ev,
   __extension__ _Static_assert(MAX_COVERINGS >= MAX_RESULTS,
                                "the covering store must hold every captured "
                                "extent");
+  /* One rule passes the direct constraints on, and it is cut off at what one
+   * rule may emit. */
+  __extension__ _Static_assert(MAX_CONSTRAINT_FACTS <= ENGINE_RULE_MAX_EMIT,
+                               "one rule must be able to emit every captured "
+                               "direct constraint");
 
   struct origin_set excluded;
   origin_exclude_set(exclude, n_exclude, &excluded);

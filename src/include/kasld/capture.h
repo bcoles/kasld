@@ -133,7 +133,7 @@ struct constraint_fact_record {
   int origin; /* discovery slot of the producing component; -1 if unattributed
                */
 };
-#define MAX_CONSTRAINT_FACTS 64
+#define MAX_CONSTRAINT_FACTS 32
 extern struct constraint_fact_record constraint_facts[MAX_CONSTRAINT_FACTS];
 extern int num_constraint_facts;
 

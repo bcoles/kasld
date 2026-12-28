@@ -396,6 +396,27 @@ static void test_weak_signal_reaches_the_likely_window_only(void) {
              res.guaranteed.cs[i].value != ceiling);
 }
 
+/* A full store of direct bounds takes effect whole. The bound that matters is
+ * the last one in, after as many looser ones as fit before it. */
+static void test_every_captured_bound_takes_effect(void) {
+  struct kasld_resolutions res;
+  const unsigned long floor_at = part_way(2);
+
+  reset_run();
+  for (int i = 0; i < MAX_CONSTRAINT_FACTS - 1; i++)
+    push_bound(Q_VIRT_IMAGE_BASE, C_LOWER_BOUND,
+               untouched.lo + 1 + (unsigned long)i, CONF_PARSED, "c_leak");
+  kasld_resolve_evidence(&res);
+  TH_CHECK(image_window(&res.guaranteed).lo < floor_at);
+
+  push_bound(Q_VIRT_IMAGE_BASE, C_LOWER_BOUND, floor_at, CONF_PARSED, "c_leak");
+  TH_CHECK(num_constraint_facts == MAX_CONSTRAINT_FACTS);
+  kasld_resolve_evidence(&res);
+  TH_CHECK(image_window(&res.guaranteed).lo >= floor_at);
+  TH_CHECK(image_window(&res.likely).lo >= floor_at);
+  TH_CHECK(kasld_discard_total() == 0);
+}
+
 /* Each resolution carries its own refusals. A guess that contradicts a proven
  * bound is refused by the likely run, which is the only one that saw it, and is
  * no loss from the answer a report leads with. */
@@ -694,6 +715,7 @@ int main(void) {
   RUN(test_no_evidence_still_resolves);
   RUN(test_proven_leak_narrows_all_but_the_leak_free_window);
   RUN(test_weak_signal_reaches_the_likely_window_only);
+  RUN(test_every_captured_bound_takes_effect);
   RUN(test_refusals_belong_to_the_run_that_made_them);
   RUN(test_resolving_again_starts_afresh);
 
