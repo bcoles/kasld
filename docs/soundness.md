@@ -495,6 +495,10 @@ believed it — and asserts the truth survives.
 - **Component truthfulness.** Obligation W is assumed, not proven. A component
   that misreports an address can move the guaranteed window, which is why the
   wire seam, per-component tests and the replay corpus sit where they do.
+- **Kernels that run from flash.** The model places the whole image in RAM. An
+  execute-in-place kernel (`CONFIG_XIP_KERNEL`, an option on 32-bit ARM and on
+  some RISC-V releases) keeps its code in flash instead, so its guaranteed window
+  can exclude the true base.
 - **Corroboration.** Confidence is capped at a constraint's lineage, but
   `lineage_count` counts derivation inputs rather than agreeing sources, so a
   claim assembled from several premises outranks a directly measured one at

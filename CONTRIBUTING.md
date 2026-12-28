@@ -921,7 +921,10 @@ somewhere else, as on riscv64, the header also defines
 that list; `LINEAR_MAP_ANCHOR_ALIGN` gives the boundary the kernel rounds the
 start of RAM down to, where it does. `LM_ANCHOR_LOAD_ADDR` where the kernel maps
 the address its image was loaded at; rules decline, since the anchor is then the
-quantity being solved for. `LM_ANCHOR_UNKNOWABLE` where it is displaced by an
+quantity being solved for. The physical base then says nothing about the virtual
+one, so a bound taken from RAM applies to it directly, as it does where text does
+not track the map (`PHYS_IMAGE_BASE_INDEPENDENT`, derived from both axes).
+`LM_ANCHOR_UNKNOWABLE` where it is displaced by an
 amount no unprivileged observation recovers — rules then decline, and there is
 no one-sided fallback because the displacement has no fixed direction. This axis
 has no default precisely because a missing answer would become `PHYS_OFFSET` and

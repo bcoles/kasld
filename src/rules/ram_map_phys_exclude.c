@@ -54,8 +54,8 @@
 //   * Overlapping / adjacent extents are merged (running max); RAM extents are
 //     inclusive [lo, hi].
 //
-// Decoupled arches only (Q_PHYS_IMAGE_BASE); inert without a map or a size
-// fact.
+// Only where the physical base is independent of the virtual one
+// (PHYS_IMAGE_BASE_INDEPENDENT); inert without a map or a size fact.
 // ---
 // <bcoles@gmail.com>
 
@@ -64,10 +64,9 @@
 #include <limits.h>
 #include <string.h>
 
-/* The gap-carving machinery is used only on decoupled arches; the rule body
- * below early-returns when TEXT_TRACKS_DIRECTMAP. Guard it under the same
- * predicate so it is not a defined-but-unused function on coupled arches. */
-#if !TEXT_TRACKS_DIRECTMAP
+/* Guarded under the predicate the rule body returns early on, so it is not a
+ * defined-but-unused function where the rule is inert. */
+#if PHYS_IMAGE_BASE_INDEPENDENT
 
 /* Is this covering a usable extent of the map `origin` emitted? */
 static int in_ram_map(const struct covering *c, const char *origin) {
@@ -151,13 +150,13 @@ static int carve_map_gaps(const struct evidence_set *ev, const char *origin,
   return n;
 }
 
-#endif /* !TEXT_TRACKS_DIRECTMAP */
+#endif /* PHYS_IMAGE_BASE_INDEPENDENT */
 
 int rule_ram_map_phys_exclude(const struct evidence_set *ev,
                               const struct estimate *est,
                               struct constraint *out, int out_max) {
   (void)est;
-#if TEXT_TRACKS_DIRECTMAP
+#if !PHYS_IMAGE_BASE_INDEPENDENT
   (void)ev;
   (void)out;
   (void)out_max;

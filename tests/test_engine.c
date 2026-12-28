@@ -1319,7 +1319,7 @@ static struct observation mk_constraint(enum kasld_quantity q,
 /* MemTotal + an observed physical DRAM floor yield the aligned phys ceiling
  * phys_floor + MemTotal - 4MiB, matching the legacy plugin. */
 static void test_phys_ceiling_from_memtotal(void) {
-#if !TEXT_TRACKS_DIRECTMAP
+#if PHYS_IMAGE_BASE_INDEPENDENT
   struct engine e;
   engine_init(&e);
   unsigned long mem = 0x40000000ul; /* 1 GiB */
@@ -1356,7 +1356,7 @@ static void test_phys_ceiling_from_memtotal(void) {
  * above the MemTotal-derived ceiling — the regression that arm64 EFI
  * hosts with >1 GiB of crashkernel/EFI-runtime reservations hit. */
 static void test_phys_ceiling_prefers_dram_top_over_memtotal(void) {
-#if !TEXT_TRACKS_DIRECTMAP
+#if PHYS_IMAGE_BASE_INDEPENDENT
   struct engine e;
   engine_init(&e);
   const unsigned long P = (unsigned long)PHYS_OFFSET;
@@ -1408,7 +1408,7 @@ static void test_phys_ceiling_prefers_dram_top_over_memtotal(void) {
  * sound floor — a kernel above floor+MemTotal (reserved-region host) is not
  * excluded from the guaranteed window. */
 static void test_phys_ceiling_memtotal_fallback_likely_only(void) {
-#if !TEXT_TRACKS_DIRECTMAP
+#if PHYS_IMAGE_BASE_INDEPENDENT
   struct engine e;
   engine_init(&e);
   unsigned long mem = 0x40000000ul; /* 1 GiB */
@@ -1439,7 +1439,7 @@ static void test_phys_ceiling_memtotal_fallback_likely_only(void) {
 /* The SOUND dram_top path keeps observation confidence: its spanned-extent
  * ceiling binds even at the sound floor (it reaches the guaranteed window). */
 static void test_phys_ceiling_dram_top_stays_guaranteed(void) {
-#if !TEXT_TRACKS_DIRECTMAP
+#if PHYS_IMAGE_BASE_INDEPENDENT
   struct engine e;
   engine_init(&e);
   const unsigned long P = (unsigned long)PHYS_OFFSET;
@@ -1470,10 +1470,11 @@ static void test_phys_ceiling_dram_top_stays_guaranteed(void) {
 #endif
 }
 
-/* No DRAM observation: phys_floor falls back to PHYS_OFFSET, the ceiling still
- * resolves (proves the fallback path). */
+/* No DRAM observation: phys_floor falls back to PHYS_OFFSET and the ceiling
+ * still resolves (proves the fallback path), except where the board alone
+ * decides where RAM starts and the constant says nothing about it. */
 static void test_phys_ceiling_no_dram_floor(void) {
-#if !TEXT_TRACKS_DIRECTMAP
+#if PHYS_IMAGE_BASE_INDEPENDENT
   struct engine e;
   engine_init(&e);
   unsigned long mem = 0x40000000ul;
@@ -1486,6 +1487,11 @@ static void test_phys_ceiling_no_dram_floor(void) {
   unsigned long expect =
       kasld_floor_phys_text_bound(PHYS_OFFSET + mem - KASLD_MIN_IMAGE_SIZE,
                                   (unsigned long)KASLR_PHYS_ALIGN);
+#if LINEAR_MAP_ANCHOR == LM_ANCHOR_LOAD_ADDR
+  struct estimate top;
+  quantities[Q_PHYS_IMAGE_BASE].init_top(&top);
+  expect = top.hi;
+#endif
   if (expect > PHYS_MIN_ANY_CONFIG)
     TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == expect);
 #endif
@@ -1647,7 +1653,7 @@ static void test_dram_floor_bound(void) {
   const rule_fn rules[] = {rule_dram_floor_bound};
   engine_run(&e, rules, 1);
 
-#if !TEXT_TRACKS_DIRECTMAP
+#if PHYS_IMAGE_BASE_INDEPENDENT
   /* Physical floor: min DRAM rounded UP to a slot. */
   unsigned long expect =
       (floor + KASLR_PHYS_ALIGN - 1) & ~(KASLR_PHYS_ALIGN - 1);
@@ -1659,7 +1665,7 @@ static void test_dram_floor_bound(void) {
              top.lo); /* the rule raised the floor */
   }
 #else
-  /* A coupled arch gets no virtual floor from this rule, and that is the
+  /* The other arches get no floor from this rule, and that is the
    * contract worth pinning: the floor a coupled text base does get follows from
    * the resolved linear-map base rather than from where DRAM begins, so
    * deriving it here would credit it to a DRAM witness that did not establish
@@ -1674,7 +1680,9 @@ static void test_dram_floor_bound(void) {
    */
   struct constraint probe[4];
   TH_CHECK(rule_dram_floor_bound(&e.ev, e.est, probe, 4) == 0);
+#endif
 
+#if TEXT_TRACKS_DIRECTMAP
   /* The soundness property, which is about the estimate rather than the rule
    * and holds however the floor was arrived at: a LOWER bound on the text base
    * may never exceed the lowest text base the evidence still admits. This is
@@ -2443,7 +2451,7 @@ add_ram_covering(struct evidence_set *ev, unsigned long lo, unsigned long hi,
  * must, or the test would pass equally against a rule that had simply stopped
  * working. */
 static void test_ram_map_covering_below_floor_is_gated(void) {
-#if !TEXT_TRACKS_DIRECTMAP
+#if PHYS_IMAGE_BASE_INDEPENDENT
   const rule_fn rules[] = {rule_ram_map_phys_exclude};
   unsigned long ksize = 0x1000000ul;
   unsigned long r1lo = PHYS_OFFSET + 0x1000000ul;
@@ -2489,7 +2497,7 @@ static void test_ram_map_covering_below_floor_is_gated(void) {
  * and whatever order they arrive in. The map here is a hundred extents of 8 MiB
  * and one far above them, each touching the next but for five holes. */
 static void test_ram_map_gaps_found_in_a_fragmented_map(void) {
-#if !TEXT_TRACKS_DIRECTMAP
+#if PHYS_IMAGE_BASE_INDEPENDENT
   enum { EXTENTS = 100, GAPS = 5, RUN_LEN = EXTENTS / GAPS };
   const unsigned long size = 0x800000ul, hole = 0x2000000ul;
   const unsigned long image = 0x1000000ul;
@@ -2524,7 +2532,7 @@ static void test_ram_map_gaps_found_in_a_fragmented_map(void) {
 }
 
 static void test_ram_map_phys_exclude(void) {
-#if !TEXT_TRACKS_DIRECTMAP
+#if PHYS_IMAGE_BASE_INDEPENDENT
   const rule_fn rules[] = {rule_ram_map_phys_exclude};
   unsigned long ksize = 0x1000000ul; /* 16 MiB image */
   /* Two RAM extents with a real non-RAM gap (256 MiB .. 288 MiB). */
@@ -2604,7 +2612,7 @@ static void test_ram_map_phys_exclude(void) {
   static struct engine e6;
   engine_init(&e6);
   struct observation is6 =
-      mk_scalar(SF_IMAGE_SIZE_MIN, 0x20ac0040befcfbe4ul, CONF_PARSED);
+      mk_scalar(SF_IMAGE_SIZE_MIN, ULONG_MAX / 2, CONF_PARSED);
   evidence_add(&e6.ev, &is6);
   add_ram_covering(&e6.ev, r1lo, r1hi, "firmware_memmap");
   add_ram_covering(&e6.ev, r2lo, r2hi, "firmware_memmap");

@@ -1,9 +1,10 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Rule: physical KASLR ceiling from DRAM extent (decoupled arches).
+// Rule: physical image-base ceiling from DRAM extent.
 //
 // The kernel image must fit entirely within physical RAM. The cleanest
-// statement of that on a decoupled arch is:
+// statement of that, where the physical base is independent of the virtual one
+// (PHYS_IMAGE_BASE_INDEPENDENT), is:
 //
 //   phys_image_base <= dram_top + 1 - kernel_size
 //
@@ -28,6 +29,10 @@
 // MemTotal fallback is a contiguity convention (CONF_HEURISTIC, likely
 // window only).
 //
+// phys_floor is the lowest DRAM address observed, and PHYS_OFFSET where there
+// is none. An arch whose linear map starts at the load address declines there:
+// its boards place RAM at many addresses, and PHYS_OFFSET is not one of them.
+//
 // The coupled-arch virtual ceiling from MemTotal is handled separately
 // by virt_ceiling_from_memtotal, which maps through the resolved
 // Q_PAGE_OFFSET.
@@ -43,7 +48,7 @@
 int rule_phys_ceiling_from_memtotal(const struct evidence_set *ev,
                                     const struct estimate *est,
                                     struct constraint *out, int out_max) {
-#if TEXT_TRACKS_DIRECTMAP
+#if !PHYS_IMAGE_BASE_INDEPENDENT
   (void)est;
   (void)ev;
   (void)out;
@@ -108,8 +113,13 @@ int rule_phys_ceiling_from_memtotal(const struct evidence_set *ev,
      * dram_top path above keeps observation confidence). */
     if (memtotal == 0 || memtotal <= min_image)
       return 0;
-    if (phys_floor == ULONG_MAX)
+    if (phys_floor == ULONG_MAX) {
+#if LINEAR_MAP_ANCHOR == LM_ANCHOR_LOAD_ADDR
+      return 0; /* no observed DRAM, and the board decides where it starts */
+#else
       phys_floor = PHYS_OFFSET; /* no observed DRAM: compile-time fallback */
+#endif
+    }
     /* Wrap guard, mirroring virt_ceiling_from_memtotal: a phys floor plus a
      * spanned total that runs past the top of the address space (32-bit PAE)
      * yields no sound ceiling. */

@@ -3253,6 +3253,34 @@ static void test_full_engine_arm32_load_addr_anchor_sound(void) {
 #endif
 }
 
+/* Where the linear map starts at the load address, RAM bounds the physical base
+ * and nothing else. The image is loaded 128 MiB into RAM. The physical window
+ * must hold it and stay within RAM, and the virtual window must be the one the
+ * same run gives with no RAM observed. */
+static void test_full_engine_ram_bounds_only_the_physical_base(void) {
+#if TEXT_TRACKS_DIRECTMAP && PHYS_IMAGE_BASE_INDEPENDENT
+  const unsigned long ram_lo = 0x80000000ul, ram_hi = 0x9ffffffful;
+  const unsigned long phys = 0x88000000ul + (unsigned long)IMAGE_BASE_OFFSET;
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+  static struct engine bare, e;
+
+  engine_init(&bare);
+  engine_run_full_floored(&bare, CONF_INFERRED, rules, nr, vrules, nv);
+  engine_init(&e);
+  add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, ram_lo, ram_hi, NULL);
+  engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
+
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo >= ram_lo);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo <= phys);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi >= phys);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi < ram_hi);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo == bare.est[Q_VIRT_IMAGE_BASE].lo);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == bare.est[Q_VIRT_IMAGE_BASE].hi);
+#endif
+}
+
 /* A stock arm32 kernel publishes _stext and no _text, which leaves the virtual
  * base a 2 MiB window. The physical base from /proc/iomem carries the text
  * offset, and one address in that window has its residue.
@@ -4500,6 +4528,7 @@ int main(void) {
   RUN(test_full_engine_property_mips32);
   RUN(test_full_engine_property_ppc32);
   RUN(test_full_engine_arm32_load_addr_anchor_sound);
+  RUN(test_full_engine_ram_bounds_only_the_physical_base);
   RUN(test_full_engine_arm32_iomem_selects_text_offset);
   RUN(test_full_engine_property_arm32);
   RUN(test_full_engine_riscv32_load_addr_anchor_sound);

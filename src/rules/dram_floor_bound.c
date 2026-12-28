@@ -4,18 +4,19 @@
 //
 // The kernel is loaded into physical RAM, so the lowest physical address
 // at which any RAM exists is a lower bound on where the kernel text can
-// sit. Both coupling models are handled:
+// sit.
 //
-//   Decoupled (x86-64, arm64, riscv64, s390): the RAM floor, rounded UP
-//   to a slot, is a direct floor on the physical base — C_LOWER_BOUND on
-//   Q_PHYS_IMAGE_BASE.
+//   Where the physical base is independent of the virtual one
+//   (PHYS_IMAGE_BASE_INDEPENDENT: x86-64, arm64, riscv64, s390, and arm32 and
+//   riscv32, whose linear map starts at the load address): the RAM floor,
+//   rounded UP to a slot, is a direct floor on the physical base —
+//   C_LOWER_BOUND on Q_PHYS_IMAGE_BASE.
 //
-//   Coupled (any !TEXT_TRACKS_DIRECTMAP arch — e.g. x86-32, arm32, MIPS, PPC32
-//   BookE, ppc64, riscv32, LoongArch): nothing. The floor those
-//   arches place on their text base is a consequence of the linear-map base and
-//   the architecture's placement rule, not of where DRAM begins, so it belongs
-//   to page_offset_text_floor — where it carries no observation lineage,
-//   because no observation supports it.
+//   Elsewhere (x86-32, MIPS, PPC32 BookE, ppc64, LoongArch): nothing. The floor
+//   those arches place on their text base is a consequence of the linear-map
+//   base and the architecture's placement rule, not of where DRAM begins, so it
+//   belongs to page_offset_text_floor — where it carries no observation
+//   lineage, because no observation supports it.
 //
 // IMPORTANT: only POS_BASE observations on REGION_RAM count as the floor.
 // An earlier version of this rule walked every region in the "dram" section
@@ -57,7 +58,7 @@ int rule_dram_floor_bound(const struct evidence_set *ev,
   if (!evidence_lowest_dram_base(ev, &pdram_lo, &conf, &src))
     return 0;
 
-#if !TEXT_TRACKS_DIRECTMAP
+#if PHYS_IMAGE_BASE_INDEPENDENT
   /* Floor on the physical base: round UP to a slot. The image is loaded on a
    * slot at or above pdram_lo and _text is never below the load address, so
    * this holds whatever _text's offset within the slot is. */
@@ -78,10 +79,10 @@ int rule_dram_floor_bound(const struct evidence_set *ev,
   c->value = floor;
   return 1;
 #else
-  /* Coupled arches emit nothing here. The floor their text base actually gets —
-   * PAGE_OFFSET + IMAGE_BASE_OFFSET — follows from the resolved linear-map base
-   * and the architecture's placement rule, not from where DRAM begins, so it
-   * lives in page_offset_text_floor with no observation lineage. Deriving it
+  /* The other arches emit nothing here. The floor their text base actually gets
+   * — PAGE_OFFSET + IMAGE_BASE_OFFSET — follows from the resolved linear-map
+   * base and the architecture's placement rule, not from where DRAM begins, so
+   * it lives in page_offset_text_floor with no observation lineage. Deriving it
    * here would attribute it to the DRAM witness that did not establish it.
    *
    * The DRAM floor is still a fact about the PHYSICAL base on these arches; it

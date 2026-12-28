@@ -572,8 +572,7 @@ __extension__ _Static_assert(
  * heuristic about where kernels are usually loaded, so a bound derived from it
  * would exclude a legitimately high placement from the guaranteed window.
  *
- * Where text rides the linear map there is no independent physical base to
- * bound, so nothing is required.
+ * Where text rides the linear map no rule reads it, so nothing is required.
  *
  * The axis is tested for existence before its value. An absent macro reads as 0
  * in an `#if`, which is a meaningful value for a 0/1 axis -- so without the
@@ -753,6 +752,17 @@ __extension__ _Static_assert(!TEXT_TRACKS_DIRECTMAP ||
                                  LINEAR_MAP_ANCHOR != LM_ANCHOR_UNKNOWABLE,
                              "TEXT_TRACKS_DIRECTMAP arch must have a knowable "
                              "linear-map anchor");
+/* Derived, never declared: whether the image's physical base says nothing about
+ * its virtual one, so that a fact about RAM bounds the physical base and stops
+ * there.
+ *
+ * That is every arch whose text does not ride in the linear map, and also the
+ * ones whose map starts at the load address: the image has one virtual address
+ * there, wherever it was loaded. A rule that bounds the physical base from RAM
+ * is gated on this. TEXT_TRACKS_DIRECTMAP answers a different question, and
+ * would silence it on arm32 and riscv32. */
+#define PHYS_IMAGE_BASE_INDEPENDENT                                            \
+  (!TEXT_TRACKS_DIRECTMAP || LINEAR_MAP_ANCHOR == LM_ANCHOR_LOAD_ADDR)
 
 /* ---- The linear-map base, as one axis ----------------------------------
  *
