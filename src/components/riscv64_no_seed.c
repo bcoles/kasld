@@ -25,7 +25,7 @@
 // (efi_kaslr_get_phys_seed, drivers/firmware/efi/libstub/kaslr.c) and relocates
 // with it, so an absent FDT cell does not establish an unrandomized physical
 // base there. Off EFI the one seed feeds both, which is why the phys fact is
-// emitted only when /sys/firmware/efi is genuinely absent. Emits
+// emitted only when the boot is known not to be an EFI one. Emits
 // SF_VIRT_KASLR_DISABLED always, SF_PHYS_KASLR_DISABLED off EFI. The virt pin
 // is owned by riscv64_text_base, which pins Q_VIRT_IMAGE_BASE to
 // arch_default_text_base() capped at CONF_INFERRED, not by
@@ -42,10 +42,8 @@
 
 #include "include/kasld/api.h"
 #include "include/kasld/cli.h"
+#include "include/kasld/efi_boot.h"
 #include "include/kasld/kaslr_default.h"
-
-#include <errno.h>
-#include <unistd.h>
 
 KASLD_EXPLAIN(
     "On riscv64 with no 'zkr' ISA extension, virtual KASLR is off and "
@@ -69,9 +67,9 @@ int main(void) {
   if (kasld_kaslr_disabled_text_default()) {
     kasld_emit_scalar(SF_VIRT_KASLR_DISABLED, 1, CONF_PARSED);
     /* Physical placement follows the same seed only off EFI; the stub has its
-       own. Only a genuine ENOENT rules EFI out, so the phys fact -- unlike the
-       virt one -- is withheld from a vantage that cannot see /sys/firmware. */
-    if (kasld_access("/sys/firmware/efi", F_OK) != 0 && errno == ENOENT)
+       own. The phys fact -- unlike the virt one -- is therefore withheld from
+       a vantage that cannot tell which kind of boot this was. */
+    if (kasld_efi_boot() == KASLD_EFI_BOOT_NO)
       kasld_emit_scalar(SF_PHYS_KASLR_DISABLED, 1, CONF_PARSED);
   }
   return 0;

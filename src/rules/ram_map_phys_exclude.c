@@ -16,8 +16,9 @@
 //     a region when `region.size < image_size`.
 //   - device-tree /memory nodes: each `reg` (addr,size) is passed to
 //     memblock_add() (drivers/of/fdt.c early_init_dt_scan_memory), i.e. the RAM
-//     the arm64 / riscv kernel places into — gaps between nodes are non-RAM.
-//     Arch-general: the DT arches have no /sys/firmware/memmap.
+//     the kernel places into — gaps between nodes are non-RAM. Not on an EFI
+//     boot, where the kernel takes its RAM from the EFI map and the nodes need
+//     not match it; the reader states no map there.
 //   - hotplug memory blocks: merged runs of online
 //     /sys/devices/system/memory blocks. Online = present RAM, and the image is
 //     unmovable / never offlined, so the gaps are absent or runtime-offlined

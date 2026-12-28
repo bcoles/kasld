@@ -12,10 +12,29 @@
 //     whole map is withheld (no base/top/extents) rather than fake a gap past
 //     the last bank seen;
 //   - more than 64 banks read in full is not truncation but exceeds the extent
-//     buffer, so it falls back to the hull bounds alone (no gap covering).
+//     buffer, so it falls back to the hull bounds alone (no gap covering);
+//   - on an EFI boot, or where that cannot be told, nothing is stated: the
+//     kernel took its RAM from the EFI map. On loongarch64 that is every boot.
 // ---
 // <bcoles@gmail.com>
 #define _GNU_SOURCE
+
+#include <errno.h>
+#include <string.h>
+#include <unistd.h>
+
+/* A path the caller may not reach. access() answers from the running user's own
+ * rights, and root is refused nothing, so the refusal is supplied here: any
+ * path containing `deny_path` is denied. */
+static const char *deny_path;
+static int test_access(const char *path, int mode) {
+  if (deny_path && strstr(path, deny_path)) {
+    errno = EACCES;
+    return -1;
+  }
+  return access(path, mode);
+}
+#define access test_access
 
 int sysfs_devicetree_memory_main(void);
 #define main sysfs_devicetree_memory_main
@@ -33,6 +52,7 @@ int sysfs_devicetree_memory_main(void);
 
 static char g_base[400]; /* <root>/sys/firmware/devicetree/base */
 static char cap[16384];
+static int exit_code;
 
 static void mkdirs(const char *path) {
   char tmp[512];
@@ -112,7 +132,7 @@ static void run_capture(void) {
   if (devnull >= 0)
     dup2(devnull, 2);
 
-  sysfs_devicetree_memory_main();
+  exit_code = sysfs_devicetree_memory_main();
 
   fflush(stdout);
   fflush(stderr);
@@ -127,6 +147,63 @@ static void run_capture(void) {
   cap[r > 0 ? r : 0] = '\0';
   close(fd);
   unlink(tmpl);
+}
+
+/* One complete bank, which every case below would state but for the boot. */
+static void run_with_one_bank(void) {
+  write_memory_node("memory@0", 1, 0x40000000ull, 0, 0x20000000ull);
+  run_capture();
+  rm_memory_node("memory@0");
+}
+
+static void check_nothing_stated(void) {
+  TH_CHECK(strstr(cap, "ram pos=") == NULL);
+}
+
+#if defined(__loongarch__)
+
+/* The kernel fills its RAM list from the EFI map on every boot and adds the
+ * nodes to it, so they are never the whole of it. */
+static void test_never_states_the_nodes(void) {
+  run_with_one_bank();
+  check_nothing_stated();
+  TH_CHECK(exit_code == KASLD_EXIT_UNAVAILABLE);
+}
+
+#else
+
+/* Each sign of an EFI boot silences the component on its own, and removing it
+ * brings the map back. */
+static void test_efi_boot_states_nothing(void) {
+  static const char *const signs[] = {
+      "/sys/firmware/efi/systab",
+      "/sys/firmware/devicetree/base/chosen/linux,uefi-system-table",
+      "/proc/device-tree/chosen/linux,uefi-system-table",
+  };
+  for (size_t i = 0; i < sizeof(signs) / sizeof(signs[0]); i++) {
+    th_sysroot_write(signs[i], "x");
+    run_with_one_bank();
+    check_nothing_stated();
+    TH_CHECK(exit_code == KASLD_EXIT_UNAVAILABLE);
+
+    char dir[TH_SYSROOT_MAX];
+    th_sysroot_rm(signs[i]);
+    th_sysroot_stage_path(signs[i], dir, sizeof(dir));
+    *strrchr(dir, '/') = '\0';
+    TH_CHECK(rmdir(dir) == 0);
+    run_with_one_bank();
+    TH_CHECK(strstr(cap, "ram pos=base") != NULL);
+    TH_CHECK(exit_code == 0);
+  }
+}
+
+/* Where the signs cannot be looked for, the boot may have been an EFI one. */
+static void test_undeterminable_boot_states_nothing(void) {
+  deny_path = "/sys/firmware/efi";
+  run_with_one_bank();
+  deny_path = NULL;
+  check_nothing_stated();
+  TH_CHECK(exit_code == KASLD_EXIT_NOPERM);
 }
 
 /* A complete two-bank map: emits the RAM hull (base + top) and per-region
@@ -234,6 +311,8 @@ static void test_bank_size_wider_than_the_word(void) {
     TH_CHECK(strstr(cap, "lo=0x40000000 hi=0x13fffffff") != NULL);
 }
 
+#endif
+
 int main(void) {
   th_sysroot_init("sysfs_devicetree_memory");
   /* stage_path makes the parents; the base node itself is a directory. */
@@ -247,11 +326,17 @@ int main(void) {
 
   TEST_SUITE("test_sysfs_devicetree_memory");
   BEGIN_CATEGORY("device-tree RAM map covering completeness");
+#if defined(__loongarch__)
+  RUN(test_never_states_the_nodes);
+#else
+  RUN(test_efi_boot_states_nothing);
+  RUN(test_undeterminable_boot_states_nothing);
   RUN(test_complete_map_emits_hull_and_extents);
   RUN(test_truncated_reg_withholds_map);
   RUN(test_overflow_emits_hull_only);
   RUN(test_unrepresentable_bank_publishes_base_only);
   RUN(test_bank_ending_past_the_word_publishes_base_only);
   RUN(test_bank_size_wider_than_the_word);
+#endif
   return TEST_DONE();
 }

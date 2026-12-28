@@ -122,6 +122,31 @@ static void test_absent_seed_pins_disabled(void) {
   TH_CHECK(strstr(cap, "virt_kaslr_disabled") != NULL);
 }
 
+/* The EFI stub places the image with a seed of its own, so an unused FDT seed
+ * says nothing about the physical base on an EFI boot. The virtual verdict
+ * holds on either. */
+static void test_physical_verdict_only_off_efi(void) {
+  static const char *const signs[] = {
+      "/sys/firmware/efi/systab",
+      "/proc/device-tree/chosen/linux,uefi-system-table",
+  };
+  th_sysroot_clear();
+  stage_seed(0xdeadbeeful);
+  stage_cpuinfo(0);
+  run_capture();
+  TH_CHECK(strstr(cap, "phys_kaslr_disabled") != NULL);
+
+  for (size_t i = 0; i < sizeof(signs) / sizeof(signs[0]); i++) {
+    th_sysroot_clear();
+    stage_seed(0xdeadbeeful);
+    stage_cpuinfo(0);
+    th_sysroot_write(signs[i], "x");
+    run_capture();
+    TH_CHECK(strstr(cap, "virt_kaslr_disabled") != NULL);
+    TH_CHECK(strstr(cap, "phys_kaslr_disabled") == NULL);
+  }
+}
+
 #else /* off-riscv64: the component is architecture-gated out of the build. */
 
 static void test_inert_off_riscv64(void) { TH_CHECK(1); }
@@ -138,6 +163,7 @@ int main(void) {
   RUN(test_present_zero_seed_stays_silent);
   RUN(test_zkr_with_visible_seed_stays_silent);
   RUN(test_absent_seed_pins_disabled);
+  RUN(test_physical_verdict_only_off_efi);
 #else
   BEGIN_CATEGORY("inert off riscv64");
   RUN(test_inert_off_riscv64);

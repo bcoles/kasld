@@ -1062,8 +1062,8 @@ $(TEST_EFIMAP_BIN): $(TEST_DIR)/test_dmesg_efi_memmap.c $(SRC_DIR)/components/dm
 
 # sysfs_devicetree_memory covering completeness: #includes the component (main
 # renamed), driven over a staged KASLD_SYSROOT binary device tree to assert a
-# complete map emits hull+extents, a buffer-filling reg withholds the map, and
-# >64 banks falls back to hull-only.
+# complete map emits hull+extents, a buffer-filling reg withholds the map, >64
+# banks falls back to hull-only, and an EFI boot states nothing.
 TEST_DTMEM_BIN := $(TEST_OBJ_DIR)/test_sysfs_devicetree_memory
 $(TEST_DTMEM_BIN): $(TEST_DIR)/test_sysfs_devicetree_memory.c $(SRC_DIR)/components/sysfs_devicetree_memory.c $(HDRS) | $(TEST_OBJ_DIR)
 	$(call ccv,CCLD,$@)
@@ -1309,6 +1309,7 @@ $(TEST_UIO_MAP_BIN): $(TEST_DIR)/test_sysfs_uio_map.c $(SRC_DIR)/components/sysf
 # sysfs / ACPI / DT leak-parser tests: each component #included (main renamed)
 # and driven over a staged KASLD_SYSROOT fixture tree reproducing the kernel ABI.
 TEST_PARSERS_SRCS := $(SRC_DIR)/components/sysfs_efi_runtime_map.c \
+	$(SRC_DIR)/components/efi_present.c \
 	$(SRC_DIR)/components/acpi_mrrm.c \
 	$(SRC_DIR)/components/sysfs_cbmem_address.c \
 	$(SRC_DIR)/components/sysfs_cxl_region.c \

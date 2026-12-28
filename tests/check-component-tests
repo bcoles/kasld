@@ -82,7 +82,6 @@ dmesg_node_data
 dmesg_ramdisk
 dmesg_reserved_mem_opensbi
 dmesg_riscv_relocation
-efi_present
 hibernation_nokaslr
 ioctl_mmio_phys
 kernel_notes_buildid

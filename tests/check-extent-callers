@@ -35,7 +35,8 @@ COMPONENTS=$ROOT/src/components
 #   boot_params_e820       x86 zero-page E820 table (withheld when full, since
 #                          a longer map continues in setup_data)
 #   firmware_memmap        x86 /sys/firmware/memmap (the full E820 map)
-#   sysfs_devicetree_memory  arm64/riscv DT /memory nodes (all memblock RAM)
+#   sysfs_devicetree_memory  DT /memory nodes (all memblock RAM), withheld on an
+#                          EFI boot, where the kernel ignores them
 #   sysfs_memory_blocks    /sys hotplug blocks (every online block)
 # Keep alphabetical.
 ALLOW="boot_params_e820

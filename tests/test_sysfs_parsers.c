@@ -14,6 +14,7 @@
 //   sysfs_iommu_reserved_..   /sys/kernel/iommu_groups/N/reserved_regions
 //   sysfs_efi_runtime_map     /sys/firmware/efi/runtime-map/N/{virt,phys}_addr
 //   sysfs_devicetree_elf..    /sys/firmware/devicetree/base/chosen/...
+//   efi_present               /sys/firmware/efi, .../chosen/linux,uefi-*
 //
 // The components route their directory and file reads through the KASLD_SYSROOT
 // wrappers, so the fixture tree is read in place of the live system. Each
@@ -22,6 +23,23 @@
 // ---
 // <bcoles@gmail.com>
 #define _GNU_SOURCE
+
+#include <errno.h>
+#include <string.h>
+#include <unistd.h>
+
+/* A path the caller may not reach. access() answers from the running user's own
+ * rights, and root is refused nothing, so the refusal is supplied here: any
+ * path containing `deny_path` is denied. */
+static const char *deny_path;
+static int test_access(const char *path, int mode) {
+  if (deny_path && strstr(path, deny_path)) {
+    errno = EACCES;
+    return -1;
+  }
+  return access(path, mode);
+}
+#define access test_access
 
 /* Pull in the public API once, then neutralise the two ELF-section macros so
  * the per-component KASLD_EXPLAIN/KASLD_META definitions do not collide when
@@ -55,11 +73,16 @@ int mmio_main(int argc, char **argv); /* this one parses CLI; see mmio_run() */
 int pci_main(void);
 int printk_main(int argc, char **argv); /* parses CLI; see printk_run() */
 int rm_main(void); /* reserved-memory; (void) main, called directly */
+int efi_present_main(void);
 
 #define main efi_main
 #define read_file_line efi_read_file_line
 #include "../src/components/sysfs_efi_runtime_map.c"
 #undef read_file_line
+#undef main
+
+#define main efi_present_main
+#include "../src/components/efi_present.c"
 #undef main
 
 #define main acpi_main
@@ -347,6 +370,39 @@ static void test_efi_runtime_map(void) {
 #endif
 }
 
+/* --- EFI boot: either sign is enough, a denied path is not an absent one, and
+ * a sign that is seen outweighs one that is denied. ------------------------ */
+static void test_efi_present(void) {
+  static const char *const signs[] = {
+      "/sys/firmware/efi/systab",
+      "/sys/firmware/devicetree/base/chosen/linux,uefi-system-table",
+      "/proc/device-tree/chosen/linux,uefi-system-table",
+  };
+  const size_t n = sizeof(signs) / sizeof(signs[0]);
+
+  th_sysroot_clear();
+  run_capture(efi_present_main);
+  TH_CHECK(strstr(cap, "S efi_present conf=parsed value=0x0\n") != NULL);
+
+  for (size_t i = 0; i < n; i++) {
+    th_sysroot_clear();
+    stage_text(signs[i], "x");
+    run_capture(efi_present_main);
+    TH_CHECK(strstr(cap, "S efi_present conf=parsed value=0x1\n") != NULL);
+  }
+
+  th_sysroot_clear();
+  deny_path = "/sys/firmware/efi";
+  run_capture(efi_present_main);
+  TH_CHECK(strstr(cap, "efi_present") == NULL);
+
+  stage_text(signs[n - 1], "x");
+  run_capture(efi_present_main);
+  deny_path = NULL;
+  TH_CHECK(strstr(cap, "S efi_present conf=parsed value=0x1\n") != NULL);
+  th_sysroot_clear();
+}
+
 /* --- libnvdimm nd_region: resource is "%#llx" text, size is decimal. The
  * pair bounds the region at both edges; size alone carries no capability gate
  * but is useless without the base. ---------------------------------------- */
@@ -609,6 +665,7 @@ int main(void) {
   RUN(test_iommu_reserved_regions);
   RUN(test_devicetree_elfcorehdr);
   RUN(test_efi_runtime_map);
+  RUN(test_efi_present);
   RUN(test_nd_region);
   RUN(test_nd_region_size_absent_fallback);
   RUN(test_uio_map);

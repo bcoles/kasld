@@ -583,8 +583,13 @@ if [ -n "$_as" ]; then
 fi
 # Page size (universal).
 gt_page_size=$(getconf PAGESIZE 2>/dev/null || getconf PAGE_SIZE 2>/dev/null || true)
-# EFI presence.
-if [ -d /sys/firmware/efi ]; then gt_efi=1; else gt_efi=0; fi
+# EFI boot: the directory the kernel makes, or the property the stub leaves.
+if [ -d /sys/firmware/efi ] ||
+   [ -e /proc/device-tree/chosen/linux,uefi-system-table ]; then
+  gt_efi=1
+else
+  gt_efi=0
+fi
 
 # -------------------------------------------------------------------------
 # Print ground truth
@@ -737,9 +742,9 @@ printf '%s\n' "$tagged_lines" | while IFS= read -r line; do
         ;;
       efi_present)
         if [ "$(( value ))" = "$gt_efi" ]; then
-          pass "S efi_present=$value — matches /sys/firmware/efi presence ($gt_efi)"
+          pass "S efi_present=$value — matches how the system was booted ($gt_efi)"
         else
-          fail "S efi_present=$value — /sys/firmware/efi presence is $gt_efi"
+          fail "S efi_present=$value — the system's own signs of an EFI boot say $gt_efi"
         fi
         ;;
       phys_max_pfn)

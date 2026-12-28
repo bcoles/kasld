@@ -16,6 +16,15 @@
 // the root node's #address-cells and #size-cells properties (typically
 // 2 and 2 on 64-bit platforms, 1 and 1 on 32-bit platforms).
 //
+// The nodes are the kernel's RAM map only where the kernel took its RAM from
+// them. On an EFI boot arm, arm64 and riscv drop what the nodes gave and use
+// the EFI memory map (drivers/firmware/efi/efi-init.c reserve_regions), and
+// loongarch64 uses the EFI map on every boot and adds the nodes to it. The
+// nodes stay readable either way, and can be wrong: a board's device tree may
+// list a placeholder size for a bootloader to correct, and nothing has to
+// correct a size the kernel does not use. A size that is too small puts the
+// top of RAM below the kernel, so nothing is stated in those cases.
+//
 // Not available on x86/x86_64 (uses ACPI instead of device tree).
 // Use sysfs_firmware_memmap or sysfs_memory_blocks on x86.
 //
@@ -48,6 +57,7 @@
 #include "include/kasld/api.h"
 #include "include/kasld/cli.h"
 #include "include/kasld/devicetree.h"
+#include "include/kasld/efi_boot.h"
 #include <dirent.h>
 #include <errno.h>
 #include <stdint.h>
@@ -60,7 +70,9 @@ KASLD_EXPLAIN(
     "sysfs memory node (/sys/firmware/devicetree/base/memory*/reg). "
     "This world-readable binary property contains the physical address "
     "ranges of system RAM. Only present on device tree platforms "
-    "(ARM, ARM64, RISC-V, MIPS, PowerPC); requires CONFIG_OF.");
+    "(ARM, ARM64, RISC-V, MIPS, PowerPC); requires CONFIG_OF. Not used "
+    "on an EFI boot, where the kernel takes its RAM from the EFI memory "
+    "map and the node may not match it.");
 
 KASLD_META("method:parsed\n"
            "phase:inference\n"
@@ -116,6 +128,22 @@ int main(void) {
   }
 
   kasld_info("searching %s for memory node physical addresses ...", root);
+
+#if defined(__loongarch__)
+  return kasld_disp_absent("the kernel takes its RAM from the EFI memory map, "
+                           "not from the memory nodes alone");
+#endif
+  switch (kasld_efi_boot()) {
+  case KASLD_EFI_BOOT_NO:
+    break;
+  case KASLD_EFI_BOOT_YES:
+    return kasld_disp_absent("EFI boot: the kernel takes its RAM from the EFI "
+                             "memory map, not from the memory nodes");
+  case KASLD_EFI_BOOT_UNKNOWN:
+    kasld_err("access denied: cannot tell whether this is an EFI boot, where "
+              "the kernel ignores the memory nodes");
+    return KASLD_EXIT_NOPERM;
+  }
 
   /* Read #address-cells from root node (default: 1) */
   snprintf(path, sizeof(path), "%s/#address-cells", root);

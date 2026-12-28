@@ -2306,7 +2306,7 @@ enum kasld_scalar_fact {
                               (MIPS/LoongArch)*/
   SF_VIRT_CONFIG_PAGE_OFFSET,   /* CONFIG_PAGE_OFFSET (VMSPLIT; authoritative
                                    arches)*/
-  SF_EFI_PRESENT,         /* 1 if /sys/firmware/efi exists (EFI boot)         */
+  SF_EFI_PRESENT,         /* 1 on an EFI boot, 0 on any other                 */
   SF_VIRT_KASLR_DISABLED, /* 1 if a detector observed VIRTUAL KASLR off       */
                           /* (nokaslr cmdline, !CONFIG_RANDOMIZE_BASE, riscv64*/
                           /* / arm64 no seed, dmesg "KASLR disabled",         */

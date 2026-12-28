@@ -271,7 +271,7 @@ The following KASLD components read from `/sys`:
 * [sysfs_cxl_region.c](../src/components/sysfs_cxl_region.c) — CXL memory region host physical addresses from `/sys/bus/cxl/devices/`
 * [sysfs_devicetree_elfcorehdr.c](../src/components/sysfs_devicetree_elfcorehdr.c) — kdump crash kernel ELF core header physical address from `/sys/firmware/devicetree/base/chosen/`
 * [sysfs_devicetree_initrd.c](../src/components/sysfs_devicetree_initrd.c) — initrd address from `/sys/firmware/devicetree/`
-* [sysfs_devicetree_memory.c](../src/components/sysfs_devicetree_memory.c) — memory regions from `/sys/firmware/devicetree/`
+* [sysfs_devicetree_memory.c](../src/components/sysfs_devicetree_memory.c) — memory regions from `/sys/firmware/devicetree/` (not on an EFI boot, where the kernel takes its RAM from the EFI memory map instead)
 * [sysfs_devicetree_reserved_memory.c](../src/components/sysfs_devicetree_reserved_memory.c) — reserved DRAM region addresses from `/sys/firmware/devicetree/base/reserved-memory/`
 * [sysfs_devicetree_uefi_mmap.c](../src/components/sysfs_devicetree_uefi_mmap.c) — EFI memory map buffer physical address from `/sys/firmware/devicetree/base/chosen/linux,uefi-mmap-*` (UEFI-booted device tree platforms)
 * [sysfs_devicetree_kernel_end.c](../src/components/sysfs_devicetree_kernel_end.c) — physical end of the kernel image from the device-tree chosen node under `/sys/firmware/devicetree/base/chosen/`
