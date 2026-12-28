@@ -178,24 +178,33 @@ int main(void) {
      * There may be multiple entries for multi-bank systems. */
     int offset = 0;
     while (offset + entry_bytes <= n) {
-      unsigned long base_addr, size;
-      if (!kasld_dt_cells(buf + offset, addr_cells, &base_addr) ||
-          !kasld_dt_cells(buf + offset + addr_cells * 4, size_cells, &size)) {
-        /* A bank this build's word cannot hold. Every representable bank lies
-         * below it, so the hull base stays exact while its top and the gap
-         * covering would both understate. */
+      const unsigned char *bank = buf + offset;
+      offset += entry_bytes;
+
+      unsigned long base_addr, size = 0;
+      int size_fits = kasld_dt_cells(bank + addr_cells * 4, size_cells, &size);
+      if (size_fits && !size)
+        continue;
+
+      /* A bank based above every address this build's word holds. The others
+       * all lie below it, so the hull base stays exact while its top and the
+       * gap covering would both understate. */
+      if (!kasld_dt_cells(bank, addr_cells, &base_addr)) {
         unrepresentable = 1;
-        offset += entry_bytes;
         continue;
       }
 
-      if (!size) {
-        offset += entry_bytes;
-        continue;
-      }
-
+      count++;
       if (base_addr < lo)
         lo = base_addr;
+
+      /* A bank that starts within the word and ends past it. Where RAM starts
+       * is still known, and where it ends is not: the sum would wrap to an
+       * address below the bank. */
+      if (!size_fits || size - 1 > ~0ul - base_addr) {
+        unrepresentable = 1;
+        continue;
+      }
 
       /* Inclusive last address of the bank, shared by the hull below and the
        * per-bank extents so the two cannot drift apart. */
@@ -213,9 +222,6 @@ int main(void) {
       } else {
         overflow = 1;
       }
-
-      count++;
-      offset += entry_bytes;
     }
   }
   closedir(d);

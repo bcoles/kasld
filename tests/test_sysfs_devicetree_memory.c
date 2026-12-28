@@ -196,6 +196,44 @@ static void test_unrepresentable_bank_publishes_base_only(void) {
   }
 }
 
+/* A bank that starts within this build's word and ends past it. Its end wraps
+ * to an address below the bank, and the smaller bank beside it would then pass
+ * for the top of RAM. The sizes follow the word, so every target runs this
+ * case. */
+static void test_bank_ending_past_the_word_publishes_base_only(void) {
+  const unsigned long quarter = ~0ul / 4 + 1;
+  char base[64];
+  snprintf(base, sizeof(base), "ram pos=base conf=parsed lo=0x%lx", quarter);
+
+  write_memory_node("memory@0", 1, quarter, 0, 0x10000000ull);
+  write_memory_node("memory@1", 1, quarter * 2, 0, quarter * 3);
+  run_capture();
+  rm_memory_node("memory@1");
+  TH_CHECK(strstr(cap, base) != NULL);
+  TH_CHECK(strstr(cap, " hi=") == NULL);
+  TH_CHECK(strstr(cap, "ram pos=extent") == NULL);
+
+  /* Alone, it still says where RAM starts. */
+  write_memory_node("memory@0", 1, quarter, 0, quarter * 3 + 0x1000);
+  run_capture();
+  rm_memory_node("memory@0");
+  TH_CHECK(strstr(cap, base) != NULL);
+  TH_CHECK(strstr(cap, " hi=") == NULL);
+}
+
+/* The same where the size itself is wider than a 32-bit word. */
+static void test_bank_size_wider_than_the_word(void) {
+  write_memory_node("memory@0", 1, 0x40000000ull, 0, 0x100000000ull);
+  run_capture();
+  rm_memory_node("memory@0");
+
+  TH_CHECK(strstr(cap, "ram pos=base conf=parsed lo=0x40000000") != NULL);
+  if (sizeof(unsigned long) == 4)
+    TH_CHECK(strstr(cap, " hi=") == NULL);
+  else
+    TH_CHECK(strstr(cap, "lo=0x40000000 hi=0x13fffffff") != NULL);
+}
+
 int main(void) {
   th_sysroot_init("sysfs_devicetree_memory");
   /* stage_path makes the parents; the base node itself is a directory. */
@@ -213,5 +251,7 @@ int main(void) {
   RUN(test_truncated_reg_withholds_map);
   RUN(test_overflow_emits_hull_only);
   RUN(test_unrepresentable_bank_publishes_base_only);
+  RUN(test_bank_ending_past_the_word_publishes_base_only);
+  RUN(test_bank_size_wider_than_the_word);
   return TEST_DONE();
 }
