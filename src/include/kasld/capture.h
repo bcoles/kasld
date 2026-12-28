@@ -9,7 +9,7 @@
 // KERNEL_TEXT base is _stext and normalising it to the image base is analysis,
 // and lives with the analysis.
 //
-//   results[]           `V` / `P` records: a located address
+//   filed_results[]     `V` / `P` records: a located address
 //   scalar_facts[]      `S` records: a system fact with no address
 //   constraint_facts[]  `C` records: a bound on a quantity a component cannot
 //                       state as an address
@@ -17,10 +17,11 @@
 // An `R` record says why a component found nothing. It carries no address and
 // goes to no store: the caller is handed it, and keeps it with the component.
 //
-// merge_results() is the store's normal form rather than a step of analysis:
-// it sorts into canonical content order and collapses duplicate records, so
-// what survives is a function of the record SET and not of the order components
-// happened to finish. Nothing is inferred here.
+// results[] is what the reports and the engine read: the filed addresses in
+// canonical content order, with those that agree collapsed into one record. It
+// is computed from filed_results[] and from nothing else, so it is a function
+// of the record SET and not of the order components happened to finish. Nothing
+// is inferred here.
 //
 // Included from kasld/internal.h, after struct origin_set: a result carries its
 // provenance as a bitset over component discovery slots, so the two cannot be
@@ -94,6 +95,14 @@ static inline unsigned long anchor_addr(const struct result *r) {
   return 0;
 }
 
+/* Each address as the one component that found it stated it. */
+extern struct result filed_results[MAX_RESULTS];
+extern int num_filed_results;
+
+/* The same addresses, merged. A record several components agree on holds the
+ * tightest bounds and the strongest confidence any of them gave, and not which
+ * of them gave it: what one contributor is responsible for can be told only
+ * from filed_results[]. */
 extern struct result results[MAX_RESULTS];
 extern int num_results;
 
@@ -164,8 +173,11 @@ struct capture_refusal {
   char detail[CAPTURE_DETAIL_LEN];
 };
 
-/* Run the merge pass over results[]. Idempotent on its own output; called
- * after each collection state to deduplicate before the engine reads them. */
+/* Merge the `n` records at `rs` where they lie, and return how many are left.
+ */
+int merge_records(struct result *rs, int n);
+
+/* Compute results[] from filed_results[]. */
 void merge_results(void);
 
 /* Capture one whole line of a component's output, by the kind its first letter

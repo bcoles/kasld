@@ -178,13 +178,13 @@ Components run in two phases:
 | **Probing** | Side-channels, timing attacks, brute-force | `KASLD_META` declares `phase:probing` — e.g. `prefetch`, `entrybleed`, `databounce` |
 
 Inference-phase components run in a fixed-width worker pool (default: nproc
-threads). These components only *collect* — the results are merged after the
-pool joins, and all inference happens afterward in a single pass of the engine,
-so worker scheduling and component order have no effect on the result. The
-probing phase runs after all inference components, unconditionally. Components
-that cannot run on the current system (KASLR disabled, lockdown, access denied)
-return `KASLD_EXIT_NOPERM` or `KASLD_EXIT_UNAVAILABLE` and are recorded as such
-in the component log.
+threads). These components only *collect* — the results are merged once both
+phases have finished, and all inference happens afterward in a single pass of
+the engine, so worker scheduling and component order have no effect on the
+result. The probing phase runs after all inference components, unconditionally.
+Components that cannot run on the current system (KASLR disabled, lockdown,
+access denied) return `KASLD_EXIT_NOPERM` or `KASLD_EXIT_UNAVAILABLE` and are
+recorded as such in the component log.
 
 New components default to the inference phase when `phase:` is omitted from
 `KASLD_META()`. Probing-phase membership requires `phase:probing` there — no
@@ -498,7 +498,10 @@ record.
 Most tagged lines are **observations**: independent witnesses of a point or a
 bound (`pos=base`/`top`/`interior`/`unknown`). Two observations of the same
 `(type, region, name)` *corroborate* — the orchestrator's merge pass collapses
-them into one record, intersecting bounds and unioning provenance.
+them into one record, intersecting bounds and unioning provenance. What each
+component stated is kept beside the merged set: the hardening advisor's question
+of what a run would show without a component is answered by merging the records
+of the others afresh.
 
 A `pos=extent` line is different in kind. It is one member of a **complete,
 single-source covering** of a region — a whole RAM map, where every E820 /

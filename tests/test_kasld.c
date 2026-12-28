@@ -237,8 +237,8 @@ static void test_parse_base_record(void) {
       parse_line("P initrd pos=base conf=parsed lo=0x33000000 hi=0x333fffff",
                  "parsed", "proc-iomem");
   TH_CHECK(ok == 1);
-  TH_CHECK(num_results == 1);
-  struct result *r = &results[0];
+  TH_CHECK(num_filed_results == 1);
+  struct result *r = &filed_results[0];
   TH_CHECK(r->type == KASLD_TYPE_PHYS);
   TH_CHECK(r->region == REGION_INITRD);
   TH_CHECK(r->pos == POS_BASE);
@@ -257,7 +257,7 @@ static void test_parse_interior_sample(void) {
   snprintf(line, sizeof(line),
            "V vmalloc pos=interior conf=heuristic sample=0x%lx", vaddr);
   TH_CHECK(parse_line(line, "heuristic", "comp") == 1);
-  struct result *r = &results[0];
+  struct result *r = &filed_results[0];
   TH_CHECK(r->type == KASLD_TYPE_VIRT);
   TH_CHECK(r->region == REGION_VMALLOC);
   TH_CHECK(r->pos == POS_INTERIOR);
@@ -276,7 +276,7 @@ static void test_parse_pos_extent(void) {
       parse_line("P ram pos=extent conf=parsed lo=0x10000000 hi=0x1fffffff",
                  "parsed", "sysfs_memory_blocks");
   TH_CHECK(ok == 1);
-  struct result *r = &results[0];
+  struct result *r = &filed_results[0];
   TH_CHECK(r->type == KASLD_TYPE_PHYS);
   TH_CHECK(r->region == REGION_RAM);
   TH_CHECK(r->pos == POS_EXTENT);
@@ -300,7 +300,7 @@ static void test_parse_named_record(void) {
   TH_CHECK(parse_line("V kernel_image:commit_creds pos=interior conf=parsed "
                       "sample=0x1000",
                       "parsed", "kallsyms") == 1);
-  struct result *r = &results[0];
+  struct result *r = &filed_results[0];
   TH_CHECK(strcmp(r->name, "commit_creds") == 0);
   TH_CHECK(r->region == REGION_KERNEL_IMAGE);
 }
@@ -310,7 +310,7 @@ static void test_parse_name_with_colons(void) {
   TH_CHECK(parse_line("P pci_mmio:0000:00:14.0 pos=base conf=parsed "
                       "lo=0xfe000000 hi=0xfeffffff",
                       "parsed", "sysfs") == 1);
-  struct result *r = &results[0];
+  struct result *r = &filed_results[0];
   TH_CHECK(r->region == REGION_PCI_MMIO);
   TH_CHECK(strcmp(r->name, "0000:00:14.0") == 0);
 }
@@ -319,7 +319,7 @@ static void test_parse_sz_normalizes_to_hi(void) {
   reset_results();
   TH_CHECK(parse_line("P initrd pos=base conf=parsed lo=0x100000 sz=0x10000",
                       "parsed", "x") == 1);
-  struct result *r = &results[0];
+  struct result *r = &filed_results[0];
   TH_CHECK(HAS_LO(r) && HAS_HI(r));
   TH_CHECK(r->lo == 0x100000ul);
   TH_CHECK(r->hi == 0x10ffffu);
@@ -330,7 +330,7 @@ static void test_parse_rejects_unknown_key(void) {
   TH_CHECK(parse_line("V kernel_text pos=base conf=parsed lo=0x1000 "
                       "bogus=0x1",
                       NULL, NULL) == 0);
-  TH_CHECK(num_results == 0);
+  TH_CHECK(num_filed_results == 0);
 }
 
 static void test_parse_rejects_missing_pos(void) {
@@ -389,14 +389,14 @@ static void test_parse_accepts_power_of_two_base_align(void) {
   TH_CHECK(parse_line("V kernel_text pos=base conf=parsed lo=0x1000 "
                       "base_align=0x200000",
                       NULL, NULL) == 1);
-  TH_CHECK(HAS_BASE_ALIGN(&results[0]));
-  TH_CHECK(results[0].base_align == 0x200000ul);
+  TH_CHECK(HAS_BASE_ALIGN(&filed_results[0]));
+  TH_CHECK(filed_results[0].base_align == 0x200000ul);
 }
 
 static void test_parse_genuine_zero_lo(void) {
   reset_results();
   TH_CHECK(parse_line("P ram pos=base conf=parsed lo=0x0", NULL, NULL) == 1);
-  struct result *r = &results[0];
+  struct result *r = &filed_results[0];
   TH_CHECK(HAS_LO(r));
   TH_CHECK(r->lo == 0);
 }
@@ -480,6 +480,11 @@ static void test_select_anchor_returns_null_on_miss(void) {
 /* =========================================================================
  * Merge pass
  * ========================================================================= */
+/* Merge the records a test pushed, where they lie. */
+static void merge_pushed(void) {
+  num_results = merge_records(results, num_results);
+}
+
 static void test_merge_collapses_same_key(void) {
   reset_results();
   struct result *base = push_result();
@@ -500,7 +505,7 @@ static void test_merge_collapses_same_key(void) {
   top->set_mask = HI_SET;
   add_origin(top, "dmesg");
 
-  merge_results();
+  merge_pushed();
   TH_CHECK(num_results == 1);
   struct result *r = &results[0];
   TH_CHECK(HAS_LO(r) && HAS_HI(r));
@@ -531,7 +536,7 @@ static void test_merge_keeps_conflicting_records(void) {
   add_origin(b, "source-b");
 
   int before = num_results;
-  merge_results();
+  merge_pushed();
   TH_CHECK(num_results == before);
 }
 
@@ -553,13 +558,13 @@ static void test_merge_does_not_cross_types(void) {
   v->lo = (unsigned long)PAGE_OFFSET + 0x33000000ul;
   v->set_mask = LO_SET;
 
-  merge_results();
+  merge_pushed();
   TH_CHECK(num_results == 2);
 }
 
 /* A sample OUTSIDE an extent is a distinct witness (different instance of
  * the region), not a refinement that should be clamped onto the extent's
- * edge. sample_bound_clamp_conflict in merge_results refuses to merge
+ * edge. sample_bound_clamp_conflict in merge_records refuses to merge
  * sample-vs-bound pairs that would force clamp_sample() to rewrite the
  * sample address — silently shifting an observation to fit a bound was a
  * data-loss bug exposed by ppc64-no-KASLR. */
@@ -582,7 +587,7 @@ static void test_merge_keeps_sample_outside_extent_separate(void) {
   b->sample = 0x500; /* below the extent's lo */
   b->set_mask = SAMPLE_SET;
 
-  merge_results();
+  merge_pushed();
   TH_CHECK(num_results == 2);
 }
 
@@ -607,7 +612,7 @@ static void test_merge_sample_inside_extent_collapses(void) {
   b->sample = 0x1500; /* inside [0x1000, 0x1fff] */
   b->set_mask = SAMPLE_SET;
 
-  merge_results();
+  merge_pushed();
   TH_CHECK(num_results == 1);
   struct result *r = &results[0];
   TH_CHECK(HAS_SAMPLE(r));
@@ -640,7 +645,7 @@ static void test_merge_keeps_lo_only_witnesses_separate(void) {
   b->set_mask = LO_SET;
   add_origin(b, "source-b");
 
-  merge_results();
+  merge_pushed();
   TH_CHECK(num_results == 2);
   /* Origin attribution is preserved (no cross-witness merging). */
   TH_CHECK(strcmp(first_origin(&results[0]), "source-a") == 0);
@@ -673,7 +678,7 @@ static void test_merge_picks_highest_conf_sample(void) {
   sample->sample = (FX_TEXT + 0x222222ul);
   sample->set_mask = SAMPLE_SET;
 
-  merge_results();
+  merge_pushed();
   TH_CHECK(num_results == 1);
   struct result *r = &results[0];
   TH_CHECK(HAS_LO(r) && r->lo == FX_TEXT);
@@ -711,7 +716,7 @@ static void test_merge_promotes_pos_to_base_from_later_contributor(void) {
   base->lo = FX_TEXT;
   base->set_mask = LO_SET;
 
-  merge_results();
+  merge_pushed();
   TH_CHECK(num_results == 1);
   struct result *r = &results[0];
   TH_CHECK(r->pos == POS_BASE);
@@ -720,7 +725,7 @@ static void test_merge_promotes_pos_to_base_from_later_contributor(void) {
 }
 
 static void test_merge_samples_conflict_kept_separate(void) {
-  /* Per the regression-fix to merge_results: two interior samples at
+  /* Per the regression-fix to merge_records: two interior samples at
    * different addresses with the same merge key are treated as a conflict
    * (they're almost always different instances of the region — two swiotlb
    * buffers, two initrd witnesses). Both records must survive. */
@@ -741,7 +746,7 @@ static void test_merge_samples_conflict_kept_separate(void) {
   b->sample = 0xbfed0000;
   b->set_mask = SAMPLE_SET;
 
-  merge_results();
+  merge_pushed();
   TH_CHECK(num_results == 2);
 }
 
@@ -771,7 +776,7 @@ static void test_merge_weaker_tightening_edge_kept_separate(void) {
   b->lo = 0x80000000ul;
   b->set_mask = LO_SET;
 
-  merge_results();
+  merge_pushed();
   TH_CHECK(num_results == 2);
   /* The measured edge survives intact on its own record, still inferred. */
   int seen_measured = 0, seen_guess = 0;
@@ -806,7 +811,7 @@ static void test_merge_weaker_agreeing_still_merges(void) {
   b->lo = 0xc0300000ul;
   b->set_mask = LO_SET;
 
-  merge_results();
+  merge_pushed();
   TH_CHECK(num_results == 1);
   TH_CHECK(results[0].conf == CONF_PARSED);
   TH_CHECK(results[0].lo == 0xc0300000ul);
@@ -1119,7 +1124,7 @@ static void test_roundtrip_base(void) {
   reset_results();
   TH_CHECK(capture_helper(emit_base_helper, buf, sizeof(buf)) == 1);
   TH_CHECK(capture_line(buf, test_source("test", "parsed"), NULL, NULL) == 1);
-  struct result *r = &results[0];
+  struct result *r = &filed_results[0];
   TH_CHECK(r->type == KASLD_TYPE_VIRT);
   TH_CHECK(r->region == REGION_KERNEL_TEXT);
   TH_CHECK(strcmp(r->name, "test_sym") == 0);
@@ -1133,7 +1138,7 @@ static void test_roundtrip_range(void) {
   reset_results();
   TH_CHECK(capture_helper(emit_range_helper, buf, sizeof(buf)) == 1);
   TH_CHECK(capture_line(buf, test_source("test", "parsed"), NULL, NULL) == 1);
-  struct result *r = &results[0];
+  struct result *r = &filed_results[0];
   TH_CHECK(r->type == KASLD_TYPE_PHYS);
   TH_CHECK(r->region == REGION_INITRD);
   TH_CHECK(r->name[0] == '\0');
@@ -1146,7 +1151,7 @@ static void test_roundtrip_top(void) {
   reset_results();
   TH_CHECK(capture_helper(emit_top_helper, buf, sizeof(buf)) == 1);
   TH_CHECK(capture_line(buf, test_source("test", "parsed"), NULL, NULL) == 1);
-  struct result *r = &results[0];
+  struct result *r = &filed_results[0];
   TH_CHECK(r->type == KASLD_TYPE_PHYS);
   TH_CHECK(r->region == REGION_RAM);
   TH_CHECK(r->pos == POS_TOP);
@@ -1160,7 +1165,7 @@ static void test_roundtrip_sample(void) {
   TH_CHECK(capture_helper(emit_sample_helper, buf, sizeof(buf)) == 1);
   TH_CHECK(capture_line(buf, test_source("test", "heuristic"), NULL, NULL) ==
            1);
-  struct result *r = &results[0];
+  struct result *r = &filed_results[0];
   TH_CHECK(r->type == KASLD_TYPE_VIRT);
   TH_CHECK(r->region == REGION_VMALLOC);
   TH_CHECK(r->pos == POS_INTERIOR);
@@ -1173,7 +1178,7 @@ static void test_roundtrip_sized(void) {
   reset_results();
   TH_CHECK(capture_helper(emit_sized_helper, buf, sizeof(buf)) == 1);
   TH_CHECK(capture_line(buf, test_source("test", "parsed"), NULL, NULL) == 1);
-  struct result *r = &results[0];
+  struct result *r = &filed_results[0];
   TH_CHECK(HAS_LO(r) && HAS_HI(r));
   TH_CHECK(r->lo == 0x100000ul);
   TH_CHECK(r->hi == 0x10ffffu); /* lo + sz - 1 */
@@ -1415,7 +1420,7 @@ static void test_merge_dedups_provenance(void) {
     add_origin(r, i == 1 ? "src-b" : "src-a");
     r->method_set = 1u << KM_HEURISTIC;
   }
-  merge_results();
+  merge_pushed();
   TH_CHECK(num_results == 1);
   struct result *r = &results[0];
   /* "src-a" appears twice in the contributors but only once in the merged
@@ -1443,7 +1448,7 @@ static void test_merge_keeps_all_contributors(void) {
     snprintf(nm, sizeof(nm), "src-%d", i);
     add_origin(r, nm);
   }
-  merge_results();
+  merge_pushed();
 
   TH_CHECK(num_results == 1);
   TH_CHECK(origin_set_count(&results[0].origins) ==
@@ -1480,7 +1485,7 @@ static void test_phys_virt_linkage_stays_two_records(void) {
   v->hi = (unsigned long)PAGE_OFFSET + 0x333ffffful;
   v->set_mask = LO_SET | HI_SET;
 
-  merge_results();
+  merge_pushed();
   /* Must stay two records — type discriminates. */
   TH_CHECK(num_results == 2);
   /* select_anchor returns the right one per type. */
@@ -1899,17 +1904,12 @@ static void test_merge_keeps_sample_above_hi_separate(void) {
   sample->sample = 0x5000; /* ABOVE hi */
   sample->set_mask = SAMPLE_SET;
 
-  merge_results();
+  merge_pushed();
   TH_CHECK(num_results == 2);
 }
 
 /* =========================================================================
- * Multi-pass convergence: merge is idempotent on its own output
- *
- * The spec requires merge_results to run at each convergence pass so
- * that newly-emitted derived results merge before the next pass reads
- * them. The invariant is that running merge twice produces the same
- * result as running it once (idempotence).
+ * Merge is idempotent: a merged set merges to itself
  * ========================================================================= */
 static void test_merge_is_idempotent(void) {
   reset_results();
@@ -1927,25 +1927,69 @@ static void test_merge_is_idempotent(void) {
     snprintf(nm, sizeof(nm), "src-%d", i);
     add_origin(r, nm);
   }
-  merge_results();
+  merge_pushed();
   TH_CHECK(num_results == 1);
   unsigned long lo_after_first = results[0].lo;
   uint32_t mask_after_first = results[0].set_mask;
   int prov_after_first = origin_set_count(&results[0].origins);
 
   /* Run again — must be a no-op. */
-  merge_results();
+  merge_pushed();
   TH_CHECK(num_results == 1);
   TH_CHECK(results[0].lo == lo_after_first);
   TH_CHECK(results[0].set_mask == mask_after_first);
   TH_CHECK(origin_set_count(&results[0].origins) == prov_after_first);
 }
 
+/* The merged set is computed from the filed records and nothing else: filing
+ * one more and merging again gives what merging them all at once does, and the
+ * filed records stay as their components stated them. */
+static void file_base(unsigned long lo, enum kasld_confidence conf,
+                      const char *by) {
+  struct result *r = push_filed();
+  r->type = KASLD_TYPE_PHYS;
+  r->region = REGION_RAM;
+  r->pos = POS_BASE;
+  r->conf = conf;
+  r->lo = lo;
+  r->set_mask = LO_SET;
+  add_origin(r, by);
+}
+
+static void test_merged_set_comes_from_the_filed_records(void) {
+  reset_results();
+  file_base(0x1000ul, CONF_TIMING, "src-weak");
+  merge_results();
+  TH_CHECK(num_results == 1 && results[0].conf == CONF_TIMING);
+
+  file_base(0x1000ul, CONF_PARSED, "src-strong");
+  file_base(0x9000ul, CONF_PARSED, "src-elsewhere");
+  for (int again = 0; again < 2; again++) {
+    merge_results();
+    TH_CHECK(num_results == 2);
+    TH_CHECK(results[0].lo == 0x1000ul && results[0].conf == CONF_PARSED);
+    TH_CHECK(origin_set_count(&results[0].origins) == 2);
+    TH_CHECK(results[1].lo == 0x9000ul);
+  }
+
+  TH_CHECK(num_filed_results == 3);
+  TH_CHECK(filed_results[0].conf == CONF_TIMING);
+  TH_CHECK(filed_results[1].conf == CONF_PARSED);
+  for (int i = 0; i < num_filed_results; i++)
+    TH_CHECK(origin_set_count(&filed_results[i].origins) == 1);
+
+  /* Nothing filed leaves nothing merged. */
+  num_filed_results = 0;
+  merge_results();
+  TH_CHECK(num_results == 0);
+  reset_results();
+}
+
 /* =========================================================================
  * Merge: capture order is irrelevant
  *
- * results[] arrives in component completion order, which the worker pool
- * makes vary between runs. merge_results() opens by sorting into a canonical
+ * Records are filed in component completion order, which the worker pool
+ * makes vary between runs. merge_records() opens by sorting into a canonical
  * content order so the merged set is a pure function of the record SET.
  *
  * The scenario below is the one that makes this load-bearing rather than
@@ -1982,7 +2026,7 @@ static void seed_merge_permutation(const int *order, int n) {
       break;
     }
   }
-  merge_results();
+  merge_pushed();
 }
 
 static void test_merge_is_capture_order_independent(void) {
@@ -2034,7 +2078,7 @@ static void seed_shared_extent(int reverse) {
     r->set_mask = LO_SET | HI_SET;
     add_origin(r, src[reverse ? 1 - k : k]);
   }
-  merge_results();
+  merge_pushed();
 }
 
 static void test_merge_orders_shared_extents_by_contributor(void) {
@@ -2063,13 +2107,13 @@ static void test_parse_key_order_independent(void) {
   /* Canonical order. */
   TH_CHECK(parse_line("P initrd pos=base conf=parsed lo=0x100000 hi=0x1fffff",
                       NULL, NULL) == 1);
-  struct result a = results[0];
+  struct result a = filed_results[0];
 
   reset_results();
   /* Permuted order. */
   TH_CHECK(parse_line("P initrd hi=0x1fffff lo=0x100000 conf=parsed pos=base",
                       NULL, NULL) == 1);
-  struct result b = results[0];
+  struct result b = filed_results[0];
 
   TH_CHECK(a.lo == b.lo);
   TH_CHECK(a.hi == b.hi);
@@ -2085,10 +2129,10 @@ static void test_parse_sz_before_lo_normalizes(void) {
   reset_results();
   TH_CHECK(parse_line("P initrd pos=base conf=parsed sz=0x10000 lo=0x100000",
                       NULL, NULL) == 1);
-  TH_CHECK(num_results == 1);
-  TH_CHECK(HAS_LO(&results[0]) && HAS_HI(&results[0]));
-  TH_CHECK(results[0].lo == 0x100000ul);
-  TH_CHECK(results[0].hi == 0x10ffffu); /* lo + sz - 1 */
+  TH_CHECK(num_filed_results == 1);
+  TH_CHECK(HAS_LO(&filed_results[0]) && HAS_HI(&filed_results[0]));
+  TH_CHECK(filed_results[0].lo == 0x100000ul);
+  TH_CHECK(filed_results[0].hi == 0x10ffffu); /* lo + sz - 1 */
 }
 
 /* =========================================================================
@@ -2117,7 +2161,7 @@ static void test_merge_base_align_takes_max(void) {
   b->base_align = 0x200000; /* 2 MiB */
   b->set_mask = LO_SET | BASE_ALIGN_SET;
 
-  merge_results();
+  merge_pushed();
   TH_CHECK(num_results == 1);
   TH_CHECK(HAS_BASE_ALIGN(&results[0]));
   /* LCM of powers of two = max. Merged record carries the stricter
@@ -2146,7 +2190,7 @@ static void test_merge_base_align_propagates_from_either_contributor(void) {
   b->base_align = 0x200000;
   b->set_mask = LO_SET | BASE_ALIGN_SET;
 
-  merge_results();
+  merge_pushed();
   TH_CHECK(num_results == 1);
   TH_CHECK(HAS_BASE_ALIGN(&results[0]));
   TH_CHECK(results[0].base_align == 0x200000);
@@ -4457,29 +4501,29 @@ static void test_records_keep_their_source(void) {
   test_source("first", NULL); /* so that the slot under test is not zero */
   const struct capture_source *src = test_source("second", "timing");
   TH_CHECK(src->slot > 0);
-  num_results = num_scalar_facts = num_constraint_facts = 0;
+  num_filed_results = num_scalar_facts = num_constraint_facts = 0;
   TH_CHECK(
       capture_line("P ram pos=base conf=parsed lo=0x100000", src, NULL, NULL));
   TH_CHECK(capture_scalar("S phys_memtotal conf=parsed value=0x1000", src));
   TH_CHECK(capture_constraint("C virt_page_offset >= conf=parsed value=0x1000",
                               src));
-  TH_CHECK(origin_set_next(&results[0].origins, 0) == src->slot &&
-           origin_set_count(&results[0].origins) == 1);
-  TH_CHECK(results[0].method_set == 1u << KM_TIMING);
+  TH_CHECK(origin_set_next(&filed_results[0].origins, 0) == src->slot &&
+           origin_set_count(&filed_results[0].origins) == 1);
+  TH_CHECK(filed_results[0].method_set == 1u << KM_TIMING);
   TH_CHECK(scalar_facts[0].origin == src->slot);
   TH_CHECK(constraint_facts[0].origin == src->slot);
-  num_results = num_scalar_facts = num_constraint_facts = 0;
+  num_filed_results = num_scalar_facts = num_constraint_facts = 0;
 }
 
 /* What was said of one line is not said again of the next. */
 static void test_refusal_describes_one_line(void) {
   struct capture_refusal why;
   const struct capture_source *src = test_source("one", NULL);
-  num_results = MAX_RESULTS;
+  num_filed_results = MAX_RESULTS;
   TH_CHECK(
       !capture_line("P ram pos=base conf=parsed lo=0x100000", src, NULL, &why));
   TH_CHECK(why.reason == DISCARD_CAPACITY && why.detail[0] != '\0');
-  num_results = 0;
+  num_filed_results = 0;
   TH_CHECK(!capture_line("Reading /proc/iomem", src, NULL, &why));
   TH_CHECK(why.detail[0] == '\0');
   kasld_discard_reset();
@@ -4510,18 +4554,18 @@ static void test_each_kind_of_record_has_one_place(void) {
     struct component_disposition disp;
     struct capture_refusal why;
     memset(&disp, 0, sizeof(disp));
-    num_results = num_scalar_facts = num_constraint_facts = 0;
+    num_filed_results = num_scalar_facts = num_constraint_facts = 0;
     kasld_discard_reset();
     TH_CHECK(capture_line(kinds[i].line, src, &disp, &why) ==
              kinds[i].addresses + kinds[i].facts + kinds[i].constraints);
-    TH_CHECK(num_results == kinds[i].addresses);
+    TH_CHECK(num_filed_results == kinds[i].addresses);
     TH_CHECK(num_scalar_facts == kinds[i].facts);
     TH_CHECK(num_constraint_facts == kinds[i].constraints);
     TH_CHECK(disp.category == kinds[i].category);
     TH_CHECK(why.detail[0] == '\0');
     TH_CHECK(kasld_discard_total() == 0);
   }
-  num_results = num_scalar_facts = num_constraint_facts = 0;
+  num_filed_results = num_scalar_facts = num_constraint_facts = 0;
 }
 
 /* A malformed disposition is described but not counted, having been no evidence
@@ -4555,7 +4599,7 @@ static int read_output(const char *out, size_t n, size_t step,
   const struct component_run run = {
       .log = clog, .src = test_source("reader", "parsed"), .opts = &reporting};
   int tagged = 0;
-  num_results = num_scalar_facts = num_constraint_facts = 0;
+  num_filed_results = num_scalar_facts = num_constraint_facts = 0;
   kasld_discard_reset();
   while (n > 0) {
     size_t take = sizeof(r.buf) - r.len;
@@ -4568,7 +4612,8 @@ static int read_output(const char *out, size_t n, size_t step,
     n -= take;
   }
   reader_end(&r, &run);
-  TH_CHECK(tagged == num_results + num_scalar_facts + num_constraint_facts);
+  TH_CHECK(tagged ==
+           num_filed_results + num_scalar_facts + num_constraint_facts);
   return tagged;
 }
 
@@ -4584,9 +4629,9 @@ static void test_reads_need_not_end_on_a_line(void) {
                             "C virt_page_offset >= conf=parsed value=0x1000\n";
   for (size_t i = 0; i < N_READ_STEPS; i++) {
     TH_CHECK(read_output(out, sizeof(out) - 1, read_steps[i], NULL) == 3);
-    TH_CHECK(num_results == 1 && num_scalar_facts == 1 &&
+    TH_CHECK(num_filed_results == 1 && num_scalar_facts == 1 &&
              num_constraint_facts == 1);
-    TH_CHECK(results[0].lo == 0x14000000);
+    TH_CHECK(filed_results[0].lo == 0x14000000);
     TH_CHECK(kasld_discard_total() == 0);
   }
 }
@@ -4612,7 +4657,7 @@ static void test_record_without_its_newline_is_lost(void) {
   static const char after[] = "P ram:a pos=base conf=parsed lo=0x100000\n"
                               "P ram:b pos=base conf=parsed lo=0x1400";
   TH_CHECK(read_output(after, sizeof(after) - 1, 7, NULL) == 1);
-  TH_CHECK(strcmp(results[0].name, "a") == 0);
+  TH_CHECK(strcmp(filed_results[0].name, "a") == 0);
   TH_CHECK(kasld_discard_total() == 1);
   /* Prose claims nothing, so nothing is lost with it. Neither is evidence lost
    * with a disposition, but none is taken from a piece of one. */
@@ -4656,7 +4701,7 @@ static void test_line_longer_than_the_buffer(void) {
       memcpy(out + n, next, sizeof(next) - 1);
       n += sizeof(next) - 1;
       TH_CHECK(read_output(out, n, read_steps[k], NULL) == 1 + at[i].filed);
-      TH_CHECK(strcmp(results[num_results - 1].name, "next") == 0);
+      TH_CHECK(strcmp(filed_results[num_filed_results - 1].name, "next") == 0);
       TH_CHECK(kasld_discard_total() == (at[i].filed ? 0u : 1u));
     }
 
@@ -4778,7 +4823,7 @@ static void test_full_result_store_is_said_once(void) {
   refused_src = test_source("full", "parsed");
   snprintf(refused_line, sizeof(refused_line),
            "P ram pos=base conf=parsed lo=0x100000");
-  num_results = MAX_RESULTS;
+  num_filed_results = MAX_RESULTS;
   kasld_discard_reset();
   char err[512];
   capture_stderr(capture_refused_line, err, sizeof(err));
@@ -4787,7 +4832,7 @@ static void test_full_result_store_is_said_once(void) {
   TH_CHECK(err[0] == '\0');
   TH_CHECK(discards_for(DISCARD_CAPACITY, DSRC_RESULTS) == 2);
   TH_CHECK(discards_for(DISCARD_PARSE, "full") == 0);
-  num_results = 0;
+  num_filed_results = 0;
 }
 
 #ifdef HAVE_PTHREAD
@@ -4813,7 +4858,7 @@ static void test_records_filed_at_once_are_all_kept(void) {
   pthread_t th[FILERS];
   int ids[FILERS];
   memset(seen, 0, sizeof(seen));
-  num_results = 0;
+  num_filed_results = 0;
   for (int i = 0; i < FILERS; i++) {
     ids[i] = i;
     TH_CHECK(pthread_create(&th[i], NULL, file_records, &ids[i]) == 0);
@@ -4822,14 +4867,15 @@ static void test_records_filed_at_once_are_all_kept(void) {
     void *refused;
     TH_CHECK(pthread_join(th[i], &refused) == 0 && refused == NULL);
   }
-  TH_CHECK(num_results == FILERS * FILED_EACH);
-  for (int i = 0; i < num_results; i++) {
-    unsigned long n = (unsigned long)results[i].lo / 0x1000 - 1;
+  TH_CHECK(num_filed_results == FILERS * FILED_EACH);
+  for (int i = 0; i < num_filed_results; i++) {
+    unsigned long n = (unsigned long)filed_results[i].lo / 0x1000 - 1;
     TH_CHECK(n < sizeof(seen) && !seen[n]);
     seen[n] = 1;
-    TH_CHECK(origin_set_next(&results[i].origins, 0) == (int)(n / FILED_EACH));
+    TH_CHECK(origin_set_next(&filed_results[i].origins, 0) ==
+             (int)(n / FILED_EACH));
   }
-  num_results = 0;
+  num_filed_results = 0;
 }
 #endif
 
@@ -5023,6 +5069,7 @@ int main(void) {
   RUN(test_merge_dedups_provenance);
   RUN(test_merge_keeps_all_contributors);
   RUN(test_merge_is_idempotent);
+  RUN(test_merged_set_comes_from_the_filed_records);
   RUN(test_merge_is_capture_order_independent);
   RUN(test_merge_orders_shared_extents_by_contributor);
   RUN(test_merge_base_align_takes_max);

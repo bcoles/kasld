@@ -4,11 +4,11 @@
 //
 // A component is a separate process that prints tagged lines on a pipe. This
 // file reads one line at a time, validates it, and files it into the store its
-// record kind belongs to -- `V`/`P` to results[], `S` to scalar_facts[], `C` to
-// constraint_facts[] -- or, for an `R`, hands it back to the caller. The wire
-// is the whole interface: nothing structured crosses from a component, which is
-// what lets one be any executable in any language and lets a fuzzer drive these
-// parsers with raw bytes.
+// record kind belongs to -- `V`/`P` to filed_results[], `S` to scalar_facts[],
+// `C` to constraint_facts[] -- or, for an `R`, hands it back to the caller. The
+// wire is the whole interface: nothing structured crosses from a component,
+// which is what lets one be any executable in any language and lets a fuzzer
+// drive these parsers with raw bytes.
 //
 // It records what a component said. It does not interpret what the value means:
 // deciding that a KERNEL_TEXT base is _stext and normalising it to the image
@@ -45,6 +45,8 @@
  * into the observation kind it corresponds to, and the renderers read them
  * directly to list the evidence a run gathered. */
 
+struct result filed_results[MAX_RESULTS];
+int num_filed_results;
 struct result results[MAX_RESULTS];
 int num_results;
 
@@ -422,13 +424,13 @@ static int result_vas_ok(enum kasld_region region, const struct parsed_tail *p,
   return 0;
 }
 
-/* Claim a results[] slot and populate it from the validated line. Returns 1 on
- * success, 0 if the result table is full. */
+/* Claim a filed_results[] slot and populate it from the validated line. Returns
+ * 1 on success, 0 if the result table is full. */
 static int append_result(enum kasld_addr_type type, enum kasld_region region,
                          const char *name_buf, const struct parsed_tail *p,
                          const struct capture_source *src,
                          struct capture_refusal *why) {
-  int idx = claim_slot(&num_results, MAX_RESULTS);
+  int idx = claim_slot(&num_filed_results, MAX_RESULTS);
   if (idx < 0) {
     why->reason = DISCARD_CAPACITY;
     snprintf(why->detail, sizeof(why->detail),
@@ -438,7 +440,7 @@ static int append_result(enum kasld_addr_type type, enum kasld_region region,
     return 0;
   }
 
-  struct result *r = &results[idx];
+  struct result *r = &filed_results[idx];
   result_init(r);
   r->type = type;
   r->region = region;
@@ -483,7 +485,7 @@ static int append_result(enum kasld_addr_type type, enum kasld_region region,
  * name), parse_result_tail (key/value tail + normalization + validation),
  * result_vas_ok (static-VAS bounds), append_result (slot claim + populate).
  *
- * Returns 1 on accept (record appended to results[]), 0 on reject.
+ * Returns 1 on accept (record appended to filed_results[]), 0 on reject.
  */
 static int capture_result(const char *line, const struct capture_source *src,
                           struct capture_refusal *why) {
@@ -1042,13 +1044,9 @@ static int result_canonical_cmp(const void *va, const void *vb) {
   return 0;
 }
 
-/* Collapse same-(type, region, name) records into one. Called by run_phase()
- * once after every component in the phase has finished, so the report and the
- * engine evidence, both built from results[], see deduplicated records.
- * The engine itself runs later, in kasld_resolve_evidence(); nothing infers
- * here.
+/* Collapse same-(type, region, name) records into one.
  *
- * ORDER-INDEPENDENT: results[] arrives in component completion order, which
+ * ORDER-INDEPENDENT: records are filed in component completion order, which
  * under the worker pool varies between runs. The pass opens by sorting into a
  * canonical content order, so both the grouping and the surviving records are a
  * function of the record SET alone. That matters beyond presentation: the
@@ -1059,24 +1057,20 @@ static int result_canonical_cmp(const void *va, const void *vb) {
  * index order — the JSON and markdown record lists, the text evidence rows, the
  * covering order handed to the engine — reproducible across runs.
  *
- * IDEMPOTENT: safe to call repeatedly. The merge collapses (type, region, name)
- * groups by keeping the highest-confidence record's sample/pos and taking the
- * narrowest interval intersection; calling it again on the already-merged set
- * is a no-op (every potential merge has already been applied). The compaction
- * below preserves relative order, so the array stays sorted and the second
- * call's sort is a no-op too. Test code (and the per-phase wiring in run_phase)
- * relies on this — a future edit that introduced cross-call state would break
- * both. */
-void merge_results(void) {
-  if (num_results > 1)
-    qsort(results, (size_t)num_results, sizeof(results[0]),
-          result_canonical_cmp);
+ * IDEMPOTENT: merging a merged set changes nothing. The merge collapses (type,
+ * region, name) groups by keeping the highest-confidence record's sample/pos
+ * and taking the narrowest interval intersection, and every such merge has
+ * already been applied. The compaction below preserves relative order, so the
+ * array stays sorted too. */
+int merge_records(struct result *rs, int n) {
+  if (n > 1)
+    qsort(rs, (size_t)n, sizeof(rs[0]), result_canonical_cmp);
 
   int alive[MAX_RESULTS];
-  for (int i = 0; i < num_results; i++)
+  for (int i = 0; i < n; i++)
     alive[i] = 1;
 
-  for (int i = 0; i < num_results; i++) {
+  for (int i = 0; i < n; i++) {
     if (!alive[i])
       continue;
     /* Covering members (pos=extent) bypass the merge: they belong to a
@@ -1086,20 +1080,19 @@ void merge_results(void) {
      * destroying the gaps the map rules depend on. They are routed to the
      * engine's coverings[] at evidence build; here they pass through untouched
      * as neither anchor nor candidate. */
-    if (results[i].pos == POS_EXTENT)
+    if (rs[i].pos == POS_EXTENT)
       continue;
     int merged_any = 0;
-    struct result acc = results[i];
-    int sample_owner_w =
-        HAS_SAMPLE(&results[i]) ? conf_weight(results[i].conf) : -1;
+    struct result acc = rs[i];
+    int sample_owner_w = HAS_SAMPLE(&rs[i]) ? conf_weight(rs[i].conf) : -1;
     int contribs[MAX_RESULTS];
     int n_contribs = 0;
     contribs[n_contribs++] = i;
 
-    for (int j = i + 1; j < num_results; j++) {
+    for (int j = i + 1; j < n; j++) {
       if (!alive[j])
         continue;
-      const struct result *b = &results[j];
+      const struct result *b = &rs[j];
       if (b->pos == POS_EXTENT)
         continue; /* covering members never merge — see the anchor guard */
       if (b->type != acc.type || b->region != acc.region)
@@ -1134,18 +1127,24 @@ void merge_results(void) {
       continue;
 
     clamp_sample(&acc);
-    results[i] = acc;
+    rs[i] = acc;
     for (int k = 1; k < n_contribs; k++)
       alive[contribs[k]] = 0;
   }
 
   int w = 0;
-  for (int i = 0; i < num_results; i++) {
+  for (int i = 0; i < n; i++) {
     if (!alive[i])
       continue;
     if (w != i)
-      results[w] = results[i];
+      rs[w] = rs[i];
     w++;
   }
-  num_results = w;
+  return w;
+}
+
+void merge_results(void) {
+  memcpy(results, filed_results,
+         sizeof(results[0]) * (size_t)num_filed_results);
+  num_results = merge_records(results, num_filed_results);
 }

@@ -44,11 +44,11 @@ static void reset_run(void) {
   kasld_discard_reset();
 }
 
-/* An address a component read, at the start of `region`. */
+/* An address as a component files it, at the start of `region`. */
 static struct result *push_address(enum kasld_addr_type type,
                                    enum kasld_region region, unsigned long lo,
                                    const char *by) {
-  struct result *r = push_result();
+  struct result *r = push_filed();
   r->type = type;
   r->region = region;
   r->pos = POS_BASE;
@@ -95,6 +95,7 @@ static const struct evidence_set *
 evidence_without(const char *const *exclude, int n,
                  enum kasld_evidence_scope s) {
   static struct evidence_set ev;
+  merge_results();
   evidence_init(&ev);
   engine_build_evidence(&ev, exclude, n, s);
   return &ev;
@@ -159,9 +160,8 @@ static void test_agreed_record_names_first_discovered(void) {
   reset_run();
   test_origin("c_first");
   test_origin("c_second");
-  struct result *r =
-      push_address(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, 0x1000ul, "c_second");
-  add_origin(r, "c_first");
+  push_address(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, 0x1000ul, "c_second");
+  push_address(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, 0x1000ul, "c_first");
   const struct evidence_set *ev = evidence_in(EV_SCOPE_ALL);
   TH_CHECK(ev->n_obs == 1 && strcmp(ev->obs[0].origin, "c_first") == 0);
 }
@@ -201,9 +201,8 @@ static void test_excluding_a_component_takes_what_only_it_stated(void) {
 
   reset_run();
   push_address(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, 0x1000ul, "c_out");
-  struct result *shared =
-      push_address(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, 0x2000ul, "c_out");
-  add_origin(shared, "c_in");
+  push_address(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, 0x2000ul, "c_out");
+  push_address(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, 0x2000ul, "c_in");
   push_address(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, 0x3000ul, "c_in");
   push_address(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, 0x4000ul, NULL);
   push_extent(0x100000ul, 0x1fffffful, "c_out");
@@ -235,6 +234,47 @@ static void test_excluding_a_component_takes_what_only_it_stated(void) {
   /* A name no component has takes nothing. */
   ev = evidence_without(unknown, 2, EV_SCOPE_ALL);
   TH_CHECK(ev->n_obs == 8 && ev->n_coverings == 2);
+}
+
+/* What components agree on is one record with the best of each. Leaving one of
+ * them out takes its bounds and its confidence out of that record, and what the
+ * others agree on is still one record. */
+static void test_excluding_a_component_takes_its_share_of_a_record(void) {
+  static const char *const strong[] = {"c_strong"};
+  static const char *const weak[] = {"c_weak"};
+  static const char *const top[] = {"c_top"};
+  const struct evidence_set *ev;
+
+  reset_run();
+  push_address(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, 0x1000ul, "c_strong");
+  push_address(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, 0x1000ul, "c_weak")->conf =
+      CONF_TIMING;
+  push_address(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, 0x1000ul, "c_weaker")
+      ->conf = CONF_BRUTE;
+  ev = evidence_in(EV_SCOPE_ALL);
+  TH_CHECK(ev->n_obs == 1 && ev->obs[0].conf == CONF_PARSED);
+  ev = evidence_without(strong, 1, EV_SCOPE_ALL);
+  TH_CHECK(ev->n_obs == 1 && ev->obs[0].conf == CONF_TIMING);
+  TH_CHECK(ev->obs[0].lo == 0x1000ul);
+  TH_CHECK(strcmp(ev->obs[0].origin, "c_weak") == 0);
+  ev = evidence_without(weak, 1, EV_SCOPE_ALL);
+  TH_CHECK(ev->n_obs == 1 && ev->obs[0].conf == CONF_PARSED);
+
+  reset_run();
+  push_address(KASLD_TYPE_PHYS, REGION_RAM, 0x100000ul, "c_base");
+  struct result *r = push_address(KASLD_TYPE_PHYS, REGION_RAM, 0, "c_top");
+  r->pos = POS_TOP;
+  r->hi = 0x3ffffffful;
+  r->set_mask = HI_SET;
+  ev = evidence_in(EV_SCOPE_ALL);
+  TH_CHECK(ev->n_obs == 1 && ev->obs[0].set_mask == (LO_SET | HI_SET));
+  ev = evidence_without(top, 1, EV_SCOPE_ALL);
+  TH_CHECK(ev->n_obs == 1 && ev->obs[0].set_mask == LO_SET);
+  TH_CHECK(ev->obs[0].lo == 0x100000ul && ev->obs[0].hi == 0);
+
+  /* Asking changes neither what was filed nor what the reports read. */
+  TH_CHECK(num_filed_results == 2 && num_results == 1);
+  TH_CHECK(results[0].set_mask == (LO_SET | HI_SET));
 }
 
 #if defined(__mips64) || defined(__mips64__)
@@ -572,6 +612,32 @@ static void test_posture_gives_back_what_a_component_took(void) {
 #endif
 }
 
+/* Closing a component gives what a run without it does, though another agrees
+ * with what it found: a proven base is no longer proven once only a weaker
+ * component states it. */
+static void test_posture_is_that_of_a_run_without_the_component(void) {
+  static const char *const strong[] = {"c_strong"};
+  static const char *const weak[] = {"c_weak"};
+  struct projected_posture all, closed, never_ran;
+
+  reset_run();
+  push_address(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, part_way(3), "c_weak")
+      ->conf = CONF_TIMING;
+  merge_results();
+  kasld_project_posture(NULL, 0, &never_ran);
+
+  push_address(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, part_way(3), "c_strong");
+  merge_results();
+  TH_CHECK(num_results == 1);
+  kasld_project_posture(NULL, 0, &all);
+  kasld_project_posture(strong, 1, &closed);
+  TH_CHECK(all.vbits < closed.vbits);
+  TH_CHECK(closed.vbits == never_ran.vbits && closed.pbits == never_ran.pbits);
+
+  kasld_project_posture(weak, 1, &closed);
+  TH_CHECK(closed.vbits == all.vbits && closed.pbits == all.pbits);
+}
+
 /* The report still reads the resolutions while the advisor asks about others,
  * and asking is not a run: what the engine refuses on the way is not filed a
  * second time. */
@@ -612,6 +678,7 @@ int main(void) {
   RUN(test_agreed_record_names_first_discovered);
   RUN(test_leak_free_scope_withholds_placement);
   RUN(test_excluding_a_component_takes_what_only_it_stated);
+  RUN(test_excluding_a_component_takes_its_share_of_a_record);
 #if defined(__mips64) || defined(__mips64__)
   RUN(test_xkphys_address_becomes_physical);
 #endif
@@ -630,6 +697,7 @@ int main(void) {
 
   BEGIN_CATEGORY("posture without a component");
   RUN(test_posture_gives_back_what_a_component_took);
+  RUN(test_posture_is_that_of_a_run_without_the_component);
   RUN(test_posture_leaves_the_resolutions_alone);
 
   return TEST_DONE();

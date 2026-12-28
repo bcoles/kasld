@@ -86,31 +86,33 @@ static void origin_exclude_set(const char *const *exclude, int n_exclude,
   }
 }
 
-/* True when every component that contributed `origins` is excluded — the
- * record then has no surviving witness and drops out of the projection. A
- * record corroborated by an excluded component AND a retained one stays: the
- * retained component still witnesses it, which is exactly what the
- * counterfactual asks. An empty contributor set is never excluded. */
-static int origins_all_excluded(const struct origin_set *origins,
-                                const struct origin_set *excluded) {
-  int any = 0;
-  for (int i = origin_set_next(origins, 0); i >= 0;
-       i = origin_set_next(origins, i + 1)) {
-    any = 1;
-    if (!origin_set_has(excluded, i))
-      return 0;
+/* The address records as they would be had the excluded components not run, and
+ * how many. What the others filed is merged afresh: a merged record holds the
+ * best of everyone who agreed on it, so what one of them brought cannot be
+ * taken back out of it. */
+static const struct result *results_without(const struct origin_set *excluded,
+                                            int *n) {
+  static struct result kept[MAX_RESULTS];
+  if (origin_set_next(excluded, 0) < 0) {
+    *n = num_results;
+    return results;
   }
-  return any;
+  int k = 0;
+  for (int i = 0; i < num_filed_results; i++)
+    if (!origin_set_has(excluded,
+                        origin_set_next(&filed_results[i].origins, 0)))
+      kept[k++] = filed_results[i];
+  *n = merge_records(kept, k);
+  return kept;
 }
 
 /* Build the engine's evidence set: a pure copy of what the components produced
  * — the collected address results into address observations, and the collected
  * scalar facts into scalar observations. Nothing is measured here; every fact
  * comes from a component (meminfo_facts, firmware_memmap, riscv64_no_seed,
- * mmap_riscv64_va_bits, ...). Observations
- * whose producing component is in `exclude` are dropped — the hardening
- * advisor's "what if this leak were closed" projection; pass NULL/0 for the
- * full set. */
+ * mmap_riscv64_va_bits, ...). Nothing the components in `exclude` stated is in
+ * it — the hardening advisor's "what if this leak were closed" projection; pass
+ * NULL/0 for the full set. */
 static void engine_build_evidence(struct evidence_set *ev,
                                   const char *const *exclude, int n_exclude,
                                   enum kasld_evidence_scope scope) {
@@ -127,10 +129,10 @@ static void engine_build_evidence(struct evidence_set *ev,
   struct origin_set excluded;
   origin_exclude_set(exclude, n_exclude, &excluded);
 
-  for (int i = 0; i < num_results; i++) {
-    const struct result *r = &results[i];
-    if (origins_all_excluded(&r->origins, &excluded))
-      continue;
+  int n_records;
+  const struct result *records = results_without(&excluded, &n_records);
+  for (int i = 0; i < n_records; i++) {
+    const struct result *r = &records[i];
     /* The engine carries one representative origin per observation. Take the
      * lowest contributor slot: discovery order, so the choice is the same on
      * every run regardless of which component finished first. */
@@ -138,7 +140,7 @@ static void engine_build_evidence(struct evidence_set *ev,
 
     /* Covering members (pos=extent) are routed to the engine's coverings[],
      * not obs[]: they are complete single-source maps that bypass the
-     * cross-source merge (see struct covering and merge_results). They keep
+     * cross-source merge (see struct covering and merge_records). They keep
      * their own single origin — the merge never touched them — which is
      * exactly what the map rules group on. */
     if (r->pos == POS_EXTENT) {

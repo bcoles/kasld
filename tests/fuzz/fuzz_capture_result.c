@@ -39,11 +39,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (buf[i] == '\n')
       buf[i] = '\0';
 
-  /* Reset orchestrator state so results[] and scalar_facts[] do not grow
+  /* Reset orchestrator state so filed_results[] and scalar_facts[] do not grow
    * unbounded across iterations, and clear the discard ledger with them: a
    * single fuzz input should not carry state from the previous one, and a
    * ledger left full would make every later iteration's caps look reached. */
-  num_results = 0;
+  num_filed_results = 0;
   num_scalar_facts = 0;
   kasld_discard_reset();
 

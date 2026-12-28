@@ -496,8 +496,7 @@ static void *drain_pool(void *arg) {
   return NULL;
 }
 
-/* Run the components of a single phase. After every one has finished,
- * merge_results() is called once to deduplicate emitted records.
+/* Run the components of a single phase, and return once every one has finished.
  *
  * A parallel phase is shared between worker threads, unless the run is verbose:
  * that forces one at a time to avoid interleaved output. */
@@ -532,11 +531,11 @@ static void run_phase(const struct phase *p,
   /* The whole phase where no thread was started, and nothing otherwise: any one
    * worker drains the pool, however few of them there were. */
   drain_pool(&pool);
-  merge_results();
 }
 
 void run_components(const struct runner_options *opts) {
   log_exclusions();
   for (int p = 0; p < component_phase_count; p++)
     run_phase(&component_phases[p], opts);
+  merge_results();
 }

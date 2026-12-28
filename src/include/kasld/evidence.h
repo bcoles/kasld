@@ -57,7 +57,7 @@ __extension__ _Static_assert((unsigned long)MAX_OBSERVATIONS + MAX_COVERINGS <
  *     map is independently complete for its own substrate.
  *   - The VALUE is in the GAPS between extents, not at any single edge — which
  *     is why covering members carry no positional claim (pos=extent).
- * Observations flow through the cross-source merge (merge_results); coverings
+ * Observations flow through the cross-source merge (merge_records); coverings
  * bypass it entirely and live here, attributed to the single emitting `origin`.
  * Map rules (ram_map_phys_exclude, firmware_memmap_holes) read coverings[]. */
 struct covering {

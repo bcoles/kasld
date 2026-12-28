@@ -6,9 +6,9 @@
 // test_harness.h.
 //
 // MUST be included AFTER "../src/capture.c", "../src/discover.c" and
-// "../src/runner.c": these reference results[] / num_results / result_init() /
-// MAX_RESULTS / struct result, and write the component table and the run log,
-// each private to the file that holds it.
+// "../src/runner.c": these reference results[] / filed_results[] /
+// result_init() / MAX_RESULTS / struct result, and write the component table
+// and the run log, each private to the file that holds it.
 // ---
 // <bcoles@gmail.com>
 
@@ -54,16 +54,27 @@ const int kasld_builtin_component_count =
  * it back. */
 static struct kasld_module_band module_band = {MODULES_START, MODULES_END};
 
-/* Reset the shared result table to empty + zeroed slots. */
+/* Reset the filed and the merged records to empty + zeroed slots. */
 static void reset_results(void) {
   num_results = 0;
-  for (int i = 0; i < MAX_RESULTS; i++)
+  num_filed_results = 0;
+  for (int i = 0; i < MAX_RESULTS; i++) {
     result_init(&results[i]);
+    result_init(&filed_results[i]);
+  }
 }
 
-/* Append a fresh zeroed result and return it for the caller to populate. */
+/* Append a fresh zeroed record to the merged set and return it for the caller
+ * to populate. */
 static struct result *push_result(void) {
   struct result *r = &results[num_results++];
+  result_init(r);
+  return r;
+}
+
+/* The same, as a component files one: read once merge_results() has run. */
+static struct result *push_filed(void) {
+  struct result *r = &filed_results[num_filed_results++];
   result_init(r);
   return r;
 }

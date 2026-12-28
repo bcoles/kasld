@@ -31,7 +31,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (buf[i] == '\n')
       buf[i] = '\0';
 
-  num_results = 0;
+  num_filed_results = 0;
   num_scalar_facts = 0;
   kasld_discard_reset();
 
