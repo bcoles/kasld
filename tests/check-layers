@@ -13,7 +13,8 @@
 # The layers, and what each may use besides itself:
 #
 #   vocabulary     the names and tables every other layer speaks in: nothing
-#   acquisition    what components said and what the host is: vocabulary
+#   acquisition    the components, what they said and what the host is:
+#                  vocabulary
 #   engine         what the evidence implies: vocabulary
 #   model          one description of the run: vocabulary, acquisition, engine
 #   render         how that description looks: vocabulary, model
@@ -52,13 +53,13 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 # rules/* is one entry: every rule is the same kind of thing.
 LAYERS='
 vocabulary quantities region_info
-acquisition capture discard meta environment
+acquisition discover capture discard meta environment self_exec
 engine evidence estimate engine engine_rules rules/*
 model report report_facts report_components report_discards report_environment memmap
 model report_hardening section_query
 render render render/base render/hardening render/json render/map
 render render/markdown render/oneline render/text
-orchestration orchestrator self_exec
+orchestration orchestrator
 '
 
 # "<layer> <layer it may use>...". A layer always uses itself. Where a crossing

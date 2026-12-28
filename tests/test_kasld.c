@@ -26,6 +26,7 @@
 #pragma GCC diagnostic ignored "-Wunused-variable"
 #include "../src/capture.c"
 #include "../src/discard.c"
+#include "../src/discover.c"
 #include "../src/meta.c"
 #include "../src/orchestrator.c"
 /* The component child's exec path, which orchestrator.c reaches between fork
@@ -2746,6 +2747,111 @@ static void test_progress_inflight_balances(void) {
   progress_total = sv_total;
 }
 
+/* -------------------------------------------------------------------------
+ * Component discovery and selection
+ * -------------------------------------------------------------------------
+ */
+
+/* Run `fn` over an empty component table, then put back the one the other tests
+ * register their components in. */
+static void with_empty_table(void (*fn)(void)) {
+  static struct component kept[MAX_COMPONENTS];
+  const int n_kept = num_components;
+  memcpy(kept, components, sizeof(kept));
+  memset(components, 0, sizeof(components));
+  num_components = 0;
+  fn();
+  memcpy(components, kept, sizeof(kept));
+  num_components = n_kept;
+}
+
+static const struct component *discovered(const char *name) {
+  static const struct component none;
+  const struct component *c = component_at(component_slot(name));
+  TH_CHECK(c != NULL);
+  return c ? c : &none;
+}
+
+static int discover_rc;
+static void discover_once(void) { discover_rc = discover_components(); }
+
+static void check_discovered(void) {
+  char err[1024];
+  capture_stderr(discover_once, err, sizeof(err));
+  TH_CHECK(discover_rc == 0);
+  TH_CHECK(component_count() == kasld_builtin_component_count);
+  for (int i = 1; i < component_count(); i++)
+    TH_CHECK(strcmp(component_at(i - 1)->name, component_at(i)->name) < 0);
+
+  TH_CHECK(component_at(-1) == NULL);
+  TH_CHECK(component_at(component_count()) == NULL);
+  TH_CHECK(component_slot("no_such_component") == -1);
+
+  /* What each declared, and the default where it declared nothing. */
+  TH_CHECK(strcmp(discovered("stand_in_live")->phase, "probing") == 0);
+  TH_CHECK(discovered("stand_in_live")->source == CSRC_LIVE);
+  TH_CHECK(strcmp(discovered("stand_in_trial")->phase, "inference") == 0);
+  TH_CHECK(discovered("stand_in_trial")->is_experimental);
+  TH_CHECK(!discovered("stand_in_files")->is_experimental);
+
+  /* A phase no row names would leave the component out of every phase: it runs
+   * in the first one, and the operator is told. */
+  TH_CHECK(strcmp(discovered("stand_in_adrift")->phase,
+                  component_phases[0].key) == 0);
+  TH_CHECK(strstr(err, "'stand_in_adrift' has unknown phase 'somewhen'") !=
+           NULL);
+
+  char *text = component_text(discovered("stand_in_files"), CTEXT_EXPLAIN);
+  TH_CHECK(text && strcmp(text, "Reads a file.") == 0);
+  free(text);
+  TH_CHECK(component_text(discovered("stand_in_live"), CTEXT_EXPLAIN) == NULL);
+}
+
+static void test_discovery_reads_what_components_declare(void) {
+  with_empty_table(check_discovered);
+}
+
+/* The suite reads its facts from a staged tree, so the run is a replay and a
+ * live component is held back from it. */
+static void check_selected(void) {
+  static const struct component_selection none;
+  static struct component_selection asked;
+  char err[1024];
+  capture_stderr(discover_once, err, sizeof(err));
+  unsetenv("KASLD_EXPERIMENTAL");
+
+  select_components(&none);
+  TH_CHECK(discovered("stand_in_files")->exclusion == CEX_NONE);
+  TH_CHECK(discovered("stand_in_adrift")->exclusion == CEX_NONE);
+  TH_CHECK(discovered("stand_in_live")->exclusion == CEX_LIVE_UNDER_CAPTURE);
+  TH_CHECK(discovered("stand_in_trial")->exclusion == CEX_EXPERIMENTAL);
+
+  /* -x lets the experimental one in, and nothing else. */
+  for (int i = 0; i < num_components; i++)
+    components[i].exclusion = CEX_NONE;
+  asked.experimental = 1;
+  select_components(&asked);
+  TH_CHECK(discovered("stand_in_trial")->exclusion == CEX_NONE);
+  TH_CHECK(discovered("stand_in_live")->exclusion == CEX_LIVE_UNDER_CAPTURE);
+
+  /* Named by the operator, a component keeps that as its reason where another
+   * applies too. */
+  for (int i = 0; i < num_components; i++)
+    components[i].exclusion = CEX_NONE;
+  snprintf(asked.skip[0], sizeof(asked.skip[0]), "*_live");
+  snprintf(asked.skip[1], sizeof(asked.skip[1]), "*_trial");
+  asked.n_skip = 2;
+  asked.experimental = 0;
+  select_components(&asked);
+  TH_CHECK(discovered("stand_in_files")->exclusion == CEX_NONE);
+  TH_CHECK(discovered("stand_in_live")->exclusion == CEX_SKIP_PATTERN);
+  TH_CHECK(discovered("stand_in_trial")->exclusion == CEX_SKIP_PATTERN);
+}
+
+static void test_selection_gives_the_first_reason(void) {
+  with_empty_table(check_selected);
+}
+
 /* The discard ledger aggregates by (reason, source), keeps a truthful total
  * past its own cap, and says when the breakdown stopped being complete.
  *
@@ -4550,6 +4656,10 @@ int main(void) {
   RUN(test_merge_base_align_takes_max);
   RUN(test_merge_base_align_propagates_from_either_contributor);
   RUN(test_phys_virt_linkage_stays_two_records);
+
+  BEGIN_CATEGORY("Component discovery");
+  RUN(test_discovery_reads_what_components_declare);
+  RUN(test_selection_gives_the_first_reason);
 
   BEGIN_CATEGORY("Confidence");
   RUN(test_conf_weight_ordering);

@@ -21,6 +21,7 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include "include/kasld/component_table.h"
+#include "include/kasld/discover.h"
 #include "include/kasld/engine.h"
 #include "include/kasld/engine_rules.h"
 #include "include/kasld/internal.h"
@@ -36,9 +37,7 @@
 #include "include/kasld/section_query.h"
 #include "include/kasld/self_exec.h"
 
-#include <dirent.h>
 #include <errno.h>
-#include <fnmatch.h>
 #include <langinfo.h>
 #include <limits.h>
 #include <locale.h>
@@ -49,13 +48,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/personality.h>
-#include <sys/stat.h>
 #include <sys/utsname.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
-#include <elf.h>
 #ifdef HAVE_PTHREAD
 #include <pthread.h>
 #endif
@@ -76,11 +73,8 @@ int hardening_mode;
 /* --map: draw the address-space diagram without the per-component narration
  * --verbose also turns on. Implied by --verbose, which keeps showing it. */
 int map_mode;
-static int experimental_mode;
-
-#define MAX_SKIP_PATTERNS 64
-static char skip_patterns[MAX_SKIP_PATTERNS][256];
-static int num_skip_patterns;
+/* Which components --skip and -x ask to leave out or let in. */
+static struct component_selection selection;
 
 /* The observing environment. Unknown until kasld_env_snapshot() takes it, so a
  * consumer that runs before the snapshot — or in a harness that never takes one
@@ -95,7 +89,6 @@ static struct kasld_environment kasld_env = KASLD_ENV_UNKNOWN;
 static struct kasld_module_band module_band = {MODULES_START, MODULES_END};
 
 /* Constants used only by the orchestrator */
-#define KASLD_PATH_MAX 4096
 #define DEFAULT_TIMEOUT_SECS 30
 #define FAST_TIMEOUT_SECS 2
 static int component_timeout = DEFAULT_TIMEOUT_SECS;
@@ -316,7 +309,7 @@ static void progress_finish(void) {
 }
 
 /* Inference worker pool: index list built once, consumed by workers */
-static int pool_inf[MAX_COMPONENTS]; /* indices into components[] */
+static int pool_inf[MAX_COMPONENTS]; /* discovery slots */
 static int pool_inf_n;               /* count of inference components */
 static int pool_next;                /* next index in pool_inf[] to claim */
 
@@ -325,233 +318,6 @@ static int pool_next;                /* next index in pool_inf[] to claim */
  * -------------------------------------------------------------------------
  */
 struct component_log comp_logs[MAX_COMPONENTS];
-
-/* =========================================================================
- * Component discovery
- * =========================================================================
- */
-/* Where a component's own inputs come from, read from "source:" in its
- * metadata. The orchestrator schedules on it: against a captured tree a
- * CSRC_LIVE component would describe the analysing host rather than the target,
- * so it does not run at all.
- *
- * CSRC_LIVE is deliberately the zero value, so a component that declares
- * metadata and does not name its source — an older build, a misspelt value, a
- * classification path added later that forgets to set the field — is kept away
- * from a capture rather than run against one. Losing a result is the cheap
- * failure; reporting the analysing host as the target is not.
- *
- * A binary carrying no .kasld_meta at all is a different case and is set
- * CSRC_FILES explicitly where that is established: nothing this build produced
- * lacks the section (check-component-meta), so what remains is an executable
- * the operator put in the component directory, which the orchestrator runs for
- * its wire lines and classifies by default throughout. The axis describes
- * components; it does not decide whether a stranger runs. */
-enum component_source {
-  CSRC_LIVE,  /* live runtime state of the executing kernel/CPU */
-  CSRC_FILES, /* fact files, which the sysroot wrappers redirect */
-  CSRC_HYBRID /* a live step and a captured-file read */
-};
-
-struct component {
-  char name[256];
-  char phase[32];      /* scheduling phase: "inference" or "probing".
-                        * Set from "phase:" in its metadata; falls back to
-                        * method-based inference when "phase:" is absent. */
-  int is_experimental; /* set from status:experimental in its metadata */
-  enum component_source source; /* from "source:" in its metadata */
-  /* Its entry in the table of components linked into this binary, or NULL for
-   * a component file in a directory. */
-  const struct kasld_builtin_component *builtin;
-  /* Why it will not run, or CEX_NONE. Set by the apply_*_filter() passes in
-   * the order they run; read by the scheduler and by every site that reports
-   * the run, so no reader has to work the reason out again. */
-  enum component_exclusion exclusion;
-};
-
-/* Every component lives in the one directory discovery settled on, so a full
- * path is that directory plus the name — held once here rather than repeated
- * per component. Set by discover_components() before any component runs. */
-static char component_dir[KASLD_PATH_MAX];
-
-static struct component components[MAX_COMPONENTS];
-int num_components;
-
-/* Compose a component's executable path. Returns buf, or NULL if the composed
- * path would not fit (the caller then skips the component rather than acting on
- * a truncated path). */
-static const char *component_path(const struct component *c, char *buf,
-                                  size_t bufsz) {
-  int n = snprintf(buf, bufsz, "%s/%s", component_dir, c->name);
-  if (n < 0 || (size_t)n >= bufsz)
-    return NULL;
-  return buf;
-}
-
-/* What a component declares about itself: its metadata or its explanation,
- * as a copy the caller owns and parse_meta() may split in place. A built-in
- * component's comes from the table; a component file's from the ELF section in
- * the file. NULL where the component declares none. */
-enum component_text { CTEXT_META, CTEXT_EXPLAIN };
-
-static char *component_text(const struct component *c,
-                            enum component_text which) {
-  if (c->builtin) {
-    const char *t =
-        which == CTEXT_META ? c->builtin->meta : c->builtin->explain;
-    return t ? strdup(t) : NULL;
-  }
-  char cpath[KASLD_PATH_MAX];
-  const char *cp = component_path(c, cpath, sizeof(cpath));
-  if (!cp)
-    return NULL;
-  return extract_elf_section(cp, which == CTEXT_META ? ".kasld_meta"
-                                                     : ".kasld_explain");
-}
-
-/* Display name of a discovered component or of an origin sentinel; "" for an
- * index outside both. */
-static const char *kasld_origin_name(int idx) {
-  if (idx == ORIGIN_ARCH_SYNTH)
-    return "arch-no-kaslr";
-  if (idx < 0 || idx >= num_components)
-    return "";
-  return components[idx].name;
-}
-
-/* Phase table.
- * Each row declares a phase key (matched against components[].phase) and an
- * execution mode (parallel or sequential). The loop in main() iterates the
- * table; adding a new phase means adding one row, not editing main(). Every
- * phase runs merge_results() once after its components finish — that step
- * lives in run_phase() rather than as a per-row callback because no consumer
- * has needed differentiated post-actions. */
-struct phase {
-  const char *key; /* matches component.phase (non-NULL on every row) */
-  int parallel;    /* 1 = use worker pool (inference); 0 = sequential */
-};
-
-static int component_cmp(const void *a, const void *b) {
-  const struct component *ca = (const struct component *)a;
-  const struct component *cb = (const struct component *)b;
-  return strcmp(ca->name, cb->name);
-}
-
-#ifndef KASLD_TESTING
-/* Read the regular executables in comp_dir, open as d, into components[], and
- * close d. */
-static int scan_component_dir(DIR *d, const char *comp_dir) {
-  snprintf(component_dir, sizeof(component_dir), "%s", comp_dir);
-
-  /* Scan directory for executables */
-  struct dirent *ent;
-  int truncated = 0;
-  while ((ent = readdir(d)) != NULL) {
-    /* Skip dotfiles */
-    if (ent->d_name[0] == '.')
-      continue;
-
-    char path[KASLD_PATH_MAX];
-    int n = snprintf(path, sizeof(path), "%s/%s", comp_dir, ent->d_name);
-    if (n < 0 || (size_t)n >= sizeof(path))
-      continue;
-
-    /* Must be a regular executable file */
-    struct stat st;
-    if (stat(path, &st) < 0)
-      continue;
-    if (!S_ISREG(st.st_mode))
-      continue;
-    if (!(st.st_mode & S_IXUSR))
-      continue;
-
-    struct component *c;
-    if (num_components < MAX_COMPONENTS) {
-      c = &components[num_components++];
-    } else {
-      /* Full: keep the alphabetically-first MAX_COMPONENTS entries by evicting
-       * the current maximum when this name sorts below it. Which components a
-       * too-large directory drops is then a property of the directory, not of
-       * readdir order — the same set on every filesystem and every run. */
-      truncated = 1;
-      int max_i = 0;
-      for (int i = 1; i < num_components; i++)
-        if (strcmp(components[i].name, components[max_i].name) > 0)
-          max_i = i;
-      if (strcmp(ent->d_name, components[max_i].name) >= 0)
-        continue;
-      c = &components[max_i];
-      memset(c, 0, sizeof(*c));
-    }
-    snprintf(c->name, sizeof(c->name), "%s", ent->d_name);
-  }
-  closedir(d);
-
-  /* Truncation means the run gathered a subset of the available evidence, so
-   * its residual-entropy figure overstates what KASLR retains. Report it on
-   * both channels — the ledger entry reaches --verbose and the JSON `discarded`
-   * block, and the warning below is printed even under --quiet, which
-   * suppresses progress noise rather than a caveat on the answer. */
-  if (truncated) {
-    kasld_discard_record(DISCARD_CAPACITY, DSRC_COMPONENTS);
-    fprintf(stderr,
-            "warning: component limit (%d) reached in %s; ran the first %d by "
-            "name and skipped the rest\n",
-            MAX_COMPONENTS, comp_dir, MAX_COMPONENTS);
-  }
-
-  if (num_components == 0) {
-    fprintf(stderr, "error: no components found in %s\n", comp_dir);
-    return -1;
-  }
-
-  /* Sort alphabetically for deterministic default ordering */
-  qsort(components, (size_t)num_components, sizeof(struct component),
-        component_cmp);
-
-  return 0;
-}
-
-/* The components linked into this binary. The table cannot hold more than
- * MAX_COMPONENTS entries; the build fails if it would. */
-static int discover_builtin_components(void) {
-  if (kasld_self_locate() < 0) {
-    fprintf(stderr,
-            "error: cannot find this binary to run its components: %s\n",
-            strerror(errno));
-    return -1;
-  }
-  for (int i = 0; i < kasld_builtin_component_count; i++) {
-    struct component *c = &components[num_components++];
-    snprintf(c->name, sizeof(c->name), "%s", kasld_builtin_components[i].name);
-    c->builtin = &kasld_builtin_components[i];
-  }
-  if (num_components == 0) {
-    fprintf(stderr, "error: no components are built into this binary\n");
-    return -1;
-  }
-  qsort(components, (size_t)num_components, sizeof(struct component),
-        component_cmp);
-  return 0;
-}
-
-/* KASLD_COMPONENT_DIR replaces the built-in set rather than adding to it, so a
- * directory that cannot be opened is an error: running the built-in set instead
- * would run components the operator did not ask for. */
-static int discover_components(void) {
-  const char *env = getenv("KASLD_COMPONENT_DIR");
-  if (!env || !env[0])
-    return discover_builtin_components();
-
-  DIR *d = opendir(env);
-  if (!d) {
-    fprintf(stderr, "error: cannot open component directory %s: %s\n", env,
-            strerror(errno));
-    return -1;
-  }
-  return scan_component_dir(d, env);
-}
-#endif /* !KASLD_TESTING */
 
 /* =========================================================================
  * Component execution
@@ -566,129 +332,18 @@ static long deadline_remaining_ms(const struct timespec *deadline) {
   return ms > 0 ? ms : 0;
 }
 
-/* Classify components by reading each one's metadata.
- * Sets phase to the value of the "phase:" key ("inference" or "probing").
- * Defaults to "inference" when the key is absent or the component declares no
- * metadata. */
-#ifndef KASLD_TESTING
-/* Map the "source:" value to the axis. Any other answer — the key absent from
- * a metadata block that exists, or a value this build does not know — is
- * CSRC_LIVE, so a component that declares metadata without stating where its
- * inputs come from is not run against a captured tree. */
-static enum component_source component_source_from_meta(const char *v) {
-  if (v && strcmp(v, "files") == 0)
-    return CSRC_FILES;
-  if (v && strcmp(v, "hybrid") == 0)
-    return CSRC_HYBRID;
-  return CSRC_LIVE;
-}
-
-static void classify_components(void) {
-  for (int i = 0; i < num_components; i++) {
-    char *meta_raw = component_text(&components[i], CTEXT_META);
-    if (!meta_raw) {
-      snprintf(components[i].phase, sizeof(components[i].phase), "inference");
-      /* No metadata section: not a component this build produced, so the
-       * source: axis says nothing about it. Defaulted like phase above rather
-       * than by the fail-closed reading, which answers for a component that
-       * declares metadata and omits the key — an executable the operator put
-       * in the component directory is run for its wire lines either way. */
-      components[i].source = CSRC_FILES;
-      continue;
-    }
-    /* Read here and discard: this pass keeps only the fields below, so the
-     * section is freed once they are copied out. The entries point into
-     * meta_raw, so every read must precede the free. */
-    struct component_meta m = {0};
-    if (parse_meta(meta_raw, &m))
-      kasld_discard_record(DISCARD_CAPACITY, DSRC_META);
-
-    const char *phase = meta_get(&m, "phase");
-    snprintf(components[i].phase, sizeof(components[i].phase), "%s",
-             phase ? phase : "inference");
-
-    /* status: is an opt-in gate, so presence gates and absence does not. A
-     * value this build does not recognise gates too: holding back a component
-     * whose declaration cannot be read costs a result, where running it means
-     * running something its author marked as not ready. -x reaches both, and
-     * the 117 components that declare no status at all are unaffected. */
-    if (meta_get(&m, "status") != NULL)
-      components[i].is_experimental = 1;
-
-    components[i].source = component_source_from_meta(meta_get(&m, "source"));
-
-    free(meta_raw);
-  }
-}
-
-/* Mark components matching any --skip pattern. First of the three filters, so
- * a component the operator named keeps that as its reason even where a later
- * one would have held it back anyway. No-op when num_skip_patterns == 0.
- * Called after classify_components(). */
-static void apply_skip_filter(void) {
-  if (num_skip_patterns == 0)
-    return;
-  for (int i = 0; i < num_components; i++) {
-    for (int j = 0; j < num_skip_patterns; j++) {
-      if (fnmatch(skip_patterns[j], components[i].name, 0) == 0) {
-        components[i].exclusion = CEX_SKIP_PATTERN;
-        break;
-      }
-    }
-  }
-}
-
-/* Against a captured tree, drop the components whose inputs are live runtime
- * state of the executing kernel/CPU — a syscall, a CPU instruction, a timing
- * measurement, a setuid helper, or a self-referential /proc/self pseudo-file.
- * Such a result describes the analysing host, not the captured target, or
- * cannot be produced at all. A CSRC_HYBRID component keeps running: its live
- * step is one it suppresses itself, and what remains is a captured-file read.
- *
- * No-op on a live run. Called after apply_skip_filter(), whose reason stands
- * where both apply. */
-static void apply_sysroot_filter(void) {
-  if (kasld_fact_source() != KASLD_FACTS_CAPTURE)
-    return;
-  for (int i = 0; i < num_components; i++) {
-    if (components[i].source == CSRC_LIVE &&
-        components[i].exclusion == CEX_NONE)
-      components[i].exclusion = CEX_LIVE_UNDER_CAPTURE;
-  }
-}
-
-/* Hold back the opt-in components unless -x or KASLD_EXPERIMENTAL asked for
- * them. Last of the three filters, so the two explicit reasons above stand
- * where they also apply. Called after apply_sysroot_filter().
- *
- * A filter pass rather than a condition in the scheduler: it is the same kind
- * of decision the other two make, and holding it here leaves the scheduler one
- * question to ask and every reporting site one field to read. */
-static void apply_experimental_filter(void) {
-  if (experimental_mode || kasld_env_enabled("KASLD_EXPERIMENTAL"))
-    return;
-  for (int i = 0; i < num_components; i++) {
-    if (components[i].is_experimental && components[i].exclusion == CEX_NONE)
-      components[i].exclusion = CEX_EXPERIMENTAL;
-  }
-}
-
 /* Give every held-back component a slot in the shared log, so a format can say
  * what did not run and why without reaching into the scheduler's own state.
  * `ran` stays 0, so every reader that skips a slot with no run keeps skipping
- * these. Called once, after the last filter. */
-/* The two name fields are the same fixed width, so the copy below is exact
- * rather than truncating -- and stays so if either width changes. */
-__extension__ _Static_assert(sizeof(comp_logs[0].name) ==
-                                 sizeof(components[0].name),
-                             "component name fields must match in width");
-
+ * these. Called once, after select_components(). */
+#ifndef KASLD_TESTING
 static void record_exclusions(void) {
-  for (int i = 0; i < num_components; i++) {
-    if (components[i].exclusion == CEX_NONE)
+  for (int i = 0; i < component_count(); i++) {
+    const struct component *c = component_at(i);
+    if (c->exclusion == CEX_NONE)
       continue;
-    memcpy(comp_logs[i].name, components[i].name, sizeof(comp_logs[i].name));
-    comp_logs[i].exclusion = components[i].exclusion;
+    snprintf(comp_logs[i].name, sizeof(comp_logs[i].name), "%s", c->name);
+    comp_logs[i].exclusion = c->exclusion;
   }
 }
 
@@ -740,8 +395,8 @@ static void exclusion_summary(char *buf, size_t n) {
   int gated = 0;
 
   buf[0] = '\0';
-  for (int i = 0; i < num_components; i++)
-    count[components[i].exclusion]++;
+  for (int i = 0; i < component_count(); i++)
+    count[component_at(i)->exclusion]++;
   for (int e = CEX_NONE + 1; e < CEX__COUNT; e++) {
     int w;
     if (count[e] == 0)
@@ -973,11 +628,11 @@ static void print_component_banner(const char *name, const char *method) {
   printf("%s\n", c(C_RESET));
 }
 
-static int run_component(const struct component *c) {
-  /* The component's discovery slot is its identity: it indexes comp_logs[] and
-   * is the provenance recorded on every result it emits. Derived from the
-   * table rather than a counter, so it does not depend on completion order. */
-  const int slot = (int)(c - components);
+/* Run the component in discovery slot `slot`. The slot is its identity: it
+ * indexes comp_logs[] and is the provenance recorded on every result it emits,
+ * so neither depends on the order components finish in. */
+static int run_component(int slot) {
+  const struct component *c = component_at(slot);
   char cpath[KASLD_PATH_MAX];
   const char *cp = NULL;
   if (!c->builtin) {
@@ -1238,7 +893,7 @@ static void *inference_worker(void *arg) {
     if (slot < 0)
       break;
     progress_enter_component();
-    run_component(&components[pool_inf[slot]]);
+    run_component(pool_inf[slot]);
     progress_update();
   }
   return NULL;
@@ -1257,9 +912,9 @@ static void *inference_worker(void *arg) {
 #ifndef KASLD_TESTING
 static void run_phase(const struct phase *p) {
   pool_inf_n = 0;
-  for (int i = 0; i < num_components; i++) {
-    if (strcmp(components[i].phase, p->key) == 0 &&
-        components[i].exclusion == CEX_NONE)
+  for (int i = 0; i < component_count(); i++) {
+    const struct component *c = component_at(i);
+    if (strcmp(c->phase, p->key) == 0 && c->exclusion == CEX_NONE)
       pool_inf[pool_inf_n++] = i;
   }
   if (pool_inf_n == 0)
@@ -1268,7 +923,7 @@ static void run_phase(const struct phase *p) {
   if (!p->parallel) {
     for (int i = 0; i < pool_inf_n; i++) {
       progress_enter_component();
-      run_component(&components[pool_inf[i]]);
+      run_component(pool_inf[i]);
       progress_update();
     }
     merge_results();
@@ -1283,7 +938,7 @@ static void run_phase(const struct phase *p) {
   if (workers <= 1 || verbose) {
     for (int i = 0; i < pool_inf_n; i++) {
       progress_enter_component();
-      run_component(&components[pool_inf[i]]);
+      run_component(pool_inf[i]);
       progress_update();
     }
     merge_results();
@@ -1797,41 +1452,6 @@ void summarize_kaslr_state(struct summary *s) {
   }
 }
 
-/* Phase table ------------------------------------------------------------- */
-
-/* Each row is one phase. Adding a new phase = adding one row here. */
-static const struct phase phases[] = {
-    {"inference", 1},
-    {"probing", 0},
-};
-
-/* A component runs only if its `phase` matches some row's key; a typo or
- * unknown phase value would otherwise drop it silently from every phase. Warn
- * loudly and reassign it to the first (inference) phase so a misconfigured
- * component still runs rather than vanishing. Validated against phases[] so a
- * newly added phase needs no second list to update. */
-#ifndef KASLD_TESTING
-static void validate_component_phases(void) {
-  const int n_phases = (int)(sizeof(phases) / sizeof(phases[0]));
-  for (int i = 0; i < num_components; i++) {
-    int known = 0;
-    for (int p = 0; p < n_phases; p++)
-      if (strcmp(components[i].phase, phases[p].key) == 0) {
-        known = 1;
-        break;
-      }
-    if (!known) {
-      fprintf(stderr,
-              "[!] component '%s' has unknown phase '%s'; running it as '%s' "
-              "(check the phase: key in its metadata)\n",
-              components[i].name, components[i].phase, phases[0].key);
-      snprintf(components[i].phase, sizeof(components[i].phase), "%s",
-               phases[0].key);
-    }
-  }
-}
-#endif /* !KASLD_TESTING */
-
 /* =========================================================================
  * Main
  * =========================================================================
@@ -1948,11 +1568,9 @@ static void origin_exclude_set(const char *const *exclude, int n_exclude,
   for (int i = 0; i < n_exclude; i++) {
     if (!exclude[i])
       continue;
-    for (int c = 0; c < num_components; c++)
-      if (strcmp(components[c].name, exclude[i]) == 0) {
-        origin_set_add(out, c);
-        break;
-      }
+    int slot = component_slot(exclude[i]);
+    if (slot >= 0)
+      origin_set_add(out, slot);
   }
 }
 
@@ -2759,7 +2377,7 @@ static int set_workers(const char *val) {
 }
 static int set_experimental(const char *val) {
   (void)val;
-  experimental_mode = 1;
+  selection.experimental = 1;
   return 0;
 }
 static int set_skip(const char *val) {
@@ -2767,10 +2385,10 @@ static int set_skip(const char *val) {
   char buf[1024];
   snprintf(buf, sizeof(buf), "%s", val);
   for (char *tok = strtok(buf, ","); tok; tok = strtok(NULL, ",")) {
-    if (num_skip_patterns < MAX_SKIP_PATTERNS) {
-      strncpy(skip_patterns[num_skip_patterns], tok, 255);
-      skip_patterns[num_skip_patterns][255] = '\0';
-      num_skip_patterns++;
+    if (selection.n_skip < MAX_SKIP_PATTERNS) {
+      char *pattern = selection.skip[selection.n_skip++];
+      strncpy(pattern, tok, sizeof(selection.skip[0]) - 1);
+      pattern[sizeof(selection.skip[0]) - 1] = '\0';
     }
   }
   return 0;
@@ -2991,7 +2609,7 @@ static int collect_outcome_names(enum component_outcome want,
                                  const char **names, int max, int *shown) {
   int n = 0;
   *shown = 0;
-  for (int i = 0; i < num_components; i++) {
+  for (int i = 0; i < component_count(); i++) {
     if (!comp_logs[i].ran || comp_logs[i].outcome != want)
       continue;
     if (*shown < max)
@@ -3086,7 +2704,7 @@ static int emit_summary(void) {
                      g_have_config ? &g_config : NULL, &g_report);
   kasld_report_facts_build(kasld_env.have_uts ? kasld_env.uts.machine : NULL,
                            &module_band, &g_report.facts);
-  kasld_report_components_build(comp_logs, num_components, scalar_facts,
+  kasld_report_components_build(comp_logs, component_count(), scalar_facts,
                                 num_scalar_facts, &g_components);
   g_report.components = &g_components;
   kasld_report_discards_build(&g_discards);
@@ -3355,32 +2973,28 @@ int main(int argc, char *argv[]) {
   if (discover_components() < 0)
     return 2;
 
-  classify_components();
-  validate_component_phases();
-  apply_skip_filter();
-  apply_sysroot_filter();
   /* -x reaches the components it forks through the environment, so the
    * decision is published before the filter reads it and before any child
    * inherits it. */
-  if (experimental_mode)
+  if (selection.experimental)
     setenv("KASLD_EXPERIMENTAL", "1", 1);
-  apply_experimental_filter();
+  select_components(&selection);
   record_exclusions();
 
   /* Verbose: name every component that will not run, and why. */
   if (verbose && plain_output()) {
-    for (int i = 0; i < num_components; i++) {
-      if (components[i].exclusion == CEX_NONE)
+    for (int i = 0; i < component_count(); i++) {
+      const struct component *c = component_at(i);
+      if (c->exclusion == CEX_NONE)
         continue;
-      printf("[.] skipping %s (%s)\n", components[i].name,
-             exclusion_reason(components[i].exclusion));
+      printf("[.] skipping %s (%s)\n", c->name, exclusion_reason(c->exclusion));
     }
   }
 
   /* Component accounting: determine how many will run */
   num_active_components = 0;
-  for (int i = 0; i < num_components; i++) {
-    if (components[i].exclusion == CEX_NONE)
+  for (int i = 0; i < component_count(); i++) {
+    if (component_at(i)->exclusion == CEX_NONE)
       num_active_components++;
   }
 
@@ -3403,7 +3017,7 @@ int main(int argc, char *argv[]) {
 
     clock_gettime(CLOCK_MONOTONIC, &progress_start);
     progress_total =
-        num_active_components > 0 ? num_active_components : num_components;
+        num_active_components > 0 ? num_active_components : component_count();
     char why[160];
     exclusion_summary(why, sizeof(why));
     /* "N of M" rather than a bare N: the counts in the parenthetical are
@@ -3419,7 +3033,7 @@ int main(int argc, char *argv[]) {
              why[0] ? " (" : "", why, why[0] ? ")" : "");
     else if (why[0])
       printf("Running %d of %d components (%s)...\n", num_active_components,
-             num_components, why);
+             component_count(), why);
     else
       printf("Running %d components...\n", num_active_components);
     fflush(stdout);
@@ -3429,8 +3043,8 @@ int main(int argc, char *argv[]) {
    * while the table is empty and cannot be crowded out of it. */
   seed_arch_kaslr_facts();
 
-  for (int p = 0; p < (int)(sizeof(phases) / sizeof(phases[0])); p++)
-    run_phase(&phases[p]); /* merges results after each phase */
+  for (int p = 0; p < component_phase_count; p++)
+    run_phase(&component_phases[p]); /* merges results after each phase */
 
   if (!quiet && !verbose && plain_output()) {
     /* One blank separates the run narration from what follows it. The reports

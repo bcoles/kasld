@@ -24,14 +24,20 @@
 
 #include "../../src/capture.c"
 #include "../../src/discard.c"
+#include "../../src/discover.c"
 #include "../../src/meta.c"
 #include "../../src/orchestrator.c"
-/* Of what orchestrator.c calls, the component child's exec path, which it
- * reaches between fork and exec, and the check that a record lies where its
- * region can be. Each is a translation unit of its own in the program. */
+/* Of what orchestrator.c calls, the component table, the component child's exec
+ * path, which it reaches between fork and exec, and the check that a record
+ * lies where its region can be. Each is a translation unit of its own in the
+ * program. */
 #include "../../src/region_info.c"
 #include "../../src/section_query.c"
 #include "../../src/self_exec.c"
+
+/* No component is built into a harness. */
+const struct kasld_builtin_component kasld_builtin_components[1];
+const int kasld_builtin_component_count;
 
 #include <stdint.h>
 #include <string.h>

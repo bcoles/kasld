@@ -72,7 +72,7 @@ if [ "$calls" -ne 1 ]; then
 fi
 
 seed_ln=$(grep -n '^  seed_arch_kaslr_facts();' "$ORCH" | head -1 | cut -d: -f1)
-phase_ln=$(grep -n 'run_phase(&phases\[p\]);' "$ORCH" | head -1 | cut -d: -f1)
+phase_ln=$(grep -n 'run_phase(&component_phases\[p\]);' "$ORCH" | head -1 | cut -d: -f1)
 
 if [ -z "$seed_ln" ]; then
   note "no top-level call to seed_arch_kaslr_facts() in main()"

@@ -330,6 +330,10 @@ endif
 
 # kasld orchestrator (not a leak component)
 KASLD_SRC      := $(SRC_DIR)/orchestrator.c
+# Which components there are, what each declares, and which this run leaves out.
+# Its own translation unit because it owns the table: the scheduler and the
+# report read it, and neither writes it.
+DISCOVER_SRC   := $(SRC_DIR)/discover.c
 # Re-executing this binary as one of its built-in components. Its own
 # translation unit because it runs in the forked child, between the fork and
 # the exec, where it touches none of the orchestrator state around it.
@@ -773,7 +777,8 @@ $(OBJ_DIR)/rule_%.o: $(SRC_DIR)/rules/%.c Makefile | $(OBJ_DIR)
 	$(call ccv,CC,$@)
 	$(Q)$(CC) $(ALL_CFLAGS) $(DEPFLAGS) -I$(SRC_DIR) -c $< -o $@
 
-ORCH_OBJS := $(OBJ_DIR)/orchestrator.o $(OBJ_DIR)/self_exec.o \
+ORCH_OBJS := $(OBJ_DIR)/orchestrator.o $(OBJ_DIR)/discover.o \
+    $(OBJ_DIR)/self_exec.o \
     $(OBJ_DIR)/capture.o $(OBJ_DIR)/discard.o $(OBJ_DIR)/meta.o \
     $(OBJ_DIR)/environment.o $(OBJ_DIR)/render.o $(OBJ_DIR)/report.o \
     $(OBJ_DIR)/report_facts.o $(OBJ_DIR)/report_components.o \
@@ -813,7 +818,7 @@ TEST_BIN := $(TEST_OBJ_DIR)/test_kasld
 # test_kasld.c #includes render.c and each src/render/*.c so the renderer's
 # static helpers (e.g. json_print_escaped, section_consensus) are reachable
 # without exporting them across the public API.
-$(TEST_BIN): $(TEST_DIR)/test_kasld.c $(KASLD_SRC) $(SELF_EXEC_SRC) $(CAPTURE_SRC) $(DISCARD_SRC) $(META_SRC) $(ENV_SRC) $(RENDER_SRC) $(RENDER_MODE_SRCS) $(ENGINE_MODEL_SRCS) $(HDRS) | $(TEST_OBJ_DIR)
+$(TEST_BIN): $(TEST_DIR)/test_kasld.c $(KASLD_SRC) $(DISCOVER_SRC) $(SELF_EXEC_SRC) $(CAPTURE_SRC) $(DISCARD_SRC) $(META_SRC) $(ENV_SRC) $(RENDER_SRC) $(RENDER_MODE_SRCS) $(ENGINE_MODEL_SRCS) $(HDRS) | $(TEST_OBJ_DIR)
 	$(call ccv,CCLD,$@)
 	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) $(PTHREAD_CFLAGS) -DKASLD_TESTING -I$(SRC_DIR) $(TEST_DIR)/test_kasld.c $(PTHREAD_LIBS) -o $@
 
@@ -822,7 +827,7 @@ $(TEST_BIN): $(TEST_DIR)/test_kasld.c $(KASLD_SRC) $(SELF_EXEC_SRC) $(CAPTURE_SR
 # -DKASLD_TESTING + the pthread flags — but exercises render.c / render/*.c.
 TEST_RENDER_BIN := $(TEST_OBJ_DIR)/test_render
 
-$(TEST_RENDER_BIN): $(TEST_DIR)/test_render.c $(KASLD_SRC) $(SELF_EXEC_SRC) $(CAPTURE_SRC) $(DISCARD_SRC) $(META_SRC) $(ENV_SRC) $(RENDER_SRC) $(RENDER_MODE_SRCS) $(ENGINE_MODEL_SRCS) $(HDRS) | $(TEST_OBJ_DIR)
+$(TEST_RENDER_BIN): $(TEST_DIR)/test_render.c $(KASLD_SRC) $(DISCOVER_SRC) $(SELF_EXEC_SRC) $(CAPTURE_SRC) $(DISCARD_SRC) $(META_SRC) $(ENV_SRC) $(RENDER_SRC) $(RENDER_MODE_SRCS) $(ENGINE_MODEL_SRCS) $(HDRS) | $(TEST_OBJ_DIR)
 	$(call ccv,CCLD,$@)
 	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) $(PTHREAD_CFLAGS) -DKASLD_TESTING -I$(SRC_DIR) $(TEST_DIR)/test_render.c $(PTHREAD_LIBS) -o $@
 

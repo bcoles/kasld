@@ -4,8 +4,9 @@
 // orchestrator.c directly (test_kasld, test_render). Factored out so the two
 // suites don't keep drifting copies — the same rationale as test_harness.h.
 //
-// MUST be included AFTER "../src/orchestrator.c": these reference its
-// results[] / num_results / result_init() / MAX_RESULTS / struct result.
+// MUST be included AFTER "../src/orchestrator.c" and "../src/discover.c": these
+// reference results[] / num_results / result_init() / MAX_RESULTS / struct
+// result, and write the component table, which is private to discover.c.
 // ---
 // <bcoles@gmail.com>
 
@@ -24,6 +25,27 @@
 
 #include <assert.h>
 #include <limits.h>
+
+/* The components a test binary carries. The program's own table is generated
+ * from the component sources and links them all; these stand in for it. Listed
+ * out of name order, and declaring between them each thing discovery reads. */
+static int stand_in_entry(int argc, char **argv) {
+  (void)argc;
+  (void)argv;
+  return 0;
+}
+const struct kasld_builtin_component kasld_builtin_components[] = {
+    {"stand_in_trial", stand_in_entry, "source:files\nstatus:experimental\n",
+     NULL},
+    {"stand_in_live", stand_in_entry, "phase:probing\nsource:live\n", NULL},
+    {"stand_in_files", stand_in_entry, "phase:inference\nsource:files\n",
+     "Reads a file."},
+    {"stand_in_adrift", stand_in_entry, "phase:somewhen\nsource:hybrid\n",
+     NULL},
+};
+const int kasld_builtin_component_count =
+    (int)(sizeof(kasld_builtin_components) /
+          sizeof(kasld_builtin_components[0]));
 
 /* Reset the shared result table to empty + zeroed slots. */
 static void reset_results(void) {

@@ -23,6 +23,7 @@
 #pragma GCC diagnostic ignored "-Wunused-variable"
 #include "../src/capture.c"
 #include "../src/discard.c"
+#include "../src/discover.c"
 #include "../src/meta.c"
 #include "../src/orchestrator.c"
 /* The component child's exec path, which orchestrator.c reaches between fork

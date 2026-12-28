@@ -385,10 +385,10 @@ enum component_outcome {
 #include "meta.h"
 
 /* Per-component execution record, indexed by the component's discovery slot —
- * comp_logs[i] describes components[i]. The array is therefore sparse: a
- * component that was filtered out, or that belongs to a phase that did not run,
- * leaves its slot untouched. `ran` marks a populated slot; consumers iterate
- * 0..num_components and skip the rest. */
+ * comp_logs[i] describes the component in slot i. The array is therefore
+ * sparse: a component that was filtered out, or that belongs to a phase that
+ * did not run, leaves its slot untouched. `ran` marks a populated slot;
+ * consumers iterate 0..component_count() and skip the rest. */
 /* Why a component did not run.
  *
  * The three filters are alternatives -- a component is held back for one
@@ -872,9 +872,8 @@ void kasld_env_snapshot(struct kasld_environment *env);
 extern const struct kasld_layout layout;
 
 /* Indexed by discovery slot; see struct component_log. Iterate against
- * num_components and skip slots whose `ran` is 0. */
+ * component_count() and skip slots whose `ran` is 0. */
 extern struct component_log comp_logs[MAX_COMPONENTS];
-extern int num_components;
 
 /* =========================================================================
  * Shared functions (defined in orchestrator.c)
