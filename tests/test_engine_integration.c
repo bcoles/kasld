@@ -203,6 +203,59 @@ static unsigned long prop_aligned(struct prop_rng *r, unsigned long lo,
 }
 static int prop_coin(struct prop_rng *r) { return (int)(prop_rand(r) & 1u); }
 
+/* Where a generator places an image, it states the kernel's own grid as a
+ * literal. A base drawn from the arch header's alignment is on that alignment
+ * whatever it says, so it could never show the header to be wrong.
+ *
+ * As prop_aligned, with `hi` included, and a quarter of the time the last slot:
+ * the one a ceiling rounded too low excludes, which a uniform draw almost never
+ * picks. */
+__attribute__((unused)) static unsigned long
+prop_aligned_or_last(struct prop_rng *r, unsigned long lo, unsigned long hi,
+                     unsigned long align) {
+  if (prop_rand(r) % 4ull == 0)
+    return lo + (hi - lo) / align * align;
+  return prop_aligned(r, lo, hi, align);
+}
+
+/* One past the last byte of RAM, for an image that ends at `image_end`. RAM is
+ * a whole number of pages. Half the time it ends on the page the image ends in,
+ * so that a ceiling rounded too far down excludes the image. */
+__attribute__((unused)) static unsigned long
+prop_ram_end(struct prop_rng *r, unsigned long image_end, unsigned long page,
+             unsigned long span) {
+  unsigned long end = (image_end + page - 1ul) & ~(page - 1ul);
+  if (prop_coin(r))
+    end += (span / 4ul + (unsigned long)(prop_rand(r) % span)) & ~(page - 1ul);
+  return end;
+}
+
+/* Offer the top frame of RAM with the size of the pages it counts. Together
+ * they state the amount of RAM at the sound floor. MemTotal does not: a
+ * container can fake it. */
+__attribute__((unused)) static void prop_top_frame(struct prop_rng *r,
+                                                   struct engine *e,
+                                                   unsigned long ram_end,
+                                                   unsigned long page) {
+  if (!prop_coin(r))
+    return;
+  add_scalar(e, SF_PHYS_MAX_PFN, ram_end / page - 1ul);
+  add_scalar(e, SF_PAGE_SIZE, page);
+}
+
+/* Offer a pointer into the image's text, half the time from its first page.
+ * Only a pointer that close to the base can expose a ceiling rounded to a grid
+ * the base is not on. */
+__attribute__((unused)) static void
+prop_text_interior(struct prop_rng *r, struct engine *e,
+                   enum kasld_addr_type type, unsigned long stext,
+                   unsigned long len) {
+  if (prop_coin(r))
+    add_interior(e, type, REGION_KERNEL_TEXT,
+                 stext + (unsigned long)(prop_rand(r) %
+                                         (prop_coin(r) ? 0x1000ul : len)));
+}
+
 /* Where RAM begins on a machine whose linear map is anchored at physical 0: at
  * the anchor, or above it with the hole left unmapped. The two are different
  * addresses, so a rule converting between physical and virtual through the RAM
@@ -2136,27 +2189,27 @@ static void test_full_engine_property_x86_64(void) {
     unsigned long gap =
         (1ul + prop_rand(&r) % 16ul) * 0x100000ul; /* 1..16 MiB */
     unsigned long image =
-        gap + (prop_rand(&r) % 16ul) * 0x100000ul; /* >= gap */
-    unsigned long virt =
-        prop_aligned(&r, (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
-                     (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image,
-                     (unsigned long)KASLR_VIRT_ALIGN);
+        gap + (unsigned long)(prop_rand(&r) % 4096ul) * 0x1000ul;
+    /* CONFIG_PHYSICAL_ALIGN is 2 MiB at the least (arch/x86/Kconfig), and both
+     * bases are multiples of it. */
+    const unsigned long grid = 0x200000ul;
+    unsigned long virt = prop_aligned_or_last(
+        &r, (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
+        (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image, grid);
     /* A build may set CONFIG_PHYSICAL_START below the default, down to 2 MiB.
      * A quarter of the runs load there, where no default build does. */
     const int low = prop_rand(&r) % 4ull == 0;
     unsigned long phys =
         low ? prop_aligned(&r, 0x200000ul, (unsigned long)KERNEL_PHYS_DEFAULT,
-                           (unsigned long)KASLR_PHYS_ALIGN)
+                           grid)
             : prop_aligned(&r, (unsigned long)KERNEL_PHYS_DEFAULT,
-                           (unsigned long)PHYS_PLAUSIBLE_MAX - image,
-                           (unsigned long)KASLR_PHYS_ALIGN);
+                           (unsigned long)PHYS_PLAUSIBLE_MAX - image, grid);
     /* L4 direct-map base: 1 GiB-aligned, a bounded random offset above it. */
     unsigned long po = (unsigned long)PAGE_OFFSET_BASE_L4 +
                        (unsigned long)(prop_rand(&r) % 0x1000ull) *
                            (unsigned long)RANDOMIZE_MEMORY_ALIGN;
-    unsigned long memtotal = phys + image +
-                             (unsigned long)(prop_rand(&r) % 0x40000000ull) +
-                             0x10000000ul;
+    unsigned long memtotal =
+        prop_ram_end(&r, phys + image, 0x1000ul, 0x40000000ul);
 
     struct engine e;
     engine_init(&e);
@@ -2169,6 +2222,8 @@ static void test_full_engine_property_x86_64(void) {
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_DATA, virt + gap, 0,
                "_edata");
+    prop_text_interior(&r, &e, KASLD_TYPE_VIRT, virt, gap);
+    prop_text_interior(&r, &e, KASLD_TYPE_PHYS, phys, gap);
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_PHYS, REGION_KERNEL_TEXT, phys, 0, "_stext");
     if (prop_coin(&r))
@@ -2181,10 +2236,11 @@ static void test_full_engine_property_x86_64(void) {
                  image); /* lower bound on the footprint */
     if (prop_coin(&r))
       add_scalar(&e, SF_PHYS_MEMTOTAL, memtotal);
+    prop_top_frame(&r, &e, memtotal, 0x1000ul);
     if (prop_coin(&r))
       add_scalar(&e, SF_PHYS_ADDR_BITS, 46);
     if (prop_coin(&r))
-      add_scalar(&e, SF_PHYS_KERNEL_ALIGN, (unsigned long)KASLR_PHYS_ALIGN);
+      add_scalar(&e, SF_PHYS_KERNEL_ALIGN, grid);
 
     struct prop_check chk[] = {
         {Q_VIRT_IMAGE_BASE, virt},
@@ -2270,35 +2326,40 @@ static void test_full_engine_property_arm64(void) {
     const unsigned long heads[] = {0x1000ul, 0x10000ul, 0x200000ul};
     unsigned long head =
         heads[prop_rand(&r) % (sizeof(heads) / sizeof(heads[0]))];
-    unsigned long gap =
-        (1ul + prop_rand(&r) % 16ul) * 0x100000ul; /* 1..16 MiB */
+    static const unsigned long pages[] = {0x1000ul, 0x4000ul, 0x10000ul};
+    const unsigned long page =
+        pages[prop_rand(&r) % (sizeof(pages) / sizeof(pages[0]))];
+    if (head < page)
+      head = page;
+    /* _text to _edata: the head, and 1 to 16 MiB above _stext. */
+    unsigned long gap = head + (1ul + prop_rand(&r) % 16ul) * 0x100000ul;
     unsigned long image =
-        gap + (prop_rand(&r) % 16ul) * 0x100000ul; /* >= gap */
-    /* _stext lies inside the image, so a declared minimum size below the head
-     * gap would be evidence contradicting itself. */
-    if (image < head + 0x100000ul)
-      image = head + 0x100000ul;
+        gap + (unsigned long)(prop_rand(&r) % 4096ul) * 0x1000ul;
     /* arm64 couples the virt/phys text residues mod MIN_KIMG_ALIGN (2 MiB), the
      * granule the kernel image is mapped with: the kernel copies the low bits
      * of its load address into the virtual base. The EFI stub loads the image
      * at any 64 KiB step, so one residue is drawn and shared by both. (phys
-     * floor at 2 MiB rather than 0: a phys base of 0 is not realistic.) */
+     * floor at 2 MiB rather than 0: a phys base of 0 is not realistic.)
+     *
+     * With 64 KiB pages the step is 128 KiB where VMAP_STACK is set, which is
+     * the case drawn here: the stacks in the image are aligned to twice their
+     * size (EFI_KIMG_ALIGN, asm/efi.h). */
     const unsigned long kimg = 0x200000ul; /* MIN_KIMG_ALIGN */
+    const unsigned long step = page == 0x10000ul ? 0x20000ul : 0x10000ul;
     const unsigned long residue =
         prop_coin(&r) ? 0ul
-                      : (unsigned long)(prop_rand(&r) % 32ull) * 0x10000ul;
+                      : (unsigned long)(prop_rand(&r) % (kimg / step)) * step;
     unsigned long virt =
-        prop_aligned(&r, (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
-                     (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image - kimg,
-                     kimg) +
+        prop_aligned_or_last(&r, (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
+                             (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG -
+                                 image - residue,
+                             kimg) +
         residue;
     unsigned long phys =
         prop_aligned(&r, kimg, (unsigned long)PHYS_PLAUSIBLE_MAX - image - kimg,
                      kimg) +
         residue;
-    unsigned long memtotal = phys + image +
-                             (unsigned long)(prop_rand(&r) % 0x40000000ull) +
-                             0x10000000ul;
+    unsigned long memtotal = prop_ram_end(&r, phys + image, page, 0x40000000ul);
 
     struct engine e;
     engine_init(&e);
@@ -2309,6 +2370,8 @@ static void test_full_engine_property_arm64(void) {
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_DATA, virt + gap, 0,
                "_edata");
+    prop_text_interior(&r, &e, KASLD_TYPE_VIRT, virt + head, gap - head);
+    prop_text_interior(&r, &e, KASLD_TYPE_PHYS, phys + head, gap - head);
     /* Faithful phys _stext = phys image base + the .head.text gap (the same
      * image-internal offset in virt and phys space). */
     if (prop_coin(&r))
@@ -2333,6 +2396,7 @@ static void test_full_engine_property_arm64(void) {
       add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
     if (prop_coin(&r))
       add_scalar(&e, SF_PHYS_MEMTOTAL, memtotal);
+    prop_top_frame(&r, &e, memtotal, page);
     if (prop_coin(&r))
       add_scalar(&e, SF_PHYS_ADDR_BITS, 48);
 
@@ -2455,7 +2519,8 @@ static void test_full_engine_property_riscv64(void) {
     struct prop_rng r = {seed * 0x100000001B3ull + 0x5C711Full};
 
     unsigned long gap = (1ul + prop_rand(&r) % 16ul) * 0x100000ul;
-    unsigned long image = gap + (prop_rand(&r) % 16ul) * 0x100000ul;
+    unsigned long image =
+        gap + (unsigned long)(prop_rand(&r) % 4096ul) * 0x1000ul;
     /* _text is not where the image starts. The linker emits _start, then the
      * head section rounded up to a page, and only then _text (vmlinux.lds.S:
      * `_start = .; HEAD_TEXT_SECTION; . = ALIGN(PAGE_SIZE); ... _text = .;`).
@@ -2470,15 +2535,9 @@ static void test_full_engine_property_riscv64(void) {
         prop_coin(&r)
             ? 0x2000ul
             : 0x2000ul + (unsigned long)(prop_rand(&r) % 255ull) * 0x1000ul;
-    unsigned long start =
-        prop_aligned(&r, (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
-                     (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image - head,
-                     (unsigned long)KASLR_VIRT_ALIGN);
-    /* A uniform draw almost never lands in the last slot the image fits in,
-     * which is the one a ceiling rounded too low excludes. */
-    if (prop_rand(&r) % 4ull == 0)
-      start = ((unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image - head) &
-              ~0x1ffffful;
+    unsigned long start = prop_aligned_or_last(
+        &r, (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
+        (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image - head, 0x200000ul);
     unsigned long virt = start + head;
     /* DRAM begins where a board puts it, with firmware below the image: 2 MiB
      * of it on most, or the image anywhere in the first 4 GiB. */
@@ -2489,11 +2548,8 @@ static void test_full_engine_property_riscv64(void) {
                     ? 0x200000ul
                     : prop_aligned(&r, 0ul, 0x100000000ul - image, 0x200000ul));
     unsigned long phys = load + head;
-    /* Half the runs end RAM where the image ends, so that a ceiling rounded to
-     * a whole slot has the topmost one to lose. */
-    unsigned long ram_end = phys + image;
-    if (prop_coin(&r))
-      ram_end += (unsigned long)(prop_rand(&r) % 0x40000000ull) + 0x10000000ul;
+    unsigned long ram_end =
+        prop_ram_end(&r, phys + image, 0x1000ul, 0x40000000ul);
 
     struct engine e;
     engine_init(&e);
@@ -2503,6 +2559,8 @@ static void test_full_engine_property_riscv64(void) {
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_DATA, virt + gap, 0,
                "_edata");
+    prop_text_interior(&r, &e, KASLD_TYPE_VIRT, virt, gap);
+    prop_text_interior(&r, &e, KASLD_TYPE_PHYS, phys, gap);
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_PHYS, REGION_KERNEL_TEXT,
                phys + (unsigned long)STEXT_OFFSET, 0, "_stext");
@@ -2515,6 +2573,7 @@ static void test_full_engine_property_riscv64(void) {
       add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
     if (prop_coin(&r))
       add_scalar(&e, SF_PHYS_MEMTOTAL, ram_end - dram);
+    prop_top_frame(&r, &e, ram_end, 0x1000ul);
     if (prop_coin(&r))
       add_scalar(&e, SF_PHYS_ADDR_BITS, 48);
 
@@ -2704,9 +2763,9 @@ static void prop_s390_bases(struct prop_rng *r, unsigned long image,
                             unsigned long *virt, unsigned long *phys) {
   const unsigned long seg = 0x100000ul;  /* _SEGMENT_SIZE */
   const unsigned long thread = 0x4000ul; /* THREAD_SIZE */
-  *virt =
-      prop_aligned(r, (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
-                   (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image, thread);
+  *virt = prop_aligned_or_last(
+      r, (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
+      (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image, thread);
   *phys = prop_aligned(r, (unsigned long)KERNEL_PHYS_DEFAULT,
                        (unsigned long)PHYS_PLAUSIBLE_MAX - image - seg, seg) |
           (*virt & (seg - 1));
@@ -2714,9 +2773,7 @@ static void prop_s390_bases(struct prop_rng *r, unsigned long image,
 #endif
 
 /* Property test: s390 whole-engine containment. Decoupled KASLR, STEXT_OFFSET
- * 0. Same faithful-leak set, with two additions: the image is a whole number of
- * pages rather than of MiB, and half the runs place it against the top of RAM,
- * where a ceiling rounded too coarsely would exclude it. */
+ * 0. Same faithful-leak set as the other decoupled arches. */
 static void test_full_engine_property_s390(void) {
 #if defined(__s390x__)
   int nr = 0, nv = 0;
@@ -2732,9 +2789,8 @@ static void test_full_engine_property_s390(void) {
         gap + (unsigned long)(prop_rand(&r) % 4096ul) * 0x1000ul;
     unsigned long virt, phys;
     prop_s390_bases(&r, image, &virt, &phys);
-    unsigned long memtotal = phys + image;
-    if (prop_coin(&r))
-      memtotal += (unsigned long)(prop_rand(&r) % 0x40000000ull) + 0x10000000ul;
+    unsigned long memtotal =
+        prop_ram_end(&r, phys + image, 0x1000ul, 0x40000000ul);
 
     struct engine e;
     engine_init(&e);
@@ -2744,6 +2800,8 @@ static void test_full_engine_property_s390(void) {
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_DATA, virt + gap, 0,
                "_edata");
+    prop_text_interior(&r, &e, KASLD_TYPE_VIRT, virt, gap);
+    prop_text_interior(&r, &e, KASLD_TYPE_PHYS, phys, gap);
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_PHYS, REGION_KERNEL_TEXT,
                phys + (unsigned long)STEXT_OFFSET, 0, "_stext");
@@ -2753,6 +2811,7 @@ static void test_full_engine_property_s390(void) {
       add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
     if (prop_coin(&r))
       add_scalar(&e, SF_PHYS_MEMTOTAL, memtotal);
+    prop_top_frame(&r, &e, memtotal, 0x1000ul);
 
     /* Text-anchored, as on riscv64: the region lies below the image within a
      * fixed span, so its window moves with the drawn base. */
@@ -2880,10 +2939,12 @@ static void test_full_engine_property_x86_32(void) {
     struct prop_rng r = {seed * 0x100000001B3ull + 0x86326ull};
 
     unsigned long gap = (1ul + prop_rand(&r) % 16ul) * 0x100000ul;
-    unsigned long image = gap + (prop_rand(&r) % 16ul) * 0x100000ul;
-    unsigned long phys = prop_aligned(&r, (unsigned long)KASLR_PHYS_ALIGN,
-                                      (unsigned long)PHYS_PLAUSIBLE_MAX - image,
-                                      (unsigned long)KASLR_PHYS_ALIGN);
+    unsigned long image =
+        gap + (unsigned long)(prop_rand(&r) % 4096ul) * 0x1000ul;
+    /* The least CONFIG_PHYSICAL_ALIGN a build may have (arch/x86/Kconfig). */
+    const unsigned long grid = 0x2000ul;
+    unsigned long phys =
+        prop_aligned(&r, grid, (unsigned long)PHYS_PLAUSIBLE_MAX - image, grid);
     /* Coupled: the virtual text base tracks phys in the linear map. */
     /* The linear-map base is DRAWN, not read from the compile-time constant.
      * x86_32's split is a Kconfig choice and the analysing build's value says
@@ -2894,11 +2955,8 @@ static void test_full_engine_property_x86_32(void) {
     unsigned long po = po_choices[prop_rand(&r) %
                                   (sizeof(po_choices) / sizeof(po_choices[0]))];
     unsigned long virt = phys - (unsigned long)PHYS_OFFSET + po;
-    /* Half the runs end RAM where the image ends, so that a ceiling rounded too
-     * far down excludes it. */
-    unsigned long memtotal = phys + image;
-    if (prop_coin(&r))
-      memtotal += (unsigned long)(prop_rand(&r) % 0x08000000ull) + 0x02000000ul;
+    unsigned long memtotal =
+        prop_ram_end(&r, phys + image, 0x1000ul, 0x08000000ul);
 
     struct engine e;
     engine_init(&e);
@@ -2915,6 +2973,7 @@ static void test_full_engine_property_x86_32(void) {
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_DATA, virt + gap, 0,
                "_edata");
+    prop_text_interior(&r, &e, KASLD_TYPE_VIRT, virt, gap);
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_PHYS, REGION_KERNEL_TEXT,
                phys + (unsigned long)STEXT_OFFSET, 0, "_stext");
@@ -2925,6 +2984,7 @@ static void test_full_engine_property_x86_32(void) {
       add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
     if (prop_coin(&r))
       add_scalar(&e, SF_PHYS_MEMTOTAL, memtotal);
+    prop_top_frame(&r, &e, memtotal, 0x1000ul);
 
     /* The module region starts where low memory ends, not at a constant:
      * MODULES_VADDR is VMALLOC_START, which is high_memory + VMALLOC_OFFSET,
@@ -3006,7 +3066,8 @@ static void test_full_engine_property_riscv32(void) {
     struct prop_rng r = {seed * 0x100000001B3ull + 0x52C332ull};
 
     unsigned long gap = (1ul + prop_rand(&r) % 8ul) * 0x100000ul;
-    unsigned long image = gap + (prop_rand(&r) % 8ul) * 0x100000ul;
+    unsigned long image =
+        gap + (unsigned long)(prop_rand(&r) % 2048ul) * 0x1000ul;
     /* The boot protocol's placement, with literal sizes: a load address on a
      * 4 MiB boundary, at or above the board's DRAM base, and _text 8 KiB into
      * the image. */
@@ -3017,10 +3078,8 @@ static void test_full_engine_property_riscv32(void) {
     unsigned long virt = 0xc0002000ul;
     unsigned long phys = load + 0x2000ul;
     unsigned long ram_lo = prop_coin(&r) ? dram : load;
-    /* Half the runs end RAM where the image ends. */
-    unsigned long ram_hi = phys + image - 1;
-    if (prop_coin(&r))
-      ram_hi += (unsigned long)(prop_rand(&r) % 0x10000000ull) + 0x04000000ul;
+    unsigned long ram_end =
+        prop_ram_end(&r, phys + image, 0x1000ul, 0x10000000ul);
 
     struct engine e;
     engine_init(&e);
@@ -3031,14 +3090,17 @@ static void test_full_engine_property_riscv32(void) {
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_DATA, virt + gap, 0,
                "_edata");
+    prop_text_interior(&r, &e, KASLD_TYPE_VIRT, virt, gap);
+    prop_text_interior(&r, &e, KASLD_TYPE_PHYS, phys, gap);
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, phys, 0, "_text");
     if (prop_coin(&r))
-      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, ram_lo, ram_hi, NULL);
+      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, ram_lo, ram_end - 1, NULL);
     if (prop_coin(&r))
       add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
     if (prop_coin(&r))
-      add_scalar(&e, SF_PHYS_MEMTOTAL, ram_hi - load + 1);
+      add_scalar(&e, SF_PHYS_MEMTOTAL, ram_end - load);
+    prop_top_frame(&r, &e, ram_end, 0x1000ul);
 
     struct prop_check chk[] = {
         {Q_VIRT_IMAGE_BASE, virt},
@@ -3069,17 +3131,17 @@ static void test_full_engine_property_ppc64(void) {
     struct prop_rng r = {seed * 0x100000001B3ull + 0x99C640ull};
 
     unsigned long gap = (1ul + prop_rand(&r) % 16ul) * 0x100000ul;
-    unsigned long image = gap + (prop_rand(&r) % 16ul) * 0x100000ul;
-    unsigned long phys = prop_aligned(&r, (unsigned long)KERNEL_PHYS_DEFAULT,
-                                      (unsigned long)PHYS_PLAUSIBLE_MAX - image,
-                                      (unsigned long)KASLR_PHYS_ALIGN);
+    unsigned long image =
+        gap + (unsigned long)(prop_rand(&r) % 4096ul) * 0x1000ul;
+    const unsigned long page = prop_coin(&r) ? 0x1000ul : 0x10000ul;
+    /* CONFIG_RELOCATABLE asks for a 16 KiB aligned base
+     * (arch/powerpc/Kconfig). */
+    unsigned long phys =
+        prop_aligned(&r, (unsigned long)KERNEL_PHYS_DEFAULT,
+                     (unsigned long)PHYS_PLAUSIBLE_MAX - image, 0x4000ul);
     unsigned long virt =
         phys - (unsigned long)PHYS_OFFSET + (unsigned long)PAGE_OFFSET;
-    /* Half the runs end RAM where the image ends, so that a ceiling rounded too
-     * far down excludes it. */
-    unsigned long memtotal = phys + image;
-    if (prop_coin(&r))
-      memtotal += (unsigned long)(prop_rand(&r) % 0x40000000ull) + 0x10000000ul;
+    unsigned long memtotal = prop_ram_end(&r, phys + image, page, 0x40000000ul);
 
     struct engine e;
     engine_init(&e);
@@ -3090,6 +3152,7 @@ static void test_full_engine_property_ppc64(void) {
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_DATA, virt + gap, 0,
                "_edata");
+    prop_text_interior(&r, &e, KASLD_TYPE_VIRT, virt, gap);
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, prop_ram_base(&r, phys),
                memtotal - 1, NULL);
@@ -3097,6 +3160,7 @@ static void test_full_engine_property_ppc64(void) {
       add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
     if (prop_coin(&r))
       add_scalar(&e, SF_PHYS_MEMTOTAL, memtotal);
+    prop_top_frame(&r, &e, memtotal, page);
 
     struct prop_check chk[] = {
         {Q_VIRT_IMAGE_BASE, virt},
@@ -3172,11 +3236,8 @@ static void test_full_engine_property_ppc32(void) {
     unsigned long virt = phys - (unsigned long)PHYS_OFFSET + po;
     if (virt < (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG)
       continue;
-    /* Half the runs end RAM on the page the image ends in, so that a ceiling
-     * rounded too far down excludes it. */
-    unsigned long memtotal = (phys + image + 0xffful) & ~0xffful;
-    if (prop_coin(&r))
-      memtotal += (unsigned long)(prop_rand(&r) % 0x10000000ull) + 0x04000000ul;
+    unsigned long memtotal =
+        prop_ram_end(&r, phys + image, 0x1000ul, 0x10000000ul);
 
     struct engine e;
     engine_init(&e);
@@ -3191,24 +3252,14 @@ static void test_full_engine_property_ppc32(void) {
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_DATA, virt + gap, 0,
                "_edata");
-    /* A pointer into the image, half the time from just above the base, where a
-     * ceiling rounded to any grid the base is off falls below it. */
-    if (prop_coin(&r))
-      add_interior(&e, KASLD_TYPE_VIRT, REGION_KERNEL_TEXT,
-                   virt + (unsigned long)(prop_rand(&r) %
-                                          (prop_coin(&r) ? 0x1000ul : gap)));
+    prop_text_interior(&r, &e, KASLD_TYPE_VIRT, virt, gap);
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, 0, memtotal - 1, NULL);
     if (prop_coin(&r))
       add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
     if (prop_coin(&r))
       add_scalar(&e, SF_PHYS_MEMTOTAL, memtotal);
-    /* The top frame with the page size states the amount of RAM at the sound
-     * floor, which MemTotal alone does not. */
-    if (prop_coin(&r)) {
-      add_scalar(&e, SF_PHYS_MAX_PFN, memtotal / 0x1000ul - 1ul);
-      add_scalar(&e, SF_PAGE_SIZE, 0x1000ul);
-    }
+    prop_top_frame(&r, &e, memtotal, 0x1000ul);
 
     struct prop_check chk[] = {
         {Q_VIRT_IMAGE_BASE, virt},
@@ -3362,7 +3413,9 @@ static void test_full_engine_property_arm32(void) {
         sections[prop_rand(&r) % (sizeof(sections) / sizeof(sections[0]))];
     unsigned long head = section - text_off % section;
     unsigned long gap = (1ul + prop_rand(&r) % 8ul) * 0x100000ul;
-    unsigned long image = gap + (prop_rand(&r) % 8ul) * 0x100000ul;
+    /* The head and what follows it, so that _edata lies inside. */
+    unsigned long image =
+        head + gap + (unsigned long)(prop_rand(&r) % 2048ul) * 0x1000ul;
 
     /* The board's DRAM base, and the block at or above it that the image was
      * loaded in: a 128 MiB one from the decompressor, or any 2 MiB one from the
@@ -3382,10 +3435,8 @@ static void test_full_engine_property_arm32(void) {
     unsigned long ram_lo = prop_coin(&r) ? dram : block;
     if (text_off > 0x200000ul && prop_coin(&r))
       ram_lo = block + 0x200000ul;
-    /* Half the runs end RAM where the image ends. */
-    unsigned long ram_hi = phys + image - 1;
-    if (prop_coin(&r))
-      ram_hi += (unsigned long)(prop_rand(&r) % 0x10000000ull) + 0x04000000ul;
+    unsigned long ram_end =
+        prop_ram_end(&r, phys + image, 0x1000ul, 0x10000000ul);
 
     struct engine e;
     engine_init(&e);
@@ -3409,12 +3460,15 @@ static void test_full_engine_property_arm32(void) {
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_DATA, virt + head + gap, 0,
                "_edata");
+    prop_text_interior(&r, &e, KASLD_TYPE_VIRT, virt + head, gap);
+    prop_text_interior(&r, &e, KASLD_TYPE_PHYS, phys + head, gap);
     if (prop_coin(&r))
-      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, ram_lo, ram_hi, NULL);
+      add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, ram_lo, ram_end - 1, NULL);
     if (prop_coin(&r))
       add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
     if (prop_coin(&r))
-      add_scalar(&e, SF_PHYS_MEMTOTAL, ram_hi - block + 1);
+      add_scalar(&e, SF_PHYS_MEMTOTAL, ram_end - block);
+    prop_top_frame(&r, &e, ram_end, 0x1000ul);
 
     struct prop_check chk[] = {
         {Q_VIRT_IMAGE_BASE, virt},
@@ -3454,16 +3508,6 @@ static unsigned long prop_mips_offset(struct prop_rng *r, unsigned long span) {
   if (prop_coin(r))
     return links[prop_rand(r) % (sizeof(links) / sizeof(links[0]))];
   return prop_aligned(r, 0ul, span, 0x1000ul);
-}
-
-/* Offer a pointer into the image's text, half the time from its first 64 KiB.
- * Only a pointer that close to _text can expose a ceiling rounded too low. */
-static void prop_mips_interior(struct prop_rng *r, struct engine *e,
-                               unsigned long stext, unsigned long len) {
-  if (prop_coin(r))
-    add_interior(e, KASLD_TYPE_VIRT, REGION_KERNEL_TEXT,
-                 stext + (unsigned long)(prop_rand(r) %
-                                         (prop_coin(r) ? 0x10000ul : len)));
 }
 #endif
 
@@ -3549,13 +3593,10 @@ static void test_full_engine_property_mips32(void) {
      * STEXT_OFFSET/STEXT_OFFSET_MAX — a generator drawing from the constants
      * under test cannot contradict them. */
     unsigned long head = prop_coin(&r) ? 0x400ul : 0ul;
-    /* Half the runs end RAM where the image ends, so that a ceiling rounded too
-     * far down excludes it. The rest are deliberately allowed past the linear
-     * map's reach: a machine with more RAM than KSEG0 covers is the
-     * configuration this arch adds. */
-    unsigned long memtotal = phys + image;
-    if (prop_coin(&r))
-      memtotal += (unsigned long)(prop_rand(&r) % 0x20000000ull) + 0x04000000ul;
+    /* Deliberately allowed past the linear map's reach: a machine with more RAM
+     * than KSEG0 covers is the configuration this arch adds. */
+    unsigned long memtotal =
+        prop_ram_end(&r, phys + image, 0x1000ul, 0x20000000ul);
 
     struct engine e;
     engine_init(&e);
@@ -3566,7 +3607,7 @@ static void test_full_engine_property_mips32(void) {
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_DATA, virt + gap, 0,
                "_edata");
-    prop_mips_interior(&r, &e, virt + head, gap - head);
+    prop_text_interior(&r, &e, KASLD_TYPE_VIRT, virt + head, gap - head);
     /* iomem's "Kernel code" is __pa_symbol(&_text) on mips, so the physical
      * witness is the image base and carries no head gap. */
     if (prop_coin(&r))
@@ -3578,6 +3619,7 @@ static void test_full_engine_property_mips32(void) {
       add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
     if (prop_coin(&r))
       add_scalar(&e, SF_PHYS_MEMTOTAL, memtotal);
+    prop_top_frame(&r, &e, memtotal, 0x1000ul);
 
     struct prop_check chk[] = {
         {Q_VIRT_IMAGE_BASE, virt},
@@ -3637,21 +3679,22 @@ static void test_full_engine_property_loongarch64(void) {
     struct prop_rng r = {seed * 0x100000001B3ull + 0x10A6C4ull};
 
     unsigned long gap = (1ul + prop_rand(&r) % 16ul) * 0x100000ul;
-    unsigned long image = gap + (prop_rand(&r) % 16ul) * 0x100000ul;
-    unsigned long virt =
-        prop_aligned(&r, (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
-                     (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image,
-                     (unsigned long)KASLR_VIRT_ALIGN);
+    unsigned long image =
+        gap + (unsigned long)(prop_rand(&r) % 4096ul) * 0x1000ul;
+    static const unsigned long pages[] = {0x1000ul, 0x4000ul, 0x10000ul};
+    const unsigned long page =
+        pages[prop_rand(&r) % (sizeof(pages) / sizeof(pages[0]))];
+    /* KASLR slides the image by whole 64 KiB steps
+     * (arch/loongarch/kernel/relocate.c). */
+    unsigned long virt = prop_aligned_or_last(
+        &r, (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
+        (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image, 0x10000ul);
     /* Coupled: one slide moves both bases through a map the hardware fixes. */
     unsigned long phys =
         virt - (unsigned long)PAGE_OFFSET + (unsigned long)PHYS_OFFSET;
     unsigned long head =
         heads[prop_rand(&r) % (sizeof(heads) / sizeof(heads[0]))];
-    /* Half the runs end RAM where the image ends, so that a ceiling rounded too
-     * far down excludes it. */
-    unsigned long memtotal = phys + image;
-    if (prop_coin(&r))
-      memtotal += (unsigned long)(prop_rand(&r) % 0x40000000ull) + 0x10000000ul;
+    unsigned long memtotal = prop_ram_end(&r, phys + image, page, 0x40000000ul);
 
     struct engine e;
     engine_init(&e);
@@ -3662,6 +3705,7 @@ static void test_full_engine_property_loongarch64(void) {
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_DATA, virt + gap, 0,
                "_edata");
+    prop_text_interior(&r, &e, KASLD_TYPE_VIRT, virt + head, gap - head);
     /* iomem's "Kernel code" is __pa_symbol(&_text) here, so the physical
      * witness is the image base and carries no head gap. */
     if (prop_coin(&r))
@@ -3673,6 +3717,7 @@ static void test_full_engine_property_loongarch64(void) {
       add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
     if (prop_coin(&r))
       add_scalar(&e, SF_PHYS_MEMTOTAL, memtotal);
+    prop_top_frame(&r, &e, memtotal, page);
 
     struct prop_check chk[] = {
         {Q_VIRT_IMAGE_BASE, virt},
@@ -3932,11 +3977,8 @@ static void test_full_engine_property_mips64(void) {
      * head.S reserves 0x400 before _stext, except where the exception fill is
      * configured out and the gap is 0. */
     unsigned long head = prop_coin(&r) ? 0x400ul : 0ul;
-    /* Half the runs end RAM where the image ends, so that a ceiling rounded too
-     * far down excludes it. */
-    unsigned long memtotal = phys + image;
-    if (prop_coin(&r))
-      memtotal += (unsigned long)(prop_rand(&r) % 0x20000000ull) + 0x08000000ul;
+    unsigned long memtotal =
+        prop_ram_end(&r, phys + image, 0x1000ul, 0x20000000ul);
 
     struct engine e;
     engine_init(&e);
@@ -3948,7 +3990,7 @@ static void test_full_engine_property_mips64(void) {
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_DATA, virt + gap, 0,
                "_edata");
-    prop_mips_interior(&r, &e, virt + head, gap - head);
+    prop_text_interior(&r, &e, KASLD_TYPE_VIRT, virt + head, gap - head);
     /* iomem's "Kernel code" is __pa_symbol(&_text) on mips, so the physical
      * witness is the image base itself and carries no head gap. */
     if (prop_coin(&r))
@@ -3960,6 +4002,7 @@ static void test_full_engine_property_mips64(void) {
       add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
     if (prop_coin(&r))
       add_scalar(&e, SF_PHYS_MEMTOTAL, memtotal);
+    prop_top_frame(&r, &e, memtotal, 0x1000ul);
 
     struct prop_check chk[] = {
         {Q_VIRT_IMAGE_BASE, virt},
