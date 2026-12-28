@@ -176,11 +176,12 @@ static inline int kasld_scalar_fact_present(const struct evidence_set *ev,
 /* Which module-band arrangement the evidence proves, on an architecture whose
  * anchor is a property of the kernel that booted rather than of this build.
  *
- * One answer for every consumer: two rules derive from the arrangement and the
- * layout renderer draws the band from it, and three sites each deciding it
- * would be three places for the decision to drift -- and the renderer drawing
- * one arrangement while the engine bounded the other is the drift that shows.
- * The arch supplies the tests; this gathers what they need and combines them.
+ * One answer for every consumer: two rules derive from the arrangement, a third
+ * from the memory layout that comes with it, and the layout renderer draws the
+ * band from it. Sites each deciding it would be places for the decision to
+ * drift -- and the renderer drawing one arrangement while the engine bounded
+ * the other is the drift that shows. The arch supplies the tests; this gathers
+ * what they need and combines them.
  *
  * The module scan takes REGION_MODULE only, never REGION_MODULE_BAND, and must
  * keep doing so: a band-classified address is one that merely FELL INSIDE the
@@ -220,7 +221,8 @@ kasld_module_anchor_proven(const struct evidence_set *ev, unsigned long vt_lo,
   if (vmod_hi != 0)
     from_addr = s390_layout_from_module_addr(vmod_hi, vt_lo, vt_hi);
 
-  return s390_layout_proven(s390_layout_from_config(have_sel, sel), from_addr);
+  return s390_layout_proven(s390_layout_from_config(have_sel, sel), from_addr,
+                            s390_layout_from_image_ceiling(vt_hi));
 #else
   (void)vt_lo;
   (void)vt_hi;
@@ -546,35 +548,41 @@ static inline int kasld_emit_kaslr_disabled_pin(
 /* Shared skeleton for the per-arch virt↔phys text-residue coupling rules
  * (arm32, arm64 and s390, each direction). On an arch where the kernel-image
  * virt→phys offset is `modulus`-aligned, virt_text and phys_text share their
- * low log2(modulus) bits, so a kernel-image *base* observation of one side
- * pins the other side's residue class mod `modulus`. `want_type` selects which
- * address-type's base to read (the source); `q` is the coupled quantity being
- * pinned (the target).
+ * low log2(modulus) bits, so knowing the *base* on one side pins the other
+ * side's residue class mod `modulus`. `src_q` is the base to read, `q` the
+ * coupled one being pinned.
+ *
+ * The source base is known in either of two ways: a leak names it, or the
+ * evidence leaves `src_q` a single value -- a parsed config with KASLR off
+ * settles a base that nothing leaked. The more trusted of the two is used, and
+ * the leak where they are equal.
  *
  * Soundness (the reason the rules share one body rather than repeat it):
- *   * Only a POS_BASE kernel-image / kernel-text observation is used — a
- *     residue is well defined only for the image base; an interior sample sits
- *     at an unknown offset from _text, so its residue would be wrong.
+ *   * Of the observations, only a POS_BASE kernel-image / kernel-text one is
+ *     used — a residue is well defined only for the image base; an interior
+ *     sample sits at an unknown offset from _text, so its residue would be
+ *     wrong. A settled estimate is the image base itself.
  *   * The anchor is normalised to _text with kasld_image_base_from (a
  *     KERNEL_TEXT witness is _stext = _text + STEXT_OFFSET).
  *   * A real _text is IMAGE_ALIGN-aligned, so its residue is too; a residue off
  *     the IMAGE_ALIGN grid signals a bad anchor and is skipped rather than
  *     emitted (an unaligned residue would leave no IMAGE_ALIGN-aligned base in
  *     the class and force bottom).
- * Emits one C_STRIDE at the source observation's confidence. Returns 1 if a
- * stride was emitted, 0 otherwise. */
-static inline int kasld_emit_text_residue(const struct evidence_set *ev,
-                                          struct constraint *out, int out_max,
-                                          enum kasld_addr_type want_type,
-                                          enum kasld_quantity q,
-                                          unsigned long modulus,
-                                          const char *origin) {
+ * Emits one C_STRIDE at the confidence of the source: the observation's own, or
+ * that of the less trusted edge of the settled estimate. Returns 1 if a stride
+ * was emitted, 0 otherwise. */
+static inline int kasld_emit_text_residue(
+    const struct evidence_set *ev, const struct estimate *est,
+    struct constraint *out, int out_max, enum kasld_quantity src_q,
+    enum kasld_quantity q, unsigned long modulus, const char *origin) {
   if (out_max < 1)
     return 0;
 
+  const enum kasld_addr_type want_type =
+      src_q == Q_PHYS_IMAGE_BASE ? KASLD_TYPE_PHYS : KASLD_TYPE_VIRT;
   unsigned long img_base = 0;
   enum kasld_confidence conf = CONF_UNKNOWN;
-  uint32_t src = 0;
+  uint32_t src = 0, src2 = 0;
   int found = 0;
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
@@ -606,6 +614,20 @@ static inline int kasld_emit_text_residue(const struct evidence_set *ev,
       found = 1;
     }
   }
+
+  const struct estimate *settled = &est[src_q];
+  unsigned long value = 0;
+  if (quantity_pinned(src_q, settled, &value) && value != 0) {
+    const enum kasld_confidence settled_conf =
+        kasld_conf_min(settled->lo_conf, settled->hi_conf);
+    if (!found || settled_conf > conf) {
+      img_base = value;
+      conf = settled_conf;
+      src = settled->lo_binding;
+      src2 = settled->hi_binding;
+      found = 1;
+    }
+  }
   if (!found)
     return 0;
 
@@ -620,8 +642,10 @@ static inline int kasld_emit_text_residue(const struct evidence_set *ev,
   c->value = residue;
   c->value2 = modulus;
   c->conf = conf;
-  c->derived_from[0] = src;
-  c->lineage_count = 1;
+  if (src != 0)
+    c->derived_from[c->lineage_count++] = src;
+  if (src2 != 0 && src2 != src)
+    c->derived_from[c->lineage_count++] = src2;
   snprintf(c->origin, ORIGIN_LEN, "%s", origin);
   return 1;
 }
@@ -745,6 +769,7 @@ R(s390_text_ceiling_from_va_bits);
 R(s390_text_from_belows);
 R(s390_text_segment_mod);
 R(s390_phys_segment_mod);
+R(s390_identity_coupling);
 R(s390_text_no_random);
 R(s390_image_base_from_config);
 

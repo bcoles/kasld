@@ -4549,11 +4549,11 @@ static void test_s390_image_base_from_config_inert_without_fact(void) {
 #endif
 }
 
-/* The s390 layout-generation predicates, which three consumers read: both
- * module-band rules and the layout renderer. Tested directly because they are
- * the whole of the arrangement decision, and a wrong answer from any of them
- * either derives a band from the wrong arrangement or silently gives up a
- * correct derivation.
+/* The s390 layout-generation predicates, which four consumers read: both
+ * module-band rules, the identity coupling and the layout renderer. Tested
+ * directly because they are the whole of the arrangement decision, and a wrong
+ * answer from any of them either derives a band from the wrong arrangement or
+ * silently gives up a correct derivation.
  *
  * The degenerate-window case is the one that needs a test rather than a
  * reading: a caller holds a zero window exactly when the read meant to fill it
@@ -4593,21 +4593,299 @@ static void test_s390_layout_generation_predicates(void) {
   TH_CHECK(s390_layout_from_config(1, 0x3FFE0000000ul) ==
            S390_LAYOUT_UNCOUPLED);
 
-  /* Combining. Either witness alone answers; agreement answers; disagreement
+  /* The image ceiling. No uncoupled kernel puts its image below 512 GiB; above
+   * it both layouts are possible. */
+  TH_CHECK(s390_layout_from_image_ceiling(0) == S390_LAYOUT_UNPROVEN);
+  TH_CHECK(s390_layout_from_image_ceiling(0x12344000ul) ==
+           S390_LAYOUT_IDENTITY);
+  TH_CHECK(s390_layout_from_image_ceiling(0x7fffffc000ul) ==
+           S390_LAYOUT_IDENTITY);
+  TH_CHECK(s390_layout_from_image_ceiling(0x8000000000ul) ==
+           S390_LAYOUT_UNPROVEN);
+  TH_CHECK(s390_layout_from_image_ceiling(0x3ffe0100000ul) ==
+           S390_LAYOUT_UNPROVEN);
+
+  /* Combining. Any witness alone answers; agreement answers; disagreement
    * refuses rather than picking a side, which is what keeps a config
-   * describing another kernel from overriding a measured address. */
-  TH_CHECK(s390_layout_proven(S390_LAYOUT_UNPROVEN, S390_LAYOUT_UNPROVEN) ==
-           S390_LAYOUT_UNPROVEN);
-  TH_CHECK(s390_layout_proven(S390_LAYOUT_UNCOUPLED, S390_LAYOUT_UNPROVEN) ==
-           S390_LAYOUT_UNCOUPLED);
-  TH_CHECK(s390_layout_proven(S390_LAYOUT_UNPROVEN, S390_LAYOUT_IDENTITY) ==
-           S390_LAYOUT_IDENTITY);
-  TH_CHECK(s390_layout_proven(S390_LAYOUT_IDENTITY, S390_LAYOUT_IDENTITY) ==
-           S390_LAYOUT_IDENTITY);
-  TH_CHECK(s390_layout_proven(S390_LAYOUT_UNCOUPLED, S390_LAYOUT_IDENTITY) ==
-           S390_LAYOUT_UNPROVEN);
-  TH_CHECK(s390_layout_proven(S390_LAYOUT_IDENTITY, S390_LAYOUT_UNCOUPLED) ==
-           S390_LAYOUT_UNPROVEN);
+   * describing another kernel from overriding a measured address. A third
+   * witness does not settle a disagreement between the other two. */
+  const enum s390_layout_generation all[] = {
+      S390_LAYOUT_UNPROVEN, S390_LAYOUT_IDENTITY, S390_LAYOUT_UNCOUPLED};
+  for (int a = 0; a < 3; a++)
+    for (int b = 0; b < 3; b++)
+      for (int c = 0; c < 3; c++) {
+        int identity = 0, uncoupled = 0;
+        const int votes[] = {a, b, c};
+        for (int k = 0; k < 3; k++) {
+          identity += all[votes[k]] == S390_LAYOUT_IDENTITY;
+          uncoupled += all[votes[k]] == S390_LAYOUT_UNCOUPLED;
+        }
+        enum s390_layout_generation want = S390_LAYOUT_UNPROVEN;
+        if (identity && !uncoupled)
+          want = S390_LAYOUT_IDENTITY;
+        else if (uncoupled && !identity)
+          want = S390_LAYOUT_UNCOUPLED;
+        TH_CHECK(s390_layout_proven(all[a], all[b], all[c]) == want);
+      }
+#endif
+}
+
+/* s390_identity_coupling: on an identity-mapped kernel the two bases are one
+ * number. The figures are a pre-v6.10 kernel's in a 1 GiB guest. */
+#if defined(__s390x__)
+static void identity_add_base_conf(struct engine *e, enum kasld_addr_type type,
+                                   unsigned long addr,
+                                   enum kasld_confidence conf) {
+  struct observation o = mk_obs(type, REGION_KERNEL_IMAGE, addr,
+                                LO_SET | SAMPLE_SET, POS_BASE, conf);
+  evidence_add(&e->ev, &o);
+}
+
+static void identity_add_base(struct engine *e, enum kasld_addr_type type,
+                              unsigned long addr) {
+  identity_add_base_conf(e, type, addr, CONF_PARSED);
+}
+
+static void identity_run(struct engine *e, enum kasld_confidence floor) {
+  const rule_fn rules[] = {rule_text_pin_from_observation,
+                           rule_s390_image_base_from_config,
+                           rule_s390_identity_coupling};
+  engine_run_full_floored(e, floor, rules, 3, NULL, 0);
+}
+
+static int identity_untouched(const struct engine *e, enum kasld_quantity q) {
+  struct estimate top;
+  quantities[q].init_top(&top);
+  return e->est[q].lo == top.lo && e->est[q].hi == top.hi;
+}
+#endif
+
+/* A virtual base below 512 GiB shows the layout by itself, so it gives the
+ * physical base with no config. */
+static void test_s390_identity_coupling_virt_to_phys(void) {
+#if defined(__s390x__)
+  const unsigned long text = 0x12344000ul;
+  struct engine e;
+  engine_init(&e);
+  identity_add_base(&e, KASLD_TYPE_VIRT, text);
+  identity_run(&e, CONF_INFERRED);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == text);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == text);
+  /* Below a direct observation, so that one of the physical base wins. */
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo_conf == CONF_DERIVED);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi_conf == CONF_DERIVED);
+#endif
+}
+
+/* A physical base does not show the layout: both kinds of kernel are loaded low
+ * in RAM. A config without the image-base option does. */
+static void test_s390_identity_coupling_phys_to_virt(void) {
+#if defined(__s390x__)
+  const unsigned long text = 0x12344000ul;
+  for (int with_config = 0; with_config < 2; with_config++) {
+    struct engine e;
+    engine_init(&e);
+    identity_add_base(&e, KASLD_TYPE_PHYS, text);
+    if (with_config) {
+      struct observation sel =
+          mk_scalar(SF_VIRT_KERNEL_IMAGE_BASE, 0, CONF_PARSED);
+      evidence_add(&e.ev, &sel);
+    }
+    identity_run(&e, CONF_INFERRED);
+    if (with_config) {
+      TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo == text);
+      TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == text);
+    } else {
+      TH_CHECK(identity_untouched(&e, Q_VIRT_IMAGE_BASE));
+    }
+  }
+#endif
+}
+
+/* SOUNDNESS: an uncoupled kernel's bases are independent, so neither is copied,
+ * with or without the config that says so. */
+static void test_s390_identity_coupling_uncoupled_inert(void) {
+#if defined(__s390x__)
+  for (int with_config = 0; with_config < 2; with_config++) {
+    struct engine e;
+    engine_init(&e);
+    identity_add_base(&e, KASLD_TYPE_VIRT, 0x3fffe4b4000ul);
+    if (with_config) {
+      struct observation sel =
+          mk_scalar(SF_VIRT_KERNEL_IMAGE_BASE, 0x3FFE0000000ul, CONF_PARSED);
+      evidence_add(&e.ev, &sel);
+    }
+    identity_run(&e, CONF_INFERRED);
+    TH_CHECK(identity_untouched(&e, Q_PHYS_IMAGE_BASE));
+  }
+#endif
+}
+
+/* SOUNDNESS: a config that contradicts the measured window refuses the rule. */
+static void test_s390_identity_coupling_contradiction_refuses(void) {
+#if defined(__s390x__)
+  struct engine e;
+  engine_init(&e);
+  identity_add_base(&e, KASLD_TYPE_VIRT, 0x12344000ul);
+  struct observation sel =
+      mk_scalar(SF_VIRT_KERNEL_IMAGE_BASE, 0x3FFE0000000ul, CONF_PARSED);
+  evidence_add(&e.ev, &sel);
+  identity_run(&e, CONF_INFERRED);
+  TH_CHECK(identity_untouched(&e, Q_PHYS_IMAGE_BASE));
+#endif
+}
+
+/* SOUNDNESS: a copy is trusted no further than what proved the layout. A config
+ * that may belong to another kernel moves the likely window only. */
+static void test_s390_identity_coupling_weak_licence(void) {
+#if defined(__s390x__)
+  const unsigned long text = 0x12344000ul;
+  struct engine e;
+  engine_init(&e);
+  identity_add_base(&e, KASLD_TYPE_PHYS, text);
+  struct observation sel =
+      mk_scalar(SF_VIRT_KERNEL_IMAGE_BASE, 0, CONF_HEURISTIC);
+  evidence_add(&e.ev, &sel);
+  identity_run(&e, CONF_BRUTE);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo == text);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == text);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo_conf == CONF_HEURISTIC);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi_conf == CONF_HEURISTIC);
+  identity_run(&e, CONF_INFERRED);
+  TH_CHECK(identity_untouched(&e, Q_VIRT_IMAGE_BASE));
+#endif
+}
+
+/* The same for the edge that is copied: a guessed base, with the layout proved
+ * by a parsed config, moves the other base's likely window only. */
+static void test_s390_identity_coupling_weak_edge(void) {
+#if defined(__s390x__)
+  const unsigned long text = 0x12344000ul;
+  struct engine e;
+  engine_init(&e);
+  identity_add_base_conf(&e, KASLD_TYPE_VIRT, text, CONF_HEURISTIC);
+  struct observation sel = mk_scalar(SF_VIRT_KERNEL_IMAGE_BASE, 0, CONF_PARSED);
+  evidence_add(&e.ev, &sel);
+  identity_run(&e, CONF_BRUTE);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == text);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == text);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo_conf == CONF_HEURISTIC);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi_conf == CONF_HEURISTIC);
+  identity_run(&e, CONF_INFERRED);
+  TH_CHECK(identity_untouched(&e, Q_PHYS_IMAGE_BASE));
+#endif
+}
+
+/* SOUNDNESS (self-edge): the rule reads and bounds both bases. Whatever sound
+ * windows it is handed, however tight against the truth and on whichever side,
+ * no bound it emits excludes the truth. */
+static void test_s390_identity_coupling_self_edge_sound(void) {
+#if defined(__s390x__)
+  const unsigned long text = 0x12344000ul;
+  const unsigned long below[] = {0ul, 0x4000ul, 0x1000000ul, text};
+  const unsigned long above[] = {0ul, 0x4000ul, 0x2000000ul, 0x100000000ul};
+  int emitted = 0;
+  for (int c = 0; c < 4 * 4 * 4 * 4; c++) {
+    struct engine e;
+    engine_init(&e);
+    struct estimate *vt = &e.est[Q_VIRT_IMAGE_BASE];
+    struct estimate *pt = &e.est[Q_PHYS_IMAGE_BASE];
+    quantities[Q_VIRT_IMAGE_BASE].init_top(vt);
+    quantities[Q_PHYS_IMAGE_BASE].init_top(pt);
+    vt->lo = text - below[c & 3];
+    vt->hi = text + above[(c >> 2) & 3];
+    pt->lo = text - below[(c >> 4) & 3];
+    pt->hi = text + above[(c >> 6) & 3];
+    vt->lo_binding = vt->hi_binding = KASLD_CONSTRAINT_ID(1);
+    pt->lo_binding = pt->hi_binding = KASLD_CONSTRAINT_ID(2);
+    struct constraint out[8];
+    int n = rule_s390_identity_coupling(&e.ev, e.est, out, 8);
+    emitted += n;
+    for (int i = 0; i < n; i++) {
+      if (out[i].op == C_UPPER_BOUND)
+        TH_CHECK(out[i].value >= text);
+      else
+        TH_CHECK(out[i].op == C_LOWER_BOUND && out[i].value <= text);
+    }
+  }
+  TH_CHECK(emitted > 0);
+#endif
+}
+
+/* The residue rules take their source base from a settled estimate as well as
+ * from a leak: a value the evidence leaves no alternative to is a base however
+ * it was reached. Each arch's figures are a base off the modulus, so a residue
+ * of zero cannot pass by accident. */
+#if defined(__s390x__)
+#define RESIDUE_RULES rule_s390_phys_segment_mod, rule_s390_text_segment_mod
+#define RESIDUE_VIRT 0x3fffe774000ul
+#define RESIDUE_PHYS 0x12374000ul
+#define RESIDUE_MODULUS 0x100000ul
+#elif defined(__aarch64__)
+#define RESIDUE_RULES rule_arm64_phys_text_residue, rule_arm64_text_phys_residue
+#define RESIDUE_VIRT 0xffff800080230000ul
+#define RESIDUE_PHYS 0x40630000ul
+#define RESIDUE_MODULUS 0x200000ul
+#elif defined(__arm__)
+#define RESIDUE_RULES rule_arm32_text_residue
+#define RESIDUE_VIRT 0xc0208000ul
+#define RESIDUE_PHYS 0x40208000ul
+#define RESIDUE_MODULUS 0x200000ul
+#endif
+
+#ifdef RESIDUE_RULES
+/* Bound `q` to [lo, hi], then run the arch's residue rules. */
+static void residue_run(struct engine *e, enum kasld_quantity q,
+                        unsigned long lo, unsigned long hi,
+                        enum kasld_confidence hi_conf) {
+  struct observation l = mk_constraint(q, C_LOWER_BOUND, lo, CONF_PARSED);
+  struct observation h = mk_constraint(q, C_UPPER_BOUND, hi, hi_conf);
+  evidence_add(&e->ev, &l);
+  evidence_add(&e->ev, &h);
+  const rule_fn rules[] = {rule_constraint_passthrough, RESIDUE_RULES};
+  engine_run(e, rules, (int)(sizeof(rules) / sizeof(rules[0])));
+}
+#endif
+
+static void test_text_residue_from_settled_base(void) {
+#ifdef RESIDUE_RULES
+  for (int from_virt = 0; from_virt < 2; from_virt++) {
+    const enum kasld_quantity src =
+        from_virt ? Q_VIRT_IMAGE_BASE : Q_PHYS_IMAGE_BASE;
+    const enum kasld_quantity dst =
+        from_virt ? Q_PHYS_IMAGE_BASE : Q_VIRT_IMAGE_BASE;
+    const unsigned long base = from_virt ? RESIDUE_VIRT : RESIDUE_PHYS;
+    const unsigned long residue = base % RESIDUE_MODULUS;
+
+    struct engine e;
+    engine_init(&e);
+    residue_run(&e, src, base, base, CONF_PARSED);
+    TH_CHECK(e.est[dst].stride == RESIDUE_MODULUS);
+    TH_CHECK(e.est[dst].stride_offset == residue);
+    TH_CHECK(e.est[dst].stride_conf == CONF_PARSED);
+
+    /* One edge is a guess, and the residue is worth no more than that edge. */
+    engine_init(&e);
+    residue_run(&e, src, base, base, CONF_HEURISTIC);
+    TH_CHECK(e.est[dst].stride == RESIDUE_MODULUS);
+    TH_CHECK(e.est[dst].stride_conf == CONF_HEURISTIC);
+
+    /* SOUNDNESS: a window with room for a second base is not a base. */
+    engine_init(&e);
+    residue_run(&e, src, base, base + (unsigned long)IMAGE_ALIGN, CONF_PARSED);
+    TH_CHECK(e.est[dst].stride == 0);
+
+    /* A leak less trusted than the settled value does not displace it. */
+    engine_init(&e);
+    struct observation weak =
+        mk_obs(from_virt ? KASLD_TYPE_VIRT : KASLD_TYPE_PHYS,
+               REGION_KERNEL_IMAGE, base + (unsigned long)IMAGE_ALIGN,
+               LO_SET | SAMPLE_SET, POS_BASE, CONF_HEURISTIC);
+    evidence_add(&e.ev, &weak);
+    residue_run(&e, src, base, base, CONF_PARSED);
+    TH_CHECK(e.est[dst].stride_offset == residue);
+    TH_CHECK(e.est[dst].stride_conf == CONF_PARSED);
+  }
 #endif
 }
 
@@ -10284,7 +10562,14 @@ static void test_module_base_from_text(void) {
   struct estimate top, mtop;
   quantities[Q_VIRT_IMAGE_BASE].init_top(&top);
   quantities[Q_MODULE_BASE].init_top(&mtop);
-  unsigned long t = kasld_ceil_text_base(top.lo + 0x4000000ul);
+  unsigned long floor = top.lo;
+#if MODULES_ANCHOR_IS_RUNTIME
+  /* The arrangement staged below comes with an image near the top of the
+   * address space. One at the quantity's floor belongs to the other
+   * arrangement, and the two together are a contradiction. */
+  floor = (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG;
+#endif
+  unsigned long t = kasld_ceil_text_base(floor + 0x4000000ul);
   struct observation o = mk_obs(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, t, LO_SET,
                                 POS_BASE, CONF_PARSED);
   evidence_add(&e.ev, &o);
@@ -11383,6 +11668,14 @@ int main(void) {
   RUN(test_s390_image_base_from_config_identity_ceiling);
   RUN(test_s390_image_base_from_config_inert_without_fact);
   RUN(test_s390_layout_generation_predicates);
+  RUN(test_s390_identity_coupling_virt_to_phys);
+  RUN(test_s390_identity_coupling_phys_to_virt);
+  RUN(test_s390_identity_coupling_uncoupled_inert);
+  RUN(test_s390_identity_coupling_contradiction_refuses);
+  RUN(test_s390_identity_coupling_weak_licence);
+  RUN(test_s390_identity_coupling_weak_edge);
+  RUN(test_s390_identity_coupling_self_edge_sound);
+  RUN(test_text_residue_from_settled_base);
   RUN(test_s390_va_bits_from_config_base_forces_4level);
   RUN(test_s390_va_bits_from_config_kasan_forces_4level);
   RUN(test_s390_va_bits_from_config_default_base_inert);

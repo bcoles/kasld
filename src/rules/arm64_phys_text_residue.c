@@ -27,8 +27,9 @@
 // already has both directions).
 //
 // Soundness:
-//   * Fires only on a VIRT KERNEL_IMAGE / KERNEL_TEXT *base* observation
-//     (POS_BASE): the residue is well defined only for the image base. An
+//   * Fires on a VIRT KERNEL_IMAGE / KERNEL_TEXT *base* observation
+//     (POS_BASE), or on a Q_VIRT_IMAGE_BASE the evidence leaves one value: the
+//     residue is well defined only for the image base. An
 //     interior sample (perf / prefetch / BPF ksym leaks) sits at an unknown
 //     offset from _text, so its residue would be wrong; those are skipped.
 //   * The anchor is normalised to the image base (_text) with
@@ -45,10 +46,10 @@
 //     IMAGE_ALIGN-granular (Q_PHYS_KASLR_ALIGN starts at IMAGE_ALIGN, and any
 //     coarser 2 MiB phys bound is CONF_HEURISTIC / likely-only), so the residue
 //     class composes without contradicting it.
-//   * Confidence inherits the observation's (single source).
+//   * Confidence inherits the source's: the observation's, or that of the less
+//     trusted edge of the settled base.
 //
-// Inert when no arm64 VIRT kernel-image base observation is present. arm64
-// only.
+// Inert while the arm64 virtual base is neither leaked nor settled. arm64 only.
 // ---
 // <bcoles@gmail.com>
 
@@ -63,14 +64,14 @@
 int rule_arm64_phys_text_residue(const struct evidence_set *ev,
                                  const struct estimate *est,
                                  struct constraint *out, int out_max) {
-  (void)est;
 #if defined(__aarch64__)
   /* VIRT kernel-image base → Q_PHYS_IMAGE_BASE residue (mod 2 MiB). */
-  return kasld_emit_text_residue(ev, out, out_max, KASLD_TYPE_VIRT,
+  return kasld_emit_text_residue(ev, est, out, out_max, Q_VIRT_IMAGE_BASE,
                                  Q_PHYS_IMAGE_BASE, ARM64_KIMG_ALIGN,
                                  "arm64_phys_text_residue");
 #else
   (void)ev;
+  (void)est;
   (void)out;
   (void)out_max;
   return 0;

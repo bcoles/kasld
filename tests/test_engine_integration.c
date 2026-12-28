@@ -2130,6 +2130,54 @@ static void test_full_engine_s390_vas_top_module_band_no_leak_sound(void) {
 #endif
 }
 
+/* One base leaked on an identity-mapped kernel settles both, in the guaranteed
+ * window. A 1 GiB guest; the physical leak needs the config to show the layout,
+ * the virtual one shows it by itself. */
+static void test_full_engine_s390_identity_bases_coupled(void) {
+#if defined(__s390x__)
+  const unsigned long text = 0x12344000ul;
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+  for (int leak_virt = 0; leak_virt < 2; leak_virt++) {
+    struct engine e;
+    engine_init(&e);
+    add_addr(&e, leak_virt ? KASLD_TYPE_VIRT : KASLD_TYPE_PHYS,
+             REGION_KERNEL_IMAGE, text, 0, "_text");
+    add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, 0, 0x3ffffffful, NULL);
+    if (!leak_virt)
+      add_scalar(&e, SF_VIRT_KERNEL_IMAGE_BASE, 0x0);
+    engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
+    TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo == text);
+    TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == text);
+    TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == text);
+    TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == text);
+  }
+#endif
+}
+
+/* With KASLR off, a newer kernel's config settles the virtual base with nothing
+ * leaked, and the physical base takes its low 20 bits from it. */
+static void test_full_engine_s390_settled_base_gives_phys_residue(void) {
+#if defined(__s390x__)
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+  struct engine e;
+  engine_init(&e);
+  add_scalar(&e, SF_VIRT_KERNEL_IMAGE_BASE, 0x3ffe0000000ul);
+  add_scalar(&e, SF_VIRT_KASLR_DISABLED, 1);
+  add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, 0, 0x3ffffffful, NULL);
+  engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo == 0x3ffe0100000ul);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == 0x3ffe0100000ul);
+  const struct estimate *pt = &e.est[Q_PHYS_IMAGE_BASE];
+  TH_CHECK(pt->stride == 0x100000ul);
+  TH_CHECK(pt->stride_offset == 0);
+  TH_CHECK(pt->lo < pt->hi);
+#endif
+}
+
 /* The same shape on the other arrangement: a config that DOES carry the knob
  * establishes the image-relative band, and the derivation must still run --
  * the gate added for the address-space-top case must not have turned the
@@ -2785,21 +2833,34 @@ static void test_full_engine_property_riscv64_linear_map(void) {
  * the generator agree with whatever those constants say rather than test them.
  */
 #if defined(__s390x__)
+/* The other layout: a kernel from before the address spaces were uncoupled runs
+ * at the address it was loaded at, so one draw gives both bases. */
+static void prop_s390_identity_bases(struct prop_rng *r, unsigned long image,
+                                     unsigned long *virt, unsigned long *phys) {
+  *phys = prop_aligned(r, (unsigned long)KERNEL_PHYS_DEFAULT,
+                       (unsigned long)PHYS_PLAUSIBLE_MAX - image, 0x4000ul);
+  *virt = *phys;
+}
+
 static void prop_s390_bases(struct prop_rng *r, unsigned long image,
                             unsigned long *virt, unsigned long *phys) {
   const unsigned long seg = 0x100000ul;  /* _SEGMENT_SIZE */
   const unsigned long thread = 0x4000ul; /* THREAD_SIZE */
-  *virt = prop_aligned_or_last(
-      r, (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
-      (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image, thread);
+  /* Half the kernels take 3-level paging, whose limit is 4 TiB, and the rest
+   * 4-level. The boot code's estimate of the space it needs is never below
+   * 514 GiB, and the image goes above it. */
+  const unsigned long vmax = 1ul << (prop_coin(r) ? 42 : 53);
+  *virt = prop_aligned_or_last(r, 0x8080000000ul, vmax - image, thread);
   *phys = prop_aligned(r, (unsigned long)KERNEL_PHYS_DEFAULT,
                        (unsigned long)PHYS_PLAUSIBLE_MAX - image - seg, seg) |
           (*virt & (seg - 1));
 }
 #endif
 
-/* Property test: s390 whole-engine containment. Decoupled KASLR, STEXT_OFFSET
- * 0. Same faithful-leak set as the other decoupled arches. */
+/* Property test: s390 whole-engine containment. STEXT_OFFSET 0. Same
+ * faithful-leak set as the other decoupled arches, over both memory layouts:
+ * the one that places the two bases independently, and the older one where they
+ * are the same number. The config, where it is readable, names the layout. */
 static void test_full_engine_property_s390(void) {
 #if defined(__s390x__)
   int nr = 0, nv = 0;
@@ -2814,7 +2875,11 @@ static void test_full_engine_property_s390(void) {
     unsigned long image =
         gap + (unsigned long)(prop_rand(&r) % 4096ul) * 0x1000ul;
     unsigned long virt, phys;
-    prop_s390_bases(&r, image, &virt, &phys);
+    const int identity = prop_coin(&r);
+    if (identity)
+      prop_s390_identity_bases(&r, image, &virt, &phys);
+    else
+      prop_s390_bases(&r, image, &virt, &phys);
     unsigned long memtotal =
         prop_ram_end(&r, phys + image, 0x1000ul, 0x40000000ul);
 
@@ -2839,15 +2904,26 @@ static void test_full_engine_property_s390(void) {
       add_scalar(&e, SF_PHYS_MEMTOTAL, memtotal);
     prop_top_frame(&r, &e, memtotal, 0x1000ul);
 
-    /* Text-anchored, as on riscv64: the region lies below the image within a
-     * fixed span, so its window moves with the drawn base. */
-    unsigned long mod_lo = virt - (unsigned long)MODULES_END_TO_TEXT_OFFSET;
-    if (mod_lo < (unsigned long)MODULES_START)
-      mod_lo = (unsigned long)MODULES_START;
-    /* Same shape as riscv64: the region ends where the image starts, a head
-     * below _text. */
-    unsigned long mbase = prop_module_region(
-        &r, &e, mod_lo, virt, virt - (unsigned long)IMAGE_BASE_OFFSET);
+    if (prop_coin(&r))
+      add_scalar(&e, SF_VIRT_KERNEL_IMAGE_BASE, identity ? 0 : 0x3ffe0000000ul);
+
+    unsigned long mbase;
+    if (identity) {
+      /* The region is the last 2 GiB below the 3-level or 4-level limit. */
+      const unsigned long top = 1ul << (prop_coin(&r) ? 42 : 53);
+      mbase =
+          prop_module_region(&r, &e, top - 0x80000000ul, top - 0x10000ul, top);
+    } else {
+      /* Text-anchored, as on riscv64: the region lies below the image within a
+       * fixed span, so its window moves with the drawn base. */
+      unsigned long mod_lo = virt - (unsigned long)MODULES_END_TO_TEXT_OFFSET;
+      if (mod_lo < (unsigned long)MODULES_START)
+        mod_lo = (unsigned long)MODULES_START;
+      /* Same shape as riscv64: the region ends where the image starts, a head
+       * below _text. */
+      mbase = prop_module_region(&r, &e, mod_lo, virt,
+                                 virt - (unsigned long)IMAGE_BASE_OFFSET);
+    }
 
     struct prop_check chk[] = {
         {Q_VIRT_IMAGE_BASE, virt},
@@ -4645,6 +4721,8 @@ int main(void) {
   RUN(test_full_engine_s390_vas_top_module_band_sound);
   RUN(test_full_engine_s390_vas_top_module_band_no_leak_sound);
   RUN(test_full_engine_s390_image_relative_band_still_derives);
+  RUN(test_full_engine_s390_identity_bases_coupled);
+  RUN(test_full_engine_s390_settled_base_gives_phys_residue);
   RUN(test_full_engine_i686_kaslr_shape);
   RUN(test_full_engine_robust_to_outlier);
   RUN(test_full_engine_x86_64_disagreeing_alignment_sound);

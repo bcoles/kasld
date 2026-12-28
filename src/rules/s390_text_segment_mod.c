@@ -18,12 +18,13 @@
 //
 // The scan, POS_BASE / grid guards, and emission are the shared
 // kasld_emit_text_residue skeleton (see engine_rules.h) — the residue is well
-// defined only for the image base, so only a POS_BASE kernel-image / text
-// observation is used, normalised to _text, and an off-IMAGE_ALIGN-grid
-// residue is skipped rather than emitted.
+// defined only for the image base, so the source is a POS_BASE kernel-image /
+// text observation, normalised to _text, or a Q_PHYS_IMAGE_BASE the evidence
+// leaves one value. An off-IMAGE_ALIGN-grid residue is skipped rather than
+// emitted.
 //
-// Inert when no s390 PHYS/KERNEL_IMAGE base observation from a phys-side anchor
-// (e.g. an unmasked /proc/iomem read) is present. s390 only; inert elsewhere.
+// Inert while the s390 physical base is neither leaked (e.g. an unmasked
+// /proc/iomem read) nor settled. s390 only; inert elsewhere.
 // ---
 // <bcoles@gmail.com>
 
@@ -33,14 +34,14 @@
 int rule_s390_text_segment_mod(const struct evidence_set *ev,
                                const struct estimate *est,
                                struct constraint *out, int out_max) {
-  (void)est;
 #if defined(__s390__) || defined(__s390x__)
   /* PHYS kernel-image base → Q_VIRT_IMAGE_BASE residue (mod 1 MiB). */
-  return kasld_emit_text_residue(ev, out, out_max, KASLD_TYPE_PHYS,
+  return kasld_emit_text_residue(ev, est, out, out_max, Q_PHYS_IMAGE_BASE,
                                  Q_VIRT_IMAGE_BASE, S390_SEGMENT_SIZE,
                                  "s390_text_segment_mod");
 #else
   (void)ev;
+  (void)est;
   (void)out;
   (void)out_max;
   return 0;

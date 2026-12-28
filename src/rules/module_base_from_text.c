@@ -51,10 +51,10 @@
 //
 // kasld_module_anchor_proven() is the one answer, shared with module_text_bound
 // and with the layout renderer, so a band bounded here cannot be drawn in the
-// other arrangement's place. It reaches its conclusion from a parsed config or
-// from a known module address, whichever the vantage has -- this rule earns its
-// keep where there is no module address at all, and then the config is the only
-// witness left.
+// other arrangement's place. This rule earns its keep where there is no module
+// address at all, and then the config is the only witness that can establish
+// the arrangement it derives from: the image window can show the other one,
+// never this one.
 //
 // Inert where MODULES_MAY_TRACK_TEXT == 0, and inert until the image base is
 // narrowed from its honest top -- an unnarrowed text base would derive an

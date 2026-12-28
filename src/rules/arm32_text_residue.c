@@ -21,10 +21,13 @@
 // outside the linear map, and is not modelled.
 //
 // Soundness:
-//   * Fires only on a KERNEL_IMAGE *base* observation. A KERNEL_TEXT one is
-//     _stext, whose head gap is a range on arm32, so it has no exact residue
-//     and is skipped (kasld_emit_text_residue).
-//   * Confidence inherits the observation's (single source).
+//   * Fires on a KERNEL_IMAGE *base* observation, or on an image base the
+//     evidence leaves one value. A KERNEL_TEXT observation is _stext, whose
+//     head gap is a range on arm32, so it has no exact residue and is skipped
+//     (kasld_emit_text_residue).
+//   * Each direction reads one base and constrains the other.
+//   * Confidence inherits the source's: the observation's, or that of the less
+//     trusted edge of the settled base.
 //
 // arm32 only. riscv32 is anchored the same way and would gain nothing: its
 // virtual base has one value on every kernel.
@@ -39,17 +42,17 @@
 int rule_arm32_text_residue(const struct evidence_set *ev,
                             const struct estimate *est, struct constraint *out,
                             int out_max) {
-  (void)est;
 #if defined(__arm__) && !defined(__aarch64__)
-  int n = kasld_emit_text_residue(ev, out, out_max, KASLD_TYPE_PHYS,
+  int n = kasld_emit_text_residue(ev, est, out, out_max, Q_PHYS_IMAGE_BASE,
                                   Q_VIRT_IMAGE_BASE, ARM32_PHYS_OFFSET_ALIGN,
                                   "arm32_text_residue");
-  n += kasld_emit_text_residue(ev, out + n, out_max - n, KASLD_TYPE_VIRT,
+  n += kasld_emit_text_residue(ev, est, out + n, out_max - n, Q_VIRT_IMAGE_BASE,
                                Q_PHYS_IMAGE_BASE, ARM32_PHYS_OFFSET_ALIGN,
                                "arm32_text_residue");
   return n;
 #else
   (void)ev;
+  (void)est;
   (void)out;
   (void)out_max;
   return 0;

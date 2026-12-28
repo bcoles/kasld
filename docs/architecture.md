@@ -660,6 +660,17 @@ virtual KASLR are randomized independently, so physical results cannot derive
 virtual text directly. The summary prints a note when physical results exist that
 would have been derivable on a coupled system.
 
+s390 before v6.10 is an exception: the kernel runs at the physical address it was
+loaded at, so its two bases are the same number. `s390_identity_coupling` carries
+the bounds on each over to the other. It needs the evidence to show that layout
+first: a kernel config without `CONFIG_KERNEL_IMAGE_BASE`, or a virtual base known
+to be below 512 GiB, where newer kernels never place it.
+
+On arm64 and s390 the two bases also share their low bits (modulo 2 MiB and
+1 MiB), which lets the kernel map the image with large blocks. arm32 shares them
+modulo 2 MiB, from the alignment of its linear map. One base, whether leaked or
+settled by other evidence, gives those bits of the other.
+
 RISC-V 64-bit is a special case: its module region is anchored to the kernel
 image (`MODULES_VADDR = _end - 2 GiB`), so module addresses provide an additional
 derivation path that `module_text_bound` exploits to estimate `_end` and bound

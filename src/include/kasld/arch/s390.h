@@ -164,7 +164,7 @@
 //   _REGION3_SIZE      asm/pgtable.h   -- 1 << _REGION3_SHIFT (31)
 //   _SEGMENT_SIZE      the granularity `vmalloc=` is rounded up to by the
 //                      boot parser (arch/s390/boot/ipl_parm.c)
-#define S390_MAX_DCSS_ADDR (512ul * GB)
+#define S390_MAX_DCSS_ADDR (1ul << 39) /* 512 GiB */
 #define S390_MODULES_LEN (1ul << 31)
 #define S390_KASLR_LEN (1ul << 31)
 #define S390_VMALLOC_DEFAULT_SIZE ((512ul * GB) - S390_MODULES_LEN)
@@ -341,24 +341,55 @@ s390_layout_from_module_addr(unsigned long vmod, unsigned long vt_lo,
   return S390_LAYOUT_UNPROVEN;
 }
 
-/* The answer two witnesses give together. Agreement answers; either one alone
- * answers; disagreement does NOT pick a side.
+/* From the top of the resolved image window alone, with neither a config nor a
+ * module address.
+ *
+ * An uncoupled kernel cannot place its image below S390_MAX_DCSS_ADDR.
+ * get_vmem_size() starts its estimate from 2 GiB plus the larger of the
+ * identity map and that constant, and setup_kernel_memory_layout() keeps the
+ * image above the estimate in each of its three branches:
+ *
+ *   randomized    the range is the last max(KASLR_LEN, vmax - vsize) bytes
+ *                 below vmax, which is at least the 3-level limit.
+ *   constrained   the image ends at vmax.
+ *   configured    __NO_KASLR_START_KERNEL, taken only where the estimate ends
+ *                 at or below __NO_KASLR_END_KERNEL. The two are
+ *                 S390_KERNEL_IMAGE_SIZE apart, less than the 2 GiB added.
+ *
+ * A window that ends below the constant therefore holds no uncoupled base. The
+ * converse says nothing: an identity-mapped image can sit above it on a machine
+ * with that much RAM, so there is no UNCOUPLED answer here. */
+static inline enum s390_layout_generation
+s390_layout_from_image_ceiling(unsigned long vt_hi) {
+  if (vt_hi == 0) /* no window; see s390_layout_from_module_addr */
+    return S390_LAYOUT_UNPROVEN;
+  return vt_hi < (unsigned long)S390_MAX_DCSS_ADDR ? S390_LAYOUT_IDENTITY
+                                                   : S390_LAYOUT_UNPROVEN;
+}
+
+/* The answer the three witnesses give together: the config, a module address
+ * and the image ceiling. Any one alone answers; disagreement does NOT pick a
+ * side, however the other witness votes.
  *
  * Disagreement means one witness is lying, and the likely liar is the config --
  * a staged or stale /boot/config describing a kernel other than the running
- * one. The module address is measured from the target and the image window it
- * is judged against was narrowed by evidence, so a contradiction is the signal
- * that the parsed layout cannot be trusted here. Refusing both is what keeps a
- * mismatched config from flooring the text base at the top of the address
- * space. */
+ * one. The module address is measured from the target and the image window was
+ * narrowed by evidence, so a contradiction is the signal that the parsed layout
+ * cannot be trusted here. Refusing is what keeps a mismatched config from
+ * flooring the text base at the top of the address space. */
 static inline enum s390_layout_generation
-s390_layout_proven(enum s390_layout_generation a,
-                   enum s390_layout_generation b) {
-  if (a == S390_LAYOUT_UNPROVEN)
-    return b;
-  if (b == S390_LAYOUT_UNPROVEN)
-    return a;
-  return a == b ? a : S390_LAYOUT_UNPROVEN;
+s390_layout_proven(enum s390_layout_generation from_config,
+                   enum s390_layout_generation from_module,
+                   enum s390_layout_generation from_ceiling) {
+  const int identity = from_config == S390_LAYOUT_IDENTITY ||
+                       from_module == S390_LAYOUT_IDENTITY ||
+                       from_ceiling == S390_LAYOUT_IDENTITY;
+  const int uncoupled = from_config == S390_LAYOUT_UNCOUPLED ||
+                        from_module == S390_LAYOUT_UNCOUPLED ||
+                        from_ceiling == S390_LAYOUT_UNCOUPLED;
+  if (identity == uncoupled)
+    return S390_LAYOUT_UNPROVEN;
+  return identity ? S390_LAYOUT_IDENTITY : S390_LAYOUT_UNCOUPLED;
 }
 
 // KASLR granularity, virtual and physical: THREAD_SIZE (16 KiB on s390,

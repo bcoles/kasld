@@ -44,6 +44,14 @@ RULES=$ROOT/src/rules
 # it then emits are computed from the module observation, never from the window
 # it read. test_full_engine_s390_vas_top_module_band_sound and its image-
 # relative sibling cover both answers.
+#
+# s390_identity_coupling copies each image base's bounds onto the other, on a
+# kernel where the two are one number. A bound it writes is read from the other
+# quantity, never computed from the one it bounds; that one's own window is read
+# for the layout licence, which holds for any window containing the truth, and to
+# skip a bound no tighter than the one held.
+# test_s390_identity_coupling_self_edge_sound hands it windows tight against the
+# truth on every side.
 ALLOW="arm64_text_base
 image_base_grid_align
 image_base_resolved_grid_align
@@ -53,6 +61,7 @@ phys_virt_synth
 randomize_memory_page_offset
 riscv64_page_offset_from_vmalloc_vmemmap
 riscv64_text_base
+s390_identity_coupling
 text_base_coupling_synth
 x86_64_page_offset_from_vmalloc_vmemmap"
 

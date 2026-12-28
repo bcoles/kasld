@@ -59,13 +59,16 @@ RULES=$ROOT/src/rules
 # computation holds across the configurations the arch admits. Keep alphabetical.
 #   arm32_text_residue            computed: the image base's residue mod 2 MiB, the
 #                                 alignment the kernel requires of PHYS_OFFSET and
-#                                 every VMSPLIT PAGE_OFFSET has. An _stext witness
-#                                 is skipped, since the head gap is a range
+#                                 every VMSPLIT PAGE_OFFSET has. The base is a
+#                                 leaked one, or the only one the evidence leaves,
+#                                 and the residue carries its confidence. An _stext
+#                                 witness is skipped, since the head gap is a range
 #   arm64_phys_text_residue       computed: the image base's residue mod the 2 MiB
 #                                 mapping granule. An _stext witness is skipped
 #                                 where the head gap is a range -- normalising it
 #                                 would need the exact gap, and the error survives
-#                                 the modulus
+#                                 the modulus. Same two sources for the base as
+#                                 arm32_text_residue
 #   arm64_text_phys_residue       the phys -> virt direction of the same pair,
 #                                 same skip
 #   arm64_va_bits_from_directmap  computed: the linear map's VA_BITS bucket.
@@ -268,7 +271,8 @@ RULES=$ROOT/src/rules
 #                                 3-level, so it cannot assert it wrongly
 #   s390_phys_segment_mod         computed: the image base's residue mod the
 #                                 segment size. s390 declares no head gap, so the
-#                                 _stext normalisation is exact
+#                                 _stext normalisation is exact. Same two sources
+#                                 for the base as arm32_text_residue
 #   s390_text_segment_mod         the other direction of the same pair
 #   text_pin_from_observation     computed: image base = observed address minus
 #                                 the head gap. Where the gap is not a single

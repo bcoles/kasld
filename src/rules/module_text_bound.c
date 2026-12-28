@@ -42,14 +42,15 @@
 // the address space would floor the text base terabytes above the true _text.
 // So the arrangement is established first and nothing is emitted until it is.
 //
-// Two witnesses answer it, and kasld_module_anchor_proven() holds both so this
-// rule and the two other consumers of the arrangement cannot disagree about it.
-// The parsed config answers outright. A known module address answers too, with
-// no config at all, because the two arrangements place the band on opposite
-// sides of the image -- which matters, since the vantage this rule serves is
-// one with a module leak and often nothing else. Together they also check each
-// other: a config describing a kernel other than the running one contradicts
-// the measured address, and the contradiction refuses rather than picks a side.
+// Three witnesses answer it, and kasld_module_anchor_proven() holds them all so
+// the consumers of the arrangement cannot disagree about it. The parsed config
+// answers outright. A known module address answers too, with no config at all,
+// because the two arrangements place the band on opposite sides of the image --
+// which matters, since the vantage this rule serves is one with a module leak
+// and often nothing else. An image window that ends low enough shows the
+// identity-mapped arrangement by itself. Together they also check each other: a
+// config describing a kernel other than the running one contradicts the
+// measured addresses, and the contradiction refuses rather than picks a side.
 //
 // Reads VIRT REGION_MODULE leaks ONLY -- never REGION_MODULE_BAND; see the
 // provenance note at the filter below. Aligns to the resolved
