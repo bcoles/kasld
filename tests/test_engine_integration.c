@@ -3122,13 +3122,13 @@ static void test_full_engine_property_ppc64(void) {
  * together: one slide, projected through a base the run must infer. A moving
  * image over an inferred map is what no other covered arch presents.
  *
- * The physical base is drawn across the whole admissible window, past the
- * BookE placement cap. That is deliberate: BookE and BookS cannot be told apart
- * at compile time, so ppc32_phys_ceiling models the BookE window as a HEURISTIC
- * and a BookS kernel placed above it is a configuration the arch admits and
- * that heuristic legitimately misses. Generating only BookE-reachable bases
- * would hide every rule that turns that miss into a claim the sound floor
- * admits.
+ * The physical base is drawn across the whole admissible window, whatever the
+ * amount of RAM: past the 512 MiB the 85xx randomizer draws from, and off the
+ * default on machines with too little RAM to randomize. A relocatable kernel
+ * runs from wherever it was loaded, and the randomizer itself can place one
+ * above 512 MiB when its first draw is rejected. ppc32_phys_ceiling states both
+ * conventions as guesses. Generating only the usual bases would hide any rule
+ * that turns one into a claim the sound floor admits.
  *
  * No physical image-base witness is generated: powerpc declares no "Kernel
  * code" iomem resource, so the phys side is reached only through the coupling,
@@ -3158,24 +3158,23 @@ static void test_full_engine_property_ppc32(void) {
                      (unsigned long)PAGE_OFFSET_MAX + 0x1000000ul, 0x1000000ul);
 
     /* Coupled, so the physical base must leave the projected virtual base
-     * inside the text window. It is drawn on the page: a relocatable ppc32
-     * kernel runs from wherever the boot loader put it, so only a quarter of
-     * the bases it admits are multiples of the 16 KiB KASLR step. 0x1000 is a
-     * literal, since a base drawn from the header's alignment could never
-     * contradict it. */
+     * inside the text window. It is drawn off the 16 KiB KASLR step and off the
+     * page: a relocatable ppc32 kernel runs from the address it was loaded at.
+     * 0x200 is a literal, since a base drawn from the header's alignment could
+     * never contradict it. */
     unsigned long vmax = (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image;
     if (po >= vmax)
       continue; /* this split leaves no room for an image */
     unsigned long pmax = vmax - po;
     if (pmax > (unsigned long)PHYS_PLAUSIBLE_MAX)
       pmax = (unsigned long)PHYS_PLAUSIBLE_MAX;
-    unsigned long phys = prop_aligned(&r, 0ul, pmax, 0x1000ul);
+    unsigned long phys = prop_aligned(&r, 0ul, pmax, 0x200ul);
     unsigned long virt = phys - (unsigned long)PHYS_OFFSET + po;
     if (virt < (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG)
       continue;
-    /* Half the runs end RAM where the image ends, so that a ceiling rounded too
-     * far down excludes it. */
-    unsigned long memtotal = phys + image;
+    /* Half the runs end RAM on the page the image ends in, so that a ceiling
+     * rounded too far down excludes it. */
+    unsigned long memtotal = (phys + image + 0xffful) & ~0xffful;
     if (prop_coin(&r))
       memtotal += (unsigned long)(prop_rand(&r) % 0x10000000ull) + 0x04000000ul;
 
@@ -3192,12 +3191,24 @@ static void test_full_engine_property_ppc32(void) {
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_DATA, virt + gap, 0,
                "_edata");
+    /* A pointer into the image, half the time from just above the base, where a
+     * ceiling rounded to any grid the base is off falls below it. */
+    if (prop_coin(&r))
+      add_interior(&e, KASLD_TYPE_VIRT, REGION_KERNEL_TEXT,
+                   virt + (unsigned long)(prop_rand(&r) %
+                                          (prop_coin(&r) ? 0x1000ul : gap)));
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, 0, memtotal - 1, NULL);
     if (prop_coin(&r))
       add_scalar(&e, SF_IMAGE_SIZE_MIN, image);
     if (prop_coin(&r))
       add_scalar(&e, SF_PHYS_MEMTOTAL, memtotal);
+    /* The top frame with the page size states the amount of RAM at the sound
+     * floor, which MemTotal alone does not. */
+    if (prop_coin(&r)) {
+      add_scalar(&e, SF_PHYS_MAX_PFN, memtotal / 0x1000ul - 1ul);
+      add_scalar(&e, SF_PAGE_SIZE, 0x1000ul);
+    }
 
     struct prop_check chk[] = {
         {Q_VIRT_IMAGE_BASE, virt},

@@ -1836,9 +1836,9 @@ static inline unsigned long kasld_ceil_text_base(unsigned long addr) {
  * known and the offset into it is not: riscv places _start on the slot and
  * _text a head section above, whose size varies by build, mips slides from a
  * link address that is not a multiple of the step on every board, and ppc32
- * runs from whichever page the boot loader chose. The bound then moves only as
- * far as IMAGE_BASE_MIN_GRID allows, and where that is 1 it is returned as it
- * was given. Either way the cost is less than one slot. */
+ * runs from the address it was loaded at. The bound then moves only as far as
+ * IMAGE_BASE_MIN_GRID allows, and where that is 1 it is returned as it was
+ * given. Either way the cost is less than one slot. */
 static inline unsigned long kasld_image_base_grid(unsigned long align) {
   return IMAGE_BASE_RESIDUE_FIXED ? align : (unsigned long)IMAGE_BASE_MIN_GRID;
 }

@@ -159,12 +159,13 @@ three architectures with no KASLR the minimum is still a real load alignment,
 while `Grain` reads `—` because there are no slots to space.
 
 ¹ BookE KASLR steps the text base on a 16 KiB grid
-(`arch/powerpc/mm/nohash/kaslr_booke.c`), but the `CONFIG_RELOCATABLE` it
-depends on states of PowerPC32 that "there is no any alignment restrictions"
-(`arch/powerpc/Kconfig`): a relocatable kernel runs from wherever the boot
-loader placed it, at any alignment. Only the page is guaranteed, so a base away
-from the compile-time default is evidence of relocation rather than of
-randomization.
+(`arch/powerpc/mm/nohash/kaslr_booke.c`), but a relocatable kernel that was not
+randomized takes its base from the address the boot loader placed it at, for
+which PowerPC32 has no alignment restriction (`arch/powerpc/Kconfig`). A base
+away from the compile-time default is therefore evidence of relocation rather
+than of randomization. 4 KiB is the finest alignment at which user space also
+runs correctly; the kernel itself boots without it, so KASLD does not round a
+PowerPC32 bound to it.
 
 ² The slot count is an upper bound. Every architecture's KASLR placement
 code refuses positions where the image would extend past the end of the

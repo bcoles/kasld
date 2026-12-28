@@ -134,23 +134,31 @@
 #define MODULES_START MODULES_START_FOR(KERNEL_VIRT_VAS_START)
 #define MODULES_END MODULES_END_FOR(PAGE_OFFSET)
 
-// Page aligned, and it stays page aligned even though ppc32's own KASLR is
-// coarser than that.
+// The page, although ppc32's own KASLR is coarser than that and its boot code
+// admits less.
 //
 // The 85xx randomizer rounds its offset down to SZ_16K and searches downward in
 // SZ_16K steps, and memstart_addr cancels out of the result, so an offset it
 // chooses IS a multiple of 16 KiB (arch/powerpc/mm/nohash/kaslr_booke.c). It is
-// tempting to count on that grid. It cannot be counted on, because the same
-// CONFIG_RELOCATABLE that KASLR depends on states of ppc32: "there is no any
-// alignment restrictions" -- a relocatable kernel runs from wherever the boot
-// loader put it, at any alignment, with CONFIG_PHYSICAL_START ignored
-// (arch/powerpc/Kconfig). A base that differs from the compile-time default is
-// therefore evidence of relocation, not of randomization, and nothing on ppc32
-// separates the two the way x86's KASLR_FLAG does.
+// tempting to count on that grid. It cannot be counted on, because a
+// relocatable kernel that was not randomized takes its base from the address it
+// was loaded at, for which arch/powerpc/Kconfig states "there is no any
+// alignment restrictions":
 //
-// Raising this to 16 KiB would narrow the candidate set fourfold on evidence
-// that does not support it. The page is what every ppc32 kernel can be relied
-// on to satisfy.
+//   44x   jumps to its relocated address in full, so it runs at any offset into
+//         a 256 MiB block (head_44x.S).
+//   85xx  carries only the low 12 bits of the load address into that jump
+//         (85xx_entry_mapping.S), so it starts from the first page of a 64 MiB
+//         block or not at all -- but from any offset into that page.
+//
+// A base that differs from the compile-time default is therefore evidence of
+// relocation, not of randomization, and nothing on ppc32 separates the two the
+// way x86's KASLR_FLAG does.
+//
+// The page is the finest alignment a working system has. Off it the kernel
+// still boots, but the zero page is mapped to processes by page number, so they
+// read kernel data where they expect zeros. That is reason enough to count on
+// the page and not to rest a bound on it: see IMAGE_BASE_RESIDUE_FIXED.
 #define IMAGE_ALIGN 0x1000ul
 
 // BookE (PPC_85xx) KASLR uses 16 KiB alignment within 64 MiB windows.
@@ -170,11 +178,10 @@
 
 #define KASLR_SUPPORTED 1
 
-// _text is on the 16 KiB grid only where the 85xx randomizer placed it. A
-// relocatable kernel that was not randomized runs from any page (see
-// IMAGE_ALIGN), and nothing observed says which one this is, so a bound is
-// rounded only to the page.
+// _text is on the 16 KiB grid only where the 85xx randomizer placed it, and no
+// boot code rejects a base off the page (see IMAGE_ALIGN). IMAGE_BASE_MIN_GRID
+// stays at its default, so a bound is not rounded at all. Rounding to the page
+// would gain less than a page.
 #define IMAGE_BASE_RESIDUE_FIXED 0
-#define IMAGE_BASE_MIN_GRID IMAGE_ALIGN
 
 #endif /* KASLD_PPC32_H */

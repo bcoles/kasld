@@ -186,12 +186,11 @@ static void mk_est_virt_base(struct estimate est[Q__COUNT], unsigned long lo,
  * raises UP to <= _text — never crossing it. `lo_g`/`hi_g` carry the arch's
  * residue (kasld_floor/ceil_text_base preserve KERNEL_VIRT_TEXT_DEFAULT's
  * sub-alignment offset). Such points are on the page grid as well, so the same
- * expectations hold on mips and ppc32, where that is the grid the rule snaps
- * to. */
+ * expectations hold on mips, where that is the grid the rule snaps to. */
 static void test_image_base_grid_align_sound(void) {
 #if !KASLD_TEST_IMAGE_BASE_HAS_GRID
-  /* Nothing is known of _text's low bits (arm32, riscv): the rule is inert —
-   * snapping a bound to an assumed grid could cross the true base. */
+  /* Nothing is known of _text's low bits (arm32, ppc32, riscv): the rule is
+   * inert — snapping a bound to an assumed grid could cross the true base. */
   struct estimate est_off[Q__COUNT];
   struct constraint out_off[4];
   struct estimate top_off;
@@ -10746,6 +10745,45 @@ static void test_ppc32_phys_ceiling(void) {
 #endif
 }
 
+/* REGRESSION (ppc32): the amount of RAM bounds the image base only by the image
+ * having to fit in it. The 85xx randomizer's range is where the base usually
+ * is, not where it must be: its retry can land above 512 MiB, and a relocatable
+ * kernel on a machine too small to randomize still runs from wherever it was
+ * loaded. Both must stay inside the guaranteed window, and the likely window
+ * keeps the usual range. */
+static void test_ppc32_ram_bounds_are_not_placement_limits(void) {
+#if defined(__powerpc__) && !defined(__powerpc64__)
+  static const struct {
+    unsigned long ram, base_off, likely_off;
+  } cases[] = {
+      {0x40000000ul, 0x2c000000ul, 0x20000000ul}, /* 1 GiB, base at 704 MiB */
+      {0x02000000ul, 0x00100000ul, 0ul},          /* 32 MiB, base at 1 MiB */
+  };
+  const rule_fn rules[] = {rule_ppc32_phys_ceiling};
+  const unsigned long po = (unsigned long)PAGE_OFFSET;
+
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    struct engine e;
+    engine_init(&e);
+    struct observation pfn =
+        mk_scalar(SF_PHYS_MAX_PFN, cases[i].ram / 0x1000ul - 1ul, CONF_PARSED);
+    struct observation page = mk_scalar(SF_PAGE_SIZE, 0x1000ul, CONF_PARSED);
+    evidence_add(&e.ev, &pfn);
+    evidence_add(&e.ev, &page);
+
+    engine_run_full_floored(&e, CONF_INFERRED, rules, 1, NULL, 0);
+    TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo <= po + cases[i].base_off);
+    TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi >= po + cases[i].base_off);
+    /* The image still has to fit below the top of RAM. Compared as an offset:
+     * 1 GiB above the linear-map base is past the end of the address space. */
+    TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi - po < cases[i].ram);
+
+    engine_run(&e, rules, 1);
+    TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi <= po + cases[i].likely_off);
+  }
+#endif
+}
+
 /* arm64's VA_BITS constants must agree with each other. The probe walks
  * VA_BITS_CANDIDATES directly, so the ladder cannot drift from the set — but
  * the validator's pre-resolution ceiling is a separate constant, and it is only
@@ -11390,6 +11428,7 @@ int main(void) {
 
   BEGIN_CATEGORY("ppc-specific rules");
   RUN(test_ppc32_phys_ceiling);
+  RUN(test_ppc32_ram_bounds_are_not_placement_limits);
   RUN(test_arm64_va_bits_constants_agree);
   RUN(test_va_bits_zero_is_reserved_for_undeclared);
   RUN(test_ppc64_firmware_ceiling);
