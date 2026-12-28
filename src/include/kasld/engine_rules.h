@@ -1,8 +1,8 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
 // The engine's complete rule registry — the single source of truth for which
-// constraint rules and curation (verdict) rules run, shared by the orchestrator
-// (engine_resolve) and the integration tests so the two cannot drift.
+// constraint rules and curation (verdict) rules run, shared by the product
+// (resolve.c) and the integration tests so the two cannot drift.
 //
 // Each rule's prototype is also declared here so the rule .c file can include
 // this header at its definition site and satisfy -Wmissing-prototypes; the

@@ -22,14 +22,9 @@
 // Run with the seed corpus:
 //   build/fuzz/fuzz_render tests/fuzz/corpus/render/ -timeout=10 -max_len=4096
 
-#include "../../src/capture.c"
-#include "../../src/discard.c"
-#include "../../src/orchestrator.c"
-/* Of what orchestrator.c calls, the check that a record lies where its region
- * can be. A translation unit of its own in the program. */
-#include "../../src/region_info.c"
-#include "../../src/section_query.c"
+#include "include/kasld/report.h"
 
+#include <limits.h>
 #include <stdint.h>
 #include <string.h>
 

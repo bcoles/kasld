@@ -6,7 +6,8 @@
 // via `make check` as a single TU: the sources under test are #included
 // directly below, with -DKASLD_TESTING, so their static helpers
 // (json_print_escaped, render_summary, section_consensus, etc.) are reachable
-// without exporting them. main() and the live engine run are compiled out.
+// without exporting them. main() is compiled out, and nothing here
+// runs the engine: a resolution is filled in by hand.
 // ---
 // <bcoles@gmail.com>
 
@@ -36,11 +37,8 @@
  * beside the runner that calls it. */
 #include "../src/self_exec.c"
 #pragma GCC diagnostic pop
-/* The engine's value model, after orchestrator.c so its feature-test
- * macros are established first. module_band_from() and compute_kaslr_info()
- * read resolved estimates, and reading an estimate means knowing its lattice —
- * so this TU carries estimate.c + quantities.c even though -DKASLD_TESTING
- * excludes the rest of the engine. */
+/* The value model without the engine: reading a resolved estimate means knowing
+ * its lattice, and nothing here resolves one. */
 #include "../src/estimate.c"
 #include "../src/memmap.c"
 #include "../src/quantities.c"
@@ -57,6 +55,7 @@
 #include "../src/report_environment.c"
 #include "../src/report_facts.c"
 #include "../src/report_hardening.c"
+#include "../src/report_resolution.c"
 #include "../src/section_query.c"
 
 #include "../src/render/oneline.c"
@@ -450,7 +449,7 @@ static void test_select_anchor_prefers_no_name(void) {
   anchor->set_mask = LO_SET;
 
   const struct result *picked =
-      select_anchor(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE);
+      select_anchor(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, &module_band);
   TH_CHECK(picked == anchor);
 }
 
@@ -466,14 +465,14 @@ static void test_select_anchor_falls_back_to_named(void) {
   named->set_mask = SAMPLE_SET;
 
   const struct result *picked =
-      select_anchor(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE);
+      select_anchor(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, &module_band);
   TH_CHECK(picked == named);
 }
 
 static void test_select_anchor_returns_null_on_miss(void) {
   reset_results();
   const struct result *picked =
-      select_anchor(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE);
+      select_anchor(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, &module_band);
   TH_CHECK(picked == NULL);
 }
 
@@ -850,6 +849,32 @@ static void test_anchor_addr_null(void) { TH_CHECK(anchor_addr(NULL) == 0); }
 /* =========================================================================
  * compute_kaslr_info fallback chain
  * ========================================================================= */
+
+/* A run resolved to what `e`, filled in by hand, holds. The likely resolution
+ * is `likely`, with no constraints of its own, or absent where that is NULL. */
+static struct kasld_resolutions
+resolutions_from(const struct engine *e, const struct estimate *likely) {
+  return (struct kasld_resolutions){
+      .ev = &e->ev,
+      .guaranteed = {.est = e->est,
+                     .cs = e->constraints,
+                     .n_cs = e->n_constraints,
+                     .floor = KASLD_SOUND_FLOOR},
+      .likely = {.est = likely, .floor = CONF_BRUTE},
+      .leak_free = {.floor = KASLD_SOUND_FLOOR},
+  };
+}
+static void engine_kaslr_info(struct summary *s, const struct engine *e,
+                              const struct estimate *likely,
+                              struct kasld_report *rep) {
+  const struct kasld_resolutions res = resolutions_from(e, likely);
+  compute_kaslr_info(s, &res, &module_band, rep);
+}
+static struct kasld_module_band engine_module_band(const struct engine *e) {
+  const struct kasld_resolutions res = resolutions_from(e, NULL);
+  return kasld_module_band_of(&res);
+}
+
 static void test_compute_kaslr_info_uses_kernel_image_anchor(void) {
   reset_results();
   struct result *r = push_result();
@@ -861,14 +886,11 @@ static void test_compute_kaslr_info_uses_kernel_image_anchor(void) {
   r->set_mask = LO_SET;
 
   struct summary s = {0};
-  compute_kaslr_info(&s, NULL, NULL, NULL, NULL);
+  compute_kaslr_info(&s, NULL, &module_band, NULL);
   TH_CHECK(s.kaslr.vtext == FX_WIN_LO + FX_STEP);
 }
 
-/* The engine's resolutions reach the summary as PARAMETERS, so a build that
- * does not link the engine can still drive the paths that consume them.
- *
- * A pinned guaranteed estimate wins over the raw anchor scan: the scan reads
+/* A pinned guaranteed estimate wins over the raw anchor scan: the scan reads
  * results[] and is blind to the verdicts, so the engine's pin is what decides.
  */
 static void test_compute_kaslr_info_engine_pin_overrides_raw_anchor(void) {
@@ -889,14 +911,14 @@ static void test_compute_kaslr_info_engine_pin_overrides_raw_anchor(void) {
 
   /* No snapshot: the raw pick stands, as the tests above already pin. */
   struct summary s = {0};
-  compute_kaslr_info(&s, NULL, NULL, NULL, NULL);
+  compute_kaslr_info(&s, NULL, &module_band, NULL);
   TH_CHECK(s.kaslr.vtext == raw);
 
   /* With a snapshot holding a sound pin, that pin is authoritative. */
   auth.est[Q_VIRT_IMAGE_BASE].lo = pinned;
   auth.est[Q_VIRT_IMAGE_BASE].hi = pinned;
   memset(&s, 0, sizeof(s));
-  compute_kaslr_info(&s, &auth, NULL, NULL, NULL);
+  engine_kaslr_info(&s, &auth, NULL, NULL);
   TH_CHECK(s.kaslr.vtext == pinned);
 }
 
@@ -931,7 +953,7 @@ static void test_compute_kaslr_info_page_size_reaches_the_model(void) {
     auth.ev.obs[0].conf = cases[i].conf;
     auth.ev.n_obs = 1;
 
-    compute_kaslr_info(&s, &auth, NULL, NULL, &rep);
+    engine_kaslr_info(&s, &auth, NULL, &rep);
     it = kasld_report_find(&rep, Q_MODULE_BASE);
     TH_CHECK(it != NULL);
 #ifdef MODULES_BASE_RANDOM_STEP
@@ -944,7 +966,7 @@ static void test_compute_kaslr_info_page_size_reaches_the_model(void) {
 
 static void test_compute_kaslr_info_likely_window_reaches_the_model(void) {
   struct engine auth;
-  struct engine_resolution likely;
+  struct estimate likely[Q__COUNT];
   unsigned long lo = FX_WIN_LO + FX_STEP;
   unsigned long hi = FX_WIN_LO + 3 * FX_STEP;
 
@@ -953,7 +975,7 @@ static void test_compute_kaslr_info_likely_window_reaches_the_model(void) {
 
   reset_results();
   memset(&auth, 0, sizeof(auth));
-  memset(&likely, 0, sizeof(likely));
+  memset(likely, 0, sizeof(likely));
   auth.est[Q_VIRT_IMAGE_BASE].lo = FX_WIN_LO;
   auth.est[Q_VIRT_IMAGE_BASE].hi = FX_WIN_HI;
 
@@ -967,23 +989,62 @@ static void test_compute_kaslr_info_likely_window_reaches_the_model(void) {
     const struct kasld_report_quantity *it;
 
     /* No likely snapshot: nothing speculative is reported. */
-    compute_kaslr_info(&s, &auth, NULL, NULL, &rep);
+    engine_kaslr_info(&s, &auth, NULL, &rep);
     it = kasld_report_find(&rep, Q_VIRT_IMAGE_BASE);
     TH_CHECK(it != NULL);
     TH_CHECK(!kasld_report_likely_is_tighter(it));
 
     /* A strictly tighter likely window surfaces, clamped into the guaranteed
      * one. */
-    likely.est[Q_VIRT_IMAGE_BASE].lo = lo;
-    likely.est[Q_VIRT_IMAGE_BASE].hi = hi;
+    likely[Q_VIRT_IMAGE_BASE].lo = lo;
+    likely[Q_VIRT_IMAGE_BASE].hi = hi;
     memset(&s, 0, sizeof(s));
-    compute_kaslr_info(&s, &auth, &likely, NULL, &rep);
+    engine_kaslr_info(&s, &auth, likely, &rep);
     it = kasld_report_find(&rep, Q_VIRT_IMAGE_BASE);
     TH_CHECK(it != NULL);
     TH_CHECK(kasld_report_likely_is_tighter(it));
     TH_CHECK(it->likely.has_lo && it->likely.lo >= it->guaranteed.lo);
     TH_CHECK(it->likely.has_hi && it->likely.hi <= it->guaranteed.hi);
   }
+}
+
+/* The leak-free resolution is the denominator of the residual, and only where
+ * one was run. Asserted where the image base is counted at all. */
+static void test_compute_kaslr_info_leak_free_reaches_the_model(void) {
+  struct engine auth;
+  struct estimate allowed[Q__COUNT];
+  struct kasld_report rep;
+  const struct kasld_report_quantity *it;
+  struct summary s = {0};
+  unsigned long without;
+
+  reset_results();
+  memset(&auth, 0, sizeof(auth));
+  memset(allowed, 0, sizeof(allowed));
+  for (int q = 0; q < Q__COUNT; q++) {
+    quantities[q].init_top(&auth.est[q]);
+    quantities[q].init_top(&allowed[q]);
+  }
+  /* Half of what the architecture admits. */
+  allowed[Q_VIRT_IMAGE_BASE].hi -=
+      (allowed[Q_VIRT_IMAGE_BASE].hi - allowed[Q_VIRT_IMAGE_BASE].lo) / 2;
+
+  struct kasld_resolutions res = resolutions_from(&auth, NULL);
+  compute_kaslr_info(&s, &res, &module_band, &rep);
+  it = kasld_report_find(&rep, Q_VIRT_IMAGE_BASE);
+  TH_CHECK(it != NULL);
+  without = it->entropy_top;
+
+  res.leak_free.est = allowed;
+  compute_kaslr_info(&s, &res, &module_band, &rep);
+  it = kasld_report_find(&rep, Q_VIRT_IMAGE_BASE);
+  TH_CHECK(it != NULL);
+#if KASLR_SUPPORTED
+  TH_CHECK(it->entropy_top > 0);
+  TH_CHECK(it->entropy_top < without);
+#else
+  TH_CHECK(it->entropy_top == without);
+#endif
 }
 
 static void test_compute_kaslr_info_falls_back_to_kernel_text(void) {
@@ -997,7 +1058,7 @@ static void test_compute_kaslr_info_falls_back_to_kernel_text(void) {
   r->set_mask = LO_SET;
 
   struct summary s = {0};
-  compute_kaslr_info(&s, NULL, NULL, NULL, NULL);
+  compute_kaslr_info(&s, NULL, &module_band, NULL);
   /* A KERNEL_TEXT (_stext) fallback resolves vtext to the image base, i.e. down
    * by the head gap (STEXT_OFFSET): 0 on most arches, nonzero on arm64
    * (0x10000) and loongarch64 (0x20000). */
@@ -1426,8 +1487,10 @@ static void test_phys_virt_linkage_stays_two_records(void) {
   /* Must stay two records — type discriminates. */
   TH_CHECK(num_results == 2);
   /* select_anchor returns the right one per type. */
-  const struct result *picked_p = select_anchor(KASLD_TYPE_PHYS, REGION_INITRD);
-  const struct result *picked_v = select_anchor(KASLD_TYPE_VIRT, REGION_INITRD);
+  const struct result *picked_p =
+      select_anchor(KASLD_TYPE_PHYS, REGION_INITRD, &module_band);
+  const struct result *picked_v =
+      select_anchor(KASLD_TYPE_VIRT, REGION_INITRD, &module_band);
   TH_CHECK(picked_p && picked_p->type == KASLD_TYPE_PHYS);
   TH_CHECK(picked_v && picked_v->type == KASLD_TYPE_VIRT);
 }
@@ -1483,7 +1546,8 @@ static void test_synthesized_result_sets_fields_correctly(void) {
 
   /* Round-trip through result_in_bounds and select_anchor. */
   TH_CHECK(result_in_bounds(r, &module_band) == 1);
-  const struct result *picked = select_anchor(KASLD_TYPE_VIRT, REGION_INITRD);
+  const struct result *picked =
+      select_anchor(KASLD_TYPE_VIRT, REGION_INITRD, &module_band);
   TH_CHECK(picked == r);
   /* set_mask correctly reflects what was set. */
   TH_CHECK(HAS_LO(picked) && HAS_HI(picked));
@@ -1497,7 +1561,7 @@ static void test_synthesized_result_sets_fields_correctly(void) {
 static void test_compute_kaslr_info_no_anchors_yields_zero_vtext(void) {
   reset_results();
   struct summary s = {0};
-  compute_kaslr_info(&s, NULL, NULL, NULL, NULL);
+  compute_kaslr_info(&s, NULL, &module_band, NULL);
   /* No anchors → vtext=0; the slot/entropy fields are still populated from
    * the layout, but vtext itself is the "no information" sentinel. */
   TH_CHECK(s.kaslr.vtext == 0);
@@ -1631,7 +1695,8 @@ static void test_select_anchor_skips_out_of_bounds(void) {
 
   TH_CHECK(result_in_bounds(r, &module_band) == 0);
   /* select_anchor must skip it. */
-  TH_CHECK(select_anchor(KASLD_TYPE_VIRT, REGION_VMALLOC) == NULL);
+  TH_CHECK(select_anchor(KASLD_TYPE_VIRT, REGION_VMALLOC, &module_band) ==
+           NULL);
 }
 
 /* =========================================================================
@@ -1972,7 +2037,7 @@ static void test_compute_kaslr_info_sets_decoupled_note(void) {
   r->set_mask = LO_SET;
 
   struct summary s = {0};
-  compute_kaslr_info(&s, NULL, NULL, NULL, NULL);
+  compute_kaslr_info(&s, NULL, &module_band, NULL);
   TH_CHECK(s.kaslr.vtext == 0);    /* no virt anchor */
   TH_CHECK(s.decoupled_note == 1); /* note must be set */
 }
@@ -1997,7 +2062,7 @@ static void test_compute_kaslr_info_no_note_when_vtext_present(void) {
   v->set_mask = LO_SET;
 
   struct summary s = {0};
-  compute_kaslr_info(&s, NULL, NULL, NULL, NULL);
+  compute_kaslr_info(&s, NULL, &module_band, NULL);
   TH_CHECK(s.kaslr.vtext != 0);
   TH_CHECK(s.decoupled_note == 0);
 }
@@ -2007,7 +2072,7 @@ static void test_compute_kaslr_info_no_note_without_phys_landmark(void) {
   /* No phys leaks at all — note shouldn't fire (there's nothing to
    * explain). */
   struct summary s = {0};
-  compute_kaslr_info(&s, NULL, NULL, NULL, NULL);
+  compute_kaslr_info(&s, NULL, &module_band, NULL);
   TH_CHECK(s.decoupled_note == 0);
 }
 #endif /* !TEXT_TRACKS_DIRECTMAP */
@@ -2088,7 +2153,7 @@ static void test_compute_kaslr_info_windows_reach_the_model(void) {
   };
 
   reset_results();
-  compute_kaslr_info(&s, &e, NULL, NULL, &rep);
+  engine_kaslr_info(&s, &e, NULL, &rep);
   for (size_t i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
     const struct kasld_report_quantity *it = kasld_report_find(&rep, want[i].q);
     /* An architecture that does not randomize the region states no window. */
@@ -2155,7 +2220,7 @@ static void test_compute_kaslr_info_counts_reach_the_model(void) {
   e.n_constraints = 2;
 
   reset_results();
-  compute_kaslr_info(&s, &e, NULL, NULL, &rep);
+  engine_kaslr_info(&s, &e, NULL, &rep);
 
   /* 0x0e000000 of window at 8 MiB granularity is 28 whole strides plus the
    * floor itself, less the one proven hole. Counting at PAGE_SIZE, dropping
@@ -2221,7 +2286,7 @@ static void test_compute_kaslr_info_directmap_base_by_level(void) {
     c.id = 1;
     estimate_meet(&e.est[Q_VA_BITS], qd, &c);
 
-    compute_kaslr_info(&s, &e, NULL, NULL, &rep);
+    engine_kaslr_info(&s, &e, NULL, &rep);
     it = kasld_report_find(&rep, Q_PAGE_OFFSET);
     TH_CHECK(it != NULL && it->has_unrandomized);
     TH_CHECK(it->unrandomized == want[i].base);
@@ -2233,7 +2298,7 @@ static void test_compute_kaslr_info_directmap_base_by_level(void) {
     memset(&e, 0, sizeof(e));
     qd->init_top(&e.est[Q_VA_BITS]);
 
-    compute_kaslr_info(&s, &e, NULL, NULL, &rep);
+    engine_kaslr_info(&s, &e, NULL, &rep);
     it = kasld_report_find(&rep, Q_PAGE_OFFSET);
     TH_CHECK(it != NULL && !it->has_unrandomized);
   }
@@ -2272,126 +2337,6 @@ static void test_report_checks_records_against_its_own_band(void) {
   reset_results();
 }
 
-/* discard_project_engine(): the engine records what it discarded in its own
- * state, and this carries it to the ledger. Every bug found in this function so
- * far was a MISCLASSIFICATION rather than a miscount, so the assertions are on
- * which reason and which source, not only on the total.
- *
- * Two of them are pinned here because both shipped in a draft and both would
- * have made the ledger lie in the reassuring direction -- reporting healthy
- * runs as lossy:
- *
- *   - An observation can be invalid because a verdict removed it, or because it
- *     sits below the run's confidence floor. Only the first is a discard. The
- *     second is the two-window design working, and counting it would report the
- *     floor gate itself as evidence loss on every floored run.
- *   - conflicts[] holds constraint IDS, not constraints, so the emitting rule
- *     comes from a lookup in the constraint store. Reading an origin off the id
- *     array yields garbage.
- */
-static void test_discard_project_engine_classifies_correctly(void) {
-  static struct engine e;
-  memset(&e, 0, sizeof(e));
-  kasld_discard_reset();
-
-  /* Three observations, populated directly: this file links the orchestrator
-   * and the engine's pure layers, not evidence.c, and the projection reads the
-   * set rather than caring how it was filled. */
-  const uint32_t curated_id = 11, floored_id = 22, kept_id = 33;
-  const uint32_t ids[3] = {curated_id, floored_id, kept_id};
-  for (int i = 0; i < 3; i++) {
-    struct observation *o = &e.ev.obs[i];
-    memset(o, 0, sizeof(*o));
-    o->id = ids[i];
-    o->value_kind = OBS_ADDRESS;
-    o->type = o->eff_type = KASLD_TYPE_VIRT;
-    o->region = o->eff_region = REGION_KERNEL_TEXT;
-    o->pos = POS_BASE;
-    o->set_mask = LO_SET;
-    o->lo = 0x1000ul * (unsigned long)(i + 1);
-    o->conf = (ids[i] == floored_id) ? CONF_HEURISTIC : CONF_PARSED;
-    /* Only the survivor stays valid. The first was removed by the verdict
-     * below; the second is invalid because it sits under the floor, which no
-     * verdict targets. */
-    o->valid = (ids[i] == kept_id);
-  }
-  e.ev.n_obs = 3;
-
-  struct verdict *v = &e.ev.verdicts[0];
-  memset(v, 0, sizeof(*v));
-  v->observation_id = curated_id;
-  v->kind = V_INVALID;
-  snprintf(v->origin, ORIGIN_LEN, "%s", "text_cluster_filter");
-  e.ev.n_verdicts = 1;
-
-  /* One engine cap, and one rejected constraint whose origin must be resolved
-   * through the constraint store rather than read off the id. */
-  e.saturation = ENGINE_SAT_VERDICTS_FULL;
-  e.constraints[0].id = 4242;
-  snprintf(e.constraints[0].origin, ORIGIN_LEN, "%s", "some_bound_rule");
-  e.n_constraints = 1;
-  e.conflicts[Q_VIRT_IMAGE_BASE][0] = 4242;
-  e.n_conflicts[Q_VIRT_IMAGE_BASE] = 1;
-
-  discard_project_engine(&e);
-
-  /* Exactly three: the curated observation, the cap, the conflict. The
-   * floor-gated observation is NOT among them, and neither is the survivor. */
-  TH_CHECK(kasld_discard_total() == 3);
-  TH_CHECK(kasld_discard_count() == 3);
-
-  int saw_curated = 0, saw_capacity = 0, saw_conflict = 0;
-  for (int i = 0; i < kasld_discard_count(); i++) {
-    const struct kasld_discard *d = kasld_discard_at(i);
-    TH_CHECK(d);
-    switch (d->reason) {
-    case DISCARD_CURATED:
-      /* Attributed to the rule that ruled, not to the observation. */
-      TH_CHECK(strcmp(d->source, "text_cluster_filter") == 0);
-      TH_CHECK(d->count == 1);
-      saw_curated++;
-      break;
-    case DISCARD_CAPACITY:
-      TH_CHECK(strcmp(d->source, DSRC_VERDICTS) == 0);
-      saw_capacity++;
-      break;
-    case DISCARD_CONFLICT:
-      /* Resolved through the store: the id 4242 names some_bound_rule. */
-      TH_CHECK(strcmp(d->source, "some_bound_rule") == 0);
-      saw_conflict++;
-      break;
-    default:
-      TH_CHECK(0 && "projection produced a reason it cannot source");
-    }
-  }
-  TH_CHECK(saw_curated == 1 && saw_capacity == 1 && saw_conflict == 1);
-
-  kasld_discard_reset();
-}
-
-/* A conflict whose constraint is no longer in the store is still counted, under
- * an empty source. The ledger's job is that the discard is visible even when
- * its provenance is not -- dropping it would make the store's size decide how
- * much loss the run admits to. */
-static void test_discard_project_engine_conflict_without_constraint(void) {
-  static struct engine e;
-  memset(&e, 0, sizeof(e));
-  kasld_discard_reset();
-
-  e.n_constraints = 0; /* the id below resolves to nothing */
-  e.conflicts[Q_PAGE_OFFSET][0] = 999;
-  e.n_conflicts[Q_PAGE_OFFSET] = 1;
-
-  discard_project_engine(&e);
-
-  TH_CHECK(kasld_discard_total() == 1);
-  TH_CHECK(kasld_discard_count() == 1);
-  TH_CHECK(kasld_discard_at(0)->reason == DISCARD_CONFLICT);
-  TH_CHECK(kasld_discard_at(0)->source[0] == '\0');
-
-  kasld_discard_reset();
-}
-
 /* The module band covers every address a module may occupy. Modules
  * seen inside that range do not narrow it: others may lie on either side. */
 static void test_module_band_keeps_its_range(void) {
@@ -2426,9 +2371,9 @@ static void test_module_band_keeps_its_range(void) {
   e.est[Q_VIRT_IMAGE_BASE].lo = FX_WIN_LO;
   e.est[Q_VIRT_IMAGE_BASE].hi = FX_WIN_HI;
 
-  struct kasld_module_band with = module_band_from(&e);
+  struct kasld_module_band with = engine_module_band(&e);
   e.ev.n_obs = 0;
-  struct kasld_module_band without = module_band_from(&e);
+  struct kasld_module_band without = engine_module_band(&e);
 
   TH_CHECK(with.lo == without.lo && with.hi == without.hi);
   TH_CHECK(with.hi - with.lo > obs_hi - obs_lo);
@@ -2463,7 +2408,7 @@ static void test_module_band_rejects_out_of_union(void) {
   e.est[Q_VIRT_IMAGE_BASE].lo = FX_WIN_LO;
   e.est[Q_VIRT_IMAGE_BASE].hi = FX_WIN_HI;
 
-  struct kasld_module_band band = module_band_from(&e);
+  struct kasld_module_band band = engine_module_band(&e);
 
   /* The bogus sample is not adopted, and the band stays well-ordered. */
   TH_CHECK(band.lo != oob);
@@ -2492,7 +2437,7 @@ static void test_module_band_never_degenerate(void) {
   e.est[Q_VIRT_IMAGE_BASE].lo = (unsigned long)VIRT_TEXT_MIN_ANY_CONFIG;
   e.est[Q_VIRT_IMAGE_BASE].hi = (unsigned long)VIRT_TEXT_MAX_ANY_CONFIG;
 
-  struct kasld_module_band band = module_band_from(&e);
+  struct kasld_module_band band = engine_module_band(&e);
 
   /* Non-empty and well-ordered: a band that starts where it ends is a pin
    * claim, and 0/0 is a pin claim about nothing. */
@@ -2501,7 +2446,7 @@ static void test_module_band_never_degenerate(void) {
   /* A window reaching the bottom of the address space proves no floor to
    * measure the band from, so the static one stands. */
   e.est[Q_VIRT_IMAGE_BASE].lo = 0;
-  band = module_band_from(&e);
+  band = engine_module_band(&e);
   TH_CHECK(band.lo == (unsigned long)MODULES_START);
 }
 
@@ -2518,7 +2463,7 @@ static void test_module_band_spans_text_window(void) {
   memset(&e, 0, sizeof(e));
   e.est[Q_VIRT_IMAGE_BASE].lo = lo;
   e.est[Q_VIRT_IMAGE_BASE].hi = hi;
-  struct kasld_module_band band = module_band_from(&e);
+  struct kasld_module_band band = engine_module_band(&e);
   TH_CHECK(band.lo == lo - (unsigned long)MODULES_END_TO_TEXT_OFFSET);
   TH_CHECK(band.hi >= lo && band.hi <= hi);
 }
@@ -2550,7 +2495,7 @@ static void test_module_band_follows_page_offset(void) {
   e.est[Q_VIRT_IMAGE_BASE].hi = FX_WIN_HI;
   po_set(&e.est[Q_PAGE_OFFSET], moved, moved); /* pinned: the split is proven */
 
-  struct kasld_module_band band = module_band_from(&e);
+  struct kasld_module_band band = engine_module_band(&e);
   TH_CHECK(band.hi > band.lo);
 
 #if MODULES_RELATIVE_TO_PAGE_OFFSET
@@ -2588,7 +2533,7 @@ static void test_module_band_follows_page_offset(void) {
     e.est[Q_VIRT_IMAGE_BASE].lo = FX_WIN_LO;
     e.est[Q_VIRT_IMAGE_BASE].hi = FX_WIN_HI;
     po_set(&e.est[Q_PAGE_OFFSET], win_lo, win_hi);
-    band = module_band_from(&e);
+    band = engine_module_band(&e);
     /* Contains the band for every PAGE_OFFSET the window still admits. */
     TH_CHECK(band.lo <= want_lo);
     TH_CHECK(band.hi >= MODULES_END_FOR(win_hi));
@@ -4850,6 +4795,7 @@ int main(void) {
   RUN(test_compute_kaslr_info_counts_reach_the_model);
   RUN(test_report_checks_records_against_its_own_band);
   RUN(test_compute_kaslr_info_likely_window_reaches_the_model);
+  RUN(test_compute_kaslr_info_leak_free_reaches_the_model);
   RUN(test_compute_kaslr_info_falls_back_to_kernel_text);
   RUN(test_compute_kaslr_info_no_anchors_yields_zero_vtext);
 #if !TEXT_TRACKS_DIRECTMAP
@@ -4892,8 +4838,6 @@ int main(void) {
   RUN(test_oracle_route_reads_file_metadata);
   RUN(test_vantage_user_namespace);
   RUN(test_discard_ledger_aggregates_and_reports_truncation);
-  RUN(test_discard_project_engine_classifies_correctly);
-  RUN(test_discard_project_engine_conflict_without_constraint);
   RUN(test_compute_kaslr_info_directmap_base_by_level);
   RUN(test_module_band_keeps_its_range);
   RUN(test_module_band_rejects_out_of_union);

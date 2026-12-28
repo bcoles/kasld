@@ -6473,7 +6473,7 @@ static void test_va_bits_from_vmalloc_stays_below_the_floor(void) {
     seen = 1;
     /* The whole point: strictly below the floor the guaranteed window reads.
      * Spelled CONF_INFERRED because the floor itself is KASLD_SOUND_FLOOR in
-     * orchestrator.c, which is not a header and so cannot be named here. */
+     * internal.h, which a rule and its tests do without. */
     TH_CHECK((int)e.constraints[i].conf < (int)CONF_INFERRED);
   }
   /* The observation was chosen to fire, so silence here means the model and

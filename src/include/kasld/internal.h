@@ -340,14 +340,6 @@ extern const struct region_info region_info[REGION__COUNT];
  * HEURISTIC=3, TIMING=2, BRUTE=1, UNKNOWN=0. */
 int conf_weight(enum kasld_confidence c);
 
-/* Walk the result set; return the record best matching (type, region).
- * Preference: no-name first (canonical region anchor), then any name —
- * within each tier the highest-confidence record wins, ties broken by
- * earliest record index. Returns NULL when no match. Safe pre- or post-
- * merge. */
-const struct result *select_anchor(enum kasld_addr_type type,
-                                   enum kasld_region region);
-
 /* =========================================================================
  * Component metadata, logs, outcomes.
  *
@@ -472,7 +464,7 @@ struct component_log {
  * the window is derived purely from >= floor signals. CONF_INFERRED admits
  * parsed/derived/inferred (proven); heuristic/timing/brute reach the likely
  * window only. The two-window POLICY (which floors, what they mean) is stated
- * by the orchestrator, which runs the engine at this one; the engine is
+ * by resolve.c, which runs the engine at this one; the engine is
  * floor-agnostic. What the report states as fact takes the same floor. */
 #define KASLD_SOUND_FLOOR CONF_INFERRED
 
@@ -513,14 +505,6 @@ struct summary {
   struct kaslr_info kaslr;
   int decoupled_note;
 };
-
-#ifdef KASLD_TESTING
-/* Render-test seam: with the engine compiled out kasld_project_posture is a
- * stub reporting available == 0; set this to make it report an available
- * projection (entropy monotone in the exclude-set size) so the advisor's
- * projected-delta rows can be exercised by the render tests. */
-extern int kasld_test_projection;
-#endif
 
 /* =========================================================================
  * Shared program state, and the calls that take or read it
@@ -873,55 +857,19 @@ extern const struct kasld_layout layout;
 /* =========================================================================
  * Shared functions (defined in orchestrator.c)
  * ========================================================================= */
-/* Seeded before any component runs; projected onto the summary after. */
+/* File the facts the architecture settles on its own. Before any component
+ * runs. */
 void seed_arch_kaslr_facts(void);
-void summarize_kaslr_state(struct summary *s);
-/* Declared at file scope: first naming these inside the parameter list below
- * would give them PROTOTYPE scope -- a distinct type from the definition in
- * orchestrator.c, which the compiler then reports as a conflicting declaration.
- */
-struct engine;
-struct engine_resolution;
-
-/* Which of the collected evidence an engine resolution is built over. One axis
- * with a mandatory value rather than a flag, because the two are alternatives
- * and a third scope would be a value here rather than a second boolean. */
-enum kasld_evidence_scope {
-  EV_SCOPE_ALL,      /* everything the components produced */
-  EV_SCOPE_NO_LEAKS, /* what describes the MACHINE, with every disclosure of a
-                        kernel address withheld: scalar facts, RAM coverings and
-                        direct constraints on the parameter quantities. What the
-                        engine proves from this is the placement the machine
-                        allowed, before anything leaked. */
-};
-
-/* Whether a quantity is a PARAMETER of the search rather than a location in it.
- * A bound on the address width or the slot alignment says what the machine is;
- * a bound on an image or region base says where the kernel landed, which is the
- * thing a leak discloses. */
-static inline int kasld_quantity_is_parameter(enum kasld_quantity q) {
-  return q == Q_VA_BITS || q == Q_VIRT_KASLR_ALIGN || q == Q_PHYS_KASLR_ALIGN;
-}
-
-struct kasld_report; /* kasld/report.h; a pointer is all this needs */
-
-/* Projects `layout` plus the engine's two resolutions into the summary, and
- * builds the report model from them. The snapshots and the report are
- * PARAMETERS, not globals: the resolution itself belongs to the caller, and
- * passing them keeps this whole function compiled -- and testable -- in the
- * build that does not link the engine, where a caller passes NULL. */
-void compute_kaslr_info(struct summary *s, const struct engine *auth,
-                        const struct engine_resolution *likely,
-                        const struct engine_resolution *config,
-                        struct kasld_report *report);
 
 /* =========================================================================
  * Rendering (defined in render.c)
  * ========================================================================= */
-/* Pure consumer: render an already-built report. The orchestrator runs
- * the engine (compute_kaslr_info) before calling this, so the renderer never
- * triggers inference. */
-/* Renders in the format `view` names. Returns 1 only in OUT_BASE mode and only
+struct kasld_report; /* kasld/report.h; a pointer is all this needs */
+
+/* Pure consumer: render an already-built report. Everything it states was
+ * resolved before the call, so drawing never triggers inference.
+ *
+ * Renders in the format `view` names. Returns 1 only in OUT_BASE mode and only
  * when an address was printed, so --base's exit status comes from the same act
  * that produced the output rather than from a second test of the model. Every
  * other format returns 0, having nothing to say about the status. */

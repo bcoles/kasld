@@ -29,8 +29,8 @@
  * KASLR entropy the guaranteed window would have if a set of components' leaks
  * were removed (e.g. those a sysctl would silence). Computed by re-resolving
  * the engine over the collected evidence minus the excluded components — a pure
- * fixpoint re-run, no component re-execution. `available` is 0 when the engine
- * is compiled out (KASLD_TESTING); readers must gate on it. */
+ * fixpoint re-run, no component re-execution. `available` is 0 where no
+ * resolution could be run; readers must gate on it. */
 struct projected_posture {
   int available;
   /* Guaranteed residual entropy, bits (virt / phys base), or

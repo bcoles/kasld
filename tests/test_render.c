@@ -35,11 +35,8 @@
  * beside the orchestrator that calls it. */
 #include "../src/self_exec.c"
 #pragma GCC diagnostic pop
-/* The engine's value model, after orchestrator.c so its feature-test
- * macros are established first. module_band_from() and compute_kaslr_info()
- * read resolved estimates, and reading an estimate means knowing its lattice —
- * so this TU carries estimate.c + quantities.c even though -DKASLD_TESTING
- * excludes the rest of the engine. */
+/* The value model without the engine: reading a resolved estimate means knowing
+ * its lattice, and nothing here resolves one. */
 #include "../src/estimate.c"
 #include "../src/memmap.c"
 #include "../src/quantities.c"
@@ -50,6 +47,7 @@
 #include "../src/report_environment.c"
 #include "../src/report_facts.c"
 #include "../src/report_hardening.c"
+#include "../src/report_resolution.c"
 #include "../src/section_query.c"
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -500,6 +498,49 @@ static void build_memmap(struct kasld_report *rep, struct kasld_memmap *mm) {
   kasld_memmap_build(rep, mm);
 }
 
+/* Stands in for resolving again without some of the components. Unavailable
+ * until a test sets test_projection, which chooses how the entropy left answers
+ * to what was excluded:
+ *   1 = grows with the size of the set, for the exposure and load-bearing rows;
+ *   2 = the same whatever is excluded: a base that is never recoverable, so
+ *       every suggestion forfeits 0 (the speculative-only verdict rows);
+ *   3 = one component ("c_critical") is the sole base pin, so the base is
+ *       recoverable (9 bits) only when it is excluded and other leaks are
+ *       redundant: the load-bearing and not-required verdicts in one report;
+ *   4 = neither axis counted: the projection is available but the window admits
+ *       no candidate count, so the advisor must state no figure at all rather
+ *       than the zero a memset would leave behind. */
+static int test_projection;
+static void test_project_posture(const char *const *exclude, int n_exclude,
+                                 struct projected_posture *out) {
+  memset(out, 0, sizeof(*out));
+  if (!test_projection) {
+    out->vbits = KASLD_POSTURE_BITS_UNKNOWN;
+    out->pbits = KASLD_POSTURE_BITS_UNKNOWN;
+    return;
+  }
+  out->available = 1;
+  if (test_projection == 4) {
+    out->vbits = KASLD_POSTURE_BITS_UNKNOWN;
+    out->pbits = KASLD_POSTURE_BITS_UNKNOWN;
+    return;
+  }
+  out->pbits = test_projection == 3 ? 9 : 8;
+  if (test_projection == 2) {
+    out->vbits = 9;
+  } else if (test_projection == 3) {
+    int critical_removed = 0;
+    for (int i = 0; i < n_exclude; i++)
+      if (exclude[i] && strcmp(exclude[i], "c_critical") == 0) {
+        critical_removed = 1;
+        break;
+      }
+    out->vbits = critical_removed ? 9 : 0;
+  } else {
+    out->vbits = 4 + n_exclude;
+  }
+}
+
 /* Add the sections built from the collected records and the environment. */
 static const struct kasld_report *stage_report_sections(void) {
   kasld_report_facts_build(kasld_env.have_uts ? kasld_env.uts.machine : NULL,
@@ -512,7 +553,7 @@ static const struct kasld_report *stage_report_sections(void) {
   kasld_report_discards_build(&wrap_render_discards);
   wrap_render_rep.discards = &wrap_render_discards;
   wrap_render_rep.environment = &kasld_env;
-  kasld_report_hardening_build(&wrap_render_rep, kasld_project_posture,
+  kasld_report_hardening_build(&wrap_render_rep, test_project_posture,
                                &wrap_render_hardening);
   wrap_render_rep.hardening = &wrap_render_hardening;
   return &wrap_render_rep;
@@ -7888,7 +7929,7 @@ static void test_render_hardening_reads_what_it_is_handed(void) {
   report.facts.text_order_conf = CONF_HEURISTIC;
 
   struct hardening_report rep;
-  kasld_report_hardening_build(&report, kasld_project_posture, &rep);
+  kasld_report_hardening_build(&report, test_project_posture, &rep);
   report.hardening = &rep;
   TH_CHECK(rep.lockdown == LOCKDOWN_INTEGRITY);
   TH_CHECK(rep.text_order == TEXT_ORDER_STATIC);
@@ -8921,17 +8962,15 @@ static void test_render_hardening_headline_and_vuln_lines(void) {
   hr_reset_state();
 }
 
-/* Projected posture, leave-one-out framing. With the engine compiled
- * out kasld_project_posture is a stub; kasld_test_projection makes it report an
- * available posture whose entropy grows with the exclude-set size, so the
- * current / ceiling / leave-one-out re-resolutions can be exercised without the
- * resolver. Seeds three suggestion sources, each silencing exactly one
- * component: an inactive sysctl gate, the lockdown suggestion (a succeeded
- * no-fallback lockdown leak), and the world-readable-log suggestion (a
- * succeeded dmesg leak that read a copy every account can read). Checks the
- * report fields, the
- * ceiling union, the per-suggestion forfeit, each renderer's output — and that
- * the default (unavailable) stub suppresses every projected row. */
+/* Projected posture, leave-one-out framing. The stand-in reports a posture
+ * whose entropy grows with the exclude-set size, so the current / ceiling /
+ * leave-one-out re-resolutions can be exercised without the resolver. Seeds
+ * three suggestion sources, each silencing exactly one component: an inactive
+ * sysctl gate, the lockdown suggestion (a succeeded no-fallback lockdown leak),
+ * and the world-readable-log suggestion (a succeeded dmesg leak that read a
+ * copy every account can read). Checks the report fields, the ceiling union,
+ * the per-suggestion forfeit, each renderer's output — and that the default
+ * (unavailable) stub suppresses every projected row. */
 static void test_hardening_projection(void) {
   reset_results();
   reset_comp_logs();
@@ -8978,7 +9017,7 @@ static void test_hardening_projection(void) {
     }
   }
 
-  kasld_test_projection = 1;
+  test_projection = 1;
 
   struct hardening_report rep;
   stage_hardening_report(&rep);
@@ -9029,7 +9068,7 @@ static void test_hardening_projection(void) {
 
   /* Suppressed path: the default (unavailable) stub drops every projected row.
    */
-  kasld_test_projection = 0;
+  test_projection = 0;
   stage_hardening_report(&rep);
   TH_CHECK(rep.has_projection == 0 && rep.lockdown_has_projection == 0 &&
            rep.world_log_has_projection == 0);
@@ -9050,7 +9089,7 @@ static void test_hardening_projection(void) {
 }
 
 /* Projected posture on a base that is never recoverable (the fully-hardened
- * host). The constant stub (kasld_test_projection == 2) reports the same
+ * host). The constant stand-in (test_projection == 2) reports the same
  * entropy regardless of exclusions, so every suggestion silences a real leak
  * yet forfeits 0 guaranteed bits — the "speculative window only" verdict,
  * matching the "guaranteed base already at N bits" anchor. */
@@ -9070,7 +9109,7 @@ static void test_hardening_projection_no_exposure(void) {
   hr_seed_meta(c, "lockdown", "yes");
   hr_seed_meta(c, "discloses", "virtual");
 
-  kasld_test_projection = 2;
+  test_projection = 2;
 
   struct hardening_report rep;
   stage_hardening_report(&rep);
@@ -9093,7 +9132,7 @@ static void test_hardening_projection_no_exposure(void) {
   TH_CHECK(strstr(render_cap, "speculative window only (no guaranteed bits)") !=
            NULL);
 
-  kasld_test_projection = 0;
+  test_projection = 0;
   set_render_mode(OUT_TEXT);
   kasld_env.hardening.lockdown = LOCKDOWN_NONE;
   reset_comp_logs();
@@ -9102,7 +9141,7 @@ static void test_hardening_projection_no_exposure(void) {
 }
 
 /* Projected posture with a recoverable base pinned by ONE leak, plus a second,
- * redundant leak. The set-membership stub (kasld_test_projection == 3) makes
+ * redundant leak. The set-membership stand-in (test_projection == 3) makes
  * the base recoverable (9 bits) only when "c_critical" is silenced. So the gate
  * that silences it is load-bearing (forfeits all 9), while the gate that
  * silences the redundant leak forfeits 0 despite silencing a real leak — the
@@ -9140,7 +9179,7 @@ static void test_hardening_projection_redundant(void) {
   hr_seed_meta(c, "sysctl", "hashed_pointers>=1");
   hr_seed_meta(c, "discloses", "virtual");
 
-  kasld_test_projection = 3;
+  test_projection = 3;
 
   struct hardening_report rep;
   stage_hardening_report(&rep);
@@ -9189,7 +9228,7 @@ static void test_hardening_projection_redundant(void) {
   TH_CHECK(strstr(render_cap,
                   "not required - the rest reach the same posture") != NULL);
 
-  kasld_test_projection = 0;
+  test_projection = 0;
   set_render_mode(OUT_TEXT);
   kasld_env.hardening.kptr_restrict = 0;
   kasld_env.hardening.dmesg_restrict = 0;
@@ -9206,7 +9245,7 @@ static void test_hardening_projection_redundant(void) {
  * candidate survives" and for a window it cannot put a grid on, and the
  * projection used to fold that onto 0 bits -- which the advisor states as a
  * base pinned exactly, the strongest claim it can make, from the least
- * evidence. The uncounted stub (kasld_test_projection == 4) makes the
+ * evidence. The uncounted stand-in (test_projection == 4) makes the
  * projection available while neither axis carries a figure, so the anchor line
  * is withheld and json emits null rather than a number no reader can tell from
  * a pin. */
@@ -9223,7 +9262,7 @@ static void test_hardening_projection_uncounted(void) {
   hr_seed_meta(c, "lockdown", "yes");
   hr_seed_meta(c, "discloses", "virtual");
 
-  kasld_test_projection = 4;
+  test_projection = 4;
 
   struct hardening_report rep;
   stage_hardening_report(&rep);
@@ -9258,7 +9297,7 @@ static void test_hardening_projection_uncounted(void) {
   TH_CHECK(strstr(render_cap, "\"virt_base_entropy_bits\": 0") == NULL);
   TH_CHECK(strstr(render_cap, "\"phys_base_entropy_bits\": 0") == NULL);
 
-  kasld_test_projection = 0;
+  test_projection = 0;
   set_render_mode(OUT_TEXT);
   kasld_env.hardening.kptr_restrict = 0;
   kasld_env.hardening.lockdown = LOCKDOWN_NONE;

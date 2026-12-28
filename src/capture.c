@@ -1045,7 +1045,8 @@ static int result_canonical_cmp(const void *va, const void *vb) {
 /* Collapse same-(type, region, name) records into one. Called by run_phase()
  * once after every component in the phase has finished, so compute_kaslr_info()
  * — and the engine evidence built from results[] — see deduplicated records.
- * The engine itself runs later, in emit_summary(); nothing infers here.
+ * The engine itself runs later, in kasld_resolve_evidence(); nothing infers
+ * here.
  *
  * ORDER-INDEPENDENT: results[] arrives in component completion order, which
  * under the worker pool varies between runs. The pass opens by sorting into a

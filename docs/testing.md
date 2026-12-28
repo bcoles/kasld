@@ -78,7 +78,8 @@ that `make test` builds and runs is `TEST_ALL_BINS` in the Makefile.
 | `test_evidence` | observation store + verdict application | `evidence.c` |
 | `test_engine` | every rule in `src/rules/` over synthetic evidence | engine core + all rules |
 | `test_engine_integration` | the full production rule registry against leak-bearing evidence | engine core + `engine_rules.c` + all rules |
-| `test_kasld` | component discovery and selection, running a component and the progress bar, orchestrator internals (parse, merge, anchor select), the engine→layout projection, the environment gatherer, region_info | `orchestrator.c` / `discover.c` / `runner.c` / `progress.c` / `capture.c` / `discard.c` / `meta.c` / `environment.c` / `region_info.c` under `-DKASLD_TESTING` |
+| `test_resolve` | the captured records as evidence, the three resolutions over them, what the engine set aside, and the posture without a component | `resolve.c` + engine core + `engine_rules.c` + all rules |
+| `test_kasld` | component discovery and selection, running a component and the progress bar, orchestrator internals (parse, merge, anchor select), what the report states from a resolution, the environment gatherer, region_info | `orchestrator.c` / `discover.c` / `runner.c` / `progress.c` / `capture.c` / `discard.c` / `meta.c` / `environment.c` / `region_info.c` / `report_resolution.c` under `-DKASLD_TESTING` |
 | `test_render` | the renderers (text / json / markdown / oneline / hardening / map) and the address-space model the map is drawn from | `render.c` / `render/*.c` / `memmap.c` / `report_facts.c` / `report_components.c` / `report_discards.c` / `report_environment.c` / `report_hardening.c` under `-DKASLD_TESTING` |
 | `test_align` | the text-base floor helpers (`kasld_floor_aligned_suboffset` / `kasld_floor_text_base`) | `api.h` (header-only) |
 | `test_text_order` | the kernel-text ordering classifier (`classify_text_order`) | `text_order.h` (header-only) |
@@ -139,9 +140,10 @@ make test-dmesg-layout
 make test-btf
 ```
 
-`test_kasld` is built with `-DKASLD_TESTING`, which compiles out `main()`, the
-`engine_build_evidence` bridge, and the live engine run. Those — the real
-collect → bridge → resolve → render path — are exercised only by replay (layer 2).
+`test_kasld` is built with `-DKASLD_TESTING`, which compiles out `main()`, and it
+links no engine: a resolution is filled in by hand. `test_resolve` runs the
+bridge and the engine over records filled in by hand. The whole collect → bridge
+→ resolve → render path is exercised only by replay (layer 2).
 
 Compiler / flags: `make test CC=clang`, `CFLAGS=...` as usual. pthread is used
 when available (`HAVE_PTHREAD`), matching the normal build.
@@ -968,9 +970,10 @@ elsewhere, such as a self-built qemu in a non-standard prefix.
 make test-cross        # or: tests/test-cross
 ```
 
-Compiles eighteen suites — `test_engine`, `test_engine_integration`,
-`test_estimate`, `test_report`, `test_kasld`, `test_render`, `test_addr_parse`,
-`test_target_model`, `test_proc_kallsyms`, `test_sysfs_devicetree_memory`,
+Compiles twenty suites — `test_engine`, `test_engine_integration`,
+`test_resolve`, `test_estimate`, `test_report`, `test_kasld`, `test_render`,
+`test_addr_parse`, `test_target_model`, `test_proc_kallsyms`,
+`test_sysfs_devicetree_memory`, `test_sysfs_memory_blocks`,
 `test_arm64_no_seed`, `test_riscv64_no_seed`, `test_kcore`,
 `test_alsa_seq_ext_ptr`, `test_proc_iomem_kernel`, `test_kernel_image`,
 `test_dmesg_mem_sizes` and `test_dmesg_efi_memmap` — with each cross toolchain
@@ -988,7 +991,7 @@ running it on x86_64 alone once let a denominator reach every `KASLR_SUPPORTED 0
 architecture unnoticed.
 
 The engine core and `src/rules/*.c` are compiled once per target and linked into
-both engine binaries; `USE_CCACHE=0` compiles without ccache, which is what CI
+the binaries that run the engine; `USE_CCACHE=0` compiles without ccache, which is what CI
 sets because a fresh runner restores no cache for a hit to come from.
 
 Covers 17 targets: nine 64-bit (aarch64, riscv64, s390x, mips64, mips64el,

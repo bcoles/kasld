@@ -123,7 +123,7 @@ void engine_run_full(struct engine *e, const rule_fn *rules, int n_rules,
  * `floor` are admitted. floor == CONF_BRUTE is exactly engine_run_full. A
  * higher floor (e.g. CONF_INFERRED) yields a window derived purely from >=
  * floor inputs — sound by construction. The engine is floor-agnostic: it does
- * not name these windows; the orchestrator chooses the floors and the policy
+ * not name these windows; resolve.c chooses the floors and the policy
  * names. */
 void engine_run_full_floored(struct engine *e, enum kasld_confidence floor,
                              const rule_fn *rules, int n_rules,

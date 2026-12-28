@@ -174,10 +174,10 @@ run_target() {
     printf 'SKIP  %-30s (%s)\n' "$triple" "$(qemu_unavailable "$qbin")"; echo skip >"$st"; return
   fi
   d="$OUT/$triple"; obj="$d/obj"; sh_obj="$obj/shared"; mkdir -p "$sh_obj"
-  # The engine core and every rule, one object each, shared by the two engine
+  # The engine core and every rule, one object each, shared by the engine
   # binaries below so the rule set is built once per target. engine_rules.c is
-  # the registry and belongs only to the integration binary, so it stays out of
-  # the shared set.
+  # the registry, which test_engine does without, so it stays out of the shared
+  # set.
   for src in $CORE $RULES; do
     compile_obj "$src" "$sh_obj/$(basename "$src" .c).o" || { echo fail >"$st"; return; }
   done
@@ -204,6 +204,10 @@ run_target() {
   compile_obj "$ROOT/tests/test_kasld.c" "$obj/test_kasld.o" -DKASLD_TESTING || { echo fail >"$st"; return; }
   # The renderer unit suite (split from test_kasld); same single-TU model.
   compile_obj "$ROOT/tests/test_render.c" "$obj/test_render.o" -DKASLD_TESTING || { echo fail >"$st"; return; }
+  # Resolving a run: the evidence built from the captured records and the three
+  # resolutions over it, with the full registry linked. What an architecture's
+  # rules conclude from nothing at all differs, and so do its windows.
+  compile_obj "$ROOT/tests/test_resolve.c" "$obj/test_resolve.o" -DKASLD_TESTING || { echo fail >"$st"; return; }
   # The estimate-algebra + honest-top soundness suite (links only estimate.c +
   # quantities.c). Its arch-gated interval_admits() asserts validate each arch's
   # honest-top floor/ceiling on its own arch — dormant on the x86_64 host, live
@@ -261,6 +265,8 @@ run_target() {
   link_bin "$d/test_engine" "$obj/test_engine.o" $sh_obj/*.o || { echo fail >"$st"; return; }
   # shellcheck disable=SC2086  # the shared-object glob is a file list, split intentionally
   link_bin "$d/test_integration" "$obj/test_integration.o" "$obj/engine_rules.o" $sh_obj/*.o || { echo fail >"$st"; return; }
+  # shellcheck disable=SC2086  # the shared-object glob is a file list, split intentionally
+  link_bin "$d/test_resolve" "$obj/test_resolve.o" "$obj/engine_rules.o" $sh_obj/*.o -lpthread || { echo fail >"$st"; return; }
   link_bin "$d/test_kasld" "$obj/test_kasld.o" -lpthread || { echo fail >"$st"; return; }
   link_bin "$d/test_render" "$obj/test_render.o" -lpthread || { echo fail >"$st"; return; }
   link_bin "$d/test_estimate" "$obj/test_estimate.o" "$sh_obj/estimate.o" "$sh_obj/quantities.o" || { echo fail >"$st"; return; }
@@ -274,8 +280,8 @@ run_target() {
     link_bin "$d/$t" "$obj/$t.o" || { echo fail >"$st"; return; }
   done
   ok=1
-  for t in test_engine test_integration test_estimate test_report test_kasld \
-           test_render test_addr_parse test_target_model test_proc_kallsyms \
+  for t in test_engine test_integration test_resolve test_estimate test_report \
+           test_kasld test_render test_addr_parse test_target_model test_proc_kallsyms \
            test_sysfs_devicetree_memory test_sysfs_memory_blocks \
            test_arm64_no_seed \
            test_riscv64_no_seed test_kcore test_alsa_seq_ext_ptr \
@@ -286,7 +292,7 @@ run_target() {
     fi
   done
   if [ "$ok" = 1 ]; then
-    printf 'PASS  %-30s engine + integration + estimate + report + kasld + render + addr_parse + target_model + proc_kallsyms + sysfs_devicetree_memory + sysfs_memory_blocks + arm64_no_seed + riscv64_no_seed + kcore + alsa_seq_ext_ptr + proc_iomem_kernel + kernel_image + dmesg_mem_sizes + dmesg_efi_memmap\n' "$triple"; echo pass >"$st"
+    printf 'PASS  %-30s engine + integration + resolve + estimate + report + kasld + render + addr_parse + target_model + proc_kallsyms + sysfs_devicetree_memory + sysfs_memory_blocks + arm64_no_seed + riscv64_no_seed + kcore + alsa_seq_ext_ptr + proc_iomem_kernel + kernel_image + dmesg_mem_sizes + dmesg_efi_memmap\n' "$triple"; echo pass >"$st"
   else
     echo fail >"$st"
   fi

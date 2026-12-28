@@ -94,7 +94,7 @@
   <!-- Stage: resolved -->
   <rect x="60" y="578" width="270" height="46" rx="7" fill="#e8f5e9" stroke="#2e7d32" stroke-width="1.5"/>
   <text x="76" y="599" class="stage">Resolved estimates (at fixpoint)</text>
-  <text x="76" y="616" class="mono">engine_resolve()</text>
+  <text x="76" y="616" class="mono">kasld_resolve_evidence()</text>
 
   <!-- Seam 6 -->
   <line x1="40" y1="642" x2="392" y2="642" class="seam"/>

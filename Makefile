@@ -372,7 +372,11 @@ REPORT_SRC     := $(SRC_DIR)/report.c
 # that the builder of the quantities links without them.
 FACTS_SRC      := $(SRC_DIR)/report_facts.c $(SRC_DIR)/report_components.c \
                   $(SRC_DIR)/report_discards.c $(SRC_DIR)/report_environment.c \
-                  $(SRC_DIR)/report_hardening.c
+                  $(SRC_DIR)/report_hardening.c $(SRC_DIR)/report_resolution.c
+# The captured records handed to the engine, and the resolutions it reaches over
+# them. Its own translation unit because it is the only one that drives the
+# engine: what reads a resolution links without the engine and its rules.
+RESOLVE_SRC    := $(SRC_DIR)/resolve.c
 # Renderer translation units: one per output mode (text, json, markdown,
 # oneline) plus the SECTION renderers a mode includes rather than replaces
 # (hardening, map). The wildcard means adding either kind (e.g. src/render/
@@ -789,7 +793,8 @@ ORCH_OBJS := $(OBJ_DIR)/orchestrator.o $(OBJ_DIR)/discover.o \
     $(OBJ_DIR)/environment.o $(OBJ_DIR)/render.o $(OBJ_DIR)/report.o \
     $(OBJ_DIR)/report_facts.o $(OBJ_DIR)/report_components.o \
     $(OBJ_DIR)/report_discards.o $(OBJ_DIR)/report_environment.o \
-    $(OBJ_DIR)/report_hardening.o $(OBJ_DIR)/memmap.o \
+    $(OBJ_DIR)/report_hardening.o $(OBJ_DIR)/report_resolution.o \
+    $(OBJ_DIR)/resolve.o $(OBJ_DIR)/memmap.o \
     $(OBJ_DIR)/section_query.o \
     $(RENDER_MODE_OBJS) $(OBJ_DIR)/region_info.o $(ENGINE_OBJS)
 
@@ -819,8 +824,9 @@ TEST_ALL_CFLAGS = $(ALL_CFLAGS) -DKASLD_HERMETIC_PROBE
 TEST_BIN := $(TEST_OBJ_DIR)/test_kasld
 
 # Unit tests of orchestrator internals (parsing, merge, anchor selection,
-# render helpers). The orchestrator's main() and engine hooks are excluded
-# under -DKASLD_TESTING; engine-rule coverage lives in test_engine* below.
+# render helpers). The orchestrator's main() is excluded under -DKASLD_TESTING;
+# running the engine is test_resolve's, and engine-rule coverage lives in
+# test_engine* below.
 # test_kasld.c #includes render.c and each src/render/*.c so the renderer's
 # static helpers (e.g. json_print_escaped, section_consensus) are reachable
 # without exporting them across the public API.
@@ -974,6 +980,13 @@ TEST_INT_BIN := $(TEST_OBJ_DIR)/test_engine_integration
 $(TEST_INT_BIN): $(TEST_DIR)/test_engine_integration.c $(ENGINE_CORE) $(ENGINE_RULES_SRC) $(RULE_SRCS) $(HDRS) | $(TEST_OBJ_DIR)
 	$(call ccv,CCLD,$@)
 	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_engine_integration.c $(ENGINE_CORE) $(ENGINE_RULES_SRC) $(RULE_SRCS) -o $@
+
+# Resolving a run: resolve.c #included, over records filled in by hand and with
+# the full production rule registry linked.
+TEST_RESOLVE_BIN := $(TEST_OBJ_DIR)/test_resolve
+$(TEST_RESOLVE_BIN): $(TEST_DIR)/test_resolve.c $(RESOLVE_SRC) $(REPORT_SRC) $(REGIONS_SRC) $(CAPTURE_SRC) $(DISCARD_SRC) $(DISCOVER_SRC) $(META_SRC) $(RUNNER_SRC) $(PROGRESS_SRC) $(SELF_EXEC_SRC) $(ENGINE_CORE) $(ENGINE_RULES_SRC) $(RULE_SRCS) $(HDRS) | $(TEST_OBJ_DIR)
+	$(call ccv,CCLD,$@)
+	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) $(PTHREAD_CFLAGS) -DKASLD_TESTING -I$(SRC_DIR) $(TEST_DIR)/test_resolve.c $(ENGINE_CORE) $(ENGINE_RULES_SRC) $(RULE_SRCS) $(PTHREAD_LIBS) -o $@
 
 # Component parser test: dmesg_mem_init_kernel_layout's layout-dump parser,
 # exercised by #including the component (its main renamed). No extra link inputs
@@ -1341,6 +1354,7 @@ TEST_ALL_BINS := $(TEST_BIN) \
   $(TEST_KIMG_BIN) \
   $(TEST_ENG_BIN) \
   $(TEST_INT_BIN) \
+  $(TEST_RESOLVE_BIN) \
   $(TEST_DMESG_BIN) \
   $(TEST_BACKTRACE_BIN) \
   $(TEST_BOOTCFG_BIN) \
@@ -1660,17 +1674,14 @@ FUZZ_BINS    := $(addprefix $(FUZZ_OUT)/,$(FUZZ_TARGETS))
 
 # A harness names the parser it drives by #including the source file holding
 # it, so most of the program arrives through that one translation unit. What
-# does not is the estimate lattice, the quantity table, the report builder and
-# the reader of the KASLR state: the orchestrator uses all four, they live in
-# their own objects, and a harness that includes orchestrator.c will not link
-# without them.
-FUZZ_SRCS    := src/estimate.c src/quantities.c src/report.c \
-                src/report_components.c
+# does not is the estimate lattice, the quantity table and the report builder,
+# which the harness over the report model drives from outside.
+FUZZ_SRCS    := src/estimate.c src/quantities.c src/report.c
 
 # Everything a harness could pull in through its #include, plus the headers
 # those read. Prerequisites, not inputs: the sources arrive through the
 # harness's own translation unit, but without naming them here a harness never
-# relinks when one of them changes -- an edit to the orchestrator leaves a stale
+# relinks when one of them changes -- an edit to the parsers leaves a stale
 # binary in place, the guard links nothing, and it passes. That is how a missing
 # object reached CI from a green local run.
 #

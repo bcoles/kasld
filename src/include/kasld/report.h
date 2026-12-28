@@ -448,7 +448,7 @@ struct kasld_resolution_view {
   const int *n_conflicts;                              /* Q__COUNT entries */
 };
 
-/* Build the model from the two resolutions the orchestrator holds: the floored
+/* Build the model from the two resolutions of a run (resolve.h): the floored
  * run (guaranteed) and the all-signals run (likely). `likely.est` may be NULL,
  * in which case every item's likely window is absent. Otherwise each is clamped
  * into the guaranteed one beside it, and is absent where they share nothing. */

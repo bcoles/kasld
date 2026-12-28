@@ -814,9 +814,8 @@ void render_likely_off_by(const struct kasld_report_components *ran) {
 
 /* -------------------------------------------------------------------------
  * Summary renderer: dispatch a fully-computed summary to the chosen format.
- * Pure consumer — resolution (the engine) runs in the orchestrator layer
- * (emit_summary -> compute_kaslr_info) BEFORE this is called, so rendering
- * never drives inference.
+ * Pure consumer — the engine has run, and the report has been built from what
+ * it resolved, BEFORE this is called, so rendering never drives inference.
  * -------------------------------------------------------------------------
  */
 /* The report model for the run being rendered.

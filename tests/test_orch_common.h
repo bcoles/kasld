@@ -1,10 +1,11 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Result-collection helpers shared by the test binaries that #include
-// orchestrator.c directly (test_kasld, test_render). Factored out so the two
-// suites don't keep drifting copies — the same rationale as test_harness.h.
+// Result-collection helpers shared by the test binaries that #include the
+// program's own sources directly (test_kasld, test_render, test_resolve).
+// Factored out so the suites don't keep drifting copies — the same rationale as
+// test_harness.h.
 //
-// MUST be included AFTER "../src/orchestrator.c", "../src/discover.c" and
+// MUST be included AFTER "../src/capture.c", "../src/discover.c" and
 // "../src/runner.c": these reference results[] / num_results / result_init() /
 // MAX_RESULTS / struct result, and write the component table and the run log,
 // each private to the file that holds it.
@@ -14,10 +15,11 @@
 #ifndef KASLD_TEST_ORCH_COMMON_H
 #define KASLD_TEST_ORCH_COMMON_H
 
-/* Helpers shared by the orchestrator tests; each includer uses a subset, so the
- * rest are unused in any one translation unit. */
+/* Each includer uses a subset, so the rest are unused in any one translation
+ * unit. */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wunused-variable"
 
 /* TH_CHECK, and the suite state the helpers below report through.
  * Guarded against double inclusion, so an includer that pulls the
@@ -47,6 +49,10 @@ const struct kasld_builtin_component kasld_builtin_components[] = {
 const int kasld_builtin_component_count =
     (int)(sizeof(kasld_builtin_components) /
           sizeof(kasld_builtin_components[0]));
+
+/* Where modules may lie, for a check that takes it. A test that moves it puts
+ * it back. */
+static struct kasld_module_band module_band = {MODULES_START, MODULES_END};
 
 /* Reset the shared result table to empty + zeroed slots. */
 static void reset_results(void) {

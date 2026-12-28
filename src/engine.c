@@ -321,8 +321,8 @@ void engine_run_full_floored(struct engine *e, enum kasld_confidence floor,
 
 /* The unfiltered run (floor = CONF_BRUTE): every observation is in scope and
  * resolution admits every constraint — the engine's primary "likely" result.
- * A floored run (floor > CONF_BRUTE) is the sound-window computation; the
- * orchestrator owns the policy of which floors to run and what to call them. */
+ * A floored run (floor > CONF_BRUTE) is the sound-window computation; resolve.c
+ * owns the policy of which floors to run and what to call them. */
 void engine_run_full(struct engine *e, const rule_fn *rules, int n_rules,
                      const verdict_fn *vrules, int n_vrules) {
   engine_run_full_floored(e, CONF_BRUTE, rules, n_rules, vrules, n_vrules);
