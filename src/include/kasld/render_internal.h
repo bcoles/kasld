@@ -230,6 +230,22 @@ void render_banner(const struct kasld_environment *env,
 void render_system_config(const struct kasld_environment *env, int replay,
                           const struct kasld_style *st);
 
+/* What the text output says of the run itself. Defined in
+ * src/render/narration.c.
+ *
+ * The short form's opening: the tool, the target, and what is about to run.
+ * `count` is how many components each exclusion holds back, those going to run
+ * being under CEX_NONE. */
+void render_run_header(const struct kasld_environment *env, int replay,
+                       const int count[CEX__COUNT],
+                       const struct kasld_style *st);
+/* The -v flow's line for one component that will not run. */
+void render_held_back(const char *name, enum component_exclusion why);
+/* The short form's close, once every component has ended: how many were killed
+ * after `timeout_secs`, died, or never started, from the execution log. */
+void render_run_endings(const struct component_log *logs, int n_logs,
+                        int timeout_secs, const struct kasld_style *st);
+
 /* The -v flow's account of the evidence, on stderr: the constraints each
  * resolution refused, how many sources stand behind each quantity in the
  * guaranteed one, and what the run discarded. Defined in

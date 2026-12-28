@@ -50,6 +50,7 @@
 #include "../src/render/json.c"
 #include "../src/render/map.c"
 #include "../src/render/markdown.c"
+#include "../src/render/narration.c"
 #include "../src/report.c"
 #include "../src/report_components.c"
 #include "../src/report_environment.c"

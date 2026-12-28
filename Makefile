@@ -378,10 +378,10 @@ FACTS_SRC      := $(SRC_DIR)/report_facts.c $(SRC_DIR)/report_components.c \
 # engine: what reads a resolution links without the engine and its rules.
 RESOLVE_SRC    := $(SRC_DIR)/resolve.c
 # Renderer translation units: one per output mode (text, json, markdown,
-# oneline) plus the SECTION renderers a mode includes rather than replaces
-# (hardening, map). The wildcard means adding either kind (e.g. src/render/
-# yaml.c) needs no Makefile edit; the cross-file glue (shared helpers, entry
-# points) lives in include/kasld/render_internal.h.
+# oneline) plus what a mode includes rather than replaces (diagnostics,
+# hardening, map, narration). The wildcard means adding either kind (e.g.
+# src/render/yaml.c) needs no Makefile edit; the cross-file glue (shared
+# helpers, entry points) lives in include/kasld/render_internal.h.
 RENDER_MODE_SRCS := $(wildcard $(SRC_DIR)/render/*.c)
 RENDER_MODE_OBJS := $(patsubst $(SRC_DIR)/render/%.c,$(OBJ_DIR)/render_%.o,$(RENDER_MODE_SRCS))
 REGIONS_SRC    := $(SRC_DIR)/region_info.c

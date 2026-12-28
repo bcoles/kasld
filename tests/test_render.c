@@ -59,6 +59,7 @@
 #include "../src/render/json.c"
 #include "../src/render/map.c"
 #include "../src/render/markdown.c"
+#include "../src/render/narration.c"
 #include "../src/render/oneline.c"
 #include "../src/render/text.c"
 #include "test_harness.h"
@@ -7017,6 +7018,189 @@ static void test_render_system_config_identity_when_known(void) {
   TH_CHECK(strstr(render_cap, "Container:") != NULL);
 }
 
+/* What the text output says of the run itself. */
+struct narration_case {
+  const struct kasld_environment *env;
+  int replay;
+  int count[CEX__COUNT];
+  int color;
+};
+static void wrap_render_run_header(void *arg) {
+  const struct narration_case *nc = arg;
+  const struct kasld_style st = {.color = nc->color, .unicode = 1};
+  render_run_header(nc->env, nc->replay, nc->count, &st);
+}
+
+/* The header names the tool, the target and what is about to run, and accounts
+ * for every component that will not. */
+static void test_render_run_header(void) {
+  static struct kasld_environment env;
+  struct narration_case nc = {.env = &env, .count = {[CEX_NONE] = 7}};
+#define NARRATION_TITLE                                                        \
+  "KASLD " VERSION "  --  Kernel Address Space Layout Derandomization\n"
+
+  env.have_uts = 1;
+  snprintf(env.uts.release, sizeof(env.uts.release), "9.9.9-test");
+  snprintf(env.uts.machine, sizeof(env.uts.machine), "testarch");
+  capture_stdout(wrap_render_run_header, &nc);
+  TH_CHECK(strcmp(render_cap,
+                  NARRATION_TITLE "Target: testarch / 9.9.9-test\n\n"
+                                  "Running 7 components...\n") == 0);
+
+  /* Every cause at once, in the order the filters apply, and a replay. */
+  nc.replay = 1;
+  nc.count[CEX_SKIP_PATTERN] = 1;
+  nc.count[CEX_LIVE_UNDER_CAPTURE] = 20;
+  nc.count[CEX_EXPERIMENTAL] = 3;
+  capture_stdout(wrap_render_run_header, &nc);
+  TH_CHECK(
+      strcmp(render_cap, NARRATION_TITLE
+             "Target: testarch / 9.9.9-test (replayed capture)\n\n"
+             "Running 7 of 31 components (1 skipped by --skip, 20 not "
+             "replayable from a capture, 3 experimental skipped; use -x to "
+             "enable)...\n") == 0);
+
+  /* The hint belongs to the experimental ones alone. A target that cannot be
+   * named is left out rather than guessed at. */
+  nc.count[CEX_EXPERIMENTAL] = 0;
+  env.have_uts = 0;
+  capture_stdout(wrap_render_run_header, &nc);
+  TH_CHECK(strcmp(render_cap, NARRATION_TITLE
+                  "\nRunning 7 of 28 components (1 skipped by --skip, 20 not "
+                  "replayable from a capture)...\n") == 0);
+
+  /* Nothing left to run is not a scan, and does not read as one. */
+  nc.count[CEX_NONE] = 0;
+  nc.count[CEX_LIVE_UNDER_CAPTURE] = 0;
+  capture_stdout(wrap_render_run_header, &nc);
+  TH_CHECK(strcmp(render_cap, NARRATION_TITLE
+                  "\nStructural baseline: no components ran (1 skipped by "
+                  "--skip)\n") == 0);
+
+  /* Each line that is styled closes what it opens. */
+  env.have_uts = 1;
+  nc.color = 1;
+  capture_stdout(wrap_render_run_header, &nc);
+  const struct kasld_style on = {.color = 1, .unicode = 1};
+  char want[256];
+  snprintf(want, sizeof(want),
+           "%sKASLD " VERSION "%s  --  Kernel Address Space Layout "
+           "Derandomization\n%sTarget: testarch / 9.9.9-test (replayed "
+           "capture)%s\n",
+           style_color(&on, C_BOLD), style_color(&on, C_RESET),
+           style_color(&on, C_DIM), style_color(&on, C_RESET));
+  TH_CHECK(strncmp(render_cap, want, strlen(want)) == 0);
+#undef NARRATION_TITLE
+}
+
+static void wrap_render_held_back(void *arg) {
+  (void)arg;
+  for (int e = CEX_NONE + 1; e < CEX__COUNT; e++)
+    render_held_back("probe", (enum component_exclusion)e);
+}
+
+/* Each cause has its own reason, and none is left blank. */
+static void test_render_held_back(void) {
+  capture_stdout(wrap_render_held_back, NULL);
+  TH_CHECK(strcmp(render_cap,
+                  "[.] skipping probe (matched --skip filter)\n"
+                  "[.] skipping probe (live probe, not replayable under "
+                  "KASLD_SYSROOT)\n"
+                  "[.] skipping probe (experimental; use -x to enable)\n") ==
+           0);
+}
+
+struct endings_case {
+  struct component_log logs[8];
+  int n;
+  int color;
+};
+static void wrap_render_run_endings(void *arg) {
+  const struct endings_case *ec = arg;
+  const struct kasld_style st = {.color = ec->color, .unicode = 1};
+  render_run_endings(ec->logs, ec->n, 30, &st);
+}
+static struct component_log *endings_add(struct endings_case *ec,
+                                         const char *name,
+                                         enum component_outcome how) {
+  struct component_log *cl = &ec->logs[ec->n++];
+  cl->ran = 1;
+  cl->outcome = how;
+  snprintf(cl->name, sizeof(cl->name), "%s", name);
+  return cl;
+}
+
+/* The components that did not end normally are named under how they ended, and
+ * a run in which all of them did says nothing. */
+static void test_render_run_endings(void) {
+  static struct endings_case ec;
+
+  /* An ordinary end is one of these, whatever it found. A slot nothing ran in
+   * is no ending at all, though what it holds reads as one. */
+  memset(&ec, 0, sizeof(ec));
+  endings_add(&ec, "found", OUTCOME_SUCCESS);
+  endings_add(&ec, "empty", OUTCOME_NO_RESULT);
+  endings_add(&ec, "absent", OUTCOME_UNAVAILABLE);
+  endings_add(&ec, "refused", OUTCOME_ACCESS_DENIED);
+  endings_add(&ec, "idle", OUTCOME_CRASHED)->ran = 0;
+  capture_stdout(wrap_render_run_endings, &ec);
+  TH_CHECK(strcmp(render_cap, "\n") == 0);
+
+  /* One of each. */
+  endings_add(&ec, "slow", OUTCOME_TIMEOUT);
+  endings_add(&ec, "faulty", OUTCOME_CRASHED);
+  endings_add(&ec, "unborn", OUTCOME_NOT_STARTED);
+  capture_stdout(wrap_render_run_endings, &ec);
+  TH_CHECK(strcmp(render_cap,
+                  "\n1 component timed out after 30s and was killed (slow)\n"
+                  "1 component died on a signal (faulty)\n"
+                  "1 component could not be started\n\n") == 0);
+
+  /* Up to three names, and a count of the rest. */
+  memset(&ec, 0, sizeof(ec));
+  endings_add(&ec, "slow_a", OUTCOME_TIMEOUT);
+  endings_add(&ec, "bad_a", OUTCOME_CRASHED);
+  endings_add(&ec, "slow_b", OUTCOME_TIMEOUT);
+  endings_add(&ec, "bad_b", OUTCOME_CRASHED);
+  endings_add(&ec, "bad_c", OUTCOME_CRASHED);
+  endings_add(&ec, "slow_c", OUTCOME_TIMEOUT);
+  endings_add(&ec, "bad_d", OUTCOME_CRASHED);
+  endings_add(&ec, "bad_e", OUTCOME_CRASHED);
+  capture_stdout(wrap_render_run_endings, &ec);
+  TH_CHECK(strcmp(render_cap,
+                  "\n3 components timed out after 30s and were killed (slow_a, "
+                  "slow_b, slow_c)\n"
+                  "5 components died on a signal (bad_a, bad_b, bad_c, +2 "
+                  "more)\n\n") == 0);
+
+  /* None that were due to run started, so nothing below was measured. One that
+   * was held back was not due. */
+  memset(&ec, 0, sizeof(ec));
+  endings_add(&ec, "unborn_a", OUTCOME_NOT_STARTED);
+  endings_add(&ec, "unborn_b", OUTCOME_NOT_STARTED);
+  struct component_log *held = endings_add(&ec, "held", OUTCOME_NOT_STARTED);
+  held->ran = 0;
+  held->exclusion = CEX_EXPERIMENTAL;
+  ec.color = 1;
+  const struct kasld_style on = {.color = 1, .unicode = 1};
+  char want[160];
+  snprintf(want, sizeof(want),
+           "\n%s2 components could not be started; the windows below rest on "
+           "no evidence%s\n\n",
+           style_color(&on, C_DIM), style_color(&on, C_RESET));
+  capture_stdout(wrap_render_run_endings, &ec);
+  TH_CHECK(strcmp(render_cap, want) == 0);
+
+  endings_add(&ec, "slow", OUTCOME_TIMEOUT);
+  snprintf(want, sizeof(want),
+           "\n%s1 component timed out after 30s and was killed (slow)%s\n"
+           "%s2 components could not be started%s\n\n",
+           style_color(&on, C_DIM), style_color(&on, C_RESET),
+           style_color(&on, C_DIM), style_color(&on, C_RESET));
+  capture_stdout(wrap_render_run_endings, &ec);
+  TH_CHECK(strcmp(render_cap, want) == 0);
+}
+
 /* A deliberate KASLR opt-out collapses the posture: the kernel sits at its
  * compile-time base and no slot entropy survives. The report says so on all
  * three fields, and the renderers key their headline off them. */
@@ -9879,6 +10063,9 @@ int main(void) {
   RUN(test_build_hardening_report);
   RUN(test_render_system_config_confinement_without_identity);
   RUN(test_render_system_config_identity_when_known);
+  RUN(test_render_run_header);
+  RUN(test_render_held_back);
+  RUN(test_render_run_endings);
   RUN(test_vantage_cap_leaks);
   RUN(test_render_environment_in_every_format);
   RUN(test_render_system_config_names_each_source);

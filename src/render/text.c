@@ -891,11 +891,9 @@ static void layout_render(const struct kasld_style *st) {
 
 static void render_readout(const struct kasld_report *rep,
                            const struct kasld_style *st) {
-  /* Tool + target header is printed by orchestrator.c BEFORE the "Running
-   * N components" line and progress bar - conventional CLI ordering
-   * (header → work → results). The readout starts directly with the
-   * findings so the progress bar is the last thing erased before the
-   * answers appear. */
+  /* The tool and the target are named by render_run_header() before the first
+   * component runs. The readout starts directly with the findings, so the
+   * progress bar is the last thing erased before the answers appear. */
 
   /* Built BEFORE the posture branches, not inside the randomized path: the row
    * model is the one place that decides which resolved quantities the readout

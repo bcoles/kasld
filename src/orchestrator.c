@@ -113,83 +113,6 @@ static void apply_fast_timeout(void) {
  * time. */
 static int parallel_workers = 0;
 
-#ifndef KASLD_TESTING
-/* How many components are going to run: those no filter held back. */
-static int components_due(void) {
-  int n = 0;
-  for (int i = 0; i < component_count(); i++)
-    if (component_at(i)->exclusion == CEX_NONE)
-      n++;
-  return n;
-}
-
-/* Why one component was held back, for the per-component verbose line. */
-static const char *exclusion_reason(enum component_exclusion e) {
-  switch (e) {
-  case CEX_SKIP_PATTERN:
-    return "matched --skip filter";
-  case CEX_LIVE_UNDER_CAPTURE:
-    return "live probe, not replayable under KASLD_SYSROOT";
-  case CEX_EXPERIMENTAL:
-    return "experimental; use -x to enable";
-  case CEX_NONE:
-  case CEX__COUNT:
-    break;
-  }
-  return "";
-}
-
-/* The clause naming one cause in the run banner's parenthetical. A switch and
- * not a table indexed by the enum: a table has to be filled in the enumerator's
- * own order and says nothing when a new value arrives short, where -Wswitch
- * names every mapping that has not been extended. */
-static const char *exclusion_phrase(enum component_exclusion e) {
-  switch (e) {
-  case CEX_SKIP_PATTERN:
-    return "skipped by --skip";
-  case CEX_LIVE_UNDER_CAPTURE:
-    return "not replayable from a capture";
-  case CEX_EXPERIMENTAL:
-    return "experimental skipped";
-  case CEX_NONE:
-  case CEX__COUNT:
-    break;
-  }
-  return "";
-}
-
-/* The run banner's parenthetical: one clause per cause present, in the order
- * the filters apply, or empty when everything runs. Built rather than selected
- * from a fixed set of sentences because the causes combine freely, and a
- * sentence per combination is where the wording drifted -- the count used to
- * be worded neutrally under a capture precisely because one field could not
- * tell two of them apart. The hint that lifts the gate is attached to the
- * experimental clause, that being the cause an operator can undo. */
-static void exclusion_summary(char *buf, size_t n) {
-  int count[CEX__COUNT] = {0};
-  size_t used = 0;
-  int gated = 0;
-
-  buf[0] = '\0';
-  for (int i = 0; i < component_count(); i++)
-    count[component_at(i)->exclusion]++;
-  for (int e = CEX_NONE + 1; e < CEX__COUNT; e++) {
-    int w;
-    if (count[e] == 0)
-      continue;
-    w = snprintf(buf + used, n - used, "%s%d %s", used ? ", " : "", count[e],
-                 exclusion_phrase((enum component_exclusion)e));
-    if (w < 0 || (size_t)w >= n - used)
-      return; /* buf holds what fit, NUL-terminated by snprintf */
-    used += (size_t)w;
-    if (e == CEX_EXPERIMENTAL)
-      gated = 1;
-  }
-  if (gated)
-    snprintf(buf + used, n - used, "; use -x to enable");
-}
-#endif /* !KASLD_TESTING */
-
 /* -------------------------------------------------------------------------
  * Pre-computation: what the arch settles before anything is observed
  * -------------------------------------------------------------------------
@@ -619,103 +542,6 @@ static int apply_opt(const struct opt *o, int *i, int argc, char *argv[]) {
   return o->set(val);
 }
 
-/* Abnormal-termination reports.
- *
- * Name the components that did not reap normally, so a run carrying a kill or
- * a fault is distinguishable from a clean one in the report itself rather than
- * only in the run narration the progress bar scrolls past. Silent when every
- * component was reaped normally. Names beyond the first three fold into a
- * count, the same way leak provenance does.
- *
- * Subdued rather than coloured as a caution: neither ending costs soundness,
- * only coverage. Only whole lines a component emitted before it died are read,
- * so one that ends early contributes fewer observations and the resolved
- * windows come back wider -- never wrong. A warning colour here would rank a
- * note about this tool's own run alongside the findings, and imply the values
- * above it are suspect. */
-#define OUTCOME_NAMES_SHOWN 3
-
-/* Collect the names of components that reached `want`, up to `max` of them.
- * Returns the total, which may exceed what was stored. A caller wanting only
- * the total passes a `max` of 0, and `names` is then never written. */
-static int collect_outcome_names(enum component_outcome want,
-                                 const char **names, int max, int *shown) {
-  const struct component_log *logs = component_logs();
-  int n = 0;
-  *shown = 0;
-  for (int i = 0; i < component_count(); i++) {
-    if (!logs[i].ran || logs[i].outcome != want)
-      continue;
-    if (*shown < max)
-      names[(*shown)++] = logs[i].name;
-    n++;
-  }
-  return n;
-}
-
-/* Print the trailing "(a, b, c, +N more)" once the sentence before it is
- * written. */
-static void print_outcome_names(const char **names, int shown, int n) {
-  for (int i = 0; i < shown; i++)
-    printf("%s%s", i ? ", " : "", names[i]);
-  if (n > shown)
-    printf(", +%d more", n - shown);
-  printf(")%s\n", c(C_RESET));
-}
-
-/* Components the orchestrator killed for outrunning the timeout. */
-/* Returns whether anything was reported, so the caller can space the block
- * without emitting a separator for a report that is not there. */
-static int report_killed_components(void) {
-  const char *names[OUTCOME_NAMES_SHOWN];
-  int shown, n = collect_outcome_names(OUTCOME_TIMEOUT, names,
-                                       OUTCOME_NAMES_SHOWN, &shown);
-  if (n == 0)
-    return 0;
-
-  printf("%s%d component%s timed out after %ds and %s killed (", c(C_DIM), n,
-         n == 1 ? "" : "s", component_timeout, n == 1 ? "was" : "were");
-  print_outcome_names(names, shown, n);
-  return 1;
-}
-
-/* Components that died on a signal. Named rather than left to the tally
- * because a fault is reproducible: which component died is the whole of the
- * report. */
-static int report_crashed_components(void) {
-  const char *names[OUTCOME_NAMES_SHOWN];
-  int shown, n = collect_outcome_names(OUTCOME_CRASHED, names,
-                                       OUTCOME_NAMES_SHOWN, &shown);
-  if (n == 0)
-    return 0;
-
-  printf("%s%d component%s died on a signal (", c(C_DIM), n, n == 1 ? "" : "s");
-  print_outcome_names(names, shown, n);
-  return 1;
-}
-
-/* Components whose execve never succeeded. Counted rather than named: a failed
- * exec is a property of the host, so it takes every component identically and
- * the list would be the whole set. What the reader needs is that the run had
- * nothing to work from — the windows below are this architecture's defaults,
- * not a measurement — and the count says exactly that. */
-static int report_not_started_components(void) {
-  int shown;
-  int n = collect_outcome_names(OUTCOME_NOT_STARTED, NULL, 0, &shown);
-  if (n == 0)
-    return 0;
-
-  /* Measured against the components that were GOING to run, not against every
-   * one discovered: a filter excludes some on most hosts, so comparing with the
-   * discovered total withholds the sentence in exactly the run that needs it.
-   */
-  printf("%s%d component%s could not be started%s%s\n", c(C_DIM), n,
-         n == 1 ? "" : "s",
-         n == components_due() ? "; the windows below rest on no evidence" : "",
-         c(C_RESET));
-  return 1;
-}
-
 /* Resolve what the components stated, build the report from it and hand that to
  * the renderer. The one place any of the three is asked for: the renderer reads
  * a finished report, and what builds the report takes the resolutions as they
@@ -987,78 +813,54 @@ static void choose_components(void) {
   if (verbose && plain_output()) {
     for (int i = 0; i < component_count(); i++) {
       const struct component *held = component_at(i);
-      if (held->exclusion == CEX_NONE)
-        continue;
-      printf("[.] skipping %s (%s)\n", held->name,
-             exclusion_reason(held->exclusion));
+      if (held->exclusion != CEX_NONE)
+        render_held_back(held->name, held->exclusion);
     }
   }
 }
 
-/* Tool and target header, and what is about to run. Printed before the first
- * component so the reader knows what is running and against what host before
- * the progress bar starts (header → work → results). The readout that follows
- * the progress bar omits this block; see render_readout(). */
-static void print_run_header(void) {
-  const int due = components_due();
-
-  printf("%sKASLD %s%s  --  Kernel Address Space Layout Derandomization\n",
-         c(C_BOLD), VERSION, c(C_RESET));
-  const char *replayed =
-      kasld_fact_source() == KASLD_FACTS_CAPTURE ? " (replayed capture)" : "";
-  struct utsname u;
-  if (kasld_uname(&u) == 0)
-    printf("%sTarget: %s / %s%s%s\n", c(C_DIM), u.machine, u.release, replayed,
-           c(C_RESET));
-  printf("\n");
-
-  progress_begin(due > 0 ? due : component_count(), &out_style);
-  char why[160];
-  exclusion_summary(why, sizeof(why));
-  /* "N of M" rather than a bare N: the counts in the parenthetical are
-   * excluded from N, so a bare count reads either way. */
-  if (due == 0)
-    /* Every discovered component was held back, so the result below is the
-     * engine's leak-free structural inference rather than a scan. The
-     * parenthetical names which filters emptied the set: the three causes
-     * need different responses. A component directory that is missing or
-     * empty cannot reach here -- discover_components() fails the run before
-     * any output. */
-    printf("Structural baseline: no components ran%s%s%s\n", why[0] ? " (" : "",
-           why, why[0] ? ")" : "");
-  else if (why[0])
-    printf("Running %d of %d components (%s)...\n", due, component_count(),
-           why);
-  else
-    printf("Running %d components...\n", due);
-  fflush(stdout);
+/* How many of the discovered components each exclusion holds back. Those going
+ * to run are counted under CEX_NONE. */
+static void count_exclusions(int count[CEX__COUNT]) {
+  memset(count, 0, sizeof(*count) * CEX__COUNT);
+  for (int i = 0; i < component_count(); i++)
+    count[component_at(i)->exclusion]++;
 }
 
-/* What the run narration ends with, and which components did not reap normally.
- *
- * One blank separates the narration from what follows it. The reports are
- * usually absent, and bracketing them with a separator each printed two blank
- * lines whenever they were -- the trailing one belongs to the reports, not to
- * the gap. */
-static void print_run_endings(void) {
-  int reported;
+/* Say what is about to run and against what, then start the progress bar: the
+ * reader knows both before the first component does (header → work → results).
+ * The readout that follows the bar omits this block; see render_readout(). */
+static void begin_short_form(void) {
+  int count[CEX__COUNT];
+
+  count_exclusions(count);
+  render_run_header(&kasld_env, kasld_fact_source() == KASLD_FACTS_CAPTURE,
+                    count, &out_style);
+  fflush(stdout);
+  progress_begin(count[CEX_NONE], &out_style);
+}
+
+/* Retire the bar, then say which components did not end normally. */
+static void end_short_form(void) {
   progress_finish();
-  printf("\n");
-  reported = report_killed_components();
-  reported |= report_crashed_components();
-  reported |= report_not_started_components();
-  if (reported)
-    printf("\n");
+  render_run_endings(component_logs(), component_count(), component_timeout,
+                     &out_style);
 }
 
 /* Whether components were due to run and none of them ever started. The windows
  * are the architecture's defaults then rather than a measurement, so the run is
  * not the "no leak produced a result" of exit 1. */
 static int none_started(void) {
-  const int due = components_due();
-  int shown;
-  return due > 0 &&
-         collect_outcome_names(OUTCOME_NOT_STARTED, NULL, 0, &shown) == due;
+  const struct component_log *logs = component_logs();
+  int due = 0;
+  for (int i = 0; i < component_count(); i++) {
+    if (component_at(i)->exclusion != CEX_NONE)
+      continue;
+    if (!logs[i].ran || logs[i].outcome != OUTCOME_NOT_STARTED)
+      return 0;
+    due++;
+  }
+  return due > 0;
 }
 
 /* The status of a run that was a valid scan: 0 where it found what was asked
@@ -1143,14 +945,14 @@ int main(int argc, char *argv[]) {
     return 2;
   choose_components();
   if (short_form)
-    print_run_header();
+    begin_short_form();
 
   /* Before the first component: what the arch settles at compile time goes in
    * while the table is empty and cannot be crowded out of it. */
   seed_arch_kaslr_facts();
   run_components(&settings);
   if (short_form)
-    print_run_endings();
+    end_short_form();
 
   /* The KASLR default-window analysis and, with -H, the hardening assessment
    * are meaningful even with zero leaks — a hardened host that yields nothing
