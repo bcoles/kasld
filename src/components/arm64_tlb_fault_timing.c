@@ -488,7 +488,7 @@ int main(int argc, char **argv) {
   unsigned long scan_start, span, top;
   unsigned long addr, edge = 0, base, extent_mb = 0;
   double mapped_ref, unmapped_ref, sep, budget, started, now;
-  double last_report;
+  double last_report, slot_us;
   unsigned long long slots, scanned = 0;
   int run = 0, holes = 0, attempt;
 
@@ -650,8 +650,23 @@ int main(int argc, char **argv) {
   slots = ((unsigned long long)(top - scan_start)) / SCAN_STEP;
 
   budget = budget_ms / 1000.0;
-  kasld_info("scanning %llu slots of %lu MiB from 0x%016lx, budget %.0fs",
-             slots, SCAN_STEP >> 20, scan_start, budget);
+
+  /* What the window costs at the fault time just measured, stated before the
+   * scan commits to it. A wide paging mode puts the whole window far outside
+   * any default: a VA_BITS=48 board carries 50 million slots where a 39-bit one
+   * carries 97 thousand, and the scan then covers a fraction of it and reports
+   * only that it ran out of time.
+   *
+   * The figure is a floor. unmapped_ref is a minimum over iterations, and the
+   * clock reads bracketing each fault sit outside the interval it measures, so
+   * the true cost is higher: a window this puts beyond the budget cannot fit
+   * inside it. Where it does, the figure is the budget that would cover the
+   * window, which is what -t sets. */
+  slot_us = ITERS_SCAN * unmapped_ref / 1000.0;
+  kasld_info("scanning %llu slots of %lu MiB from 0x%016lx, budget %.0fs, "
+             "estimated %.0fs at %.1fus/slot",
+             slots, SCAN_STEP >> 20, scan_start, budget,
+             (double)slots * slot_us / 1e6, slot_us);
 
   started = now_ns();
   last_report = started;
