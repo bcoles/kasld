@@ -55,7 +55,7 @@ ORCH="$SRC/orchestrator.c"
 LEDGER="$SRC/discard.c"
 SECTION="$SRC/report_discards.c"
 JSON="$SRC/render/json.c"
-CAP_SITES="$SRC/orchestrator.c $SRC/discover.c $SRC/capture.c"
+CAP_SITES="$SRC/orchestrator.c $SRC/discover.c $SRC/runner.c $SRC/capture.c"
 
 if [ -t 1 ] || [ -n "${KASLD_COLOR:-}" ]; then
   RED=$(printf '\033[31m')

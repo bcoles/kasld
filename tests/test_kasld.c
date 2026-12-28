@@ -29,9 +29,11 @@
 #include "../src/discover.c"
 #include "../src/meta.c"
 #include "../src/orchestrator.c"
-/* The component child's exec path, which orchestrator.c reaches between fork
- * and exec. A translation unit of its own in the program, so this one names it
- * beside the orchestrator that calls it. */
+#include "../src/progress.c"
+#include "../src/runner.c"
+/* The component child's exec path, which runner.c reaches between fork and
+ * exec. A translation unit of its own in the program, so this one names it
+ * beside the runner that calls it. */
 #include "../src/self_exec.c"
 #pragma GCC diagnostic pop
 /* The engine's value model, after orchestrator.c so its feature-test
@@ -1133,14 +1135,23 @@ static int emit_mitigation_nogate_helper(void) {
   return 0;
 }
 
+/* How the lines the tests hand over are reported: neither shown nor kept, until
+ * a test says otherwise. */
+static struct runner_options reporting;
+
+/* Hand one whole line of component output to the reader. */
+static int take_line(struct component_log *log,
+                     const struct capture_source *src, const char *line) {
+  const struct component_run run = {.log = log, .src = src, .opts = &reporting};
+  return handle_component_line(&run, LINE_WHOLE, line, strlen(line));
+}
+
 /* An `R` disposition line is parsed onto the per-component log (always, not
  * only under --verbose) and tags no address record; the typed emitters return
  * the exit code the category implies and round-trip through the parser;
  * malformed dispositions leave the category at DISP_NONE; a wire result line
  * tags a record and leaves the disposition empty. */
 static void test_disposition_capture(void) {
-  int saved_v = verbose;
-  verbose = 0;
   char buf[512];
   struct component_log cl;
   /* Each case starts from a cleared log, so one source serves for all. */
@@ -1151,7 +1162,7 @@ static void test_disposition_capture(void) {
            KASLD_EXIT_UNAVAILABLE);
   TH_CHECK(strcmp(buf, "R cat=mitigation gate=kpti msg=\"KPTI enabled\"") == 0);
   memset(&cl, 0, sizeof(cl));
-  TH_CHECK(handle_component_line(&cl, &src, LINE_WHOLE, buf, strlen(buf)) == 0);
+  TH_CHECK(take_line(&cl, &src, buf) == 0);
   TH_CHECK(cl.disposition.category == DISP_MITIGATION);
   TH_CHECK(strcmp(cl.disposition.gate, "kpti") == 0);
   TH_CHECK(strcmp(cl.disposition.message, "KPTI enabled") == 0);
@@ -1160,7 +1171,7 @@ static void test_disposition_capture(void) {
   TH_CHECK(capture_helper(emit_absent_helper, buf, sizeof(buf)) ==
            KASLD_EXIT_UNAVAILABLE);
   memset(&cl, 0, sizeof(cl));
-  handle_component_line(&cl, &src, LINE_WHOLE, buf, strlen(buf));
+  take_line(&cl, &src, buf);
   TH_CHECK(cl.disposition.category == DISP_ABSENT);
   TH_CHECK(cl.disposition.gate[0] == '\0');
   TH_CHECK(strcmp(cl.disposition.message, "not an Intel CPU") == 0);
@@ -1168,7 +1179,7 @@ static void test_disposition_capture(void) {
   /* inconclusive: exit 0. */
   TH_CHECK(capture_helper(emit_inconclusive_helper, buf, sizeof(buf)) == 0);
   memset(&cl, 0, sizeof(cl));
-  handle_component_line(&cl, &src, LINE_WHOLE, buf, strlen(buf));
+  take_line(&cl, &src, buf);
   TH_CHECK(cl.disposition.category == DISP_INCONCLUSIVE);
 
   /* mitigation with no gate: emitter prints nothing (bug), and a hand-built
@@ -1178,20 +1189,20 @@ static void test_disposition_capture(void) {
   TH_CHECK(buf[0] == '\0');
   memset(&cl, 0, sizeof(cl));
   const char *nogate = "R cat=mitigation msg=\"x\"";
-  handle_component_line(&cl, &src, LINE_WHOLE, nogate, strlen(nogate));
+  take_line(&cl, &src, nogate);
   TH_CHECK(cl.disposition.category == DISP_NONE);
 
   /* Unknown category is dropped. */
   memset(&cl, 0, sizeof(cl));
   const char *bogus = "R cat=bogus msg=\"x\"";
-  handle_component_line(&cl, &src, LINE_WHOLE, bogus, strlen(bogus));
+  take_line(&cl, &src, bogus);
   TH_CHECK(cl.disposition.category == DISP_NONE);
 
   /* A `gate=`/`cat=` substring inside the quoted message is not mistaken for a
    * field: fields come from parsed keys, so message text supplies none. */
   memset(&cl, 0, sizeof(cl));
   const char *tricky = "R cat=absent msg=\"weird cat=x gate=y text\"";
-  handle_component_line(&cl, &src, LINE_WHOLE, tricky, strlen(tricky));
+  take_line(&cl, &src, tricky);
   TH_CHECK(cl.disposition.category == DISP_ABSENT);
   TH_CHECK(cl.disposition.gate[0] == '\0');
   TH_CHECK(strcmp(cl.disposition.message, "weird cat=x gate=y text") == 0);
@@ -1200,10 +1211,8 @@ static void test_disposition_capture(void) {
   reset_results();
   memset(&cl, 0, sizeof(cl));
   TH_CHECK(capture_helper(emit_base_helper, buf, sizeof(buf)) == 1);
-  TH_CHECK(handle_component_line(&cl, &src, LINE_WHOLE, buf, strlen(buf)) == 1);
+  TH_CHECK(take_line(&cl, &src, buf) == 1);
   TH_CHECK(cl.disposition.category == DISP_NONE);
-
-  verbose = saved_v;
 }
 
 /* The disposition parser commits only a record it has fully validated, and is
@@ -1212,8 +1221,6 @@ static void test_disposition_capture(void) {
  * check-component-output stops a component hand-writing one — so these hold the
  * parser to its own contract rather than relying on either of those. */
 static void test_disposition_rejects_malformed(void) {
-  int saved_v = verbose;
-  verbose = 0;
   const struct capture_source src = {0, "c", "timing"};
   struct component_log cl;
 
@@ -1222,10 +1229,10 @@ static void test_disposition_rejects_malformed(void) {
    * on every component honouring that. */
   memset(&cl, 0, sizeof(cl));
   const char *good = "R cat=mitigation gate=kpti msg=\"KPTI active\"";
-  handle_component_line(&cl, &src, LINE_WHOLE, good, strlen(good));
+  take_line(&cl, &src, good);
   TH_CHECK(cl.disposition.category == DISP_MITIGATION);
   const char *junk = "R garbage with no category at all";
-  handle_component_line(&cl, &src, LINE_WHOLE, junk, strlen(junk));
+  take_line(&cl, &src, junk);
   TH_CHECK(cl.disposition.category == DISP_MITIGATION); /* survived */
   TH_CHECK(strcmp(cl.disposition.gate, "kpti") == 0);
 
@@ -1243,7 +1250,7 @@ static void test_disposition_rejects_malformed(void) {
   };
   for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
     memset(&cl, 0, sizeof(cl));
-    handle_component_line(&cl, &src, LINE_WHOLE, bad[i], strlen(bad[i]));
+    take_line(&cl, &src, bad[i]);
     TH_CHECK(cl.disposition.category == DISP_NONE);
   }
 
@@ -1254,7 +1261,7 @@ static void test_disposition_rejects_malformed(void) {
   int n = snprintf(big, sizeof(big), "R cat=mitigation gate=");
   memset(big + n, 'G', DISP_GATE_LEN);
   big[n + DISP_GATE_LEN] = '\0';
-  handle_component_line(&cl, &src, LINE_WHOLE, big, strlen(big));
+  take_line(&cl, &src, big);
   TH_CHECK(cl.disposition.category == DISP_NONE);
 
   memset(&cl, 0, sizeof(cl));
@@ -1262,26 +1269,24 @@ static void test_disposition_rejects_malformed(void) {
   memset(big + n, 'M', DISP_MSG_LEN);
   big[n + DISP_MSG_LEN] = '"';
   big[n + DISP_MSG_LEN + 1] = '\0';
-  handle_component_line(&cl, &src, LINE_WHOLE, big, strlen(big));
+  take_line(&cl, &src, big);
   TH_CHECK(cl.disposition.category == DISP_NONE);
 
   /* Well-formed records still parse, including a message carrying text that
    * looks like other fields, and fields given in either order. */
   memset(&cl, 0, sizeof(cl));
   const char *tricky = "R cat=absent msg=\"weird cat=x gate=y text\"";
-  handle_component_line(&cl, &src, LINE_WHOLE, tricky, strlen(tricky));
+  take_line(&cl, &src, tricky);
   TH_CHECK(cl.disposition.category == DISP_ABSENT);
   TH_CHECK(cl.disposition.gate[0] == '\0');
   TH_CHECK(strcmp(cl.disposition.message, "weird cat=x gate=y text") == 0);
 
   memset(&cl, 0, sizeof(cl));
   const char *reordered = "R msg=\"m\" gate=kpti cat=mitigation";
-  handle_component_line(&cl, &src, LINE_WHOLE, reordered, strlen(reordered));
+  take_line(&cl, &src, reordered);
   TH_CHECK(cl.disposition.category == DISP_MITIGATION);
   TH_CHECK(strcmp(cl.disposition.gate, "kpti") == 0);
   TH_CHECK(strcmp(cl.disposition.message, "m") == 0);
-
-  verbose = saved_v;
 }
 
 /* =========================================================================
@@ -2590,9 +2595,10 @@ static void test_module_band_follows_page_offset(void) {
   }
 #elif !MODULES_MAY_TRACK_TEXT
   /* A fixed band does not move with the linear map, and must not be touched.
-   * Not asked of an arch whose band MAY track the image: there the band is kept
-   * static only while the arrangement is unestablished, which is a different
-   * property from being fixed and is not what this case is checking. */
+   * Not asked of an arch whose band MAY track the image: there the band is
+   * kept static only while the arrangement is unestablished, which is a
+   * different property from being fixed and is not what this case is checking.
+   */
   TH_CHECK(band.lo == (unsigned long)MODULES_START);
   TH_CHECK(band.hi == (unsigned long)MODULES_END);
 #endif
@@ -2604,7 +2610,7 @@ static void test_module_band_follows_page_offset(void) {
  * The bar only draws when stderr is a TTY, so a live run is the only place it
  * is ever seen — and every defect in it (a stale tail left by a narrower
  * frame, an in-flight counter that could only count down) built cleanly and
- * passed every architecture. These drive progress_paint() and the in-flight
+ * passed every architecture. These drive bar_paint() and the in-flight
  * accounting directly and read back what was written.
  * ========================================================================= */
 
@@ -2665,26 +2671,34 @@ static size_t replay_tty_line(const char *in, char *out, size_t outsz) {
   return len;
 }
 
+/* Start a bar as the program does, but drawn whatever stderr is. */
+static void bar_for(int total) {
+  static const struct kasld_style plain;
+  memset(&progress, 0, sizeof(progress));
+  progress_begin(total, &plain);
+  progress.drawn = 1;
+}
+
 static int pb_wide_width, pb_narrow_width;
 
 /* A frame with an in-flight figure is wider than one without. */
 static void pb_paint_wide_then_narrow(void) {
-  progress_paint(5, 10, 3);
-  pb_wide_width = progress_width;
-  progress_paint(6, 10, 0);
-  pb_narrow_width = progress_width;
+  progress.done = 5, progress.inflight = 3;
+  bar_paint();
+  pb_wide_width = progress.width;
+  progress.done = 6, progress.inflight = 0;
+  bar_paint();
+  pb_narrow_width = progress.width;
 }
 
 /* \r rewinds the cursor but clears nothing, so a frame narrower than the one
- * it replaces leaves the old frame's tail on screen; progress_erase() then
- * blanks only the NEW (shorter) width and the tail survives the bar. The frame
- * has to blank the difference itself, so that the recorded progress_width is
- * always the full extent of what is visible. */
+ * it replaces leaves the old frame's tail on screen; bar_erase() then blanks
+ * only the NEW (shorter) width and the tail survives the bar. The frame
+ * has to blank the difference itself, so that the recorded width is always the
+ * full extent of what is visible. */
 static void test_progress_paint_no_stale_tail(void) {
   char raw[1024], line[256];
-  progress_width = 0;
-  progress_live = 0;
-  clock_gettime(CLOCK_MONOTONIC, &progress_start);
+  bar_for(10);
 
   capture_stderr(pb_paint_wide_then_narrow, raw, sizeof(raw));
 
@@ -2692,59 +2706,93 @@ static void test_progress_paint_no_stale_tail(void) {
   TH_CHECK(pb_wide_width > pb_narrow_width);
   size_t visible = replay_tty_line(raw, line, sizeof(line));
   /* What is on screen is what the bar thinks it drew — no stale tail beyond
-   * the width progress_erase() will blank. */
+   * the width bar_erase() will blank. */
   TH_CHECK(visible == (size_t)pb_narrow_width);
   /* And the surviving text is the new frame, not a splice of both. */
   TH_CHECK(strstr(line, "running") == NULL);
   TH_CHECK(line[0] == '[');
+  memset(&progress, 0, sizeof(progress));
 }
 
 /* The in-flight count is claimed by progress_enter_component() and released by
- * progress_update(). progress_update() runs on EVERY path, including the
- * sequential phases that never touch the worker pool, so the claim has to sit
- * beside the call rather than beside the pool slot — otherwise the sequential
- * phase releases what it never claimed, the count floors at zero and stays
- * there for the rest of the run. */
+ * progress_leave_component(), on EVERY path that runs a component, including
+ * the sequential phases — a release without its claim floors the count at zero
+ * and leaves it there for the rest of the run. */
 static void test_progress_inflight_balances(void) {
-  int sv_quiet = quiet;
-  int sv_done = progress_done, sv_painted = progress_painted;
-  int sv_total = progress_total;
-
-  /* Isolate the accounting: quiet returns progress_update() immediately after
-   * the count, so the assertions hold whether or not stderr is a TTY. */
-  quiet = 1;
-  progress_inflight = 0;
-  progress_done = 0;
-  progress_painted = 0;
-  progress_total = 8;
+  memset(&progress, 0,
+         sizeof(progress)); /* never begun, so counting without drawing */
 
   /* Parallel phase: two components claimed at once, both reaped. */
   progress_enter_component();
   progress_enter_component();
-  TH_CHECK(progress_inflight == 2);
-  progress_update();
-  TH_CHECK(progress_inflight == 1);
-  progress_update();
-  TH_CHECK(progress_inflight == 0);
+  TH_CHECK(progress.inflight == 2);
+  progress_leave_component();
+  TH_CHECK(progress.inflight == 1);
+  progress_leave_component();
+  TH_CHECK(progress.inflight == 0);
 
   /* Sequential phase: claim and release strictly alternating. The claim must
    * register here too, and the pair must return to zero. */
   for (int i = 0; i < 3; i++) {
     progress_enter_component();
-    TH_CHECK(progress_inflight == 1);
-    progress_update();
-    TH_CHECK(progress_inflight == 0);
+    TH_CHECK(progress.inflight == 1);
+    progress_leave_component();
+    TH_CHECK(progress.inflight == 0);
   }
 
   /* An unmatched release never drives the count negative. */
-  progress_update();
-  TH_CHECK(progress_inflight == 0);
-  TH_CHECK(progress_done == 6);
+  progress_leave_component();
+  TH_CHECK(progress.inflight == 0);
+  TH_CHECK(progress.done == 6);
+  TH_CHECK(!progress.live);
+  memset(&progress, 0, sizeof(progress));
+}
 
-  quiet = sv_quiet;
-  progress_done = sv_done;
-  progress_painted = sv_painted;
-  progress_total = sv_total;
+static void pb_first_of_two(void) {
+  progress_tick(); /* no frame yet, so nothing to repaint */
+  progress_enter_component();
+  progress_enter_component();
+  progress_leave_component();
+}
+static void pb_note(void) { progress_note("[-] %s", "a message"); }
+static void pb_frame_then_note(void) {
+  progress_tick();
+  pb_note();
+}
+
+/* A message takes the bar's line, and the bar comes back under it as it was. A
+ * finished bar leaves nothing behind, and a late tick does not bring it back.
+ */
+static void test_progress_note_keeps_the_bar(void) {
+  char raw[1024], line[256];
+  bar_for(2);
+
+  capture_stderr(pb_first_of_two, raw, sizeof(raw));
+  replay_tty_line(raw, line, sizeof(line));
+  TH_CHECK(strncmp(raw, "\r[", 2) == 0);
+  TH_CHECK(strstr(line, "50%  1/2  1 running") != NULL);
+
+  capture_stderr(pb_frame_then_note, raw, sizeof(raw));
+  char *nl = strchr(raw, '\n');
+  TH_CHECK(nl != NULL);
+  if (nl) {
+    replay_tty_line(nl + 1, line, sizeof(line));
+    TH_CHECK(strstr(line, "50%  1/2  1 running") != NULL);
+    *nl = '\0';
+    TH_CHECK(replay_tty_line(raw, line, sizeof(line)) ==
+             strlen("[-] a message"));
+    TH_CHECK(strcmp(line, "[-] a message") == 0);
+  }
+
+  capture_stderr(progress_finish, raw, sizeof(raw));
+  TH_CHECK(replay_tty_line(raw, line, sizeof(line)) == 0);
+  capture_stderr(progress_tick, raw, sizeof(raw));
+  TH_CHECK(raw[0] == '\0');
+
+  /* With no bar, a message is a line and nothing more. */
+  capture_stderr(pb_note, raw, sizeof(raw));
+  TH_CHECK(strcmp(raw, "[-] a message\n") == 0);
+  memset(&progress, 0, sizeof(progress));
 }
 
 /* -------------------------------------------------------------------------
@@ -2850,6 +2898,130 @@ static void check_selected(void) {
 
 static void test_selection_gives_the_first_reason(void) {
   with_empty_table(check_selected);
+}
+
+/* Components as an operator's own directory supplies them: scripts, which are
+ * run as they stand whatever architecture this test was built for. */
+static const struct {
+  const char *name, *body;
+} stubs[] = {
+    {"asks_leave", "exit 77\n"},
+    {"dies", "kill -KILL $$\n"},
+    {"finds_ram", "echo 'P ram pos=base conf=parsed lo=0x100000'\n"
+                  "echo 'a remark'\n"},
+    {"finds_ram_too", "echo 'P ram pos=base conf=parsed lo=0x100000'\n"},
+    {"hangs", "sleep 20 &\nexec sleep 20\n"},
+    {"is_skipped", "echo 'P ram pos=base conf=parsed lo=0x200000'\n"},
+};
+#define N_STUBS (sizeof(stubs) / sizeof(stubs[0]))
+
+static void run_as_asked(void) { run_components(&reporting); }
+
+static const struct component_log *log_of(const char *name) {
+  return &component_logs()[component_slot(name)];
+}
+
+/* Run the stubs with `asked`, from an empty log and store. */
+static void run_stubs(struct runner_options asked, char *err, size_t errsz) {
+  for (int i = 0; i < component_count(); i++) {
+    for (int l = 0; l < comp_logs[i].num_lines; l++)
+      free(comp_logs[i].lines[l]);
+    free(comp_logs[i].lines);
+  }
+  reset_results();
+  reset_comp_logs();
+  reporting = asked;
+  capture_stderr(run_as_asked, err, errsz);
+}
+
+static void check_run(void) {
+  static struct component_selection sel;
+  char err[1024];
+  capture_stderr(discover_once, err, sizeof(err));
+  TH_CHECK(discover_rc == 0 && component_count() == (int)N_STUBS);
+  /* One of them in the other phase, which a script has no way to ask for. */
+  snprintf(components[component_slot("finds_ram_too")].phase,
+           sizeof(components[0].phase), "probing");
+  snprintf(sel.skip[0], sizeof(sel.skip[0]), "is_*");
+  sel.n_skip = 1;
+  select_components(&sel);
+
+  /* Every process a stub leaves behind holds the writing end of this. */
+  int held[2];
+  TH_CHECK(pipe(held) == 0);
+  run_stubs(
+      (struct runner_options){.workers = 1, .timeout_secs = 1, .verbose = 1},
+      err, sizeof(err));
+  close(held[1]);
+  struct pollfd left = {.fd = held[0], .events = POLLIN};
+  TH_CHECK(poll(&left, 1, 5000) == 1);
+  close(held[0]);
+
+  /* One held back keeps its name and reason, and never runs. */
+  TH_CHECK(!log_of("is_skipped")->ran);
+  TH_CHECK(log_of("is_skipped")->exclusion == CEX_SKIP_PATTERN);
+  TH_CHECK(strcmp(log_of("is_skipped")->name, "is_skipped") == 0);
+
+  /* How each of the rest ended, and that the one killed was said to be. */
+  TH_CHECK(log_of("asks_leave")->ran);
+  TH_CHECK(log_of("asks_leave")->outcome == OUTCOME_ACCESS_DENIED);
+  TH_CHECK(log_of("asks_leave")->exit_code == 77);
+  TH_CHECK(log_of("dies")->outcome == OUTCOME_CRASHED);
+  TH_CHECK(log_of("dies")->exit_code == -1);
+  TH_CHECK(log_of("finds_ram")->outcome == OUTCOME_SUCCESS);
+  TH_CHECK(strcmp(log_of("finds_ram")->name, "finds_ram") == 0);
+  TH_CHECK(log_of("hangs")->outcome == OUTCOME_TIMEOUT);
+  TH_CHECK(log_of("hangs")->elapsed_ms >= 900);
+  TH_CHECK(strcmp(err, "[-] component 'hangs' timed out after 1s, killing\n") ==
+           0);
+
+  /* What each printed is kept, and the record two of them made is one record
+   * from both. */
+  TH_CHECK(log_of("finds_ram")->num_lines == 2);
+  TH_CHECK(strcmp(log_of("finds_ram")->lines[1], "a remark") == 0);
+  TH_CHECK(num_results == 1);
+  TH_CHECK(origin_set_has(&results[0].origins, component_slot("finds_ram")));
+  TH_CHECK(
+      origin_set_has(&results[0].origins, component_slot("finds_ram_too")));
+
+  /* Side by side and quiet: the same record, nothing said, no line kept. */
+  run_stubs(
+      (struct runner_options){.workers = 4, .timeout_secs = 1, .quiet = 1}, err,
+      sizeof(err));
+  TH_CHECK(err[0] == '\0');
+  TH_CHECK(log_of("hangs")->outcome == OUTCOME_TIMEOUT);
+  TH_CHECK(log_of("finds_ram")->num_lines == 0);
+  TH_CHECK(num_results == 1);
+  TH_CHECK(origin_set_has(&results[0].origins, component_slot("finds_ram")));
+  TH_CHECK(
+      origin_set_has(&results[0].origins, component_slot("finds_ram_too")));
+
+  reporting = (struct runner_options){0};
+  reset_comp_logs();
+  reset_results();
+}
+
+static void test_components_run_and_are_logged(void) {
+  char path[TH_SYSROOT_MAX];
+  for (size_t i = 0; i < N_STUBS; i++) {
+    char abs[64], text[128];
+    snprintf(abs, sizeof(abs), "/stubs/%s", stubs[i].name);
+    snprintf(text, sizeof(text), "#!/bin/sh\n%s", stubs[i].body);
+    th_sysroot_write(abs, text);
+    th_sysroot_path(abs, path, sizeof(path));
+    TH_CHECK(chmod(path, 0755) == 0);
+  }
+  if (access(path, X_OK) != 0) {
+    fprintf(stderr, "[no program can be run from the staged tree: errno %d] ",
+            errno);
+    return;
+  }
+  *strrchr(path, '/') = '\0';
+  setenv("KASLD_COMPONENT_DIR", path, 1);
+  unsetenv("KASLD_EXEC_WRAPPER");
+  with_empty_table(check_run);
+  unsetenv("KASLD_COMPONENT_DIR");
+  th_sysroot_clear();
 }
 
 /* The discard ledger aggregates by (reason, source), keeps a truthful total
@@ -4162,7 +4334,8 @@ static void test_malformed_disposition_is_described(void) {
 static int read_output(const char *out, size_t n, size_t step,
                        struct component_log *clog) {
   struct line_reader r = {.len = 0};
-  const struct capture_source *src = test_source("reader", "parsed");
+  const struct component_run run = {
+      .log = clog, .src = test_source("reader", "parsed"), .opts = &reporting};
   int tagged = 0;
   num_results = num_scalar_facts = num_constraint_facts = 0;
   kasld_discard_reset();
@@ -4172,11 +4345,11 @@ static int read_output(const char *out, size_t n, size_t step,
     take = take < step ? take : step;
     take = take < n ? take : n;
     memcpy(r.buf + r.len, out, take);
-    tagged += reader_take(&r, take, clog, src);
+    tagged += reader_take(&r, take, &run);
     out += take;
     n -= take;
   }
-  reader_end(&r, clog, src);
+  reader_end(&r, &run);
   TH_CHECK(tagged == num_results + num_scalar_facts + num_constraint_facts);
   return tagged;
 }
@@ -4296,10 +4469,7 @@ static void test_line_with_a_nul_is_not_whole(void) {
 
 /* A piece of a line is still shown: every byte of it is kept in the log. */
 static void test_pieces_of_a_line_are_logged(void) {
-  const int saved_v = verbose;
-  const enum out_format saved_f = out_format;
-  verbose = 1;
-  out_format = OUT_JSON; /* the log, without the echo that belongs to text */
+  reporting.verbose = 1;
   static char out[2 * MAX_LINE_LEN + 32];
   size_t n = wide_line(out, MAX_LINE_LEN + 5, "P start", "[end]");
   memcpy(out + n, "P cut", 5);
@@ -4315,42 +4485,35 @@ static void test_pieces_of_a_line_are_logged(void) {
   for (int i = 0; i < cl.num_lines; i++)
     free(cl.lines[i]);
   free(cl.lines);
-  verbose = saved_v;
-  out_format = saved_f;
+  reporting.verbose = 0;
 }
 
 static const struct capture_source *refused_src;
 static struct component_log *refused_log;
 static char refused_line[MAX_LINE_LEN];
 static void capture_refused_line(void) {
-  TH_CHECK(handle_component_line(refused_log, refused_src, LINE_WHOLE,
-                                 refused_line, strlen(refused_line)) == 0);
+  TH_CHECK(take_line(refused_log, refused_src, refused_line) == 0);
 }
 
 static void test_malformed_disposition_is_shown_under_verbose(void) {
-  const int saved_v = verbose, saved_q = quiet;
-  const enum out_format saved_f = out_format;
-  out_format = OUT_ONELINE; /* the echo of each line belongs to text */
   struct component_log cl;
   memset(&cl, 0, sizeof(cl));
   refused_log = &cl;
   refused_src = test_source("disp", NULL);
   snprintf(refused_line, sizeof(refused_line), "R cat=nosuch");
   char err[512];
-  verbose = 1, quiet = 0;
+  reporting.verbose = 1, reporting.quiet = 0;
   capture_stderr(capture_refused_line, err, sizeof(err));
   TH_CHECK(strcmp(err, "[parser] dropped malformed R line (origin=disp)\n") ==
            0);
-  verbose = 0;
+  reporting.verbose = 0;
   capture_stderr(capture_refused_line, err, sizeof(err));
   TH_CHECK(err[0] == '\0');
   for (int i = 0; i < cl.num_lines; i++)
     free(cl.lines[i]);
   free(cl.lines);
   refused_log = NULL;
-  verbose = saved_v;
-  quiet = saved_q;
-  out_format = saved_f;
+  reporting = (struct runner_options){0};
 }
 
 /* A refusal is counted against the component whether or not it is shown, and
@@ -4364,9 +4527,6 @@ static void test_out_of_range_refusal_is_shown_under_verbose(void) {
       region = i;
   if (!region)
     return; /* no region is bounded from below here, so nothing is refused */
-  const int saved_v = verbose, saved_q = quiet;
-  const enum out_format saved_f = out_format;
-  out_format = OUT_ONELINE; /* the echo of each line belongs to text */
   refused_src = test_source("oob", "parsed");
   snprintf(refused_line, sizeof(refused_line),
            "V %s:it pos=base conf=parsed lo=0x1",
@@ -4379,28 +4539,24 @@ static void test_out_of_range_refusal_is_shown_under_verbose(void) {
            region_info[region].static_vas.hi);
 
   kasld_discard_reset();
-  verbose = 1, quiet = 0;
+  reporting.verbose = 1, reporting.quiet = 0;
   capture_stderr(capture_refused_line, err, sizeof(err));
   TH_CHECK(strcmp(err, want) == 0);
-  verbose = 0;
+  reporting.verbose = 0;
   capture_stderr(capture_refused_line, err, sizeof(err));
   TH_CHECK(err[0] == '\0');
-  verbose = 1, quiet = 1;
+  reporting.verbose = 1, reporting.quiet = 1;
   capture_stderr(capture_refused_line, err, sizeof(err));
   TH_CHECK(err[0] == '\0');
   TH_CHECK(discards_for(DISCARD_BOUNDS, "oob") == 3);
   TH_CHECK(discards_for(DISCARD_PARSE, "oob") == 0);
 
-  verbose = saved_v;
-  quiet = saved_q;
-  out_format = saved_f;
+  reporting = (struct runner_options){0};
 }
 
 /* A full results store is said once, though every record after it is refused
  * and counted, and a run that is not verbose says it too. */
 static void test_full_result_store_is_said_once(void) {
-  const int saved_v = verbose, saved_q = quiet;
-  verbose = 0, quiet = 0;
   refused_src = test_source("full", "parsed");
   snprintf(refused_line, sizeof(refused_line),
            "P ram pos=base conf=parsed lo=0x100000");
@@ -4414,8 +4570,6 @@ static void test_full_result_store_is_said_once(void) {
   TH_CHECK(discards_for(DISCARD_CAPACITY, DSRC_RESULTS) == 2);
   TH_CHECK(discards_for(DISCARD_PARSE, "full") == 0);
   num_results = 0;
-  verbose = saved_v;
-  quiet = saved_q;
 }
 
 #ifdef HAVE_PTHREAD
@@ -4660,6 +4814,7 @@ int main(void) {
   BEGIN_CATEGORY("Component discovery");
   RUN(test_discovery_reads_what_components_declare);
   RUN(test_selection_gives_the_first_reason);
+  RUN(test_components_run_and_are_logged);
 
   BEGIN_CATEGORY("Confidence");
   RUN(test_conf_weight_ordering);
@@ -4693,6 +4848,7 @@ int main(void) {
   BEGIN_CATEGORY("Progress bar");
   RUN(test_progress_paint_no_stale_tail);
   RUN(test_progress_inflight_balances);
+  RUN(test_progress_note_keeps_the_bar);
 
   BEGIN_CATEGORY("Resolved windows");
   RUN(test_compute_kaslr_info_windows_reach_the_model);

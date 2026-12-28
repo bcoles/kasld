@@ -312,7 +312,7 @@ DEPFLAGS = -MMD -MP
 # the tree -- the behaviour this replaces, restored silently.
 
 # Detect zlib (optional, for native gzip decompression in ZLIB_COMPONENTS) and
-# pthread (optional, for the parallel inference worker pool in the orchestrator).
+# pthread (optional, for the parallel inference worker pool in the runner).
 # Guarded by kasld_compiling so non-compiling goals (clean/help/uninstall) do not
 # fork the compiler to link these probe programs.
 ifdef kasld_compiling
@@ -334,6 +334,11 @@ KASLD_SRC      := $(SRC_DIR)/orchestrator.c
 # Its own translation unit because it owns the table: the scheduler and the
 # report read it, and neither writes it.
 DISCOVER_SRC   := $(SRC_DIR)/discover.c
+# Running the components, and the progress bar drawn while they run. Two
+# translation units because the bar owns a line of the terminal and nothing
+# else: the runner reports to it and never writes that line itself.
+RUNNER_SRC     := $(SRC_DIR)/runner.c
+PROGRESS_SRC   := $(SRC_DIR)/progress.c
 # Re-executing this binary as one of its built-in components. Its own
 # translation unit because it runs in the forked child, between the fork and
 # the exec, where it touches none of the orchestrator state around it.
@@ -778,6 +783,7 @@ $(OBJ_DIR)/rule_%.o: $(SRC_DIR)/rules/%.c Makefile | $(OBJ_DIR)
 	$(Q)$(CC) $(ALL_CFLAGS) $(DEPFLAGS) -I$(SRC_DIR) -c $< -o $@
 
 ORCH_OBJS := $(OBJ_DIR)/orchestrator.o $(OBJ_DIR)/discover.o \
+    $(OBJ_DIR)/runner.o $(OBJ_DIR)/progress.o \
     $(OBJ_DIR)/self_exec.o \
     $(OBJ_DIR)/capture.o $(OBJ_DIR)/discard.o $(OBJ_DIR)/meta.o \
     $(OBJ_DIR)/environment.o $(OBJ_DIR)/render.o $(OBJ_DIR)/report.o \
@@ -818,7 +824,7 @@ TEST_BIN := $(TEST_OBJ_DIR)/test_kasld
 # test_kasld.c #includes render.c and each src/render/*.c so the renderer's
 # static helpers (e.g. json_print_escaped, section_consensus) are reachable
 # without exporting them across the public API.
-$(TEST_BIN): $(TEST_DIR)/test_kasld.c $(KASLD_SRC) $(DISCOVER_SRC) $(SELF_EXEC_SRC) $(CAPTURE_SRC) $(DISCARD_SRC) $(META_SRC) $(ENV_SRC) $(RENDER_SRC) $(RENDER_MODE_SRCS) $(ENGINE_MODEL_SRCS) $(HDRS) | $(TEST_OBJ_DIR)
+$(TEST_BIN): $(TEST_DIR)/test_kasld.c $(KASLD_SRC) $(DISCOVER_SRC) $(RUNNER_SRC) $(PROGRESS_SRC) $(SELF_EXEC_SRC) $(CAPTURE_SRC) $(DISCARD_SRC) $(META_SRC) $(ENV_SRC) $(RENDER_SRC) $(RENDER_MODE_SRCS) $(ENGINE_MODEL_SRCS) $(HDRS) | $(TEST_OBJ_DIR)
 	$(call ccv,CCLD,$@)
 	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) $(PTHREAD_CFLAGS) -DKASLD_TESTING -I$(SRC_DIR) $(TEST_DIR)/test_kasld.c $(PTHREAD_LIBS) -o $@
 
@@ -827,7 +833,7 @@ $(TEST_BIN): $(TEST_DIR)/test_kasld.c $(KASLD_SRC) $(DISCOVER_SRC) $(SELF_EXEC_S
 # -DKASLD_TESTING + the pthread flags — but exercises render.c / render/*.c.
 TEST_RENDER_BIN := $(TEST_OBJ_DIR)/test_render
 
-$(TEST_RENDER_BIN): $(TEST_DIR)/test_render.c $(KASLD_SRC) $(DISCOVER_SRC) $(SELF_EXEC_SRC) $(CAPTURE_SRC) $(DISCARD_SRC) $(META_SRC) $(ENV_SRC) $(RENDER_SRC) $(RENDER_MODE_SRCS) $(ENGINE_MODEL_SRCS) $(HDRS) | $(TEST_OBJ_DIR)
+$(TEST_RENDER_BIN): $(TEST_DIR)/test_render.c $(KASLD_SRC) $(DISCOVER_SRC) $(RUNNER_SRC) $(PROGRESS_SRC) $(SELF_EXEC_SRC) $(CAPTURE_SRC) $(DISCARD_SRC) $(META_SRC) $(ENV_SRC) $(RENDER_SRC) $(RENDER_MODE_SRCS) $(ENGINE_MODEL_SRCS) $(HDRS) | $(TEST_OBJ_DIR)
 	$(call ccv,CCLD,$@)
 	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) $(PTHREAD_CFLAGS) -DKASLD_TESTING -I$(SRC_DIR) $(TEST_DIR)/test_render.c $(PTHREAD_LIBS) -o $@
 
@@ -2129,7 +2135,7 @@ print-deps:
 	@echo "  -O0 (timing-sensitive side channels):"
 	@echo "      $(SIDECHANNEL_COMPONENTS)"
 	@echo "  -DHAVE_ZLIB -lz:   $(ZLIB_COMPONENTS) (when zlib present)"
-	@echo "  -lpthread:         kernelsnitch; kasld orchestrator (adds -DHAVE_PTHREAD)"
+	@echo "  -lpthread:         kernelsnitch; kasld runner (adds -DHAVE_PTHREAD)"
 	@echo
 	@echo "Debian control mapping:"
 	@echo "  Build-Depends:            gcc, make, libc-dev"

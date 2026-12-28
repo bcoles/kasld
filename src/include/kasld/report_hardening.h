@@ -262,7 +262,7 @@ struct hardening_report {
    * `mitigation` disposition). Distinct from `gates`, which are sysctl levers
    * read from their values: these are confirmed by a leak being foiled, and
    * name controls no sysctl reports (KPTI, an MDS hardware fix, a hardening
-   * CONFIG). Pointers alias the owning comp_logs entry, which outlives the
+   * CONFIG). Pointers alias the owning component's log, which outlives the
    * report. */
   struct hr_confirmed {
     const char *component;

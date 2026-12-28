@@ -78,7 +78,7 @@ that `make test` builds and runs is `TEST_ALL_BINS` in the Makefile.
 | `test_evidence` | observation store + verdict application | `evidence.c` |
 | `test_engine` | every rule in `src/rules/` over synthetic evidence | engine core + all rules |
 | `test_engine_integration` | the full production rule registry against leak-bearing evidence | engine core + `engine_rules.c` + all rules |
-| `test_kasld` | component discovery and selection, orchestrator internals (parse, merge, anchor select), the engine→layout projection, the environment gatherer, region_info | `orchestrator.c` / `discover.c` / `capture.c` / `discard.c` / `meta.c` / `environment.c` / `region_info.c` under `-DKASLD_TESTING` |
+| `test_kasld` | component discovery and selection, running a component and the progress bar, orchestrator internals (parse, merge, anchor select), the engine→layout projection, the environment gatherer, region_info | `orchestrator.c` / `discover.c` / `runner.c` / `progress.c` / `capture.c` / `discard.c` / `meta.c` / `environment.c` / `region_info.c` under `-DKASLD_TESTING` |
 | `test_render` | the renderers (text / json / markdown / oneline / hardening / map) and the address-space model the map is drawn from | `render.c` / `render/*.c` / `memmap.c` / `report_facts.c` / `report_components.c` / `report_discards.c` / `report_environment.c` / `report_hardening.c` under `-DKASLD_TESTING` |
 | `test_align` | the text-base floor helpers (`kasld_floor_aligned_suboffset` / `kasld_floor_text_base`) | `api.h` (header-only) |
 | `test_text_order` | the kernel-text ordering classifier (`classify_text_order`) | `text_order.h` (header-only) |
@@ -188,7 +188,7 @@ note below, and is derived from whether that note exists.
 | `check-discard-ledger` | every reason in the discard vocabulary has a wire name, no layer keeps a private drop-counter beside the ledger, and the discards reach the JSON output through the report † |
 | `check-discard-accounting` | the shipped binary counts discards exactly with its worker pool running — N components × M bad wire records must total N×M in N kinds † |
 | `check-discard-report` | the ledger's two renderings (`--verbose` and `-j`) agree with each other and with a store actually driven past its caps † |
-| `check-scalar-seed-order` | the arch's compile-time KASLR-off facts are seeded into `scalar_facts[]` before the phase loop, and only `capture_scalar()` and `seed_arch_kaslr_facts()` append to it † |
+| `check-scalar-seed-order` | the arch's compile-time KASLR-off facts are seeded into `scalar_facts[]` before the components run, and only `capture_scalar()` and `seed_arch_kaslr_facts()` append to it † |
 | `check-vantage-coverage` | every filesystem source `kasld_gather_vantage()` reads is staged by a test, the suite actually calls the gatherer, and the absent direction is asserted † |
 | `check-test-staging` | every test binary stages its filesystem through `test_sysroot.h`, which names the root after the binary and registers its own removal † |
 | `check-truncation` | no silent 64-bit→word narrowing when compiled for 32-bit (compiles a TU with `i686-linux-gnu-gcc`) |
@@ -315,11 +315,11 @@ Counts are differential, since the absolute overflow depends on what else
 populated the store — which varies by build, not by tool.
 
 **`check-scalar-seed-order`** — The arch's compile-time KASLR-off facts are
-seeded into `scalar_facts[]` before the phase loop, and only `capture_scalar()`
-and `seed_arch_kaslr_facts()` append to it — appended at summary time instead,
-the pair competed with components for a 64-slot table and a full table dropped
-it with no ledger entry; the ordering is invisible to the suite, which stays at
-full marks with the call moved.
+seeded into `scalar_facts[]` before the components run, and only
+`capture_scalar()` and `seed_arch_kaslr_facts()` append to it — appended at
+summary time instead, the pair competed with components for a 64-slot table and
+a full table dropped it with no ledger entry; the ordering is invisible to the
+suite, which stays at full marks with the call moved.
 
 **`check-vantage-coverage`** — Every filesystem source `kasld_gather_vantage()`
 reads is staged by a test, the suite actually calls the gatherer, and the

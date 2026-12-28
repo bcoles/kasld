@@ -15,10 +15,12 @@
 #   vocabulary     the names and tables every other layer speaks in: nothing
 #   acquisition    the components, what they said and what the host is:
 #                  vocabulary
+#   execution      runs the components and shows that it is: vocabulary,
+#                  acquisition
 #   engine         what the evidence implies: vocabulary
 #   model          one description of the run: vocabulary, acquisition, engine
 #   render         how that description looks: vocabulary, model
-#   orchestration  runs components and drives the rest: every layer
+#   orchestration  reads the command line and drives the rest: every layer
 #
 # A shared global is what this is for. A renderer that reads one is coupled to
 # whoever writes it, at whatever moment it was last written, and nothing at the
@@ -54,6 +56,7 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 LAYERS='
 vocabulary quantities region_info
 acquisition discover capture discard meta environment self_exec
+execution runner progress
 engine evidence estimate engine engine_rules rules/*
 model report report_facts report_components report_discards report_environment memmap
 model report_hardening section_query
@@ -67,10 +70,11 @@ orchestration orchestrator
 MAY_USE='
 vocabulary
 acquisition vocabulary
+execution vocabulary acquisition
 engine vocabulary
 model vocabulary acquisition engine
 render vocabulary model
-orchestration vocabulary acquisition engine model render
+orchestration vocabulary acquisition execution engine model render
 '
 
 NM=${NM:-nm}

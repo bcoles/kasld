@@ -2,8 +2,8 @@
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
 # check-scalar-seed-order — the arch's compile-time KASLR-off facts are seeded
-# into `scalar_facts[]` before the phase loop, and only `capture_scalar()` and
-# `seed_arch_kaslr_facts()` append to it
+# into `scalar_facts[]` before the components run, and only
+# `capture_scalar()` and `seed_arch_kaslr_facts()` append to it
 #
 # -- end of published summary (docs/testing.md) --
 #
@@ -18,14 +18,14 @@
 # cannot be crowded out, and any later overflow belongs to a component where
 # capture_scalar() already caps and records it.
 #
-# Ordering is invisible to the suite. Moving the call back after the phase loop
-# leaves `make test` at full marks and `make lint` clean -- measured, not
+# Ordering is invisible to the suite. Moving the call back after the components
+# run leaves `make test` at full marks and `make lint` clean -- measured, not
 # assumed -- because the affected arches are the three that compile
 # !KASLR_SUPPORTED, and nothing in the suite runs a component flood on one. So
 # the invariant is checked where it is legible: in the source.
 #
 #   1. seed_arch_kaslr_facts() is called exactly once, and before the first
-#      run_phase() call. After it, the drop returns.
+#      run_components() call. After it, the drop returns.
 #   2. Only capture_scalar() and seed_arch_kaslr_facts() append to the table. A
 #      third appender is how the divergence started -- two writers with
 #      different capacity behaviour, one of them silent.
@@ -64,7 +64,7 @@ note() {
   exit 1
 }
 
-# --- 1. seeded before the first phase runs -----------------------------------
+# --- 1. seeded before the first component runs -------------------------------
 # The definition line is excluded so only the call site counts.
 calls=$(grep -n 'seed_arch_kaslr_facts()' "$ORCH" | grep -cv '^\([0-9]*\):void ')
 if [ "$calls" -ne 1 ]; then
@@ -72,14 +72,14 @@ if [ "$calls" -ne 1 ]; then
 fi
 
 seed_ln=$(grep -n '^  seed_arch_kaslr_facts();' "$ORCH" | head -1 | cut -d: -f1)
-phase_ln=$(grep -n 'run_phase(&component_phases\[p\]);' "$ORCH" | head -1 | cut -d: -f1)
+run_ln=$(grep -n '^  run_components(&settings);' "$ORCH" | head -1 | cut -d: -f1)
 
 if [ -z "$seed_ln" ]; then
   note "no top-level call to seed_arch_kaslr_facts() in main()"
-elif [ -z "$phase_ln" ]; then
-  note "could not find the run_phase() loop; the ordering cannot be checked"
-elif [ "$seed_ln" -ge "$phase_ln" ]; then
-  note "seed_arch_kaslr_facts() (line $seed_ln) runs at or after the phase loop (line $phase_ln)"
+elif [ -z "$run_ln" ]; then
+  note "could not find the run_components() call; the ordering cannot be checked"
+elif [ "$seed_ln" -ge "$run_ln" ]; then
+  note "seed_arch_kaslr_facts() (line $seed_ln) runs at or after the components (line $run_ln)"
   printf '  Seeded after capture, the arch-off pair competes with components for\n' >&2
   printf '  slots and a full table drops it -- the loss this ordering removes.\n' >&2
 fi
@@ -103,5 +103,5 @@ fi
 if [ "$fail" -ne 0 ]; then
   exit 1
 fi
-printf '%scheck-scalar-seed-order: OK%s (seeded at line %s, before the phase loop at %s; two known writers)\n' \
-  "$GREEN" "$RESET" "$seed_ln" "$phase_ln"
+printf '%scheck-scalar-seed-order: OK%s (seeded at line %s, before the components at %s; two known writers)\n' \
+  "$GREEN" "$RESET" "$seed_ln" "$run_ln"

@@ -4,9 +4,10 @@
 // orchestrator.c directly (test_kasld, test_render). Factored out so the two
 // suites don't keep drifting copies — the same rationale as test_harness.h.
 //
-// MUST be included AFTER "../src/orchestrator.c" and "../src/discover.c": these
-// reference results[] / num_results / result_init() / MAX_RESULTS / struct
-// result, and write the component table, which is private to discover.c.
+// MUST be included AFTER "../src/orchestrator.c", "../src/discover.c" and
+// "../src/runner.c": these reference results[] / num_results / result_init() /
+// MAX_RESULTS / struct result, and write the component table and the run log,
+// each private to the file that holds it.
 // ---
 // <bcoles@gmail.com>
 
@@ -111,7 +112,7 @@ static const struct capture_source *test_source(const char *name,
                                                 const char *method) {
   static struct capture_source src;
   src.slot = test_origin(name);
-  src.name = components[src.slot].name;
+  src.name = src.slot >= 0 ? components[src.slot].name : "";
   src.method = method;
   return &src;
 }

@@ -26,6 +26,8 @@
 #include "../src/discover.c"
 #include "../src/meta.c"
 #include "../src/orchestrator.c"
+#include "../src/progress.c"
+#include "../src/runner.c"
 /* The component child's exec path, which orchestrator.c reaches between fork
  * and exec. A translation unit of its own in the program, so this one names it
  * beside the orchestrator that calls it. */
