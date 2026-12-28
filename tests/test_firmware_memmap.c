@@ -24,9 +24,14 @@
 // "withheld the map" from "the bad entry happened to come first". The
 // withholding tests therefore assert the loader's own return value, which is -1
 // for an incomplete map whatever order it was read in.
+//
+// The component is x86-only (it #errors elsewhere), so the body is gated to
+// x86; on other hosts the suite is a trivial pass.
 // ---
 // <bcoles@gmail.com>
 #define _GNU_SOURCE
+
+#if defined(__x86_64__) || defined(__i386__) || defined(__amd64__)
 
 int firmware_memmap_main(void);
 #define main firmware_memmap_main
@@ -145,3 +150,11 @@ int main(void) {
 
   return TEST_DONE();
 }
+
+#else /* non-x86 host: firmware_memmap is x86-only (the component #errors) */
+#include "test_harness.h"
+int main(void) {
+  TEST_SUITE("firmware_memmap");
+  return TEST_DONE();
+}
+#endif

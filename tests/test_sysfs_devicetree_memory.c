@@ -11,6 +11,7 @@
 //   - a reg that fills the read buffer may be clipped mid-property, so the
 //     whole map is withheld (no base/top/extents) rather than fake a gap past
 //     the last bank seen;
+//   - a reg that cannot be read withholds it for the same reason;
 //   - more than 64 banks read in full is not truncation but exceeds the extent
 //     buffer, so it falls back to the hull bounds alone (no gap covering);
 //   - on an EFI boot, or where that cannot be told, nothing is stated: the
@@ -20,11 +21,12 @@
 #define _GNU_SOURCE
 
 #include <errno.h>
+#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
-/* A path the caller may not reach. access() answers from the running user's own
- * rights, and root is refused nothing, so the refusal is supplied here: any
+/* A path the caller may not reach. The system answers from the running user's
+ * own rights, and root is refused nothing, so the refusal is supplied here: any
  * path containing `deny_path` is denied. */
 static const char *deny_path;
 static int test_access(const char *path, int mode) {
@@ -34,7 +36,15 @@ static int test_access(const char *path, int mode) {
   }
   return access(path, mode);
 }
+static FILE *test_fopen(const char *path, const char *mode) {
+  if (deny_path && strstr(path, deny_path)) {
+    errno = EACCES;
+    return NULL;
+  }
+  return fopen(path, mode);
+}
 #define access test_access
+#define fopen test_fopen
 
 int sysfs_devicetree_memory_main(void);
 #define main sysfs_devicetree_memory_main
@@ -234,6 +244,29 @@ static void test_truncated_reg_withholds_map(void) {
   TH_CHECK(strstr(cap, "ram pos=extent") == NULL);
 }
 
+/* A reg that is there and cannot be read hides RAM the kernel was given, below,
+ * above or between the banks that did read, so the whole map is withheld. */
+static void test_unreadable_node_withholds_map(void) {
+  write_memory_node("memory@0", 1, 0x40000000ull, 0, 0x20000000ull);
+  write_memory_node("memory@1", 1, 0x80000000ull, 0, 0x20000000ull);
+  deny_path = "/memory@1/reg";
+  run_capture();
+  deny_path = NULL;
+  rm_memory_node("memory@1");
+  check_nothing_stated();
+  TH_CHECK(exit_code == KASLD_EXIT_NOPERM);
+
+  /* A node with no reg gives the kernel no RAM, so nothing is hidden. */
+  char dir[512];
+  snprintf(dir, sizeof(dir), "%s/memory@1", g_base);
+  mkdirs(dir);
+  run_capture();
+  rmdir(dir);
+  rm_memory_node("memory@0");
+  TH_CHECK(strstr(cap, "lo=0x40000000 hi=0x5fffffff") != NULL);
+  TH_CHECK(exit_code == 0);
+}
+
 /* More than 64 banks, each node read in full (no truncation): the extent buffer
  * overflows, so the covering is dropped but the hull stays (sound
  * floor/ceiling, since every node was read completely). Two nodes of 40 banks =
@@ -333,6 +366,7 @@ int main(void) {
   RUN(test_undeterminable_boot_states_nothing);
   RUN(test_complete_map_emits_hull_and_extents);
   RUN(test_truncated_reg_withholds_map);
+  RUN(test_unreadable_node_withholds_map);
   RUN(test_overflow_emits_hull_only);
   RUN(test_unrepresentable_bank_publishes_base_only);
   RUN(test_bank_ending_past_the_word_publishes_base_only);

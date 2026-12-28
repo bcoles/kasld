@@ -15,9 +15,14 @@
 // start of 0 carries no KASLR information and is skipped, and the lowest start
 // and highest end are tracked across every qualifying entry rather than taken
 // from the first.
+//
+// The component is x86-only (it #errors elsewhere), so the body is gated to
+// x86; on other hosts the suite is a trivial pass.
 // ---
 // <bcoles@gmail.com>
 #define _GNU_SOURCE
+
+#if defined(__x86_64__) || defined(__i386__) || defined(__amd64__)
 
 int sysfs_firmware_memmap_main(void);
 #define main sysfs_firmware_memmap_main
@@ -33,16 +38,23 @@ int sysfs_firmware_memmap_main(void);
 #include <string.h>
 #include <unistd.h>
 
-/* Stage one numbered entry directory the way the kernel presents it. */
+/* Stage one numbered entry directory the way the kernel presents it. A NULL
+ * field is left absent. */
 static void stage_entry(const char *n, const char *start, const char *end,
                         const char *type) {
   char p[256];
-  snprintf(p, sizeof(p), "/sys/firmware/memmap/%s/start", n);
-  th_sysroot_write(p, start);
-  snprintf(p, sizeof(p), "/sys/firmware/memmap/%s/end", n);
-  th_sysroot_write(p, end);
-  snprintf(p, sizeof(p), "/sys/firmware/memmap/%s/type", n);
-  th_sysroot_write(p, type);
+  if (start) {
+    snprintf(p, sizeof(p), "/sys/firmware/memmap/%s/start", n);
+    th_sysroot_write(p, start);
+  }
+  if (end) {
+    snprintf(p, sizeof(p), "/sys/firmware/memmap/%s/end", n);
+    th_sysroot_write(p, end);
+  }
+  if (type) {
+    snprintf(p, sizeof(p), "/sys/firmware/memmap/%s/type", n);
+    th_sysroot_write(p, type);
+  }
 }
 
 /* Remove the whole tree between cases: readdir walks whatever is present, so a
@@ -88,7 +100,9 @@ static void test_ignores_non_system_ram_types(void) {
 }
 
 /* Physical zero is trivially known and carries no KASLR information, so the
- * entry starting there is skipped rather than becoming the lowest start. */
+ * entry starting there is skipped rather than becoming the lowest start. It is
+ * a valid address all the same: skipping it costs the range nothing at the top.
+ */
 static void test_skips_the_zero_start_entry(void) {
   clear_entries();
   stage_entry("0", "0x0", "0x9e7ff", "System RAM");
@@ -98,6 +112,7 @@ static void test_skips_the_zero_start_entry(void) {
   TH_CHECK(rc == 0);
   TH_CHECK(strstr(th_cap, "lo=0x100000") != NULL);
   TH_CHECK(strstr(th_cap, "lo=0x0 ") == NULL);
+  TH_CHECK(strstr(th_cap, "hi=0x7fffffff") != NULL);
 }
 
 /* An entry wider than this build's word: the top of RAM is above anything the
@@ -117,6 +132,36 @@ static void test_unrepresentable_entry_publishes_base_only(void) {
   /* The base, and no range: no hi= on the wire. */
   TH_CHECK(strstr(th_cap, "lo=0x100000") != NULL);
   TH_CHECK(strstr(th_cap, "hi=") == NULL);
+}
+
+/* An entry that cannot be read may be the lowest or the highest, so neither
+ * edge is known and nothing is stated. The other two entries are complete, and
+ * the case with every field in place shows they would be reported. */
+static void test_unreadable_entry_states_nothing(void) {
+  static const struct {
+    const char *start, *end, *type;
+    int stated;
+  } cases[] = {
+      {"0x80000000", "0x8fffffff", "System RAM", 1},
+      {"0x80000000", "0x8fffffff", NULL, 0},
+      {NULL, "0x8fffffff", "System RAM", 0},
+      {"0x80000000", NULL, "System RAM", 0},
+      {"none", "0x8fffffff", "System RAM", 0},
+      {"0x80000000", "none", "System RAM", 0},
+      /* Not RAM, so its edges are not RAM's. */
+      {NULL, NULL, "reserved", 1},
+  };
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    clear_entries();
+    stage_entry("0", "0x100000", "0x1fffff", "System RAM");
+    stage_entry("1", cases[i].start, cases[i].end, cases[i].type);
+    stage_entry("2", "0x2000000", "0x2ffffff", "System RAM");
+    int rc;
+    TH_RUN_COMPONENT(rc, sysfs_firmware_memmap_main());
+    TH_CHECK(rc == 0);
+    TH_CHECK((strstr(th_cap, "P ram") != NULL) == cases[i].stated);
+    TH_CHECK((strstr(th_cap, "R cat=inconclusive") == NULL) == cases[i].stated);
+  }
 }
 
 /* A single entry gives one address, not a degenerate range whose two edges are
@@ -164,8 +209,18 @@ int main(void) {
 
   BEGIN_CATEGORY("Width and absence");
   RUN(test_unrepresentable_entry_publishes_base_only);
+  RUN(test_unreadable_entry_states_nothing);
   RUN(test_no_system_ram_emits_nothing);
   RUN(test_absent_tree_is_unavailable);
 
   return TEST_DONE();
 }
+
+#else /* non-x86 host: sysfs_firmware_memmap is x86-only (the component        \
+         #errors) */
+#include "test_harness.h"
+int main(void) {
+  TEST_SUITE("sysfs_firmware_memmap");
+  return TEST_DONE();
+}
+#endif

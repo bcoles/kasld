@@ -221,6 +221,47 @@ static void test_unrepresentable_block_withholds_top_and_runs(void) {
   TH_CHECK(th_cap_count("pos=extent") == 0);
 }
 
+/* A block that cannot be read may be the highest, or fill the gap at block 2,
+ * so the top and the runs are withheld. The lowest start read is still RAM. */
+static void test_unreadable_block_withholds_top_and_runs(void) {
+  static const struct {
+    const char *state, *index;
+  } cases[] = {{NULL, "2"}, {"online", NULL}, {"online", "none"}};
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    clear_tree();
+    stage_block(0, "online");
+    stage_block(1, "online");
+    stage_block(3, "online");
+    if (cases[i].state)
+      th_sysroot_write("/sys/devices/system/memory/memory2/state",
+                       cases[i].state);
+    if (cases[i].index)
+      th_sysroot_write("/sys/devices/system/memory/memory2/phys_index",
+                       cases[i].index);
+    int rc;
+    TH_RUN_COMPONENT(rc, sysfs_memory_blocks_main());
+    TH_CHECK(rc == 0);
+    TH_CHECK(th_cap_field_is("sample", 0));
+    TH_CHECK(th_cap_count("pos=top") == 0);
+    TH_CHECK(th_cap_count("pos=extent") == 0);
+  }
+}
+
+/* An offline block is out of the map whatever its index says, so one that
+ * cannot be placed costs nothing. */
+static void test_unreadable_index_of_an_offline_block_is_harmless(void) {
+  clear_tree();
+  stage_block(0, "online");
+  stage_block(1, "online");
+  stage_block(3, "online");
+  th_sysroot_write("/sys/devices/system/memory/memory2/state", "offline");
+  int rc;
+  TH_RUN_COMPONENT(rc, sysfs_memory_blocks_main());
+  TH_CHECK(rc == 0);
+  TH_CHECK(th_cap_field_is("hi", 4UL * BLK - 1));
+  TH_CHECK(th_cap_count("pos=extent") == 2);
+}
+
 /* The same map seen at both widths. Block 64 scaled by a 128 MiB block size
  * lands at 8 GiB: ordinary on a 64-bit word, past the end of a 32-bit one. The
  * narrow build must withhold rather than publish a wrapped low ceiling, and the
@@ -255,6 +296,10 @@ int main(void) {
   RUN(test_two_runs_emit_two_extents);
   RUN(test_single_run_emits_no_extent);
   RUN(test_overflow_publishes_no_extents);
+
+  BEGIN_CATEGORY("Unreadable blocks");
+  RUN(test_unreadable_block_withholds_top_and_runs);
+  RUN(test_unreadable_index_of_an_offline_block_is_harmless);
 
   BEGIN_CATEGORY("Address width");
   RUN(test_unrepresentable_block_withholds_top_and_runs);

@@ -76,7 +76,7 @@ int main(void) {
   unsigned long lo = ~0ul, hi = 0;
   int count = 0;
   static unsigned long idxs[SMB_MAX_INDICES]; /* online block indices, merged */
-  int n_idx = 0, idx_overflow = 0, unrepresentable = 0;
+  int n_idx = 0, idx_overflow = 0, unrepresentable = 0, unreadable = 0;
 
   kasld_info("searching %s for memory block info ...", base);
 
@@ -115,23 +115,31 @@ int main(void) {
 
     /* check state — only consider online blocks */
     snprintf(path, sizeof(path), "%s/%s/state", base, ent->d_name);
-    if (kasld_read_file_line(path, buf, sizeof(buf)) < 0)
+    if (kasld_read_file_line(path, buf, sizeof(buf)) < 0) {
+      unreadable = 1;
       continue;
+    }
     if (strcmp(buf, "online") != 0)
       continue;
 
     /* read phys_index */
     snprintf(path, sizeof(path), "%s/%s/phys_index", base, ent->d_name);
-    if (kasld_read_file_line(path, buf, sizeof(buf)) < 0)
+    if (kasld_read_file_line(path, buf, sizeof(buf)) < 0) {
+      unreadable = 1;
       continue;
+    }
 
     unsigned long idx;
     const char *idx_end;
     if (!kasld_addr_parse(buf, 16, &idx, &idx_end)) {
-      /* A malformed phys_index says nothing about the map, while one too wide
-       * for the word names a block above every representable one — the same
-       * refusal as the product below, reached before the multiply. */
-      unrepresentable |= kasld_addr_refused_wide(buf, idx_end);
+      /* A malformed phys_index leaves an online block with no known place,
+       * like one that cannot be read. One too wide for the word names a block
+       * above every representable one — the same refusal as the product below,
+       * reached before the multiply. */
+      if (kasld_addr_refused_wide(buf, idx_end))
+        unrepresentable = 1;
+      else
+        unreadable = 1;
       continue;
     }
     /* idx and block_size each fit the word; their product need not. A block
@@ -188,7 +196,12 @@ int main(void) {
   kasld_found("lowest memory block start:  0x%016lx", lo);
   kasld_result_sample(KASLD_TYPE_PHYS, REGION_RAM, lo, NULL, CONF_PARSED);
 
-  if (hi && !unrepresentable) {
+  /* A block that could not be read may be the highest one, or fill what looks
+   * like a gap. */
+  if (unreadable) {
+    kasld_info("a memory block cannot be read; withholding the highest end and "
+               "the block runs");
+  } else if (hi && !unrepresentable) {
     kasld_found("highest memory block end:   0x%016lx", hi);
     kasld_result_top(KASLD_TYPE_PHYS, REGION_RAM, hi, NULL, CONF_PARSED);
   } else if (unrepresentable) {
@@ -204,11 +217,11 @@ int main(void) {
    * SAMPLE/TOP above (which feed the floor/ceiling rules).
    *
    * Sound only over the COMPLETE online set: if a block could not be collected
-   * (overflow), one could not be addressed (unrepresentable), or the runs
+   * (overflow), read (unreadable) or addressed (unrepresentable), or the runs
    * exceed what the exclude rule reads, emit nothing — a partial set would
    * synthesize a false gap. A single contiguous run has no gap to carve, so
    * >= 2 runs are required. */
-  if (!idx_overflow && !unrepresentable && n_idx > 0) {
+  if (!idx_overflow && !unreadable && !unrepresentable && n_idx > 0) {
     for (int i = 1; i < n_idx; i++) { /* insertion-sort ascending */
       unsigned long key = idxs[i];
       int j = i - 1;

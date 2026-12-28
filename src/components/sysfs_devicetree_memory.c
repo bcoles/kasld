@@ -98,7 +98,7 @@ int main(void) {
   enum { MAX_BANKS = 64 };
   unsigned long ext_lo[MAX_BANKS], ext_hi[MAX_BANKS];
   int n_ext = 0;
-  int truncated = 0, overflow = 0, unrepresentable = 0;
+  int truncated = 0, overflow = 0, unrepresentable = 0, unreadable = 0;
 
   /* Try sysfs first, then /proc/device-tree symlink. A tree that exists but is
    * hidden is a different fact from one that is absent; keep that across both
@@ -189,6 +189,12 @@ int main(void) {
 
     snprintf(path, sizeof(path), "%s/%s/reg", root, ent->d_name);
     n = kasld_dt_read_blob(path, buf, sizeof(buf));
+    /* A node with no reg gives the kernel no RAM. One whose reg cannot be read
+     * gives it RAM that is missing here, below, above or between the rest. */
+    if (n < 0 && errno != ENOENT) {
+      unreadable = 1;
+      break;
+    }
     if (n < entry_bytes)
       continue;
 
@@ -253,6 +259,12 @@ int main(void) {
     }
   }
   closedir(d);
+
+  if (unreadable) {
+    kasld_err("a memory node cannot be read; withholding the RAM map it "
+              "belongs to");
+    return KASLD_EXIT_NOPERM;
+  }
 
   if (truncated) {
     kasld_err("device tree memory map may be truncated (a reg property exceeds "

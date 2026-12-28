@@ -278,7 +278,7 @@ The following KASLD components read from `/sys`:
 * [sysfs_devicetree_memory_limit.c](../src/components/sysfs_devicetree_memory_limit.c) — the physical-RAM ceiling the kernel was instructed to honour from `/sys/firmware/devicetree/base/chosen/`
 * [sysfs_devicetree_mmio.c](../src/components/sysfs_devicetree_mmio.c) — physical MMIO register bases from every device node in `/sys/firmware/devicetree/base/` (world-readable `0444`, not subject to `kptr_restrict`)
 * [sysfs_efi_runtime_map.c](../src/components/sysfs_efi_runtime_map.c) — EFI runtime map virtual and physical addresses from `/sys/firmware/efi/runtime-map/`
-* [sysfs_firmware_memmap.c](../src/components/sysfs_firmware_memmap.c) — firmware memory map from `/sys/firmware/memmap/`
+* [sysfs_firmware_memmap.c](../src/components/sysfs_firmware_memmap.c) — firmware memory map from `/sys/firmware/memmap/` (x86; elsewhere the directory lists only memory added after boot)
 * [firmware_memmap.c](../src/components/firmware_memmap.c) — the same `/sys/firmware/memmap` map read as a complete covering rather than for its edges: every `System RAM` span is emitted, so the gaps between them stay gaps and a physical image base can be excluded from every range firmware does not report as RAM
 * [sysfs_iommu_reserved_regions.c](../src/components/sysfs_iommu_reserved_regions.c) — physical DRAM addresses of IOMMU reserved regions from `/sys/kernel/iommu_groups/*/reserved_regions`
 * [sysfs_iscsi_transport_handle.c](../src/components/sysfs_iscsi_transport_handle.c) — iSCSI transport handle from `/sys/class/iscsi_transport/`

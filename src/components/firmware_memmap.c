@@ -6,8 +6,17 @@
 // per-source store the cross-source merge bypasses, so the gaps between extents
 // are preserved faithfully. As a covering source the WHOLE map must be emitted:
 // a partial map would synthesize false gaps between extents.
+//
+// x86 only. The kernel fills the directory from the E820 table at boot
+// (arch/x86/kernel/e820.c) and with memory added later (mm/memory_hotplug.c),
+// so on any other architecture it lists the later memory alone, and the kernel
+// is outside every span.
 // ---
 // <bcoles@gmail.com>
+#if !defined(__i386__) && !defined(__x86_64__) && !defined(__amd64__)
+#error "Architecture is not supported"
+#endif
+
 #include "include/kasld/firmware_memmap.h"
 #include "include/kasld/api.h"
 #include "include/kasld/cli.h"
