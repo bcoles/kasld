@@ -1834,10 +1834,11 @@ static inline unsigned long kasld_ceil_text_base(unsigned long addr) {
  * align on the virtual axis (NOT IMAGE_BASE_OFFSET, a different quantity on
  * s390 and loongarch64), and 0 on the physical one. Where it is 0, the slot is
  * known and the offset into it is not: riscv places _start on the slot and
- * _text a head section above, whose size varies by build, and mips slides from
- * a link address that is not a multiple of the step on every board. The bound
- * then moves only as far as IMAGE_BASE_MIN_GRID allows, and where that is 1 it
- * is returned as it was given. Either way the cost is less than one slot. */
+ * _text a head section above, whose size varies by build, mips slides from a
+ * link address that is not a multiple of the step on every board, and ppc32
+ * runs from whichever page the boot loader chose. The bound then moves only as
+ * far as IMAGE_BASE_MIN_GRID allows, and where that is 1 it is returned as it
+ * was given. Either way the cost is less than one slot. */
 static inline unsigned long kasld_image_base_grid(unsigned long align) {
   return IMAGE_BASE_RESIDUE_FIXED ? align : (unsigned long)IMAGE_BASE_MIN_GRID;
 }

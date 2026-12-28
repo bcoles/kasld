@@ -3158,17 +3158,18 @@ static void test_full_engine_property_ppc32(void) {
                      (unsigned long)PAGE_OFFSET_MAX + 0x1000000ul, 0x1000000ul);
 
     /* Coupled, so the physical base must leave the projected virtual base
-     * inside the text window — and on the KASLR grid, which means drawing phys
-     * at the VIRTUAL alignment: the split is coarser than both, so virt and
-     * phys share a residue. */
+     * inside the text window. It is drawn on the page: a relocatable ppc32
+     * kernel runs from wherever the boot loader put it, so only a quarter of
+     * the bases it admits are multiples of the 16 KiB KASLR step. 0x1000 is a
+     * literal, since a base drawn from the header's alignment could never
+     * contradict it. */
     unsigned long vmax = (unsigned long)VIRT_TEXT_MAX_DEFAULT_CONFIG - image;
     if (po >= vmax)
       continue; /* this split leaves no room for an image */
     unsigned long pmax = vmax - po;
     if (pmax > (unsigned long)PHYS_PLAUSIBLE_MAX)
       pmax = (unsigned long)PHYS_PLAUSIBLE_MAX;
-    unsigned long phys =
-        prop_aligned(&r, 0ul, pmax, (unsigned long)KASLR_VIRT_ALIGN);
+    unsigned long phys = prop_aligned(&r, 0ul, pmax, 0x1000ul);
     unsigned long virt = phys - (unsigned long)PHYS_OFFSET + po;
     if (virt < (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG)
       continue;

@@ -186,7 +186,8 @@ static void mk_est_virt_base(struct estimate est[Q__COUNT], unsigned long lo,
  * raises UP to <= _text — never crossing it. `lo_g`/`hi_g` carry the arch's
  * residue (kasld_floor/ceil_text_base preserve KERNEL_VIRT_TEXT_DEFAULT's
  * sub-alignment offset). Such points are on the page grid as well, so the same
- * expectations hold on mips, where that is the grid the rule snaps to. */
+ * expectations hold on mips and ppc32, where that is the grid the rule snaps
+ * to. */
 static void test_image_base_grid_align_sound(void) {
 #if !KASLD_TEST_IMAGE_BASE_HAS_GRID
   /* Nothing is known of _text's low bits (arm32, riscv): the rule is inert —

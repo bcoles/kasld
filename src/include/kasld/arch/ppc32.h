@@ -170,7 +170,11 @@
 
 #define KASLR_SUPPORTED 1
 
-// Residue 0: _text is on the granule; the grid is plain alignment.
-#define IMAGE_BASE_RESIDUE_FIXED 1
+// _text is on the 16 KiB grid only where the 85xx randomizer placed it. A
+// relocatable kernel that was not randomized runs from any page (see
+// IMAGE_ALIGN), and nothing observed says which one this is, so a bound is
+// rounded only to the page.
+#define IMAGE_BASE_RESIDUE_FIXED 0
+#define IMAGE_BASE_MIN_GRID IMAGE_ALIGN
 
 #endif /* KASLD_PPC32_H */

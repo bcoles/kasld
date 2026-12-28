@@ -41,10 +41,11 @@
 //
 // The snap to KASLR_VIRT_ALIGN is sound only where _text's residue modulo it is
 // an architectural constant, so the helpers answer to IMAGE_BASE_RESIDUE_FIXED.
-// Where that is 0 they fall back to IMAGE_BASE_MIN_GRID. On mips that is the
-// page: the link address varies by board and need not be a multiple of the
-// step. On arm32 and riscv it is 1 and the rule emits nothing, since a snap
-// there could floor a bound below the true base.
+// Where that is 0 they fall back to IMAGE_BASE_MIN_GRID. On mips and ppc32 that
+// is the page: the mips link address varies by board and need not be a multiple
+// of the step, and a relocatable ppc32 kernel runs from any page. On arm32 and
+// riscv it is 1 and the rule emits nothing, since a snap there could floor a
+// bound below the true base.
 //
 // Self-edge (reads est[Q_VIRT_IMAGE_BASE], writes the same quantity): reviewed
 // in tests/check-self-edges; soundness test in tests/test_engine.c. Idempotent
