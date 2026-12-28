@@ -10,7 +10,7 @@
 // ---
 // <bcoles@gmail.com>
 
-#define _POSIX_C_SOURCE 200809L
+#define _GNU_SOURCE
 #ifndef KASLD_TESTING
 #define KASLD_TESTING /* Makefile passes -DKASLD_TESTING; this is the          \
                          fallback. */
@@ -2894,7 +2894,36 @@ static const struct {
 };
 #define N_STUBS (sizeof(stubs) / sizeof(stubs[0]))
 
-static void run_as_asked(void) { run_components(&reporting); }
+/* The descriptors a component would inherit if another worker started one at
+ * the moment this one is forked. It would hold them for as long as it ran, and
+ * the end of the output they carry would not be seen before that. */
+#define WATCHED_FDS 256
+static struct {
+  int on;
+  int forks;
+  int inherited; /* over all the forks, those the run itself opened */
+  char open_before[WATCHED_FDS];
+} fork_watch;
+
+static int is_inherited(int fd) {
+  int flags = fcntl(fd, F_GETFD);
+  return flags >= 0 && !(flags & FD_CLOEXEC);
+}
+
+static void at_fork(void) {
+  if (!fork_watch.on)
+    return;
+  fork_watch.forks++;
+  for (int fd = 0; fd < WATCHED_FDS; fd++)
+    if (is_inherited(fd) && !fork_watch.open_before[fd])
+      fork_watch.inherited++;
+}
+
+static void run_as_asked(void) {
+  for (int fd = 0; fd < WATCHED_FDS; fd++)
+    fork_watch.open_before[fd] = (char)is_inherited(fd);
+  run_components(&reporting);
+}
 
 static const struct component_log *log_of(const char *name) {
   return &component_logs()[component_slot(name)];
@@ -2928,9 +2957,18 @@ static void check_run(void) {
   /* Every process a stub leaves behind holds the writing end of this. */
   int held[2];
   TH_CHECK(pipe(held) == 0);
+#ifdef HAVE_PTHREAD
+  TH_CHECK(pthread_atfork(at_fork, NULL, NULL) == 0);
+  fork_watch.on = 1;
+#endif
   run_stubs(
       (struct runner_options){.workers = 1, .timeout_secs = 1, .verbose = 1},
       err, sizeof(err));
+#ifdef HAVE_PTHREAD
+  fork_watch.on = 0;
+  TH_CHECK(fork_watch.forks == (int)N_STUBS - 1); /* all but the skipped one */
+  TH_CHECK(fork_watch.inherited == 0);
+#endif
   close(held[1]);
   struct pollfd left = {.fd = held[0], .events = POLLIN};
   TH_CHECK(poll(&left, 1, 5000) == 1);

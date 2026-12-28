@@ -13,6 +13,8 @@
 // ---
 // <bcoles@gmail.com>
 
+#define _GNU_SOURCE
+
 #include "../src/environment.c"
 /* The orchestrator is compiled into this test, so every static it does not
  * happen to call is unused here. Suppressed at the include rather than by

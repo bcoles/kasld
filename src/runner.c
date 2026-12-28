@@ -5,7 +5,9 @@
 // ---
 // <bcoles@gmail.com>
 
-#define _POSIX_C_SOURCE 200809L
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE /* pipe2 */
+#endif
 
 #include "include/kasld/runner.h"
 #include "include/kasld/capture.h"
@@ -17,6 +19,7 @@
 #include "include/kasld/self_exec.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdio.h>
@@ -355,8 +358,12 @@ static int run_component(int slot, const struct runner_options *opts) {
   clog->lines_cap = 0;
   clog->lines_bytes = 0;
 
+  /* Closed on exec, and from the start: a component another worker forks while
+   * this pipe is open would otherwise hold its writing end for as long as that
+   * component runs, and the output read here would not end until it had. The
+   * dup2() below gives this one's child descriptors that stay open. */
   int pipefd[2];
-  if (pipe(pipefd) < 0) {
+  if (pipe2(pipefd, O_CLOEXEC) < 0) {
     if (!opts->quiet)
       progress_note("[-] %s: pipe: %s", c->name, strerror(errno));
     return -1;

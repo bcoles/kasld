@@ -31,7 +31,9 @@
 /* Stated here rather than inherited: this is a standalone translation unit, and
  * a suite that includes it alongside others must not have to order them to make
  * the declarations appear. */
+#ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#endif
 
 #include "include/kasld/internal.h"
 
