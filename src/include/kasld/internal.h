@@ -458,7 +458,7 @@ struct component_log {
 };
 
 /* =========================================================================
- * KASLR analysis summary
+ * What counts as proven
  * ========================================================================= */
 /* Sound floor for the guaranteed window: inputs below this are out of scope, so
  * the window is derived purely from >= floor signals. CONF_INFERRED admits
@@ -467,44 +467,6 @@ struct component_log {
  * by resolve.c, which runs the engine at this one; the engine is
  * floor-agnostic. What the report states as fact takes the same floor. */
 #define KASLD_SOUND_FLOOR CONF_INFERRED
-
-struct kaslr_info {
-  int disabled;
-  /* Evidence below the sound floor says it is off. */
-  int likely_disabled;
-  int unsupported;
-  /* Boot stub attempted KASLR but could not produce a random offset
-   * (no PRNG / insufficient memory, on s390). From v6.10 the kernel is then at
-   * a position the boot stub picks, NOT the link-time default.
-   * Driven by SF_VIRT_KASLR_RANDOMIZATION_FAILED. */
-  int randomization_failed;
-  /* Virtual KASLR */
-  unsigned long vtext; /* image base (_text) */
-  unsigned long
-      vstext; /* _stext for display: observed symbol, else _text + head gap */
-  /* Physical KASLR */
-  unsigned long ptext;  /* phys image base (_text) */
-  unsigned long pstext; /* phys _stext for display: observed symbol, else _text
-                           + head gap */
-  /* The direct map's starting candidate count, from the budget window
-   * kernel_randomize_memory() draws page_offset_base from. Carried raw rather
-   * than in bits, which round up, so a bit count over-states the baseline and
-   * cannot be used to say "N of M". 0 where the budget model could not be
-   * evaluated soundly -- no max_pfn, an unresolved paging level, or a max_pfn
-   * observation below the sound floor, which would put a sub-floor denominator
-   * under a guaranteed-window numerator. */
-  unsigned long virt_page_offset_top_slots;
-  /* The same figure for vmalloc_base, from the same budget. Carried separately
-   * because the two regions draw from the shared budget in sequence and their
-   * windows differ: vmalloc's floor sits above the direct map it follows. 0
-   * where the model could not be evaluated. */
-  unsigned long virt_vmalloc_top_slots;
-};
-
-struct summary {
-  struct kaslr_info kaslr;
-  int decoupled_note;
-};
 
 /* =========================================================================
  * Shared program state, and the calls that take or read it

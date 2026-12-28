@@ -312,7 +312,7 @@ static inline int kasld_posture_admits_slide(enum kasld_posture p) {
  *
  * Not derivable from the estimates: the headline base is chosen by scanning the
  * observations and reconciling that pick against the engine, which is the
- * orchestrator's job. The model records the value; the report keeps it only
+ * caller's job. The model records the value; the report keeps it only
  * where the window it is reconciled against names one address. */
 struct kasld_report_point {
   int present;

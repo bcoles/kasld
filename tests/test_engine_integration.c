@@ -1822,8 +1822,8 @@ static void test_full_engine_arm64_va48_kaslr_window(void) {
 /* A sub-48 (39-bit) KASLR-on kernel resolves to its own text band — floor at
  * the smallest-region KIMAGE_VADDR(39) (_PAGE_END(39)+128M), ceiling at the
  * largest-region base plus the max KASLR offset — narrower than and disjoint
- * from the 48-bit window. compute_kaslr_info derives the entropy/slot count
- * from this resolved band, so reporting is VA_BITS-correct for free; this
+ * from the 48-bit window. The report takes its entropy and slot count from
+ * this resolved band, so reporting is VA_BITS-correct for free; this
  * guards that the band itself is right. */
 static void test_full_engine_arm64_va39_kaslr_window(void) {
 #if defined(__aarch64__)

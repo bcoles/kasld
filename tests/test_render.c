@@ -1,7 +1,7 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
 // Renderer unit tests. Split out of test_kasld.c: that suite covers the
-// orchestrator's parse / merge / anchor / compute_kaslr_info internals; this
+// orchestrator's parse / merge / anchor / report-building internals; this
 // one covers the renderer (render.c + render/*.c). Both #include the
 // orchestrator + render translation units directly so static helpers are in
 // scope, and share the result-collection helpers via test_orch_common.h.
@@ -222,10 +222,10 @@ static void test_md_print_cell_escaping(void) {
  * the global mode flags. Verifies the dispatch + minimal banner output. */
 /* Stage a report model equivalent to the state a test set up.
  *
- * The tests stage a RESOLVED run by filling `t_stage`, `t_base` and `s.kaslr`
- * directly, having no engine to resolve one for them. This turns that staging
- * into the model it stands for, so what is under test stays the drawing of a
- * model rather than this mapping.
+ * The tests stage a RESOLVED run by filling `t_stage`, `t_base` and a
+ * `struct summary` directly, having no engine to resolve one for them. This
+ * turns that staging into the model it stands for, so what is under test stays
+ * the drawing of a model rather than this mapping.
  *
  * Deliberately mechanical: it asserts nothing and decides nothing. Anything it
  * had to be clever about would be a sign the model cannot express what a test
@@ -277,13 +277,17 @@ static void stage_likely_reset(void) {
   t_excl_q = Q_VIRT_IMAGE_BASE;
 }
 
+/* What a test says its run concluded: the KASLR state, the virtual image base
+ * it located (0 for none), and how many places the direct map had to begin
+ * with. */
+struct summary {
+  enum kasld_posture posture;
+  unsigned long vtext;
+  unsigned long virt_page_offset_top_slots;
+};
+
 /* Windows and counts a test stages to drive the report model it renders.
- *
- * These were fields of `struct summary`, written by the orchestrator and read
- * by nothing in the program -- the harness was their only consumer. They live
- * here now, beside the rest of the staging, so the shipped struct carries only
- * what something reads. Cleared wherever the summary is, which is what cleared
- * them before. */
+ * Cleared wherever the summary is. */
 struct test_staging {
   unsigned long vslots, pslots, vtop_slots, varch_slots, parch_slots;
   unsigned long virt_page_offset_min, virt_page_offset_max,
@@ -297,11 +301,11 @@ struct test_staging {
   unsigned long virt_page_offset_bits_top;
   unsigned long virt_page_offset_unrandomized; /* 0 = the level is unresolved */
   int virt_page_offset_bits, virt_vmalloc_bits, virt_vmemmap_bits;
-  /* The image bases' slides. A slide is known or it is not, so staging one
-   * says which; the `_likely` flags are the model's. */
-  int has_vslide, has_pslide;
-  long vslide, pslide;
-  int vslide_likely, pslide_likely, vlink_likely;
+  /* The virtual image base's slide. A slide is known or it is not, so staging
+   * one says which; the `_likely` flags are the model's. */
+  int has_vslide;
+  long vslide;
+  int vslide_likely, vlink_likely;
   /* Stands in for the architecture's own, where a test needs another. */
   unsigned long default_base;
 };
@@ -365,15 +369,14 @@ stage_item(struct kasld_report *r, enum kasld_quantity q, const char *label,
 static void test_build_report(const struct summary *s, struct kasld_report *r) {
   struct kasld_report_quantity *it;
   memset(r, 0, sizeof(*r));
-  r->posture = kasld_posture_of(&s->kaslr);
-  r->phys_only = s->decoupled_note;
+  r->posture = s->posture;
 
   it = stage_item(r, Q_VIRT_IMAGE_BASE, "Virtual Image Base", t_base.virt_min,
                   t_base.virt_max, t_stage.vslots, t_stage.vtop_slots,
                   t_base.virt_align);
-  if (s->kaslr.vtext) {
+  if (s->vtext) {
     it->has_point = 1;
-    it->point = s->kaslr.vtext;
+    it->point = s->vtext;
     it->has_slide = t_stage.has_vslide;
     it->slide = t_stage.vslide;
     it->slide_likely = t_stage.vslide_likely;
@@ -390,22 +393,13 @@ static void test_build_report(const struct summary *s, struct kasld_report *r) {
 
   it = stage_item(r, Q_PHYS_IMAGE_BASE, "Physical Image Base", t_base.phys_min,
                   t_base.phys_max, t_stage.pslots, 0, t_base.phys_align);
-  if (s->kaslr.ptext) {
-    it->has_point = 1;
-    it->point = s->kaslr.ptext;
-    it->has_slide = t_stage.has_pslide;
-    it->slide = t_stage.pslide;
-    it->slide_likely = t_stage.pslide_likely;
-    it->link = it->point - (unsigned long)it->slide;
-  }
   if (t_plikely_hi)
     stage_window(&it->likely, t_plikely_lo, t_plikely_hi, t_plikely_slots);
 
 #if RANDOMIZE_MEMORY_ALIGN > 0
   it = stage_item(r, Q_PAGE_OFFSET, "Direct Map Base",
                   t_stage.virt_page_offset_min, t_stage.virt_page_offset_max,
-                  t_stage.virt_page_offset_slots,
-                  s->kaslr.virt_page_offset_top_slots,
+                  t_stage.virt_page_offset_slots, s->virt_page_offset_top_slots,
                   (unsigned long)RANDOMIZE_MEMORY_ALIGN);
   it->has_unrandomized = t_stage.virt_page_offset_unrandomized != 0;
   it->unrandomized = t_stage.virt_page_offset_unrandomized;
@@ -422,7 +416,7 @@ static void test_build_report(const struct summary *s, struct kasld_report *r) {
 #else
   stage_item(r, Q_PAGE_OFFSET, "Direct Map Base", t_stage.virt_page_offset_min,
              t_stage.virt_page_offset_max, t_stage.virt_page_offset_slots,
-             s->kaslr.virt_page_offset_top_slots, 0);
+             s->virt_page_offset_top_slots, 0);
 #endif
 
   /* The paging level: a SET, and the only quantity of that shape. Staged so a
@@ -708,7 +702,7 @@ static void set_rich_render_state(struct summary *s) {
   /* Populate summary KASLR info — drives render_kaslr_text and the JSON /
    * markdown KASLR rows. Values are illustrative (arch-portable enough; the
    * renderer doesn't validate them, it just prints). */
-  s->kaslr.vtext = vt;
+  s->vtext = vt;
   t_stage.has_vslide = 1;
   t_stage.vslide = 0x10000000;
   t_stage.vslots = 512;
@@ -849,8 +843,7 @@ static void test_render_likely_window(void) {
   memset(&t_stage, 0, sizeof(t_stage));
 
   /* Guaranteed window is a range (no concrete vtext/ptext) with a tighter
-   * speculative likely window. The likely sub-line/JSON read only s->kaslr,
-   * not layout, so this mutates no global but verbose. */
+   * speculative likely window. Changes no global but verbose. */
   t_stage.vslots = 60;
   t_vlikely_lo = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT + 0x19000000ul;
   t_vlikely_hi = t_vlikely_lo; /* a single slot */
@@ -911,7 +904,7 @@ static void test_render_vtext_speculative(void) {
   memset(&t_stage, 0, sizeof(t_stage));
   struct test_bases sb = t_base;
 
-  s.kaslr.vtext = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT + 0x10000000ul;
+  s.vtext = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT + 0x10000000ul;
   t_stage.has_vslide = 1;
   t_stage.vslide = 0x10000000l;
   t_stage.vslots = 60;
@@ -921,8 +914,8 @@ static void test_render_vtext_speculative(void) {
    * supplies the headline value and pins the speculative window. A concrete
    * base with no window behind it is not a state the orchestrator reaches, and
    * a row drawn from one would be asserting a count no resolution produced. */
-  t_vlikely_lo = s.kaslr.vtext;
-  t_vlikely_hi = s.kaslr.vtext;
+  t_vlikely_lo = s.vtext;
+  t_vlikely_hi = s.vtext;
   t_vlikely_slots = 1;
   t_base.virt_min = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
   t_base.virt_max = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT + 0x3c000000ul;
@@ -950,7 +943,7 @@ static void test_render_vtext_speculative(void) {
     /* The readout right-aligns addresses without zero-padding, so build the
      * expectation the same way: "0x%016lx" only matches on arches whose
      * addresses happen to fill 16 hex digits. */
-    snprintf(base_hex, sizeof(base_hex), "0x%lx", s.kaslr.vtext);
+    snprintf(base_hex, sizeof(base_hex), "0x%lx", s.vtext);
     TH_CHECK(strstr(render_cap, base_hex) != NULL);
   }
 
@@ -1183,7 +1176,7 @@ static void test_render_windowed_base_likely_order(void) {
 /* Memory-KASLR regions (directmap/vmalloc/vmemmap) carry their own speculative
  * "likely" sub-windows. A guaranteed region range plus a tighter likely sub-
  * range must surface in the verbose Memory KASLR block, the default direct-map
- * readout, JSON, and markdown. Reads only s->kaslr (mutates no global). */
+ * readout, JSON, and markdown. */
 /* The direct-map search space is reported against a baseline, the way the
  * virtual image base is: "16 of 16384" rather than a bare "16" with nothing to
  * read it against. The denominator is virt_page_offset_top_slots, the
@@ -1191,8 +1184,8 @@ static void test_render_windowed_base_likely_order(void) {
  * boundary. It is carried as a raw count and not derived from bits_top: bits
  * round up, so 2^bits_top over-states the baseline. The row must present it,
  * and must degrade to the bare residual when it is absent -- off x86_64, or
- * where the model could not be evaluated at or above the sound floor. Reads
- * only s->kaslr, so it runs the same on every arch. */
+ * where the model could not be evaluated at or above the sound floor. Runs the
+ * same on every arch. */
 static void test_render_directmap_entropy_denominator(void) {
 #if RANDOMIZE_MEMORY_ALIGN > 0
   struct summary s;
@@ -1212,7 +1205,7 @@ static void test_render_directmap_entropy_denominator(void) {
   t_stage.virt_page_offset_slots = 16;
   t_stage.virt_page_offset_bits = 4;
   t_stage.virt_page_offset_bits_top = 14;
-  s.kaslr.virt_page_offset_top_slots = 16384;
+  s.virt_page_offset_top_slots = 16384;
 
   set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
@@ -1240,7 +1233,7 @@ static void test_render_directmap_entropy_denominator(void) {
   /* No sound baseline: the residual stands alone rather than being presented
    * against a denominator drawn from somewhere else. */
   t_stage.virt_page_offset_bits_top = 0;
-  s.kaslr.virt_page_offset_top_slots = 0;
+  s.virt_page_offset_top_slots = 0;
   capture_stdout(wrap_render_summary, &s);
   row = strstr(render_cap, "Direct Map Base");
   TH_CHECK(row != NULL);
@@ -1767,24 +1760,24 @@ static void test_render_coupling_note(void) {
   TH_CHECK(strstr(render_cap, "Phys/Virt coupling") != NULL);
 
   /* Unsupported: the banner is the whole answer, and no coupling follows it. */
-  s.kaslr.unsupported = 1;
+  s.posture = RPOSTURE_UNSUPPORTED;
   set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "physical and virtual text") == NULL);
   set_render_mode(OUT_MARKDOWN);
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "Phys/Virt coupling") == NULL);
-  s.kaslr.unsupported = 0;
+  s.posture = RPOSTURE_RANDOMIZED;
 
   /* Disabled: likewise. */
-  s.kaslr.disabled = 1;
+  s.posture = RPOSTURE_DISABLED;
   set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "physical and virtual text") == NULL);
   set_render_mode(OUT_MARKDOWN);
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "Phys/Virt coupling") == NULL);
-  s.kaslr.disabled = 0;
+  s.posture = RPOSTURE_RANDOMIZED;
 
   set_render_mode(OUT_TEXT);
 }
@@ -1930,7 +1923,7 @@ static void test_render_readout_has_no_double_blank(void) {
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
   t_stage.vslots = 60;
-  s.kaslr.vtext = (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG;
+  s.vtext = (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG;
 
   capture_stdout(wrap_render_summary, &s);
 
@@ -2111,7 +2104,7 @@ static void test_render_grain_states_a_floor_as_one(void) {
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
   t_stage.vslots = 60;
-  s.kaslr.vtext = (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG;
+  s.vtext = (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG;
 
   set_render_mode(
       OUT_MARKDOWN); /* markdown: one row per line, no width budget */
@@ -2194,9 +2187,9 @@ static void test_render_slide_states(void) {
       num_scalar_facts = 0;
       memset(&s, 0, sizeof(s));
       memset(&t_stage, 0, sizeof(t_stage));
-      s.kaslr.vtext = base;
+      s.vtext = base;
       t_stage.default_base = base;
-      s.kaslr.disabled = off;
+      s.posture = off ? RPOSTURE_DISABLED : RPOSTURE_RANDOMIZED;
       t_base.virt_min = t_base.virt_max = base;
       t_base.virt_align = align;
       t_stage.vslots = 1;
@@ -2287,10 +2280,7 @@ static void check_static_base_case(int posture_disabled, unsigned long lo,
   struct test_bases sb = t_base;
   t_base.virt_min = lo;
   t_base.virt_max = hi;
-  if (posture_disabled)
-    s.kaslr.disabled = 1;
-  else
-    s.kaslr.unsupported = 1;
+  s.posture = posture_disabled ? RPOSTURE_DISABLED : RPOSTURE_UNSUPPORTED;
   t_stage.default_base = dflt;
 
   verbose = want_verbose;
@@ -4273,7 +4263,7 @@ static void test_render_disabled_base_not_labeled_likely(void) {
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
 
-  s.kaslr.disabled = 1;
+  s.posture = RPOSTURE_DISABLED;
   unsigned long vt = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
   struct test_bases sb = t_base;
   t_base.virt_min = vt; /* engine pin: min == max != 0 */
@@ -4589,7 +4579,7 @@ static void test_render_markdown_tables_survive_excluded_ranges(void) {
   /* Nothing to state: no second address, no slide, and no coupling on a kernel
    * that randomized neither base. The table is left out, header and all. */
   t_stage.has_vslide = 0;
-  s.kaslr.disabled = 1;
+  s.posture = RPOSTURE_DISABLED;
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, "| Metric | Value |") == NULL);
   TH_CHECK(md_tables_ok(render_cap));
@@ -5264,7 +5254,7 @@ static void test_render_directmap_residual_has_a_denominator(void) {
   t_stage.virt_page_offset_max = (unsigned long)PAGE_OFFSET_BASE_L4 +
                                  12ul * (unsigned long)RANDOMIZE_MEMORY_ALIGN;
   t_stage.virt_page_offset_slots = 13;
-  s.kaslr.virt_page_offset_top_slots = 16384;
+  s.virt_page_offset_top_slots = 16384;
 
   verbose = 1;
   set_render_mode(OUT_TEXT);
@@ -5767,14 +5757,14 @@ static void test_report_facts(void) {
 
   /* Every posture has its own word. */
   for (int i = 0; i < 5; i++) {
-    static const char *const word[] = {" kaslr=on ", " kaslr=off ",
-                                       " kaslr=unsupported ", " kaslr=failed ",
-                                       " kaslr=likely-off "};
+    static const char *const word[] = {
+        [RPOSTURE_RANDOMIZED] = " kaslr=on ",
+        [RPOSTURE_DISABLED] = " kaslr=off ",
+        [RPOSTURE_UNSUPPORTED] = " kaslr=unsupported ",
+        [RPOSTURE_FAILED] = " kaslr=failed ",
+        [RPOSTURE_LIKELY_DISABLED] = " kaslr=likely-off "};
     memset(&s, 0, sizeof(s));
-    s.kaslr.disabled = i == 1;
-    s.kaslr.unsupported = i == 2;
-    s.kaslr.randomization_failed = i == 3;
-    s.kaslr.likely_disabled = i == 4;
+    s.posture = (enum kasld_posture)i;
     capture_stdout(wrap_render_summary, &s);
     TH_CHECK(strstr(render_cap, word[i]) != NULL);
   }
@@ -5884,8 +5874,7 @@ static void test_render_oneline_text_na_when_engine_unresolved(void) {
   struct summary s;
   set_rich_render_state(&s);
   const unsigned long leak = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
-  s.kaslr.vtext = 0; /* engine resolved no concrete base */
-  s.kaslr.vstext = 0;
+  s.vtext = 0; /* engine resolved no concrete base */
 
   set_render_mode(OUT_ONELINE);
   capture_stdout(wrap_render_summary, &s);
@@ -5985,7 +5974,7 @@ static void test_render_oneline_slots_and_failed(void) {
   /* Pin: one surviving slot, reported as slots=1 (not na). */
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
-  s.kaslr.vtext = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
+  s.vtext = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
   t_stage.vslots = 1;
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, " slots=1") != NULL);
@@ -5996,7 +5985,7 @@ static void test_render_oneline_slots_and_failed(void) {
    * zero signal. */
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
-  s.kaslr.randomization_failed = 1;
+  s.posture = RPOSTURE_FAILED;
   t_stage.vslots = 512;
   capture_stdout(wrap_render_summary, &s);
   TH_CHECK(strstr(render_cap, " kaslr=failed") != NULL);
@@ -6043,7 +6032,7 @@ static void test_render_randomization_failed_posture(void) {
     num_scalar_facts = 0;
     memset(&s, 0, sizeof(s));
     memset(&t_stage, 0, sizeof(t_stage));
-    s.kaslr.randomization_failed = 1;
+    s.posture = RPOSTURE_FAILED;
     scalar_facts[0].fact = SF_VIRT_KASLR_RANDOMIZATION_FAILED;
     scalar_facts[0].value = 1;
     scalar_facts[0].origin = test_origin("dmesg_kaslr");
@@ -6846,9 +6835,8 @@ static void test_render_readout_disabled_range_no_entropy(void) {
   memset(&s, 0, sizeof(s));
   memset(&t_stage, 0, sizeof(t_stage));
   unsigned long vt = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
-  s.kaslr.disabled = 1;
-  t_stage.vslots =
-      0; /* KASLR off ⇒ no entropy, as compute_kaslr_info sets it */
+  s.posture = RPOSTURE_DISABLED;
+  t_stage.vslots = 0; /* KASLR off ⇒ no entropy */
   struct test_bases sb = t_base;
   t_base.virt_min = vt;
   t_base.virt_max = vt + 0x402000ul; /* range, min != max */
@@ -8187,7 +8175,7 @@ static void test_render_text_names_who_saw_kaslr_off(void) {
   hr_seed_fact(SF_PHYS_KASLR_DISABLED, 1, "probe_physical");
   hr_seed_fact(SF_VIRT_KASLR_DISABLED, 1, "probe_config");
   hr_seed_fact(SF_VIRT_KASLR_DISABLED, 1, NULL);
-  s.kaslr.disabled = 1;
+  s.posture = RPOSTURE_DISABLED;
   verbose = 1;
   set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_summary, &s);
@@ -8196,7 +8184,7 @@ static void test_render_text_names_who_saw_kaslr_off(void) {
                               "  (unknown)\n\n") != NULL);
 
   /* An architecture without KASLR has no one to credit. */
-  s.kaslr.unsupported = 1;
+  s.posture = RPOSTURE_UNSUPPORTED;
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
   TH_CHECK(strstr(render_cap, "Detected by:") == NULL);
@@ -8287,7 +8275,8 @@ static void test_render_json_states_each_kaslr_flag(void) {
       hr_seed_fact(SF_VIRT_KASLR_DISABLED, 1, "probe_off");
     if (cases[i].failed)
       hr_seed_fact(SF_VIRT_KASLR_RANDOMIZATION_FAILED, 1, "probe_failed");
-    s.kaslr.unsupported = cases[i].unsupported;
+    s.posture =
+        cases[i].unsupported ? RPOSTURE_UNSUPPORTED : RPOSTURE_RANDOMIZED;
     capture_stdout(wrap_render_summary, &s);
     TH_CHECK(strstr(render_cap, cases[i].want) != NULL);
   }
@@ -8297,7 +8286,7 @@ static void test_render_json_states_each_kaslr_flag(void) {
 
 /* The state is weighed, not merely present: evidence below the sound floor is
  * likely and never fact, any proven state outranks it, and a record that the
- * kernel was randomized overrules a claim that it was not. The summary and the
+ * kernel was randomized overrules a claim that it was not. The state and the
  * names beside it are read through one function, and asked together here. */
 static void test_kaslr_state_weighs_the_evidence(void) {
   static const enum kasld_scalar_fact OFF = SF_VIRT_KASLR_DISABLED,
@@ -8326,6 +8315,13 @@ static void test_kaslr_state_weighs_the_evidence(void) {
        RPOSTURE_FAILED,
        0,
        1,
+       1},
+      /* Both proven: off is the stronger statement. */
+      {{{FAILED, 1, CONF_PARSED, 0}, {OFF, 1, CONF_PARSED, 1}},
+       2,
+       RPOSTURE_DISABLED,
+       1,
+       0,
        1},
       /* The boot stub's own record. */
       {{{OFF, 1, CONF_PARSED, 0}, {RAN, 1, CONF_PARSED, 1}},
@@ -8357,15 +8353,13 @@ static void test_kaslr_state_weighs_the_evidence(void) {
   static struct kasld_report_components c;
 
   for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-    struct summary s;
-    memset(&s, 0, sizeof(s));
     memcpy(scalar_facts, cases[i].f, sizeof(cases[i].f));
     num_scalar_facts = cases[i].n;
-    summarize_kaslr_state(&s);
-    s.kaslr.unsupported = 0; /* the arch's answer, which outranks them all */
-    TH_CHECK(kasld_posture_of(&s.kaslr) == cases[i].want);
-    s.kaslr.unsupported = 1;
-    TH_CHECK(kasld_posture_of(&s.kaslr) == RPOSTURE_UNSUPPORTED);
+    TH_CHECK(kasld_posture_of(scalar_facts, num_scalar_facts, 1) ==
+             cases[i].want);
+    /* The architecture's answer outranks them all. */
+    TH_CHECK(kasld_posture_of(scalar_facts, num_scalar_facts, 0) ==
+             RPOSTURE_UNSUPPORTED);
 
     kasld_report_components_build(logs, 2, scalar_facts, num_scalar_facts, &c);
     TH_CHECK(c.n_kaslr_off_by == cases[i].off);
@@ -8410,8 +8404,7 @@ static void test_render_likely_disabled(void) {
       scalar_facts[1].origin = ORIGIN_NONE;
       scalar_facts[0].conf = scalar_facts[1].conf =
           weak ? CONF_HEURISTIC : CONF_PARSED;
-      s.kaslr.likely_disabled = weak;
-      s.kaslr.disabled = !weak;
+      s.posture = weak ? RPOSTURE_LIKELY_DISABLED : RPOSTURE_DISABLED;
       verbose = modes[i].verb;
       set_render_mode(modes[i].fmt);
       capture_stdout(wrap_render_summary, &s);

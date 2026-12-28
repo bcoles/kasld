@@ -113,11 +113,16 @@ static void apply_fast_timeout(void) {
  * time. */
 static int parallel_workers = 0;
 
-/* Number of components that will actually run (excludes skipped experimental)
- */
-static int num_active_components;
-
 #ifndef KASLD_TESTING
+/* How many components are going to run: those no filter held back. */
+static int components_due(void) {
+  int n = 0;
+  for (int i = 0; i < component_count(); i++)
+    if (component_at(i)->exclusion == CEX_NONE)
+      n++;
+  return n;
+}
+
 /* Why one component was held back, for the per-component verbose line. */
 static const char *exclusion_reason(enum component_exclusion e) {
   switch (e) {
@@ -706,8 +711,7 @@ static int report_not_started_components(void) {
    */
   printf("%s%d component%s could not be started%s%s\n", c(C_DIM), n,
          n == 1 ? "" : "s",
-         n == num_active_components ? "; the windows below rest on no evidence"
-                                    : "",
+         n == components_due() ? "; the windows below rest on no evidence" : "",
          c(C_RESET));
   return 1;
 }
@@ -724,14 +728,12 @@ static int emit_summary(void) {
   static struct hardening_report hardening;
   static struct kasld_memmap map;
   const struct kasld_view view = run_view();
-  struct summary s = {0};
   struct kasld_resolutions resolved;
 
   order_scalar_facts();
-  summarize_kaslr_state(&s);
   kasld_resolve_evidence(&resolved);
   const struct kasld_module_band modules = kasld_module_band_of(&resolved);
-  compute_kaslr_info(&s, &resolved, &modules, &report);
+  kasld_report_resolution_build(&resolved, &modules, &report);
 
   kasld_report_facts_build(kasld_env.have_uts ? kasld_env.uts.machine : NULL,
                            &modules, &report.facts);
@@ -771,143 +773,133 @@ static int finish_output(int status) {
   return 2;
 }
 
-int main(int argc, char *argv[]) {
-  /* The components are linked in rather than sitting in a directory, so a
-   * component runs by this binary re-executing itself with the name. Answered
-   * FIRST, before any of the initialisation below: a component child that ran
-   * orchestrator startup would read the host it is about to measure, which is
-   * the worst case for the timing techniques.
-   *
-   * A name the table does not carry is a usage error, never a fall-through to
-   * a normal run: a fall-through turns one wrong name into a nested scan per
-   * child rather than into a message. */
-  if (argc > 1 && strcmp(argv[1], "--run-component") == 0) {
-    if (argc < 3) {
-      fprintf(stderr, "error: --run-component needs a component name\n");
-      return 2;
-    }
-    for (int i = 0; i < kasld_builtin_component_count; i++)
-      if (strcmp(kasld_builtin_components[i].name, argv[2]) == 0)
-        return kasld_builtin_components[i].entry(argc - 2, argv + 2);
-    fprintf(stderr, "error: no such component: %s\n", argv[2]);
+/* -------------------------------------------------------------------------
+ * The steps of a run, in the order main() takes them
+ * -------------------------------------------------------------------------
+ */
+
+/* Run the one component `argv` names and return its status. The components are
+ * linked in rather than sitting in a directory, so a component runs by this
+ * binary re-executing itself with the name.
+ *
+ * A name the table does not carry is a usage error, never a fall-through to a
+ * normal run: a fall-through turns one wrong name into a nested scan per child
+ * rather than into a message. */
+static int run_component_child(int argc, char *argv[]) {
+  if (argc < 3) {
+    fprintf(stderr, "error: --run-component needs a component name\n");
     return 2;
   }
+  for (int i = 0; i < kasld_builtin_component_count; i++)
+    if (strcmp(kasld_builtin_components[i].name, argv[2]) == 0)
+      return kasld_builtin_components[i].entry(argc - 2, argv + 2);
+  fprintf(stderr, "error: no such component: %s\n", argv[2]);
+  return 2;
+}
 
-  /* Statics start zeroed, so this is a no-op for the process that runs once.
-   * It is here so the ledger's lifetime is stated rather than inherited from
-   * BSS, which is what a test driving several runs in one process relies on. */
-  kasld_discard_reset();
+/* One worker per processor online, where --workers does not say. */
+static int default_workers(void) {
+  const long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
+  return ncpu > 1 ? (int)ncpu : 4;
+}
 
-  /* Default to nproc workers; --workers overrides */
-  {
-    long ncpu = sysconf(_SC_NPROCESSORS_ONLN);
-    parallel_workers = (ncpu > 1) ? (int)ncpu : 4;
+/* Whether the locale can draw the banner and the check, cross and arrow
+ * glyphs. A non-UTF-8 one (C/POSIX, or a legacy 8-bit terminal) cannot, so the
+ * output falls back to ASCII. --ascii forces that regardless of locale (e.g. a
+ * screen reader on a UTF-8 system). The machine formats (-j/-1) carry no glyphs
+ * and are unaffected. */
+static int locale_draws_glyphs(void) {
+  const char *cs = nl_langinfo(CODESET);
+  return cs && (strstr(cs, "UTF-8") || strstr(cs, "UTF8"));
+}
+
+/* Apply a bundle of short flags, argv[*i]: "-fq" is "-f" "-q". A value-taking
+ * flag (-s/-t/-w) may appear only as the last, taking the next argument, which
+ * moves *i past it. Returns 0, or the status to exit with. */
+static int apply_bundle(int *i, int argc, char *argv[]) {
+  const char *const arg = argv[*i];
+
+  for (int k = 1; arg[k] != '\0'; k++) {
+    const char sh[3] = {'-', arg[k], '\0'};
+    const struct opt *o = opt_find(sh);
+    int rc;
+    if (!o) {
+      fprintf(stderr, "unknown option: -%c (in '%s')\n", arg[k], arg);
+      usage(argv[0]);
+      return 2;
+    }
+    if (o->takes_arg && arg[k + 1] != '\0') {
+      fprintf(stderr, "-%c takes a value, so it must be last in '%s'\n", arg[k],
+              arg);
+      usage(argv[0]);
+      return 2;
+    }
+    rc = apply_opt(o, i, argc, argv);
+    if (rc != 0)
+      return rc;
   }
+  return 0;
+}
 
-  /* Unicode vs ASCII output. Honour the locale codeset: a non-UTF-8 locale
-   * (C/POSIX, or a legacy 8-bit terminal) cannot render the box-art banner or
-   * the check/cross/arrow glyphs, so fall back to ASCII. --ascii forces this
-   * regardless of locale (e.g. a screen reader on a UTF-8 system). The machine
-   * formats (-j/-1) carry no glyphs and are unaffected. */
-  setlocale(LC_CTYPE, "");
-  {
-    const char *cs = nl_langinfo(CODESET);
-    out_style.unicode = cs && (strstr(cs, "UTF-8") || strstr(cs, "UTF8"));
-  }
-
-  /* Table-driven option walk. Each match either runs the handler with the
-   * option's value (NULL for flags) or — for early-exit options like
-   * --version / --help — sets a sentinel checked after the loop. */
+/* Apply every option given, each through its row in the table. An early-exit
+ * option (--version, --help) only sets a sentinel, which main() asks for once
+ * the rest have been read. Returns 0, or the status to exit with. */
+static int parse_options(int argc, char *argv[]) {
   for (int i = 1; i < argc; i++) {
     const char *arg = argv[i];
     const struct opt *o = opt_find(arg);
+    int rc;
     if (o) {
-      int rc = apply_opt(o, &i, argc, argv);
-      if (rc != 0)
-        return rc;
-      continue;
+      rc = apply_opt(o, &i, argc, argv);
+    } else if (arg[0] == '-' && arg[1] != '-' && arg[1] != '\0' &&
+               arg[2] != '\0') {
+      /* A single-dash token of length >= 3 that did not match as a whole: long
+       * options and two-character short flags took the branch above. */
+      rc = apply_bundle(&i, argc, argv);
+    } else {
+      fprintf(stderr, "unknown option: %s\n", arg);
+      usage(argv[0]);
+      rc = 2;
     }
-    /* Bundled single-dash short flags: "-fq" == "-f" "-q". Only a single-dash
-     * token of length >= 3 that did not match as a whole (long "--" options and
-     * two-char short flags took the path above). A value-taking flag (-s/-t/-w)
-     * may appear only as the last char, taking the next argument. */
-    if (arg[0] == '-' && arg[1] != '-' && arg[1] != '\0' && arg[2] != '\0') {
-      int bad = 0;
-      for (int k = 1; arg[k] != '\0'; k++) {
-        char sh[3] = {'-', arg[k], '\0'};
-        const struct opt *so = opt_find(sh);
-        if (!so) {
-          fprintf(stderr, "unknown option: -%c (in '%s')\n", arg[k], arg);
-          bad = 1;
-          break;
-        }
-        if (so->takes_arg && arg[k + 1] != '\0') {
-          fprintf(stderr, "-%c takes a value, so it must be last in '%s'\n",
-                  arg[k], arg);
-          bad = 1;
-          break;
-        }
-        int rc = apply_opt(so, &i, argc, argv);
-        if (rc != 0)
-          return rc;
-      }
-      if (bad) {
-        usage(argv[0]);
-        return 2;
-      }
-      continue;
-    }
-    fprintf(stderr, "unknown option: %s\n", arg);
-    usage(argv[0]);
-    return 2;
+    if (rc != 0)
+      return rc;
   }
+  return 0;
+}
 
-  if (wants_version) {
-    printf("kasld %s\n", VERSION);
-    return finish_output(0);
-  }
-  if (wants_help) {
-    usage(argv[0]);
-    return finish_output(0);
-  }
+/* Whether text output is coloured, where `asked` is --color. The machine
+ * formats never are. Precedence, highest first:
+ *   --color / CLICOLOR_FORCE (non-empty, != "0"): force on. An explicit
+ *     request is deliberate intent, so it beats NO_COLOR.
+ *   NO_COLOR present (any value, incl. empty): off (https://no-color.org).
+ *   CLICOLOR=0: off (BSD convention).
+ *   otherwise: on when stdout is a TTY. */
+static int color_wanted(int asked) {
+  const char *force = getenv("CLICOLOR_FORCE");
+  const char *clicolor = getenv("CLICOLOR");
 
-  /* The format conflict is caught in set_out_format() as the second flag is
-   * parsed, where both names are still in hand and the message can say which
-   * two disagreed. The old check here could only count booleans after the
-   * fact, and was unreachable because each setter cleared its siblings. */
+  if (asked || (force && force[0] && strcmp(force, "0") != 0))
+    return 1;
+  if (getenv("NO_COLOR") != NULL)
+    return 0;
+  if (clicolor && strcmp(clicolor, "0") == 0)
+    return 0;
+  return isatty(STDOUT_FILENO);
+}
 
-  /* Ensure line-buffered stdout so output appears in real-time */
-  setvbuf(stdout, NULL, _IOLBF, 0);
-
-  /* Colour policy for text output (the machine formats never colour, so this is
-   * gated on plain_output()). Precedence, highest first:
-   *   --color / CLICOLOR_FORCE (non-empty, != "0"): force on. An explicit
-   *     request is deliberate intent, so it beats NO_COLOR.
-   *   NO_COLOR present (any value, incl. empty): off (https://no-color.org).
-   *   CLICOLOR=0: off (BSD convention).
-   *   otherwise: on when stdout is a TTY. */
-  if (plain_output()) {
-    const char *clicolor_force = getenv("CLICOLOR_FORCE");
-    const char *clicolor = getenv("CLICOLOR");
-    if (out_style.color || (clicolor_force && clicolor_force[0] &&
-                            strcmp(clicolor_force, "0") != 0))
-      out_style.color = 1;
-    else if (getenv("NO_COLOR") != NULL)
-      out_style.color = 0;
-    else if (clicolor && strcmp(clicolor, "0") == 0)
-      out_style.color = 0;
-    else
-      out_style.color = isatty(STDOUT_FILENO);
-  }
+/* The caveats the environment puts on the answer. On stderr, which keeps them
+ * out of the document on stdout, and printed even under --quiet: that
+ * suppresses progress noise and not a caveat on the answer. */
+static void warn_about_settings(void) {
+  const char *rel = getenv("KASLD_UNAME_RELEASE");
 
   /* A privilege-gaining exec had its KASLD_* settings dropped before main()
    * ran. Nothing else in the run says so, and the difference is not cosmetic:
    * a discarded KASLD_SYSROOT means the readout describes this machine rather
    * than the captured tree the caller named.
    *
-   * Printed even under --quiet, which suppresses progress noise rather than a
-   * caveat on the answer, and unconditional because the variables are gone by
-   * the time this could ask which of them were set. */
+   * Unconditional because the variables are gone by the time this could ask
+   * which of them were set. */
   if (kasld_exec_gained_privilege())
     fprintf(stderr,
             "warning: elevated privileges (set-uid, set-gid or file "
@@ -916,12 +908,8 @@ int main(int argc, char *argv[]) {
 
   /* The report presents an unidentified capture's kernel as unknown, which is
    * correct but silent: a reader sees an absence without learning that the
-   * capture caused it, or that supplying the release would fill it in. Same
-   * policy as the caveat above -- it qualifies the answer rather than
-   * narrating progress, so --quiet does not silence it, and stderr keeps it
-   * out of the document on stdout. */
+   * capture caused it, or that supplying the release would fill it in. */
   if (!kasld_uname_describes_target()) {
-    const char *rel = getenv("KASLD_UNAME_RELEASE");
     fprintf(stderr, "warning: the captured tree states no kernel identity "
                     "(/proc/version absent or unparseable)\n");
     if (rel && *rel)
@@ -939,14 +927,201 @@ int main(int argc, char *argv[]) {
    * running system with a kernel that system is not running, and ignoring it
    * without a word leaves a caller believing the label it asked for is the one
    * on the report. */
-  {
-    const char *rel = getenv("KASLD_UNAME_RELEASE");
-    if (kasld_fact_source() == KASLD_FACTS_LIVE && rel && *rel)
-      fprintf(stderr,
-              "warning: KASLD_UNAME_RELEASE is set without KASLD_SYSROOT; the "
-              "facts come from the running kernel, which uname(2) already "
-              "names, so the release is ignored\n");
+  if (kasld_fact_source() == KASLD_FACTS_LIVE && rel && *rel)
+    fprintf(stderr,
+            "warning: KASLD_UNAME_RELEASE is set without KASLD_SYSROOT; the "
+            "facts come from the running kernel, which uname(2) already "
+            "names, so the release is ignored\n");
+}
+
+/* Warn where the running kernel is not of the architecture this build models.
+ *
+ * The layout model comes from THIS binary's architecture, so if the facts
+ * describe another machine every window resolved from them describes an address
+ * space that does not exist. One machine name answers both halves of that -- a
+ * foreign architecture and a foreign address width -- because a name states
+ * both.
+ *
+ * It warns rather than declining. A wrong answer here would otherwise disable
+ * the tool on a machine it models, with no way past it, and that is a worse
+ * failure than the wrong window it prevents. */
+static void warn_of_foreign_kernel(void) {
+  if (kasld_fact_source() != KASLD_FACTS_LIVE)
+    return;
+
+  /* PER_LINUX32 makes uname answer with the architecture's COMPAT_UTS_MACHINE
+   * rather than the kernel's own — i686 on x86_64, armv8l on arm64, mips on
+   * mips64 — and it is the TASK's personality that decides, not the binary's
+   * width, so a 64-bit run under setarch(8) or inside a linux32 chroot is
+   * told a 32-bit name. Nothing distinguishes the two there: a genuine
+   * 32-bit kernel defines no COMPAT_UTS_MACHINE, so it reports that same
+   * name for itself, and the field describes a persona rather than a kernel.
+   * The run is left alone rather than warned about wrongly, and the width
+   * this otherwise catches goes unchecked with it. Querying costs nothing and
+   * changes nothing: the kernel returns the current value for 0xffffffff and
+   * sets none. */
+  int persona = personality(0xffffffffUL);
+  struct utsname u;
+
+  if ((persona == -1 || (persona & PER_MASK) != PER_LINUX32) &&
+      uname(&u) == 0 && u.machine[0] && !KASLD_UNAME_IS_OURS(u.machine)) {
+    fprintf(stderr, "[!] this build models %s; this kernel reports %s\n",
+            KASLD_ARCH_NAME, u.machine);
+    fprintf(stderr,
+            "[!] every address below describes the wrong machine; "
+            "run the build for %s\n",
+            u.machine);
   }
+}
+
+/* Settle which of the discovered components run. */
+static void choose_components(void) {
+  /* -x reaches the components it forks through the environment, so the
+   * decision is published before the filter reads it and before any child
+   * inherits it. */
+  if (selection.experimental)
+    setenv("KASLD_EXPERIMENTAL", "1", 1);
+  select_components(&selection);
+
+  /* Verbose: name every component that will not run, and why. */
+  if (verbose && plain_output()) {
+    for (int i = 0; i < component_count(); i++) {
+      const struct component *held = component_at(i);
+      if (held->exclusion == CEX_NONE)
+        continue;
+      printf("[.] skipping %s (%s)\n", held->name,
+             exclusion_reason(held->exclusion));
+    }
+  }
+}
+
+/* Tool and target header, and what is about to run. Printed before the first
+ * component so the reader knows what is running and against what host before
+ * the progress bar starts (header → work → results). The readout that follows
+ * the progress bar omits this block; see render_readout(). */
+static void print_run_header(void) {
+  const int due = components_due();
+
+  printf("%sKASLD %s%s  --  Kernel Address Space Layout Derandomization\n",
+         c(C_BOLD), VERSION, c(C_RESET));
+  const char *replayed =
+      kasld_fact_source() == KASLD_FACTS_CAPTURE ? " (replayed capture)" : "";
+  struct utsname u;
+  if (kasld_uname(&u) == 0)
+    printf("%sTarget: %s / %s%s%s\n", c(C_DIM), u.machine, u.release, replayed,
+           c(C_RESET));
+  printf("\n");
+
+  progress_begin(due > 0 ? due : component_count(), &out_style);
+  char why[160];
+  exclusion_summary(why, sizeof(why));
+  /* "N of M" rather than a bare N: the counts in the parenthetical are
+   * excluded from N, so a bare count reads either way. */
+  if (due == 0)
+    /* Every discovered component was held back, so the result below is the
+     * engine's leak-free structural inference rather than a scan. The
+     * parenthetical names which filters emptied the set: the three causes
+     * need different responses. A component directory that is missing or
+     * empty cannot reach here -- discover_components() fails the run before
+     * any output. */
+    printf("Structural baseline: no components ran%s%s%s\n", why[0] ? " (" : "",
+           why, why[0] ? ")" : "");
+  else if (why[0])
+    printf("Running %d of %d components (%s)...\n", due, component_count(),
+           why);
+  else
+    printf("Running %d components...\n", due);
+  fflush(stdout);
+}
+
+/* What the run narration ends with, and which components did not reap normally.
+ *
+ * One blank separates the narration from what follows it. The reports are
+ * usually absent, and bracketing them with a separator each printed two blank
+ * lines whenever they were -- the trailing one belongs to the reports, not to
+ * the gap. */
+static void print_run_endings(void) {
+  int reported;
+  progress_finish();
+  printf("\n");
+  reported = report_killed_components();
+  reported |= report_crashed_components();
+  reported |= report_not_started_components();
+  if (reported)
+    printf("\n");
+}
+
+/* Whether components were due to run and none of them ever started. The windows
+ * are the architecture's defaults then rather than a measurement, so the run is
+ * not the "no leak produced a result" of exit 1. */
+static int none_started(void) {
+  const int due = components_due();
+  int shown;
+  return due > 0 &&
+         collect_outcome_names(OUTCOME_NOT_STARTED, NULL, 0, &shown) == due;
+}
+
+/* The status of a run that was a valid scan: 0 where it found what was asked
+ * for, 1 where it did not.
+ *
+ * --base is the one mode whose status answers the question its output answers.
+ * Everywhere else the status reports whether any component emitted an address,
+ * which is a different question from whether a base resolved: num_results
+ * counts address results only, so a run can carry a hundred of them and no
+ * base, and a base can be pinned from scalar facts and rules with no address
+ * result behind it. Inheriting that here would let `BASE=$(kasld --base)` hand
+ * an empty string to a caller that believed it had succeeded. Exit 1 keeps its
+ * band -- 0 and 1 both mean the scan is valid -- narrowed in this mode from "no
+ * leak produced a result" to "no single base". */
+static int scan_status(int printed_base) {
+  if (out_format == OUT_BASE)
+    return printed_base ? 0 : 1;
+  return num_results > 0 ? 0 : 1;
+}
+
+int main(int argc, char *argv[]) {
+  int rc, printed_base;
+
+  /* Answered FIRST, before any of the initialisation below: a component child
+   * that ran orchestrator startup would read the host it is about to measure,
+   * which is the worst case for the timing techniques. */
+  if (argc > 1 && strcmp(argv[1], "--run-component") == 0)
+    return run_component_child(argc, argv);
+
+  /* Statics start zeroed, so this is a no-op for the process that runs once.
+   * It is here so the ledger's lifetime is stated rather than inherited from
+   * BSS, which is what a test driving several runs in one process relies on. */
+  kasld_discard_reset();
+
+  /* What the options may override. */
+  parallel_workers = default_workers();
+  setlocale(LC_CTYPE, "");
+  out_style.unicode = locale_draws_glyphs();
+
+  rc = parse_options(argc, argv);
+  if (rc != 0)
+    return rc;
+  if (wants_version) {
+    printf("kasld %s\n", VERSION);
+    return finish_output(0);
+  }
+  if (wants_help) {
+    usage(argv[0]);
+    return finish_output(0);
+  }
+
+  /* Ensure line-buffered stdout so output appears in real-time */
+  setvbuf(stdout, NULL, _IOLBF, 0);
+  if (plain_output())
+    out_style.color = color_wanted(out_style.color);
+  apply_fast_timeout();
+
+  /* The short form of the text output: a header, a progress bar, and then the
+   * readout. */
+  const int short_form = !quiet && !verbose && plain_output();
+  const struct runner_options settings = run_options();
+
+  warn_about_settings();
 
   /* Take the environment before anything else looks at the system: every
    * format's readout, the "KASLR disabled" branch and the hardening advisor
@@ -962,162 +1137,30 @@ int main(int argc, char *argv[]) {
     render_system_config(&kasld_env, kasld_fact_source() == KASLD_FACTS_CAPTURE,
                          &out_style);
   }
-
-  /* The layout model comes from THIS binary's architecture, so if the facts
-   * describe another machine every window resolved from them describes an
-   * address space that does not exist. One machine name answers both halves of
-   * that — a foreign architecture and a foreign address width — because a name
-   * states both.
-   *
-   * It warns rather than declining. A wrong answer here would otherwise
-   * disable the tool on a machine it models, with no way past it, and that is
-   * a worse failure than the wrong window it prevents. */
-  if (kasld_fact_source() == KASLD_FACTS_LIVE) {
-    /* PER_LINUX32 makes uname answer with the architecture's COMPAT_UTS_MACHINE
-     * rather than the kernel's own — i686 on x86_64, armv8l on arm64, mips on
-     * mips64 — and it is the TASK's personality that decides, not the binary's
-     * width, so a 64-bit run under setarch(8) or inside a linux32 chroot is
-     * told a 32-bit name. Nothing distinguishes the two there: a genuine
-     * 32-bit kernel defines no COMPAT_UTS_MACHINE, so it reports that same
-     * name for itself, and the field describes a persona rather than a kernel.
-     * The run is left alone rather than warned about wrongly, and the width
-     * this otherwise catches goes unchecked with it. Querying costs nothing and
-     * changes nothing: the kernel returns the current value for 0xffffffff and
-     * sets none. */
-    int persona = personality(0xffffffffUL);
-    struct utsname u;
-
-    if ((persona == -1 || (persona & PER_MASK) != PER_LINUX32) &&
-        uname(&u) == 0 && u.machine[0] && !KASLD_UNAME_IS_OURS(u.machine)) {
-      fprintf(stderr, "[!] this build models %s; this kernel reports %s\n",
-              KASLD_ARCH_NAME, u.machine);
-      fprintf(stderr,
-              "[!] every address below describes the wrong machine; "
-              "run the build for %s\n",
-              u.machine);
-    }
-  }
+  warn_of_foreign_kernel();
 
   if (discover_components() < 0)
     return 2;
-
-  /* -x reaches the components it forks through the environment, so the
-   * decision is published before the filter reads it and before any child
-   * inherits it. */
-  if (selection.experimental)
-    setenv("KASLD_EXPERIMENTAL", "1", 1);
-  select_components(&selection);
-
-  /* Verbose: name every component that will not run, and why. */
-  if (verbose && plain_output()) {
-    for (int i = 0; i < component_count(); i++) {
-      const struct component *c = component_at(i);
-      if (c->exclusion == CEX_NONE)
-        continue;
-      printf("[.] skipping %s (%s)\n", c->name, exclusion_reason(c->exclusion));
-    }
-  }
-
-  /* Component accounting: determine how many will run */
-  num_active_components = 0;
-  for (int i = 0; i < component_count(); i++) {
-    if (component_at(i)->exclusion == CEX_NONE)
-      num_active_components++;
-  }
-
-  apply_fast_timeout();
-
-  if (!quiet && !verbose && plain_output()) {
-    /* Tool + target header — printed BEFORE "Running..." so the user
-     * knows what's running and against what host before the progress
-     * bar starts (header → work → results). The readout that follows
-     * the progress bar omits this block; see render_readout(). */
-    printf("%sKASLD %s%s  --  Kernel Address Space Layout Derandomization\n",
-           c(C_BOLD), VERSION, c(C_RESET));
-    const char *replayed =
-        kasld_fact_source() == KASLD_FACTS_CAPTURE ? " (replayed capture)" : "";
-    struct utsname u;
-    if (kasld_uname(&u) == 0)
-      printf("%sTarget: %s / %s%s%s\n", c(C_DIM), u.machine, u.release,
-             replayed, c(C_RESET));
-    printf("\n");
-
-    progress_begin(num_active_components > 0 ? num_active_components
-                                             : component_count(),
-                   &out_style);
-    char why[160];
-    exclusion_summary(why, sizeof(why));
-    /* "N of M" rather than a bare N: the counts in the parenthetical are
-     * excluded from N, so a bare count reads either way. */
-    if (num_active_components == 0)
-      /* Every discovered component was held back, so the result below is the
-       * engine's leak-free structural inference rather than a scan. The
-       * parenthetical names which filters emptied the set: the three causes
-       * need different responses. A component directory that is missing or
-       * empty cannot reach here -- discover_components() fails the run before
-       * any output. */
-      printf("Structural baseline: no components ran%s%s%s\n",
-             why[0] ? " (" : "", why, why[0] ? ")" : "");
-    else if (why[0])
-      printf("Running %d of %d components (%s)...\n", num_active_components,
-             component_count(), why);
-    else
-      printf("Running %d components...\n", num_active_components);
-    fflush(stdout);
-  }
+  choose_components();
+  if (short_form)
+    print_run_header();
 
   /* Before the first component: what the arch settles at compile time goes in
    * while the table is empty and cannot be crowded out of it. */
   seed_arch_kaslr_facts();
-
-  const struct runner_options settings = run_options();
   run_components(&settings);
-
-  if (!quiet && !verbose && plain_output()) {
-    /* One blank separates the run narration from what follows it. The reports
-     * are usually absent, and bracketing them with a separator each printed two
-     * blank lines whenever they were -- the trailing one belongs to the
-     * reports, not to the gap. */
-    int reported;
-    progress_finish();
-    printf("\n");
-    reported = report_killed_components();
-    reported |= report_crashed_components();
-    reported |= report_not_started_components();
-    if (reported)
-      printf("\n");
-  }
+  if (short_form)
+    print_run_endings();
 
   /* The KASLR default-window analysis and, with -H, the hardening assessment
    * are meaningful even with zero leaks — a hardened host that yields nothing
    * is the success case, not an error — so every format renders the summary.
    * The exit code still distinguishes "found leaks" (0) from "none" (1). */
-  int printed_base = emit_summary();
-
-  /* Every component due to run failed to execute. The windows above are the
-   * architecture's defaults rather than a measurement, so the run is not the
-   * "no leak produced a result" of exit 1. */
-  if (num_active_components > 0) {
-    int shown;
-    if (collect_outcome_names(OUTCOME_NOT_STARTED, NULL, 0, &shown) ==
-        num_active_components) {
-      fprintf(stderr, "error: no component could be started\n");
-      return 2;
-    }
+  printed_base = emit_summary();
+  if (none_started()) {
+    fprintf(stderr, "error: no component could be started\n");
+    return 2;
   }
-
-  /* --base is the one mode whose status answers the question its output
-   * answers. Everywhere else the status reports whether any component emitted
-   * an address, which is a different question from whether a base resolved:
-   * num_results counts address results only, so a run can carry a hundred of
-   * them and no base, and a base can be pinned from scalar facts and rules
-   * with no address result behind it. Inheriting that here would let
-   * `BASE=$(kasld --base)` hand an empty string to a caller that believed it
-   * had succeeded. Exit 1 keeps its band -- 0 and 1 both mean the scan is
-   * valid -- narrowed in this mode from "no leak produced a result" to "no
-   * single base". */
-  if (out_format == OUT_BASE)
-    return finish_output(printed_base ? 0 : 1);
-  return finish_output(num_results > 0 ? 0 : 1);
+  return finish_output(scan_status(printed_base));
 }
 #endif /* !KASLD_TESTING */

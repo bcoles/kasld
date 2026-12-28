@@ -53,16 +53,34 @@ enum kasld_kaslr_claim kasld_kaslr_claim(const struct scalar_fact_record *facts,
                                                 : KASLR_CLAIM_LIKELY_OFF;
 }
 
-/* One state from the claims. A claim that is only likely settles nothing that a
- * proven one speaks to, so it is asked last. */
-enum kasld_posture kasld_posture_of(const struct kaslr_info *k) {
-  if (k->unsupported)
+/* What the architecture settles comes first. A claim that is only likely
+ * settles nothing that a proven one speaks to, so it is asked last. */
+enum kasld_posture kasld_posture_of(const struct scalar_fact_record *facts,
+                                    int n, int supported) {
+  int off = 0, likely_off = 0, failed = 0;
+
+  if (!supported)
     return RPOSTURE_UNSUPPORTED;
-  if (k->disabled)
+  for (int i = 0; i < n; i++) {
+    switch (kasld_kaslr_claim(facts, n, i)) {
+    case KASLR_CLAIM_OFF:
+      off = 1;
+      break;
+    case KASLR_CLAIM_LIKELY_OFF:
+      likely_off = 1;
+      break;
+    case KASLR_CLAIM_FAILED:
+      failed = 1;
+      break;
+    case KASLR_CLAIM_NONE:
+      break;
+    }
+  }
+  if (off)
     return RPOSTURE_DISABLED;
-  if (k->randomization_failed)
+  if (failed)
     return RPOSTURE_FAILED;
-  return k->likely_disabled ? RPOSTURE_LIKELY_DISABLED : RPOSTURE_RANDOMIZED;
+  return likely_off ? RPOSTURE_LIKELY_DISABLED : RPOSTURE_RANDOMIZED;
 }
 
 void kasld_report_components_build(const struct component_log *logs, int n,

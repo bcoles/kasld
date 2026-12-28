@@ -245,247 +245,197 @@ observed_stext_base(enum kasld_addr_type type,
 }
 
 /* -------------------------------------------------------------------------
- * The KASLR state, slide and entropy
+ * What the report is given for each quantity
  * -------------------------------------------------------------------------
  */
 
-/* Project the collected facts onto the summary's KASLR state. Runs at summary
- * time, after components: the scan below reads the whole table, so running it
- * earlier would see only what the arch seeded and miss every detector. */
-void summarize_kaslr_state(struct summary *s) {
-  /* "Unsupported" is a compile-time property of the arch; no runtime signal
-   * needed. Surface it for the renderer banner. */
-  s->kaslr.unsupported = !KASLR_SUPPORTED;
+/* The image base (_text) on one axis: the one a component reported, reconciled
+ * with the resolutions. 0 where none was located.
+ *
+ * The scan for a reported base reads the records and not the evidence, so it
+ * is blind to the rulings made on them; reconciling keeps the headline base
+ * from being one a ruling rejected. The engine's pinned singleton wins, and a
+ * reported base outside the all-signals window is dropped. */
+static unsigned long
+located_image_base(enum kasld_addr_type type,
+                   const struct kasld_resolutions *res,
+                   const struct kasld_module_band *modules) {
+  /* Stands in where no likely resolution exists; its edges are not read then.
+   */
+  static const struct estimate no_likely;
+  const enum kasld_quantity q =
+      type == KASLD_TYPE_PHYS ? Q_PHYS_IMAGE_BASE : Q_VIRT_IMAGE_BASE;
+  const struct estimate *proven = &res->guaranteed.est[q];
+  const struct estimate *likely =
+      res->likely.est ? &res->likely.est[q] : &no_likely;
 
-  /* "Disabled" is a runtime signal from any detector that observed virtual
-   * KASLR off (nokaslr cmdline, no CONFIG_RANDOMIZE_BASE, dmesg "KASLR
-   * disabled", hibernation override, riscv64 no FDT seed, loongarch
-   * kexec_file token, s390 elfcorehdr=, or the facts
-   * seed_arch_kaslr_facts() files where !KASLR_SUPPORTED). The summary flag
-   * drives the renderer's "kernel sits at default text base" status line; that
-   * user-facing claim is about virt text, so it tracks SF_VIRT_KASLR_DISABLED
-   * specifically. A phys-only disable (e.g. EFI_RNG_PROTOCOL unavailable with
-   * virt KASLR intact via DTB seed) wouldn't set this flag — the renderer would
-   * still show "KASLR active" because virt randomization succeeded. */
-  s->kaslr.disabled = 0;
-  s->kaslr.likely_disabled = 0;
-  s->kaslr.randomization_failed = 0;
-  for (int i = 0; i < num_scalar_facts; i++) {
-    switch (kasld_kaslr_claim(scalar_facts, num_scalar_facts, i)) {
-    case KASLR_CLAIM_OFF:
-      s->kaslr.disabled = 1;
-      break;
-    case KASLR_CLAIM_LIKELY_OFF:
-      s->kaslr.likely_disabled = 1;
-      break;
-    case KASLR_CLAIM_FAILED:
-      /* Track the virt-side failure: the renderer's "0 entropy / kernel
-       * at firmware-determined position" claim is about virt text. A
-       * phys-only randomization failure (future EFI_RNG_PROTOCOL detector)
-       * wouldn't trip this — virt KASLR via DTB seed could still have
-       * full entropy. */
-      s->kaslr.randomization_failed = 1;
-      break;
-    case KASLR_CLAIM_NONE:
-      break;
-    }
+  return kasld_reconcile_concrete_base(
+      anchor_image_base(type, modules), proven->lo, proven->hi,
+      res->likely.est != NULL, likely->lo, likely->hi);
+}
+
+/* One image base: where it was located, and the address the image was linked
+ * at. */
+static void set_image_base(enum kasld_addr_type type,
+                           const struct kasld_resolutions *res,
+                           const struct kasld_module_band *modules,
+                           struct kasld_report_point *pts) {
+  const enum kasld_quantity q =
+      type == KASLD_TYPE_PHYS ? Q_PHYS_IMAGE_BASE : Q_VIRT_IMAGE_BASE;
+  struct kasld_report_point *pt = &pts[q];
+  enum kasld_confidence conf;
+
+  pt->value = located_image_base(type, res, modules);
+  pt->present = pt->value != 0;
+  if (pt->present)
+    pt->stext = observed_stext_base(type, modules);
+  pt->has_link = kasld_image_link_base(res->ev, q, pt->value, &pt->link, &conf);
+  pt->link_proven = pt->has_link && conf >= KASLD_SOUND_FLOOR;
+}
+
+/* How many places the direct map and vmalloc had to begin with.
+ *
+ * The denominator is NOT Q_PAGE_OFFSET's honest top (an addressable range,
+ * which would read as entropy the kernel never had) but the window
+ * kernel_randomize_memory() actually draws page_offset_base from, counted at
+ * the same PUD grain as the residual so the two are comparable.
+ *
+ * The budget window cannot be read back off the resolved estimate: the rule
+ * that models it deliberately emits no page_offset lower bound (the x86_64
+ * direct-map floor is held at the canonical half boundary so low static-layout
+ * addresses are not rejected), so it is re-derived from the shared model here.
+ *
+ * Gated on the model's own confidence cap reaching the sound floor, not merely
+ * on max_pfn being present: the whole window is sized from that observation,
+ * and a heuristic one would put a sub-floor denominator under a
+ * guaranteed-window numerator -- mixing trust levels in a single ratio. Left at
+ * 0 (renderers show the bare residual) whenever the model is unavailable: off
+ * x86_64, unresolved paging level, no max_pfn, or a sub-floor one. */
+static void set_region_tops(const struct kasld_resolutions *res,
+                            struct kasld_report_point *pts) {
+  struct kasld_rm_budget b;
+  struct estimate budget;
+
+  if (!kasld_rm_budget_from_evidence(res->ev, res->guaranteed.est, &b) ||
+      kasld_conf_min(CONF_INFERRED, b.pfn_conf) < KASLD_SOUND_FLOOR)
+    return;
+
+  /* Floored at the lowest base the level admits, not at the model's own low
+   * edge. The model reports the window kernel_randomize_memory() draws from on
+   * THIS layout, while Q_PAGE_OFFSET is floored one PGD entry lower so a kernel
+   * that based the direct map before the PTI LDT remap took that slot is not
+   * excluded. The residual therefore counts those placements, and a denominator
+   * that did not would state a set 512 candidates smaller than the count it
+   * divides. */
+  memset(&budget, 0, sizeof(budget));
+  budget.lo = b.lv.vaddr_min;
+  budget.hi = b.hi;
+  pts[Q_PAGE_OFFSET].entropy_top =
+      quantity_slots(Q_PAGE_OFFSET, &budget, KASLD_SOUND_FLOOR, NULL, 0,
+                     RANDOMIZE_MEMORY_ALIGN);
+
+  /* vmalloc's own share of the same budget. Gated on the model having produced
+   * a ceiling for it -- it withholds one where it would sit outside the region
+   * group -- so a missing edge leaves the row with a bare count rather than a
+   * denominator counted from nothing. */
+  if (b.vmalloc_hi) {
+    budget.lo = b.vmalloc_lo;
+    budget.hi = b.vmalloc_hi;
+    pts[Q_VMALLOC_BASE].entropy_top =
+        quantity_slots(Q_VMALLOC_BASE, &budget, KASLD_SOUND_FLOOR, NULL, 0,
+                       RANDOMIZE_MEMORY_ALIGN);
   }
 }
 
-void compute_kaslr_info(struct summary *s, const struct kasld_resolutions *res,
-                        const struct kasld_module_band *modules,
-                        struct kasld_report *report) {
-  /* The image bases (_text) as a component reported them. */
-  unsigned long vtext = anchor_image_base(KASLD_TYPE_VIRT, modules);
-  unsigned long ptext = anchor_image_base(KASLD_TYPE_PHYS, modules);
-  if (res) {
-    /* The raw anchor scan above is verdict-blind (it reads results[], not the
-     * curated evidence set); reconcile it with the engine so the headline base
-     * is never one a verdict rejected. The engine's pinned singleton wins; a
-     * raw pick outside the all-signals window is dropped.
-     *
-     * A zeroed stand-in where no likely resolution exists: the helper reads
-     * l_lo/l_hi only under have_likely, so the edges are inert then. */
-    static const struct estimate kNoLikely;
-    const struct estimate *proven = res->guaranteed.est;
-    const struct estimate *likely = res->likely.est;
-    const struct estimate *gv = &proven[Q_VIRT_IMAGE_BASE];
-    const struct estimate *lv =
-        likely ? &likely[Q_VIRT_IMAGE_BASE] : &kNoLikely;
-    vtext = kasld_reconcile_concrete_base(vtext, gv->lo, gv->hi, likely != NULL,
-                                          lv->lo, lv->hi);
-    const struct estimate *gp = &proven[Q_PHYS_IMAGE_BASE];
-    const struct estimate *lp =
-        likely ? &likely[Q_PHYS_IMAGE_BASE] : &kNoLikely;
-    ptext = kasld_reconcile_concrete_base(ptext, gp->lo, gp->hi, likely != NULL,
-                                          lp->lo, lp->hi);
-  }
-  s->kaslr.vtext = vtext;
-  s->kaslr.vstext = observed_stext_base(KASLD_TYPE_VIRT, modules);
-
-  s->kaslr.ptext = ptext;
-  s->kaslr.pstext = observed_stext_base(KASLD_TYPE_PHYS, modules);
-
-  if (res) {
-    /* Baseline for the direct-map residual. The denominator is NOT
-     * Q_PAGE_OFFSET's honest top (an addressable range, which would read as
-     * entropy the kernel never had) but the window
-     * kernel_randomize_memory() actually draws page_offset_base from, counted
-     * at the same PUD grain as the residual so the two are comparable.
-     *
-     * The budget window cannot be read back off the resolved estimate: the rule
-     * that models it deliberately emits no page_offset lower bound (the x86_64
-     * direct-map floor is held at the canonical half boundary so low
-     * static-layout addresses are not rejected), so it is re-derived from the
-     * shared model here.
-     *
-     * Gated on the model's own confidence cap reaching the sound floor, not
-     * merely on max_pfn being present: the whole window is sized from that
-     * observation, and a heuristic one would put a sub-floor denominator under
-     * a guaranteed-window numerator — mixing trust levels in a single ratio.
-     * Left at 0 (renderers show the bare residual) whenever the model is
-     * unavailable: off x86_64, unresolved paging level, no max_pfn, or a
-     * sub-floor one. */
-    {
-      struct kasld_rm_budget b;
-      if (kasld_rm_budget_from_evidence(res->ev, res->guaranteed.est, &b) &&
-          kasld_conf_min(CONF_INFERRED, b.pfn_conf) >= KASLD_SOUND_FLOOR) {
-        /* Floored at the lowest base the level admits, not at the model's
-         * own low edge. The model reports the window kernel_randomize_memory()
-         * draws from on THIS layout, while Q_PAGE_OFFSET is floored one PGD
-         * entry lower so a kernel that based the direct map before the PTI LDT
-         * remap took that slot is not excluded. The residual therefore counts
-         * those placements, and a denominator that did not would state a set
-         * 512 candidates smaller than the count it divides. */
-        struct estimate budget;
-        memset(&budget, 0, sizeof(budget));
-        budget.lo = b.lv.vaddr_min;
-        budget.hi = b.hi;
-        unsigned long top =
-            quantity_slots(Q_PAGE_OFFSET, &budget, KASLD_SOUND_FLOOR, NULL, 0,
-                           RANDOMIZE_MEMORY_ALIGN);
-        s->kaslr.virt_page_offset_top_slots = top;
-
-        /* vmalloc's own share of the same budget. Gated on the model having
-         * produced a ceiling for it -- it withholds one where it would sit
-         * outside the region group -- so a missing edge leaves the row with a
-         * bare count rather than a denominator counted from nothing. */
-        if (b.vmalloc_hi) {
-          budget.lo = b.vmalloc_lo;
-          budget.hi = b.vmalloc_hi;
-          s->kaslr.virt_vmalloc_top_slots =
-              quantity_slots(Q_VMALLOC_BASE, &budget, KASLD_SOUND_FLOOR, NULL,
-                             0, RANDOMIZE_MEMORY_ALIGN);
-        }
-      }
-    }
-  }
-
-#if !TEXT_TRACKS_DIRECTMAP
-  /* On decoupled arches (x86_64, arm64, riscv64, s390): note when physical
-   * leaks exist but no virtual text base — physical leaks don't reveal the
-   * virtual text base under decoupling, so the user shouldn't assume vtext
-   * can be derived from them. */
-  if (!s->kaslr.vtext) {
-    int have_phys_landmark = (s->kaslr.ptext != 0);
-    if (!have_phys_landmark) {
-      /* Check for any PHYS RAM landmark — same condition the old
-       * compute_derived_addrs used. */
-      for (int i = 0; i < num_results; i++) {
-        const struct result *r = &results[i];
-        if (r->type == KASLD_TYPE_PHYS &&
-            (r->region == REGION_RAM || r->region == REGION_DMA ||
-             r->region == REGION_DMA32) &&
-            result_in_bounds(r, modules)) {
-          have_phys_landmark = 1;
-          break;
-        }
-      }
-    }
-    if (have_phys_landmark)
-      s->decoupled_note = 1;
-  }
-#endif
-
-  /* Build the report model, last: this is the first point at which BOTH
-   * resolutions and the concrete bases chosen from the observations exist, and
-   * nothing has been rendered yet.
-   *
-   * The bases are supplied rather than derived because they are not engine
-   * facts -- the headline value is picked by scanning the observations and
-   * reconciled against the engine, which is this layer's judgement. The link
-   * address goes with each, because it is read from the evidence; the slide it
-   * gives is the model's to measure. What the
-   * model records with each is HOW it was witnessed, so a later consumer cannot
-   * present a point known only to lie inside the region as the region's base.
-   */
-  if (res && report) {
-    struct kasld_report_point pts[Q__COUNT];
-    const enum kasld_posture posture = kasld_posture_of(&s->kaslr);
-
-    memset(pts, 0, sizeof(pts));
-    /* The direct map's residual is measured against the budget window, which is
-     * derived from engine evidence here and cannot be reached from the
-     * estimates alone. */
-    pts[Q_PAGE_OFFSET].entropy_top = s->kaslr.virt_page_offset_top_slots;
-    pts[Q_VMALLOC_BASE].entropy_top = s->kaslr.virt_vmalloc_top_slots;
+/* The base the direct map slid away from, selected by the paging level the
+ * engine resolved.
+ *
+ * Q_VA_BITS is read here rather than the budget model's b.lo, which is the same
+ * address: the budget also declines when SF_PHYS_MAX_PFN is missing or below
+ * the floor, and neither says anything about which level is in force. Taking
+ * the level directly gives the sharper gate -- this base whenever the level is
+ * known, the budget's denominator only when the whole model holds.
+ *
+ * This is the guaranteed resolution, so the level arrives at the sound floor
+ * without asking, which is the right bar for a fact about the machine. Left
+ * unstated where the level is unresolved; nothing downstream measures from a
+ * default. */
+static void set_unrandomized_direct_map(const struct kasld_resolutions *res,
+                                        struct kasld_report_point *pts) {
 #if RANDOMIZE_MEMORY_ALIGN > 0
-    /* The base the direct map slid away from, selected by the paging level the
-     * engine resolved. Q_VA_BITS is read here rather than the budget model's
-     * b.lo, which is the same address: the budget also declines when
-     * SF_PHYS_MAX_PFN is missing or below the floor, and neither says anything
-     * about which level is in force. Taking the level directly gives the
-     * sharper gate -- this base whenever the level is known, the budget's
-     * denominator only when the whole model holds.
-     *
-     * This is the guaranteed resolution, so the level arrives at the sound
-     * floor without asking, which is the right bar for a fact about the
-     * machine. Left unstated where the level is unresolved; nothing downstream
-     * measures from a default. */
-    {
-      unsigned long va_bits;
-      struct kasld_rm_level level;
-      if (estimate_finset_value(&quantities[Q_VA_BITS],
-                                &res->guaranteed.est[Q_VA_BITS], &va_bits) &&
-          kasld_rm_level_for(va_bits, &level)) {
-        pts[Q_PAGE_OFFSET].has_unrandomized = 1;
-        pts[Q_PAGE_OFFSET].unrandomized = level.vaddr_start;
-      }
-    }
-#endif
-    if (s->kaslr.vtext) {
-      pts[Q_VIRT_IMAGE_BASE].present = 1;
-      pts[Q_VIRT_IMAGE_BASE].value = s->kaslr.vtext;
-      pts[Q_VIRT_IMAGE_BASE].stext = s->kaslr.vstext;
-    }
-    if (s->kaslr.ptext) {
-      pts[Q_PHYS_IMAGE_BASE].present = 1;
-      pts[Q_PHYS_IMAGE_BASE].value = s->kaslr.ptext;
-      pts[Q_PHYS_IMAGE_BASE].stext = s->kaslr.pstext;
-    }
-    static const enum kasld_quantity image_bases[] = {Q_VIRT_IMAGE_BASE,
-                                                      Q_PHYS_IMAGE_BASE};
-    for (size_t i = 0; i < sizeof(image_bases) / sizeof(image_bases[0]); i++) {
-      struct kasld_report_point *pt = &pts[image_bases[i]];
-      enum kasld_confidence conf;
-      pt->has_link =
-          kasld_image_link_base(res->ev, image_bases[i],
-                                pt->present ? pt->value : 0, &pt->link, &conf);
-      pt->link_proven = pt->has_link && conf >= KASLD_SOUND_FLOOR;
-    }
+  unsigned long va_bits;
+  struct kasld_rm_level level;
 
-    /* The page size sets the grain of guaranteed counts, so one below the sound
-     * floor is not passed on: too large a page would count too few. */
-    enum kasld_confidence page_conf;
-    unsigned long page = kasld_page_size_observed(res->ev, &page_conf, NULL);
-    if (page_conf < KASLD_SOUND_FLOOR)
-      page = 0;
-    /* The leak-free resolution is absent where the caller ran none, which
-     * leaves the denominator to the tiers report.c describes. */
-    kasld_report_build(res->guaranteed, res->likely,
-                       res->leak_free.est ? &res->leak_free : NULL, pts, page,
-                       posture, kasld_fact_source() == KASLD_FACTS_CAPTURE,
-                       report);
-    report->phys_only = s->decoupled_note;
+  if (estimate_finset_value(&quantities[Q_VA_BITS],
+                            &res->guaranteed.est[Q_VA_BITS], &va_bits) &&
+      kasld_rm_level_for(va_bits, &level)) {
+    pts[Q_PAGE_OFFSET].has_unrandomized = 1;
+    pts[Q_PAGE_OFFSET].unrandomized = level.vaddr_start;
   }
+#else
+  (void)res;
+  (void)pts;
+#endif
+}
+
+/* Whether something physical was located and the virtual image base was not, on
+ * an architecture where the two are placed apart (x86_64, arm64, riscv64,
+ * s390). A physical address says nothing of the virtual base there, and a
+ * reader should not assume one follows from the other. */
+static int located_only_physically(const struct kasld_report_point *pts,
+                                   const struct kasld_module_band *modules) {
+#if !TEXT_TRACKS_DIRECTMAP
+  if (pts[Q_VIRT_IMAGE_BASE].present)
+    return 0;
+  if (pts[Q_PHYS_IMAGE_BASE].present)
+    return 1;
+  for (int i = 0; i < num_results; i++) {
+    const struct result *r = &results[i];
+    if (r->type == KASLD_TYPE_PHYS &&
+        (r->region == REGION_RAM || r->region == REGION_DMA ||
+         r->region == REGION_DMA32) &&
+        result_in_bounds(r, modules))
+      return 1;
+  }
+#else
+  (void)pts;
+  (void)modules;
+#endif
+  return 0;
+}
+
+/* The points are supplied rather than derived by the model because they are not
+ * engine facts: the headline base is picked by scanning the observations and
+ * reconciled against the engine, which is this file's judgement. The link
+ * address goes with each, because it is read from the evidence; the slide it
+ * gives is the model's to measure. What the model records with each is HOW it
+ * was witnessed, so a later consumer cannot present a point known only to lie
+ * inside the region as the region's base. */
+void kasld_report_resolution_build(const struct kasld_resolutions *res,
+                                   const struct kasld_module_band *modules,
+                                   struct kasld_report *report) {
+  struct kasld_report_point pts[Q__COUNT];
+  enum kasld_confidence page_conf;
+  unsigned long page;
+
+  memset(pts, 0, sizeof(pts));
+  set_image_base(KASLD_TYPE_VIRT, res, modules, pts);
+  set_image_base(KASLD_TYPE_PHYS, res, modules, pts);
+  set_region_tops(res, pts);
+  set_unrandomized_direct_map(res, pts);
+
+  /* The page size sets the grain of guaranteed counts, so one below the sound
+   * floor is not passed on: too large a page would count too few. */
+  page = kasld_page_size_observed(res->ev, &page_conf, NULL);
+  if (page_conf < KASLD_SOUND_FLOOR)
+    page = 0;
+
+  /* The leak-free resolution is absent where the caller ran none, which leaves
+   * the denominator to the tiers report.c describes. */
+  kasld_report_build(
+      res->guaranteed, res->likely, res->leak_free.est ? &res->leak_free : NULL,
+      pts, page,
+      kasld_posture_of(scalar_facts, num_scalar_facts, KASLR_SUPPORTED),
+      kasld_fact_source() == KASLD_FACTS_CAPTURE, report);
+  report->phys_only = located_only_physically(pts, modules);
 }

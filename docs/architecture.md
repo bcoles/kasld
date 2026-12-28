@@ -749,7 +749,7 @@ runtime into the copy the kernel kept, while the same header inside the `/boot`
 image carries the build-time value, where it is unset on every kernel ever
 built — so falling back to the image would report "KASLR did not run"
 universally. The orchestrator reads
-`SF_VIRT_KASLR_DISABLED` to set the summary's `kaslr.disabled` flag (driving the
+`SF_VIRT_KASLR_DISABLED` to set the report's `kaslr.disabled` flag (driving the
 "kernel sits at default text base" banner). The
 engine's `virt_kaslr_disabled_pin` pins `Q_VIRT_IMAGE_BASE` on arches that set
 `KASLR_DISABLED_PINS_VIRT_TEXT` (x86_64, loongarch64), gated by a
@@ -790,7 +790,7 @@ and ran in the s390 boot stub, but could not produce a random offset ("CPU has n
 PRNG", and on older kernels "not enough memory"). From v6.10 the boot stub still
 relocates the kernel, to a deterministic position that is *not* the link-time
 default. So this signal MUST NOT be fed to the `_kaslr_disabled_pin` rules. The
-summary flag `kaslr.disabled` stays *false*: the engine has not pinned the kernel
+report's `kaslr.disabled` flag stays *false*: the engine has not pinned the kernel
 to a known address, even though no random offset was applied. The consumers are
 the hardening-report entropy downgrade (`-H` mode) and `s390_text_no_random` (a
 conservative `C_UPPER_BOUND` on `Q_PHYS_IMAGE_BASE`).
@@ -808,7 +808,7 @@ provides its own in `/proc/config.gz`, shapes the likely window and never the
 guaranteed one, and is reported as *likely disabled*: `kaslr.disabled` stays
 *false* and `kaslr.likely_disabled` is set. Any proven
 state outranks it. `kasld_kaslr_claim()` is the one reader of the facts, for the
-summary and for the names each format prints beside it.
+state the report gives and for the names each format prints beside it.
 
 ---
 

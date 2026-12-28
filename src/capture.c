@@ -48,8 +48,8 @@
 struct result results[MAX_RESULTS];
 int num_results;
 
-/* Copied to OBS_SCALAR observations by the engine bridge; summarize_kaslr_state
- * and the renderers also read them directly. */
+/* Copied to OBS_SCALAR observations by the engine bridge; the report's builders
+ * also read them directly. */
 struct scalar_fact_record scalar_facts[MAX_SCALAR_FACTS];
 int num_scalar_facts;
 
@@ -1043,8 +1043,8 @@ static int result_canonical_cmp(const void *va, const void *vb) {
 }
 
 /* Collapse same-(type, region, name) records into one. Called by run_phase()
- * once after every component in the phase has finished, so compute_kaslr_info()
- * — and the engine evidence built from results[] — see deduplicated records.
+ * once after every component in the phase has finished, so the report and the
+ * engine evidence, both built from results[], see deduplicated records.
  * The engine itself runs later, in kasld_resolve_evidence(); nothing infers
  * here.
  *
