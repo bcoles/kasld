@@ -109,7 +109,7 @@ enum line_part {
 };
 
 /* Process one line of component output, or a piece of one (content only, no
- * trailing newline): stream it to verbose stdout, capture it into the
+ * trailing newline): show it where the run is shown, capture it into the
  * per-component log, and feed it to the address/scalar parser where it is
  * whole. Returns the number of records tagged (0 or 1). `content` need not be
  * NUL-terminated; exactly `len` bytes are used, at most MAX_LINE_LEN. */
@@ -125,27 +125,8 @@ static int handle_component_line(const struct component_run *run,
   if (part == LINE_WHOLE && strlen(line) != len)
     part = LINE_CUT;
 
-  /* Echoed verbatim except for control bytes: DEL and everything below 0x20,
-   * including a stray CR that would redraw the line just printed. What a filter
-   * removes here is an escape sequence on a line that never reaches a parser
-   * and so is never rejected by one — the same terminal the readout protects,
-   * reached through the debugging channel instead.
-   *
-   * The range is narrower than the one wire_text_ok() applies to the wire's
-   * free-text fields, which also refuse everything at or above 0x80. That is
-   * deliberate rather than an omission: those fields are identifiers whose
-   * sources are ASCII by their own specifications, while a diagnostic line
-   * quotes arbitrary kernel text — a dmesg line, a /proc string — where a high
-   * byte can be legitimate UTF-8 that the operator asked to see. The residue is
-   * that a raw C1 byte survives here, which a terminal in an 8-bit locale would
-   * act on; mangling quoted kernel text on every run is the worse trade. */
-  if (run->opts->narrate) {
-    for (const char *p = line; *p; p++) {
-      unsigned char c = (unsigned char)*p;
-      putchar((c < 0x20 || c == 0x7f) ? '?' : c);
-    }
-    putchar('\n');
-  }
+  if (run->opts->narrator)
+    run->opts->narrator->line(line);
 
   /* Capture line for verbose / JSON-with-output. The pointer array is allocated
    * on first use and grown geometrically; each line is allocated to its own
@@ -255,48 +236,6 @@ static void reader_end(struct line_reader *r, const struct component_run *run) {
  * -------------------------------------------------------------------------
  */
 
-/* Verbose: open a component's output block with a labelled rule, so its
- * header + explanation + streamed lines read as one unit rather than being
- * set off only by "--- name ---". The component's own lines stay at column 0
- * (the echoed V/P/S wire lines are a documented interface parsed by
- * extra/check-results); the rule alone delimits the block. */
-static void print_component_banner(const char *name, const char *method,
-                                   const struct kasld_style *st) {
-  const int width = 64;
-  /* Box-drawing rule + middle-dot separator, ASCII fallbacks in a non-UTF-8
-   * locale (--ascii). Each fallback is the same display width as its glyph, so
-   * the column accounting below is unchanged. */
-  const char *bar2 = style_glyph(st, "\xe2\x94\x80\xe2\x94\x80", "--"); /* ── */
-  const char *bar1 = style_glyph(st, "\xe2\x94\x80", "-");              /* ─  */
-  const char *dot = style_glyph(st, "\xc2\xb7", "-");                   /* ·  */
-  const char *dim = style_color(st, C_DIM);
-  const char *bold = style_color(st, C_BOLD);
-  const char *reset = style_color(st, C_RESET);
-  int cols = 3 + (int)strlen(name); /* bar2 + name */
-  printf("\n%s%s%s %s%s%s", dim, bar2, reset, bold, name, reset);
-  if (method && *method) {
-    /* Labelled, because the value alone does not say which vocabulary it comes
-     * from. It names a technique category, and five of that vocabulary's six
-     * words -- parsed, inferred, heuristic, timing, brute -- are also rungs of
-     * the confidence ladder, which grades an individual record's trust instead.
-     * A bare word heading a block that produced nothing therefore reads as a
-     * verdict on values the component never emitted, and a component whose
-     * technique parses a file can carry records grading lower than the word
-     * above them. The label is what keeps the two apart. */
-    static const char label[] = "method: ";
-    printf(" %s%s%s %s%s%s%s", dim, dot, reset, dim, label, method, reset);
-    /* " . " + label + value; the label's width is taken from the string itself
-     * so the two cannot drift apart. */
-    cols += 3 + (int)(sizeof(label) - 1) + (int)strlen(method);
-  }
-  putchar(' ');
-  cols += 1;
-  printf("%s", dim);
-  for (; cols < width; cols++)
-    printf("%s", bar1);
-  printf("%s\n", reset);
-}
-
 static long deadline_remaining_ms(const struct timespec *deadline) {
   struct timespec now;
   clock_gettime(CLOCK_MONOTONIC, &now);
@@ -341,12 +280,8 @@ static int run_component(int slot, const struct runner_options *opts) {
   const struct component_run run = {.log = clog, .src = &src, .opts = opts};
 
   clog->explain = opts->explain ? component_text(c, CTEXT_EXPLAIN) : NULL;
-  if (opts->narrate) {
-    print_component_banner(c->name, comp_method, &opts->style);
-    if (clog->explain)
-      printf("%s  %s%s\n\n", style_color(&opts->style, C_DIM), clog->explain,
-             style_color(&opts->style, C_RESET));
-  }
+  if (opts->narrator)
+    opts->narrator->begin(c->name, comp_method, clog->explain);
 
   clog->ran = 1;
   log_name(clog, c);
@@ -555,8 +490,8 @@ static void *drain_pool(void *arg) {
     progress_enter_component();
     run_component(slot, opts);
     progress_leave_component();
-    if (opts->narrate && !opts->quiet)
-      printf("\n");
+    if (opts->narrator)
+      opts->narrator->end();
   }
   return NULL;
 }

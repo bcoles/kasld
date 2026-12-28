@@ -241,6 +241,13 @@ void render_run_header(const struct kasld_environment *env, int replay,
                        const struct kasld_style *st);
 /* The -v flow's line for one component that will not run. */
 void render_held_back(const char *name, enum component_exclusion why);
+/* The -v flow's block for one component as it runs: its heading, with the
+ * explanation where there is one, then each line it prints, then the gap after
+ * it. */
+void render_component_begin(const char *name, const char *method,
+                            const char *explain, const struct kasld_style *st);
+void render_component_line(const char *text);
+void render_component_end(void);
 /* The short form's close, once every component has ended: how many were killed
  * after `timeout_secs`, died, or never started, from the execution log. */
 void render_run_endings(const struct component_log *logs, int n_logs,

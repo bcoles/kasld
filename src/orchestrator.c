@@ -190,16 +190,30 @@ static struct kasld_view run_view(void) {
   return view;
 }
 
+/* How --verbose shows each component as it runs. */
+static void show_component(const char *name, const char *method,
+                           const char *explain) {
+  render_component_begin(name, method, explain, &out_style);
+}
+static void show_component_end(void) {
+  if (!quiet)
+    render_component_end();
+}
+static const struct run_narrator shown_as_it_runs = {
+    .begin = show_component,
+    .line = render_component_line,
+    .end = show_component_end,
+};
+
 /* What the options ask of the runner. */
 static struct runner_options run_options(void) {
   const struct runner_options settings = {
       .workers = parallel_workers,
       .timeout_secs = component_timeout,
       .verbose = verbose,
-      .narrate = verbose && plain_output(),
       .explain = explain_mode || out_format == OUT_JSON,
       .quiet = quiet,
-      .style = out_style,
+      .narrator = verbose && plain_output() ? &shown_as_it_runs : NULL,
   };
   return settings;
 }

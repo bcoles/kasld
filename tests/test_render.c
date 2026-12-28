@@ -7110,6 +7110,71 @@ static void test_render_held_back(void) {
            0);
 }
 
+struct component_case {
+  const char *name, *method, *explain;
+  struct kasld_style style;
+};
+static void wrap_render_component(void *arg) {
+  const struct component_case *cc = arg;
+  render_component_begin(cc->name, cc->method, cc->explain, &cc->style);
+  /* A tab, an escape, a CR and DEL, beside a character of two bytes. */
+  render_component_line("P ram lo=0x1000");
+  render_component_line("a\tb\x1b[2Jc\rd\x7f \xc3\xa9");
+  render_component_line("");
+  render_component_end();
+}
+
+/* A component's block as --verbose shows it: a heading ruled out to a fixed
+ * width, the explanation where there is one, and what it printed, unindented
+ * and with nothing in it that a terminal would act on. */
+static void test_render_component_block(void) {
+  static const char lines[] = "P ram lo=0x1000\n"
+                              "a?b?[2Jc?d? \xc3\xa9\n"
+                              "\n\n";
+  struct component_case cc = {.name = "probe", .method = "timing"};
+  char want[1024];
+
+  capture_stdout(wrap_render_component, &cc);
+  snprintf(want, sizeof(want), "\n-- probe - method: timing %s\n%s",
+           "--------------------------------------", lines);
+  TH_CHECK(strcmp(render_cap, want) == 0);
+  TH_CHECK(strcspn(render_cap + 1, "\n") == 64);
+
+  /* No method, and an explanation set apart from the lines after it. */
+  cc.method = "";
+  cc.explain = "Reads a file.";
+  capture_stdout(wrap_render_component, &cc);
+  TH_CHECK(strcspn(render_cap + 1, "\n") == 64);
+  TH_CHECK(strncmp(render_cap, "\n-- probe ---", 13) == 0);
+  TH_CHECK(strstr(render_cap, "--\n  Reads a file.\n\nP ram") != NULL);
+
+  /* A name too long for the rule still ends its line. */
+  cc.name = "a_component_with_a_name_that_is_longer_than_the_rule_it_is_set_in";
+  cc.explain = NULL;
+  capture_stdout(wrap_render_component, &cc);
+  snprintf(want, sizeof(want), "\n-- %s \n%s", cc.name, lines);
+  TH_CHECK(strcmp(render_cap, want) == 0);
+
+  /* Drawn and coloured, it takes the same columns and closes every colour. */
+  cc = (struct component_case){.name = "probe",
+                               .method = "timing",
+                               .explain = "Why.",
+                               .style = {.color = 1, .unicode = 1}};
+  capture_stdout(wrap_render_component, &cc);
+  const char *dim = style_color(&cc.style, C_DIM);
+  const char *bold = style_color(&cc.style, C_BOLD);
+  const char *off = style_color(&cc.style, C_RESET);
+  int n = snprintf(want, sizeof(want),
+                   "\n%s\xe2\x94\x80\xe2\x94\x80%s %sprobe%s "
+                   "%s\xc2\xb7%s %smethod: timing%s %s",
+                   dim, off, bold, off, dim, off, dim, off, dim);
+  for (int i = 0; i < 38; i++)
+    n += snprintf(want + n, sizeof(want) - (size_t)n, "\xe2\x94\x80");
+  snprintf(want + n, sizeof(want) - (size_t)n, "%s\n%s  Why.%s\n\n%s", off, dim,
+           off, lines);
+  TH_CHECK(strcmp(render_cap, want) == 0);
+}
+
 struct endings_case {
   struct component_log logs[8];
   int n;
@@ -10065,6 +10130,7 @@ int main(void) {
   RUN(test_render_system_config_identity_when_known);
   RUN(test_render_run_header);
   RUN(test_render_held_back);
+  RUN(test_render_component_block);
   RUN(test_render_run_endings);
   RUN(test_vantage_cap_leaks);
   RUN(test_render_environment_in_every_format);

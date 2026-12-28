@@ -2,7 +2,8 @@
 //
 // What the text output says of the run itself, as opposed to what the run
 // found: the header naming the tool, the target and what is about to run, the
-// components held back, and those that did not end normally.
+// components held back, what each prints as it runs, and those that did not end
+// normally.
 //
 // It is written around the run, before there is a report to read, so what each
 // function states is the caller's to hand over.
@@ -13,6 +14,7 @@
 
 #include <stddef.h>
 #include <stdio.h>
+#include <string.h>
 
 /* -------------------------------------------------------------------------
  * Before the run
@@ -117,6 +119,80 @@ void render_run_header(const struct kasld_environment *env, int replay,
   else
     printf("Running %d components...\n", due);
 }
+
+/* -------------------------------------------------------------------------
+ * While it runs
+ * -------------------------------------------------------------------------
+ */
+
+/* The width a component's heading is ruled out to. */
+#define COMPONENT_RULE_COLS 64
+
+/* A labelled rule, so a component's heading, explanation and lines read as one
+ * unit. The lines themselves stay at column 0: the echoed wire lines are a
+ * documented interface, parsed by extra/check-results. */
+void render_component_begin(const char *name, const char *method,
+                            const char *explain, const struct kasld_style *st) {
+  /* Box-drawing rule + middle-dot separator, ASCII fallbacks in a non-UTF-8
+   * locale (--ascii). Each fallback is the same display width as its glyph, so
+   * the column accounting below is unchanged. */
+  const char *bar2 = style_glyph(st, "\xe2\x94\x80\xe2\x94\x80", "--"); /* ── */
+  const char *bar1 = style_glyph(st, "\xe2\x94\x80", "-");              /* ─  */
+  const char *dot = style_glyph(st, "\xc2\xb7", "-");                   /* ·  */
+  const char *dim = style_color(st, C_DIM);
+  const char *bold = style_color(st, C_BOLD);
+  const char *reset = style_color(st, C_RESET);
+  int cols = 3 + (int)strlen(name); /* bar2 + name */
+  printf("\n%s%s%s %s%s%s", dim, bar2, reset, bold, name, reset);
+  if (method && *method) {
+    /* Labelled, because the value alone does not say which vocabulary it comes
+     * from. It names a technique category, and five of that vocabulary's six
+     * words -- parsed, inferred, heuristic, timing, brute -- are also rungs of
+     * the confidence ladder, which grades an individual record's trust instead.
+     * A bare word heading a block that produced nothing therefore reads as a
+     * verdict on values the component never emitted, and a component whose
+     * technique parses a file can carry records grading lower than the word
+     * above them. The label is what keeps the two apart. */
+    static const char label[] = "method: ";
+    printf(" %s%s%s %s%s%s%s", dim, dot, reset, dim, label, method, reset);
+    /* " . " + label + value; the label's width is taken from the string itself
+     * so the two cannot drift apart. */
+    cols += 3 + (int)(sizeof(label) - 1) + (int)strlen(method);
+  }
+  putchar(' ');
+  cols += 1;
+  printf("%s", dim);
+  for (; cols < COMPONENT_RULE_COLS; cols++)
+    printf("%s", bar1);
+  printf("%s\n", reset);
+
+  if (explain)
+    printf("%s  %s%s\n\n", dim, explain, reset);
+}
+
+/* Verbatim except for control bytes: DEL and everything below 0x20, including a
+ * stray CR that would redraw the line just printed. What a filter removes here
+ * is an escape sequence on a line that never reaches a parser and so is never
+ * rejected by one — the same terminal the readout protects, reached through the
+ * debugging channel instead.
+ *
+ * The range is narrower than the one wire_text_ok() applies to the wire's
+ * free-text fields, which also refuse everything at or above 0x80. That is
+ * deliberate rather than an omission: those fields are identifiers whose
+ * sources are ASCII by their own specifications, while a diagnostic line
+ * quotes arbitrary kernel text — a dmesg line, a /proc string — where a high
+ * byte can be legitimate UTF-8 that the operator asked to see. The residue is
+ * that a raw C1 byte survives here, which a terminal in an 8-bit locale would
+ * act on; mangling quoted kernel text on every run is the worse trade. */
+void render_component_line(const char *text) {
+  for (const char *p = text; *p; p++) {
+    unsigned char c = (unsigned char)*p;
+    putchar((c < 0x20 || c == 0x7f) ? '?' : c);
+  }
+  putchar('\n');
+}
+
+void render_component_end(void) { printf("\n"); }
 
 /* -------------------------------------------------------------------------
  * After the run

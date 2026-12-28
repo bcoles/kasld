@@ -3069,6 +3069,57 @@ static void run_stubs(struct runner_options asked, char *err, size_t errsz) {
   capture_stderr(run_as_asked, err, errsz);
 }
 
+/* What the runner tells a narrator, in the order it does. */
+static char told[1024];
+static void tell(const char *what, const char *text) {
+  size_t n = strlen(told);
+  snprintf(told + n, sizeof(told) - n, "%s%s\n", what, text);
+}
+static void told_begin(const char *name, const char *method,
+                       const char *explain) {
+  tell("begin ", name);
+  tell("method ", method);
+  if (explain)
+    tell("explain ", explain);
+}
+static void told_line(const char *text) { tell("line ", text); }
+static void told_end(void) { tell("end", ""); }
+
+/* A component that declares its method and explanation, which a script cannot,
+ * is introduced with them, and with the explanation only where one was asked
+ * for. It is built in, so what runs is this program. The wrapper stands in for
+ * that: it is what executes, whatever it is handed. */
+static void check_introduction(const struct run_narrator *teller) {
+  static const struct kasld_builtin_component declared = {
+      .name = "asks_leave", .meta = "method:timing\n", .explain = "Why."};
+  const int slot = component_slot("asks_leave");
+  char wrapper[KASLD_PATH_MAX];
+  TH_CHECK(component_path(component_at(component_slot("finds_ram")), wrapper,
+                          sizeof(wrapper)) != NULL);
+  setenv("KASLD_EXEC_WRAPPER", wrapper, 1);
+  components[slot].builtin = &declared;
+  for (int explain = 0; explain < 2; explain++) {
+    const struct runner_options opts = {
+        .timeout_secs = 5, .explain = explain, .narrator = teller};
+    told[0] = '\0';
+    TH_CHECK(run_component(slot, &opts) == 0);
+    TH_CHECK(strcmp(told, explain
+                              ? "begin asks_leave\nmethod timing\n"
+                                "explain Why.\n"
+                                "line P ram pos=base conf=parsed lo=0x100000\n"
+                                "line a remark\n"
+                              : "begin asks_leave\nmethod timing\n"
+                                "line P ram pos=base conf=parsed lo=0x100000\n"
+                                "line a remark\n") == 0);
+    free(comp_logs[slot].meta_raw);
+    free(comp_logs[slot].explain);
+    comp_logs[slot].meta_raw = NULL;
+    comp_logs[slot].explain = NULL;
+  }
+  components[slot].builtin = NULL;
+  unsetenv("KASLD_EXEC_WRAPPER");
+}
+
 static void check_run(void) {
   static struct component_selection sel;
   char err[1024];
@@ -3127,6 +3178,29 @@ static void check_run(void) {
   TH_CHECK(origin_set_has(&results[0].origins, component_slot("finds_ram")));
   TH_CHECK(
       origin_set_has(&results[0].origins, component_slot("finds_ram_too")));
+
+  /* A narrator is told of each component that runs, one block at a time, and of
+   * every line in the block of the component that printed it. The scripts
+   * declare no method, which reads as the default. */
+  static const struct run_narrator teller = {told_begin, told_line, told_end};
+  told[0] = '\0';
+  run_stubs((struct runner_options){.workers = 4,
+                                    .timeout_secs = 1,
+                                    .verbose = 1,
+                                    .explain = 1,
+                                    .narrator = &teller},
+            err, sizeof(err));
+  TH_CHECK(strcmp(told,
+                  "begin asks_leave\nmethod parsed\nend\n"
+                  "begin dies\nmethod parsed\nend\n"
+                  "begin finds_ram\nmethod parsed\n"
+                  "line P ram pos=base conf=parsed lo=0x100000\n"
+                  "line a remark\nend\n"
+                  "begin hangs\nmethod parsed\nend\n"
+                  "begin finds_ram_too\nmethod parsed\n"
+                  "line P ram pos=base conf=parsed lo=0x100000\nend\n") == 0);
+
+  check_introduction(&teller);
 
   /* Side by side and quiet: the same record, nothing said, no line kept. */
   run_stubs(

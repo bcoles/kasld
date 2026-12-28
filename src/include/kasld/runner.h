@@ -13,6 +13,17 @@
 
 #include "internal.h"
 
+/* Told of each component while it runs, for a run that is shown as it goes. */
+struct run_narrator {
+  /* It is about to run. `explain` is NULL where `explain` below was not asked
+   * for, or the component declares none. */
+  void (*begin)(const char *name, const char *method, const char *explain);
+  /* It printed this line, or this piece of one too long to hold whole. */
+  void (*line)(const char *text);
+  /* It is over. */
+  void (*end)(void);
+};
+
 /* What the run asks of the runner. */
 struct runner_options {
   int workers;      /* components of a parallel phase run at once */
@@ -20,10 +31,11 @@ struct runner_options {
   /* Keep what each component prints, and say what capture refused of it. The
    * components then run one at a time, so what is shown is not interleaved. */
   int verbose;
-  int narrate; /* print each component's name and output as it runs */
-  int explain; /* log each component's explanation; printed when narrating */
+  int explain; /* log each component's explanation */
   int quiet;   /* do not say which components could not start or were killed */
-  struct kasld_style style;
+  /* NULL where nothing is shown. Needs `verbose`, without which components run
+   * at once and their lines would reach it mixed. */
+  const struct run_narrator *narrator;
 };
 
 /* Run every component select_components() left in, one phase after another, and
