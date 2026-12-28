@@ -229,9 +229,12 @@ run_target() {
   # reason: a two-cell bank address above the word is refused rather than
   # narrowed, and only a 32-bit target can present one. The memory-block reader
   # is here because a block index that fits the word can still scale past it,
-  # and which of its two gates refuses depends on the width.
+  # and which of its two gates refuses depends on the width. The zone reader
+  # scales a page number the same way. It also declines where the architecture
+  # admits several page sizes, which an x86_64 host never does.
   for t in test_addr_parse test_target_model test_proc_kallsyms \
-           test_sysfs_devicetree_memory test_sysfs_memory_blocks; do
+           test_sysfs_devicetree_memory test_sysfs_memory_blocks \
+           test_proc_zoneinfo; do
     compile_obj "$ROOT/tests/$t.c" "$obj/$t.o" || { echo fail >"$st"; return; }
   done
   # The arch-gated KASLR-off detectors. Each is one TU that #includes its own
@@ -273,7 +276,7 @@ run_target() {
   link_bin "$d/test_report" "$obj/test_report.o" || { echo fail >"$st"; return; }
   for t in test_addr_parse test_target_model test_proc_kallsyms \
            test_sysfs_devicetree_memory test_sysfs_memory_blocks \
-           test_arm64_no_seed \
+           test_proc_zoneinfo test_arm64_no_seed \
            test_riscv64_no_seed test_kcore test_alsa_seq_ext_ptr \
            test_proc_iomem_kernel test_kernel_image test_dmesg_mem_sizes \
            test_dmesg_efi_memmap; do
@@ -283,7 +286,7 @@ run_target() {
   for t in test_engine test_integration test_resolve test_estimate test_report \
            test_kasld test_render test_addr_parse test_target_model test_proc_kallsyms \
            test_sysfs_devicetree_memory test_sysfs_memory_blocks \
-           test_arm64_no_seed \
+           test_proc_zoneinfo test_arm64_no_seed \
            test_riscv64_no_seed test_kcore test_alsa_seq_ext_ptr \
            test_proc_iomem_kernel test_kernel_image test_dmesg_mem_sizes \
            test_dmesg_efi_memmap; do
@@ -292,7 +295,7 @@ run_target() {
     fi
   done
   if [ "$ok" = 1 ]; then
-    printf 'PASS  %-30s engine + integration + resolve + estimate + report + kasld + render + addr_parse + target_model + proc_kallsyms + sysfs_devicetree_memory + sysfs_memory_blocks + arm64_no_seed + riscv64_no_seed + kcore + alsa_seq_ext_ptr + proc_iomem_kernel + kernel_image + dmesg_mem_sizes + dmesg_efi_memmap\n' "$triple"; echo pass >"$st"
+    printf 'PASS  %-30s engine + integration + resolve + estimate + report + kasld + render + addr_parse + target_model + proc_kallsyms + sysfs_devicetree_memory + sysfs_memory_blocks + proc_zoneinfo + arm64_no_seed + riscv64_no_seed + kcore + alsa_seq_ext_ptr + proc_iomem_kernel + kernel_image + dmesg_mem_sizes + dmesg_efi_memmap\n' "$triple"; echo pass >"$st"
   else
     echo fail >"$st"
   fi

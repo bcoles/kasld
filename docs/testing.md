@@ -970,11 +970,11 @@ elsewhere, such as a self-built qemu in a non-standard prefix.
 make test-cross        # or: tests/test-cross
 ```
 
-Compiles twenty suites — `test_engine`, `test_engine_integration`,
+Compiles twenty-one suites — `test_engine`, `test_engine_integration`,
 `test_resolve`, `test_estimate`, `test_report`, `test_kasld`, `test_render`,
 `test_addr_parse`, `test_target_model`, `test_proc_kallsyms`,
 `test_sysfs_devicetree_memory`, `test_sysfs_memory_blocks`,
-`test_arm64_no_seed`, `test_riscv64_no_seed`, `test_kcore`,
+`test_proc_zoneinfo`, `test_arm64_no_seed`, `test_riscv64_no_seed`, `test_kcore`,
 `test_alsa_seq_ext_ptr`, `test_proc_iomem_kernel`, `test_kernel_image`,
 `test_dmesg_mem_sizes` and `test_dmesg_efi_memmap` — with each cross toolchain
 and runs them under qemu-user, so arch-gated rule bodies

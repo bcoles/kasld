@@ -30,12 +30,14 @@ int proc_zoneinfo_main(void);
 
 #include <ctype.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
 /* Two zones, in the shape /proc/zoneinfo prints them: the spanned count
- * precedes the start_pfn it belongs to. */
+ * precedes the start_pfn it belongs to. They end at 2 GiB with 4 KiB pages, an
+ * address a 32-bit word holds. */
 static const char *const ZONES_TWO = "Node 0, zone      DMA\n"
                                      "  pages free     3968\n"
                                      "        spanned  4095\n"
@@ -43,13 +45,21 @@ static const char *const ZONES_TWO = "Node 0, zone      DMA\n"
                                      "  start_pfn:           1\n"
                                      "Node 0, zone   Normal\n"
                                      "  pages free     100000\n"
-                                     "        spanned  1044480\n"
-                                     "        present  1044480\n"
+                                     "        spanned  520192\n"
+                                     "        present  520192\n"
                                      "  start_pfn:           4096\n";
 
 #if PAGE_SIZE_KNOWN_AT_BUILD
 static unsigned long phys_of(unsigned long pfn) {
   return pfn * (unsigned long)PAGE_SIZE_MIN;
+}
+#else
+/* No build-constant page size and a captured tree: page numbers cannot be
+ * converted. The component states that as its reason and states no address. */
+static void check_page_size_declined(int rc) {
+  TH_CHECK(rc == KASLD_EXIT_UNAVAILABLE);
+  TH_CHECK(strstr(th_cap, "R cat=absent") != NULL);
+  TH_CHECK(strstr(th_cap, "P ") == NULL);
 }
 #endif
 
@@ -61,10 +71,7 @@ static void test_lowest_zone_start_is_a_sample_not_a_base(void) {
   int rc;
   TH_RUN_COMPONENT(rc, proc_zoneinfo_main());
 #if !PAGE_SIZE_KNOWN_AT_BUILD
-  /* No build-constant page size and a captured tree: PFNs cannot be converted,
-   * and the component says so rather than assuming one. */
-  TH_CHECK(rc == KASLD_EXIT_UNAVAILABLE);
-  TH_CHECK(th_cap[0] == '\0');
+  check_page_size_declined(rc);
 #else
   TH_CHECK(rc == 0);
   TH_CHECK(th_cap_field_is("sample", phys_of(1)));
@@ -82,11 +89,11 @@ static void test_top_bound_uses_the_spanned_count(void) {
   int rc;
   TH_RUN_COMPONENT(rc, proc_zoneinfo_main());
 #if !PAGE_SIZE_KNOWN_AT_BUILD
-  TH_CHECK(rc == KASLD_EXIT_UNAVAILABLE);
+  check_page_size_declined(rc);
 #else
   TH_CHECK(rc == 0);
-  /* end_pfn = 4096 + 1044480; the emitted top is the last byte of that page. */
-  TH_CHECK(th_cap_field_is("hi", phys_of(4096UL + 1044480UL) - 1));
+  /* end_pfn = 4096 + 520192; the emitted top is the last byte before it. */
+  TH_CHECK(th_cap_field_is("hi", phys_of(4096UL + 520192UL) - 1));
   /* And not the bare highest start. */
   TH_CHECK(!th_cap_field_is("hi", phys_of(4096) - 1));
 #endif
@@ -103,11 +110,11 @@ static void test_spanned_does_not_leak_into_the_next_zone(void) {
   int rc;
   TH_RUN_COMPONENT(rc, proc_zoneinfo_main());
 #if !PAGE_SIZE_KNOWN_AT_BUILD
-  TH_CHECK(rc == KASLD_EXIT_UNAVAILABLE);
+  check_page_size_declined(rc);
 #else
   TH_CHECK(rc == 0);
-  /* The second zone has no spanned, so its end is its start; the highest end
-   * across both zones is 1 + 1000. */
+  /* The second zone has no spanned count, so its end is its start, and that is
+   * the highest end. Carrying the first zone's 1000 over would add to it. */
   TH_CHECK(th_cap_field_is("hi", phys_of(4096) - 1));
 #endif
 }
@@ -125,10 +132,33 @@ static void test_zone_at_pfn_zero_is_the_lowest(void) {
   int rc;
   TH_RUN_COMPONENT(rc, proc_zoneinfo_main());
 #if !PAGE_SIZE_KNOWN_AT_BUILD
-  TH_CHECK(rc == KASLD_EXIT_UNAVAILABLE);
+  check_page_size_declined(rc);
 #else
   TH_CHECK(rc == 0);
   TH_CHECK(th_cap_field_is("sample", 0));
+#endif
+}
+
+/* A 32-bit kernel can have RAM above 4 GiB, so a page number can fit the word
+ * and its address not. The top is held at the word's last page: a wrapped
+ * product would put it below RAM that is there. */
+static void test_top_beyond_the_word_does_not_wrap(void) {
+  char zones[256];
+  snprintf(zones, sizeof(zones),
+           "Node 0, zone   Normal\n"
+           "        spanned  %lu\n"
+           "  start_pfn:           4096\n",
+           ULONG_MAX / (unsigned long)PAGE_SIZE_MIN);
+  th_sysroot_write("/proc/zoneinfo", zones);
+  int rc;
+  TH_RUN_COMPONENT(rc, proc_zoneinfo_main());
+#if !PAGE_SIZE_KNOWN_AT_BUILD
+  check_page_size_declined(rc);
+#else
+  TH_CHECK(rc == 0);
+  TH_CHECK(th_cap_field_is("sample", phys_of(4096)));
+  TH_CHECK(th_cap_field_is(
+      "hi", phys_of(ULONG_MAX / (unsigned long)PAGE_SIZE_MIN) - 1));
 #endif
 }
 
@@ -163,6 +193,7 @@ int main(void) {
   RUN(test_top_bound_uses_the_spanned_count);
   RUN(test_spanned_does_not_leak_into_the_next_zone);
   RUN(test_zone_at_pfn_zero_is_the_lowest);
+  RUN(test_top_beyond_the_word_does_not_wrap);
 
   BEGIN_CATEGORY("Absence");
   RUN(test_no_zones_emits_nothing);
