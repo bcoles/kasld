@@ -13,6 +13,7 @@
 
 /* The items one source lost for one reason. */
 struct kasld_report_discard {
+  enum kasld_discard_reason why;
   const char *reason; /* its published name */
   /* A component, a rule or the store that filled, or "" where the site named
    * none. Points into the ledger. */

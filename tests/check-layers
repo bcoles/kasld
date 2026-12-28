@@ -60,8 +60,8 @@ execution runner progress
 engine evidence estimate engine engine_rules rules/*
 model report report_facts report_components report_discards report_environment memmap
 model report_hardening section_query
-render render render/base render/hardening render/json render/map
-render render/markdown render/oneline render/text
+render render render/base render/diagnostics render/hardening render/json
+render render/map render/markdown render/oneline render/text
 orchestration orchestrator
 '
 

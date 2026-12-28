@@ -441,6 +441,11 @@ struct kasld_resolution_view {
    * caller that chose them. It is also what the candidate count and the hole
    * carving must be taken at, so a view describes a resolution completely. */
   enum kasld_confidence floor;
+  /* The constraints above that were refused as contradictory: for each quantity
+   * how many, and their ids. Explains a resolution and is never counted from;
+   * NULL where the caller keeps no such account. */
+  const uint32_t (*conflicts)[ESTIMATE_MAX_CONFLICTS]; /* Q__COUNT rows */
+  const int *n_conflicts;                              /* Q__COUNT entries */
 };
 
 /* Build the model from the two resolutions the orchestrator holds: the floored

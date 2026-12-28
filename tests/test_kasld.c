@@ -47,6 +47,7 @@
 #include "../src/region_info.c"
 #include "../src/render.c"
 #include "../src/render/base.c"
+#include "../src/render/diagnostics.c"
 #include "../src/render/hardening.c"
 #include "../src/render/json.c"
 #include "../src/render/map.c"
@@ -2613,28 +2614,6 @@ static void test_module_band_follows_page_offset(void) {
  * passed every architecture. These drive bar_paint() and the in-flight
  * accounting directly and read back what was written.
  * ========================================================================= */
-
-/* Redirect stderr to a tmpfile for the duration of `fn`, then read what was
- * written into `buf`. Mirrors capture_stdout() in test_render.c; a tmpfile
- * rather than a pipe so a frame can never block on a full pipe buffer.
- * Single-threaded (matches the harness). */
-static void capture_stderr(void (*fn)(void), char *buf, size_t buflen) {
-  fflush(stderr);
-  int saved = dup(fileno(stderr));
-  FILE *tmp = tmpfile();
-  TH_CHECK(saved >= 0 && tmp != NULL);
-  fflush(stderr);
-  dup2(fileno(tmp), fileno(stderr));
-  fn();
-  fflush(stderr);
-  /* Restore stderr BEFORE reading so the harness can report a failure. */
-  dup2(saved, fileno(stderr));
-  close(saved);
-  rewind(tmp);
-  size_t n = fread(buf, 1, buflen - 1, tmp);
-  buf[n] = '\0';
-  fclose(tmp);
-}
 
 /* Replay a byte stream onto a single terminal line: '\r' homes the cursor,
  * printable bytes overwrite at the cursor, CSI escapes (colour) consume no

@@ -122,6 +122,28 @@ static const char *first_origin(const struct result *r) {
   return kasld_origin_name(origin_set_next(&r->origins, 0));
 }
 
+/* Redirect stderr to a tmpfile for the duration of `fn`, then read what was
+ * written into `buf`. A tmpfile rather than a pipe, so that what is written can
+ * never block on a full pipe buffer.
+ * Single-threaded (matches the harness). */
+static void capture_stderr(void (*fn)(void), char *buf, size_t buflen) {
+  fflush(stderr);
+  int saved = dup(fileno(stderr));
+  FILE *tmp = tmpfile();
+  TH_CHECK(saved >= 0 && tmp != NULL);
+  fflush(stderr);
+  dup2(fileno(tmp), fileno(stderr));
+  fn();
+  fflush(stderr);
+  /* Restore stderr BEFORE reading so the harness can report a failure. */
+  dup2(saved, fileno(stderr));
+  close(saved);
+  rewind(tmp);
+  size_t n = fread(buf, 1, buflen - 1, tmp);
+  buf[n] = '\0';
+  fclose(tmp);
+}
+
 #pragma GCC diagnostic pop
 
 #endif /* KASLD_TEST_ORCH_COMMON_H */

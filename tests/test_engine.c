@@ -1828,7 +1828,7 @@ static void test_page_offset_conflict(void) {
   TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == strong); /* parsed beats heuristic */
   TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == strong);
   /* The rejected weaker landmark is retained as a conflict for --verbose
-   * explainability (engine_report_conflicts), not silently dropped. Both
+   * explainability (render/diagnostics.c), not silently dropped. Both
    * `strong` and `weak` come from po_admissible(), which returns two DISTINCT
    * bases the architecture admits on every arch — so the contradiction fires
    * uniformly across widths and never degenerates into one value contradicting

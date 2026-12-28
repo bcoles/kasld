@@ -265,6 +265,35 @@ struct engine_resolution {
   int n_conflicts[Q__COUNT];
   uint32_t conflicts[Q__COUNT][ESTIMATE_MAX_CONFLICTS];
 };
+
+/* A resolution as the report builder and the diagnostics take it: the one an
+ * engine run at the sound floor holds, and one kept aside at `floor`. NULL
+ * gives a view of no resolution. */
+static struct kasld_resolution_view engine_view(const struct engine *e) {
+  return (struct kasld_resolution_view){
+      .est = e->est,
+      .cs = e->constraints,
+      .n_cs = e->n_constraints,
+      .floor = KASLD_SOUND_FLOOR,
+      .conflicts = e->conflicts,
+      .n_conflicts = e->n_conflicts,
+  };
+}
+static struct kasld_resolution_view
+resolution_view(const struct engine_resolution *r,
+                enum kasld_confidence floor) {
+  if (!r)
+    return (struct kasld_resolution_view){.floor = floor};
+  return (struct kasld_resolution_view){
+      .est = r->est,
+      .cs = r->constraints,
+      .n_cs = r->n_constraints,
+      .floor = floor,
+      .conflicts = r->conflicts,
+      .n_conflicts = r->n_conflicts,
+  };
+}
+
 /* The instances and the resolver stay engine-only: they drive the components
  * and the engine.c machinery, which the KASLD_TESTING translation unit does not
  * link. The TYPE above is plain data (estimates + constraints) and is compiled
@@ -480,7 +509,6 @@ void compute_kaslr_info(struct summary *s, const struct engine *auth,
    */
   if (auth && report) {
     struct kasld_report_point pts[Q__COUNT];
-    struct kasld_resolution_view gv, lv;
     const enum kasld_posture posture = kasld_posture_of(&s->kaslr);
 
     memset(pts, 0, sizeof(pts));
@@ -534,34 +562,19 @@ void compute_kaslr_info(struct summary *s, const struct engine *auth,
       pt->link_proven = pt->has_link && conf >= KASLD_SOUND_FLOOR;
     }
 
-    gv.est = auth->est;
-    gv.cs = auth->constraints;
-    gv.n_cs = auth->n_constraints;
-    gv.floor = KASLD_SOUND_FLOOR;
-    lv.est = likely ? likely->est : NULL;
-    lv.cs = likely ? likely->constraints : NULL;
-    lv.n_cs = likely ? likely->n_constraints : 0;
-    lv.floor = CONF_BRUTE;
-    /* The leak-free resolution, as a view on the same terms as the other two.
-     * Absent where no such resolution was run -- the build that does not link
-     * the engine, and any caller that passes none -- which leaves the
-     * denominator to the tiers report.c describes. */
-    struct kasld_resolution_view cv;
-    const struct kasld_resolution_view *cvp = NULL;
-    if (config) {
-      cv.est = config->est;
-      cv.cs = config->constraints;
-      cv.n_cs = config->n_constraints;
-      cv.floor = KASLD_SOUND_FLOOR;
-      cvp = &cv;
-    }
+    /* The leak-free resolution is absent where no such resolution was run --
+     * the build that does not link the engine, and any caller that passes none
+     * -- which leaves the denominator to the tiers report.c describes. */
+    const struct kasld_resolution_view cv =
+        resolution_view(config, KASLD_SOUND_FLOOR);
     /* The page size sets the grain of guaranteed counts, so one below the sound
      * floor is not passed on: too large a page would count too few. */
     enum kasld_confidence page_conf;
     unsigned long page = kasld_page_size_observed(&auth->ev, &page_conf, NULL);
     if (page_conf < KASLD_SOUND_FLOOR)
       page = 0;
-    kasld_report_build(gv, lv, cvp, pts, page, posture,
+    kasld_report_build(engine_view(auth), resolution_view(likely, CONF_BRUTE),
+                       config ? &cv : NULL, pts, page, posture,
                        kasld_fact_source() == KASLD_FACTS_CAPTURE, report);
     report->phys_only = s->decoupled_note;
   }
@@ -730,11 +743,10 @@ static void discard_project_engine(const struct engine *e) {
   }
 
   /* Constraints the resolver refused. conflicts[] holds ids, so the emitting
-   * rule comes from the constraint store — the same lookup
-   * engine_report_conflicts does. A conflict whose constraint has aged out of
-   * the store is still counted, under an empty source, rather than dropped:
-   * the ledger's job is that the discard is visible even when its provenance
-   * is not. */
+   * rule comes from the constraint store. A conflict whose constraint has aged
+   * out of the store is still counted, under an empty source, rather than
+   * dropped: the ledger's job is that the discard is visible even when its
+   * provenance is not. */
   for (int q = 0; q < Q__COUNT; q++)
     for (int c = 0; c < e->n_conflicts[q]; c++) {
       uint32_t id = e->conflicts[q][c];
@@ -928,223 +940,6 @@ static void engine_build_evidence(struct evidence_set *ev,
   }
 }
 
-/* Human/wire token for a constraint op. The single source of truth is the wire
- * table in constraint.h, so the conflict and verbose reporters cannot drift
- * from the token the channel parses. */
-static const char *constraint_op_name(enum constraint_op op) {
-  const char *w = kasld_constraint_op_wire(op);
-  return w ? w : "?";
-}
-
-/* Print one rejected constraint, tagged with its window (guaranteed / likely).
- */
-static void report_one_conflict(const char *window, int q,
-                                const struct constraint *cc) {
-  fprintf(stderr, "[engine %s] %s: rejected '%s 0x%lx", window,
-          quantities[q].name, constraint_op_name(cc->op), cc->value);
-  if (cc->op == C_EXCLUDE)
-    fprintf(stderr, " - 0x%lx", cc->value2);
-  fprintf(stderr, "' from %s - contradicts the evidence kept\n",
-          cc->origin[0] ? cc->origin : "rule");
-}
-
-/* Report the constraints each window's resolver rejected as contradictory, so a
- * noisy or adversarial input that drops evidence is explainable rather than
- * silent. Both windows are reported, labeled: a GUARANTEED conflict is
- * soundness-critical (two at-or-above-floor facts disagree); a LIKELY conflict
- * is usually the resolver correctly overruling a speculative signal with a
- * stronger one. The floored (guaranteed) run overwrites the engine's own
- * conflict set, so the likely window's is read from the g_likely snapshot.
- * Diagnostic only (stderr, --verbose) — the resolved estimates are unchanged.
- */
-static void engine_report_conflicts(const struct engine *e) {
-  for (int q = 0; q < Q__COUNT; q++)
-    for (int c = 0; c < e->n_conflicts[q]; c++) {
-      uint32_t id = e->conflicts[q][c];
-      for (int i = 0; i < e->n_constraints; i++)
-        if (e->constraints[i].id == id) {
-          report_one_conflict("guaranteed", q, &e->constraints[i]);
-          break;
-        }
-    }
-  if (!g_have_likely)
-    return;
-  for (int q = 0; q < Q__COUNT; q++)
-    for (int c = 0; c < g_likely.n_conflicts[q]; c++) {
-      uint32_t id = g_likely.conflicts[q][c];
-      for (int i = 0; i < g_likely.n_constraints; i++)
-        if (g_likely.constraints[i].id == id) {
-          report_one_conflict("likely", q, &g_likely.constraints[i]);
-          break;
-        }
-    }
-}
-
-/* Report, per quantity, how many distinct origins contributed constraints the
- * resolver accepted — a corroboration signal orthogonal to confidence: a
- * quantity bound by several independent sources is harder to spoof than one
- * bound by a single (possibly forgeable) source. Counts distinct origins of
- * accepted (non-rejected) constraints; reports only when >= 2. Diagnostic only
- * (stderr, --verbose). */
-static void engine_report_corroboration(const struct engine *e) {
-  for (int q = 0; q < Q__COUNT; q++) {
-    const char *origins[64];
-    int n = 0;
-    for (int i = 0; i < e->n_constraints; i++) {
-      const struct constraint *cc = &e->constraints[i];
-      if ((int)cc->q != q)
-        continue;
-      int rejected = 0;
-      for (int c = 0; c < e->n_conflicts[q]; c++)
-        if (e->conflicts[q][c] == cc->id) {
-          rejected = 1;
-          break;
-        }
-      if (rejected)
-        continue;
-      const char *o = cc->origin[0] ? cc->origin : "rule";
-      int seen = 0;
-      for (int k = 0; k < n; k++)
-        if (strcmp(origins[k], o) == 0) {
-          seen = 1;
-          break;
-        }
-      if (!seen && n < (int)(sizeof(origins) / sizeof(origins[0])))
-        origins[n++] = o;
-    }
-    if (n < 2)
-      continue; /* 0 or 1 source: nothing to corroborate */
-    fprintf(stderr, "[engine] %s: constrained by %d independent sources:",
-            quantities[q].name, n);
-    for (int k = 0; k < n; k++)
-      fprintf(stderr, " %s", origins[k]);
-    fputc('\n', stderr);
-  }
-}
-
-/* Per-constraint dump: every constraint on each quantity, with its op,
- * operand(s), emitting rule, and whether the resolver rejected it. Shows WHAT
- * each source bounds, not just that it does — the way to see which rule pins a
- * quantity's lo/hi. Opt-in via KASLD_DEBUG_CONSTRAINTS so normal --verbose
- * stays uncluttered. Diagnostic only (stderr). */
-static void engine_report_constraints(const struct engine *e) {
-  if (!kasld_env_enabled("KASLD_DEBUG_CONSTRAINTS"))
-    return;
-  for (int q = 0; q < Q__COUNT; q++) {
-    int header = 0;
-    for (int i = 0; i < e->n_constraints; i++) {
-      const struct constraint *cc = &e->constraints[i];
-      if ((int)cc->q != q)
-        continue;
-      int rejected = 0;
-      for (int c = 0; c < e->n_conflicts[q]; c++)
-        if (e->conflicts[q][c] == cc->id) {
-          rejected = 1;
-          break;
-        }
-      if (!header) {
-        fprintf(stderr, "[engine] %s constraints:\n", quantities[q].name);
-        header = 1;
-      }
-      const char *o = cc->origin[0] ? cc->origin : "rule";
-      const char *tag = rejected ? " [rejected]" : "";
-      /* Two-operand ops carry a range / modulus; the rest are a single value
-       * against the op symbol from constraint_op_name(). */
-      if (cc->op == C_EXCLUDE)
-        fprintf(stderr, "[engine]   exclude [0x%016lx, 0x%016lx]  (%s)%s\n",
-                cc->value, cc->value2, o, tag);
-      else if (cc->op == C_STRIDE)
-        fprintf(stderr, "[engine]   stride %lu mod %lu  (%s)%s\n", cc->value,
-                cc->value2, o, tag);
-      else
-        fprintf(stderr, "[engine]   %s 0x%016lx  (%s)%s\n",
-                constraint_op_name(cc->op), cc->value, o, tag);
-    }
-  }
-}
-
-/* Report any resolver saturation flags. None of the caps bind on realistic
- * deduped workloads; surfacing a hit makes the dropped-info case observable
- * rather than silent if scale ever grows. Diagnostic only (stderr, --verbose).
- */
-/* One reporter for everything the run discarded, rendered from the ledger.
- *
- * The per-cap sentences live here rather than in the ledger because they are
- * prose about a specific store, and prose belongs to the renderer. The ledger
- * holds the fact — reason, source, count — and this maps a source to the
- * sentence that explains what filling it costs. A source with no sentence still
- * prints, generically; nothing is silently skipped. */
-static const char *discard_capacity_detail(const char *src) {
-  if (strcmp(src, DSRC_RESULTS) == 0)
-    return "MAX_RESULTS reached; further observations were dropped at capture";
-  if (strcmp(src, DSRC_SCALARS) == 0)
-    return "MAX_SCALAR_FACTS reached; further scalar system facts were dropped "
-           "at capture";
-  if (strcmp(src, DSRC_CONSTRAINT_FACTS) == 0)
-    return "MAX_CONSTRAINT_FACTS reached; further direct constraints were "
-           "dropped at capture";
-  if (strcmp(src, DSRC_COMPONENTS) == 0)
-    return "MAX_COMPONENTS reached; the component directory holds more "
-           "executables and only the first by name ran";
-  if (strcmp(src, DSRC_META) == 0)
-    return "META_MAX_ENTRIES reached; a component declared more metadata keys "
-           "than fit and the excess was not read";
-  if (strcmp(src, DSRC_COMPONENT_LINES) == 0)
-    return "allocation failure while capturing component stdout for --verbose";
-  if (strcmp(src, DSRC_CONSTRAINTS) == 0)
-    return "ENGINE_MAX_CONSTRAINTS reached; later rule emissions in the same "
-           "pass were dropped";
-  if (strcmp(src, DSRC_RULE_EMIT) == 0)
-    return "a constraint rule returned more than ENGINE_RULE_MAX_EMIT; the "
-           "excess was dropped";
-  if (strcmp(src, DSRC_VRULE_EMIT) == 0)
-    return "a verdict rule returned more than ENGINE_RULE_MAX_EMIT; the excess "
-           "was dropped";
-  if (strcmp(src, DSRC_ESTIMATE_WORK) == 0)
-    return "ESTIMATE_MAX_WORK reached in the resolver gather; constraints "
-           "beyond the cap were dropped in insertion order";
-  if (strcmp(src, DSRC_CONFLICT_STORE) == 0)
-    return "ESTIMATE_MAX_CONFLICTS reached; further rejected constraints were "
-           "not recorded";
-  /* The two below leave the engine reading evidence it had ruled on, so the
-   * estimates are not merely looser — they may rest on rejected evidence. */
-  if (strcmp(src, DSRC_VERDICTS) == 0)
-    return "MAX_VERDICTS reached; a curation ruling was not applied and its "
-           "observation stayed in the effective set";
-  if (strcmp(src, DSRC_CURATION_ROUNDS) == 0)
-    return "curation still emitting after ENGINE_MAX_CURATION_ROUNDS; the "
-           "constraint rules ran against partially curated evidence";
-  return NULL;
-}
-
-static void report_discards(void) {
-  int n = kasld_discard_count();
-  if (n == 0)
-    return;
-  fprintf(stderr,
-          "[discarded] %u item(s) left the pipeline; the residual entropy "
-          "below is an upper bound on what remained reachable\n",
-          kasld_discard_total());
-  for (int i = 0; i < n; i++) {
-    const struct kasld_discard *d = kasld_discard_at(i);
-    if (!d) /* bounded by kasld_discard_count(); honour the contract anyway */
-      continue;
-    const char *detail = d->reason == DISCARD_CAPACITY
-                             ? discard_capacity_detail(d->source)
-                             : NULL;
-    fprintf(stderr, "  %-9s %-20s x%u", kasld_discard_reason_name(d->reason),
-            d->source[0] ? d->source : "-", d->count);
-    if (detail)
-      fprintf(stderr, " — %s", detail);
-    fprintf(stderr, "\n");
-  }
-  if (kasld_discard_truncated())
-    fprintf(stderr,
-            "  (ledger full at %d distinct kinds; the count above is complete "
-            "but the breakdown is not)\n",
-            MAX_DISCARDS);
-}
-
 static void engine_resolve(struct engine *e) {
   int n_rules = 0, n_vrules = 0;
   const rule_fn *rules = engine_rules(&n_rules);
@@ -1214,13 +1009,6 @@ static void engine_resolve(struct engine *e) {
    * both would present the all-signals view's discards as losses from the
    * answer this tool leads with. */
   discard_project_engine(e);
-
-  if (verbose && plain_output()) {
-    engine_report_conflicts(e);
-    engine_report_corroboration(e);
-    report_discards();
-  }
-  engine_report_constraints(e); /* opt-in via KASLD_DEBUG_CONSTRAINTS */
 }
 
 /* The entropy one resolution leaves on a base, or KASLD_POSTURE_BITS_UNKNOWN
@@ -1257,12 +1045,7 @@ static void kasld_project_posture(const char *const *exclude, int n_exclude,
   engine_build_evidence(&pe.ev, exclude, n_exclude, EV_SCOPE_ALL);
   engine_run_full_floored(&pe, KASLD_SOUND_FLOOR, rules, n_rules, vrules,
                           n_vrules);
-  const struct kasld_resolution_view v = {
-      .est = pe.est,
-      .cs = pe.constraints,
-      .n_cs = pe.n_constraints,
-      .floor = KASLD_SOUND_FLOOR,
-  };
+  const struct kasld_resolution_view v = engine_view(&pe);
   out->available = 1;
   out->vbits = projected_bits(Q_VIRT_IMAGE_BASE, v);
 #ifdef KERNEL_PHYS_DEFAULT
@@ -1950,6 +1733,15 @@ static int emit_summary(void) {
                                  &g_hardening);
     g_report.hardening = &g_hardening;
   }
+
+  const struct kasld_resolution_view guaranteed = engine_view(&g_auth_engine);
+  const struct kasld_resolution_view likely =
+      resolution_view(g_have_likely ? &g_likely : NULL, CONF_BRUTE);
+  if (verbose && plain_output())
+    render_diagnostics(&guaranteed, &likely, &g_discards);
+  /* Every constraint, which is more than --verbose is asked for. */
+  if (kasld_env_enabled("KASLD_DEBUG_CONSTRAINTS"))
+    render_constraints(&guaranteed);
 #else
   compute_kaslr_info(&s, NULL, NULL, NULL, NULL);
 #endif

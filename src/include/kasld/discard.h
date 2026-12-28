@@ -28,10 +28,9 @@
  * complete one.
  *
  * So this is the single source of truth for the fact. The report takes its copy
- * from here (report_discards.h) and so does the --verbose breakdown, and
- * nothing else reads it. Entries aggregate by (reason, source) — a hundred
- * rejected lines from one component are one entry with a count, not a hundred
- * entries.
+ * from here (report_discards.h), and nothing else reads it. Entries aggregate
+ * by (reason, source) — a hundred rejected lines from one component are one
+ * entry with a count, not a hundred entries.
  *
  * The engine does not write here: it is pure, records its own caps in
  * engine.saturation, and is projected in after the run.
@@ -64,12 +63,12 @@ struct kasld_discard {
  * NULL where the site has no meaningful one. */
 void kasld_discard_record(enum kasld_discard_reason reason, const char *source);
 
-/* Read side, for the report, the verbose breakdown and tests.
+/* Read side, for the report and tests.
  *
- * Callable once the component workers have joined, which is where every reader
- * sits: the report and the breakdown are both made after collection. They
- * take no lock, and kasld_discard_at() hands back a pointer into the ledger, so
- * one taken during collection would be racing whatever a worker records next.
+ * Callable once the component workers have joined, which is where the report is
+ * built. They take no lock, and kasld_discard_at() hands back a pointer into
+ * the ledger, so one taken during collection would be racing whatever a worker
+ * records next.
  */
 int kasld_discard_count(void);
 const struct kasld_discard *kasld_discard_at(int i);
@@ -82,9 +81,9 @@ const char *kasld_discard_reason_name(enum kasld_discard_reason r);
 void kasld_discard_reset(void);
 
 /* Store names used as the `source` of a DISCARD_CAPACITY entry. Spelled once
- * here because report_discards() matches on them to choose which cap's prose to
- * print: a typo would silently degrade a specific diagnostic into the generic
- * line, which is the failure this ledger exists to stop. */
+ * here because render/diagnostics.c matches on them to choose which cap's prose
+ * to print: a typo would silently degrade a specific diagnostic into the
+ * generic line, which is the failure this ledger exists to stop. */
 #define DSRC_RESULTS "results"
 #define DSRC_SCALARS "scalar-facts"
 #define DSRC_COMPONENTS "components"

@@ -13,6 +13,7 @@ void kasld_report_discards_build(struct kasld_report_discards *out) {
   for (int i = 0; i < kasld_discard_count(); i++) {
     const struct kasld_discard *d = kasld_discard_at(i);
     out->entries[out->n_entries++] = (struct kasld_report_discard){
+        .why = d->reason,
         .reason = kasld_discard_reason_name(d->reason),
         .source = d->source,
         .count = d->count,

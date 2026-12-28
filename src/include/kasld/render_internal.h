@@ -230,6 +230,19 @@ void render_banner(const struct kasld_environment *env,
 void render_system_config(const struct kasld_environment *env, int replay,
                           const struct kasld_style *st);
 
+/* The -v flow's account of the evidence, on stderr: the constraints each
+ * resolution refused, how many sources stand behind each quantity in the
+ * guaranteed one, and what the run discarded. Defined in
+ * src/render/diagnostics.c. */
+struct kasld_resolution_view;
+struct kasld_report_discards;
+void render_diagnostics(const struct kasld_resolution_view *guaranteed,
+                        const struct kasld_resolution_view *likely,
+                        const struct kasld_report_discards *discards);
+/* Every constraint of one resolution, on stderr: what each source bounds, and
+ * whether it was refused. The way to see which rule pins a quantity's edge. */
+void render_constraints(const struct kasld_resolution_view *v);
+
 /* The hardening assessment, one per format that carries it: text and markdown
  * append it under -H, JSON always embeds it. Defined in
  * src/render/hardening.c. */

@@ -54,6 +54,7 @@
 #include "../src/render.c"
 #pragma GCC diagnostic pop
 #include "../src/render/base.c"
+#include "../src/render/diagnostics.c"
 #include "../src/render/hardening.c"
 #include "../src/render/json.c"
 #include "../src/render/map.c"
@@ -5316,6 +5317,8 @@ static void test_report_discards(void) {
   TH_CHECK(strcmp(d.entries[0].reason, "parse") == 0 &&
            strcmp(d.entries[0].source, "alpha") == 0 &&
            d.entries[0].count == 2);
+  TH_CHECK(d.entries[0].why == DISCARD_PARSE &&
+           d.entries[1].why == DISCARD_CURATED);
   TH_CHECK(strcmp(d.entries[1].reason, "curated") == 0 &&
            d.entries[1].source[0] == '\0' && d.entries[1].count == 1);
 
@@ -5328,6 +5331,142 @@ static void test_report_discards(void) {
   TH_CHECK(d.n_entries == MAX_DISCARDS && d.truncated);
   TH_CHECK(d.total == 3 + MAX_DISCARDS);
   kasld_discard_reset();
+}
+
+/* A resolution made by hand: the constraints on two quantities, with the ids of
+ * those it refused. */
+static const struct constraint diag_cs[] = {
+    {.q = Q_VIRT_IMAGE_BASE,
+     .op = C_LOWER_BOUND,
+     .value = 0x1000,
+     .origin = "alpha",
+     .id = 1},
+    {.q = Q_PHYS_IMAGE_BASE,
+     .op = C_STRIDE,
+     .value = 3,
+     .value2 = 64,
+     .origin = "alpha",
+     .id = 2},
+    {.q = Q_VIRT_IMAGE_BASE,
+     .op = C_EQUALS,
+     .value = 0xf000,
+     .origin = "beta",
+     .id = 3},
+    {.q = Q_VIRT_IMAGE_BASE,
+     .op = C_EXCLUDE,
+     .value = 0x2000,
+     .value2 = 0x2fff,
+     .id = 4},
+    {.q = Q_VIRT_IMAGE_BASE,
+     .op = C_UPPER_BOUND,
+     .value = 0x9000,
+     .origin = "alpha",
+     .id = 5},
+};
+static uint32_t diag_ids[2][Q__COUNT][ESTIMATE_MAX_CONFLICTS];
+static int diag_n[2][Q__COUNT];
+static struct kasld_report_discards diag_discards;
+
+static struct kasld_resolution_view diag_view(int which) {
+  const uint32_t (*ids)[ESTIMATE_MAX_CONFLICTS] =
+      (const uint32_t (*)[ESTIMATE_MAX_CONFLICTS])diag_ids[which];
+  return (struct kasld_resolution_view){
+      .cs = diag_cs,
+      .n_cs = (int)(sizeof(diag_cs) / sizeof(diag_cs[0])),
+      .conflicts = ids,
+      .n_conflicts = diag_n[which],
+  };
+}
+static void diag_render(void) {
+  const struct kasld_resolution_view g = diag_view(0), l = diag_view(1);
+  render_diagnostics(&g, &l, &diag_discards);
+}
+static void diag_render_no_likely(void) {
+  const struct kasld_resolution_view g = diag_view(0), none = {0};
+  render_diagnostics(&g, &none, &diag_discards);
+}
+static void diag_render_constraints(void) {
+  const struct kasld_resolution_view g = diag_view(0);
+  render_constraints(&g);
+}
+
+/* Each refused constraint is named with the resolution that refused it, and is
+ * no part of what the sources that agree are counted from. */
+static void test_diagnostics_constraints(void) {
+  static char err[4096];
+  char want[1024];
+  const char *virt = quantities[Q_VIRT_IMAGE_BASE].name;
+
+  memset(diag_n, 0, sizeof(diag_n));
+  memset(&diag_discards, 0, sizeof(diag_discards));
+  diag_ids[0][Q_VIRT_IMAGE_BASE][0] = 3;
+  diag_n[0][Q_VIRT_IMAGE_BASE] = 1;
+  diag_ids[1][Q_VIRT_IMAGE_BASE][0] = 4;
+  diag_n[1][Q_VIRT_IMAGE_BASE] = 1;
+
+  capture_stderr(diag_render, err, sizeof(err));
+  snprintf(want, sizeof(want),
+           "[engine guaranteed] %s: rejected '== 0xf000' from beta - "
+           "contradicts the evidence kept\n"
+           "[engine likely] %s: rejected 'exclude 0x2000 - 0x2fff' from rule - "
+           "contradicts the evidence kept\n"
+           "[engine] %s: constrained by 2 independent sources: alpha rule\n",
+           virt, virt, virt);
+  TH_CHECK(strcmp(err, want) == 0);
+
+  capture_stderr(diag_render_no_likely, err, sizeof(err));
+  TH_CHECK(strstr(err, "[engine guaranteed]") != NULL);
+  TH_CHECK(strstr(err, "[engine likely]") == NULL);
+
+  capture_stderr(diag_render_constraints, err, sizeof(err));
+  snprintf(want, sizeof(want),
+           "[engine]   >= 0x%016lx  (alpha)\n"
+           "[engine]   == 0x%016lx  (beta) [rejected]\n"
+           "[engine]   exclude [0x%016lx, 0x%016lx]  (rule)\n"
+           "[engine]   <= 0x%016lx  (alpha)\n",
+           0x1000ul, 0xf000ul, 0x2000ul, 0x2ffful, 0x9000ul);
+  TH_CHECK(strstr(err, want) != NULL);
+  TH_CHECK(strstr(err, "[engine]   stride 3 mod 64  (alpha)\n") != NULL);
+  snprintf(want, sizeof(want), "[engine] %s constraints:\n", virt);
+  TH_CHECK(strstr(err, want) != NULL);
+}
+
+/* The discards are counted, a full store is said to be one, and a component
+ * named like a store is not mistaken for it. */
+static void test_diagnostics_discards(void) {
+  static char err[8192];
+
+  memset(diag_n, 0, sizeof(diag_n));
+  kasld_discard_reset();
+  kasld_discard_record(DISCARD_PARSE, DSRC_RESULTS);
+  kasld_discard_record(DISCARD_PARSE, DSRC_RESULTS);
+  kasld_discard_record(DISCARD_CAPACITY, DSRC_RESULTS);
+  kasld_discard_record(DISCARD_CURATED, NULL);
+  kasld_report_discards_build(&diag_discards);
+  capture_stderr(diag_render, err, sizeof(err));
+  TH_CHECK(strstr(err, "[discarded] 4 item(s) left the pipeline; ") != NULL);
+  TH_CHECK(strstr(err, "\n  parse     results              x2\n") != NULL);
+  TH_CHECK(strstr(err, "\n  capacity  results              x1 \xe2\x80\x94 "
+                       "MAX_RESULTS reached; ") != NULL);
+  TH_CHECK(strstr(err, "\n  curated   -                    x1\n") != NULL);
+  TH_CHECK(strstr(err, "ledger full") == NULL);
+
+  for (int i = 0; i < MAX_DISCARDS; i++) {
+    char src[32];
+    snprintf(src, sizeof(src), "store%d", i);
+    kasld_discard_record(DISCARD_CAPACITY, src);
+  }
+  kasld_report_discards_build(&diag_discards);
+  capture_stderr(diag_render, err, sizeof(err));
+  TH_CHECK(strstr(err, "  (ledger full at 64 distinct kinds; ") != NULL);
+  /* A store with no sentence of its own is still named. */
+  TH_CHECK(strstr(err, "\n  capacity  store0               x1\n") != NULL);
+
+  /* Nothing discarded, nothing said. */
+  kasld_discard_reset();
+  kasld_report_discards_build(&diag_discards);
+  capture_stderr(diag_render, err, sizeof(err));
+  TH_CHECK(strstr(err, "[discarded]") == NULL);
 }
 
 /* JSON states what was thrown away, and that nothing was. */
@@ -9681,6 +9820,8 @@ int main(void) {
   RUN(test_report_facts);
   RUN(test_report_components);
   RUN(test_report_discards);
+  RUN(test_diagnostics_constraints);
+  RUN(test_diagnostics_discards);
   RUN(test_render_json_discards);
   RUN(test_render_json_lists_components);
   RUN(test_render_oneline_tokens_are_key_value);

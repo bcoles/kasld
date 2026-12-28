@@ -49,11 +49,12 @@ SRC="$ROOT/src"
 HDR="$SRC/include/kasld/discard.h"
 # Each check belongs to one file: the reason enum and the DSRC_ names are
 # declared in the header, the ledger itself implements reason_name(), the
-# orchestrator reports and details the entries, the report's section copies them
-# for the renderers, and capacity sites exist wherever a fixed-size store fills.
+# report's section copies the entries for the renderers, the diagnostics detail
+# them, and capacity sites exist wherever a fixed-size store fills.
 ORCH="$SRC/orchestrator.c"
 LEDGER="$SRC/discard.c"
 SECTION="$SRC/report_discards.c"
+DIAG="$SRC/render/diagnostics.c"
 JSON="$SRC/render/json.c"
 CAP_SITES="$SRC/orchestrator.c $SRC/discover.c $SRC/runner.c $SRC/capture.c"
 
@@ -73,7 +74,7 @@ note() {
   fail=1
 }
 
-for f in "$HDR" "$ORCH" "$LEDGER"; do
+for f in "$HDR" "$ORCH" "$LEDGER" "$DIAG"; do
   [ -f "$f" ] || {
     note "$(basename "$f") is missing"
     exit 1
@@ -108,7 +109,7 @@ if grep -qE '^static unsigned int [a-z_]*saturation' "$ORCH"; then
 fi
 
 # --- 3. capacity sites name their store through a DSRC_ macro ----------------
-# report_discards() matches the source string to choose which cap's prose to
+# render/diagnostics.c matches the source string to choose which cap's prose to
 # print, so a bare literal that drifts by a character silently degrades a
 # specific diagnostic into the generic line -- the failure the ledger exists to
 # stop, reappearing inside the ledger. The macros are the single spelling; a
@@ -125,7 +126,7 @@ fi
 
 # Every DSRC_ macro must have an arm in discard_capacity_detail(), or its entry
 # prints without the sentence that says what filling that store cost.
-detail=$(sed -n '/^static const char \*discard_capacity_detail/,/^}/p' "$ORCH")
+detail=$(sed -n '/^static const char \*discard_capacity_detail/,/^}/p' "$DIAG")
 # shellcheck disable=SC2013  # word-splitting is wanted: macro names have no
 # spaces, and piping into `while read` would run the loop in a subshell, where
 # note()'s fail=1 is lost -- the guard would print FAIL and exit 0.
