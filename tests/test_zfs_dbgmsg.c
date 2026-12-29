@@ -3,18 +3,16 @@
 // Tests for zfs_dbgmsg. The component is #included with its main renamed, then
 // driven over a staged KASLD_SYSROOT /proc/spl/kstat/zfs/dbgmsg.
 //
-// The log prints whatever pointer a message carried, so the component has to
-// decide for itself which hex runs on a line are kernel addresses. Two rules do
-// that: a run must be pointer-width (8..16 hex digits), and the value must land
-// in a kernel window — kasld_addr_classify() reports the region, and anything
-// it cannot place is dropped. Both directions matter. Emitting a timestamp or a
-// byte count as an address puts a fabricated observation on the wire; dropping
-// a real pointer loses the leak.
+// The log prints pointers among sizes, offsets, object ids and device paths, so
+// the component has to decide for itself which values are kernel addresses.
+// Where a kernel window covers most of the address space nearly any number
+// passes for one, so the decision rests on how a pointer is printed. Both
+// directions matter. Emitting a byte count as an address puts a fabricated
+// observation on the wire; dropping a real pointer loses the leak.
 //
-// Addresses are built from the running architecture's own windows so the file
-// means the same thing on every target test-cross runs it on. Where a window is
-// empty on this architecture the case is skipped rather than asserted, matching
-// the component, which finds nothing to classify there either.
+// Addresses are built from the running architecture's own windows, and each
+// value that must be refused is one those windows admit, so that only the rule
+// under test keeps it off the wire.
 // ---
 // <bcoles@gmail.com>
 #define _GNU_SOURCE
@@ -28,194 +26,214 @@ int zfs_dbgmsg_main(int argc, char **argv);
 #include "test_harness.h"
 #include "test_sysroot.h"
 
-#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
-/* A direct-map pointer, in the shape the formatter emits: timestamp, then the
- * curthread pointer, then the message. The task_struct is slab-allocated, so
- * the direct map is where the common case lands. */
-static void test_emits_a_directmap_pointer(void) {
-  unsigned long dm = (unsigned long)PAGE_OFFSET + 0x21000;
-  if (kasld_addr_classify(dm) != REGION_DIRECTMAP_BAND)
-    return; /* no direct-map window on this architecture */
-  char fx[512];
-  snprintf(fx, sizeof(fx),
-           "1700000000   %016lx spa.c:123:spa_open(): opening pool\n", dm);
-  th_sysroot_write("/proc/spl/kstat/zfs/dbgmsg", fx);
-  int rc;
-  {
-    char a0[] = "zfs_dbgmsg";
-    char *av[] = {a0, NULL};
-    TH_RUN_COMPONENT(rc, zfs_dbgmsg_main(1, av));
-  }
-  TH_CHECK(rc == 0);
-  char want[64];
-  snprintf(want, sizeof(want), "sample=0x%lx", dm);
-  TH_CHECK(strstr(th_cap, want) != NULL);
-  TH_CHECK(strstr(th_cap, "directmap_band") != NULL);
-  /* Virtual, at parsed confidence: the log prints %px, so the value is raw. */
-  TH_CHECK(strstr(th_cap, "V ") != NULL);
-  TH_CHECK(strstr(th_cap, "conf=parsed") != NULL);
+#define LOG "/proc/spl/kstat/zfs/dbgmsg"
+#define PTR_DIGITS (2 * (int)sizeof(void *))
+
+/* Heap addresses. Each has a letter in it on every architecture. */
+#define ADDR ((unsigned long)PAGE_OFFSET + 0x2a000ul)
+#define ADDR2 ((unsigned long)PAGE_OFFSET + 0x3c000ul)
+
+/* `v` as the kernel prints a pointer. */
+static const char *ptr(unsigned long v) {
+  static char s[4][32];
+  static int n;
+  char *p = s[n++ % 4];
+  snprintf(p, sizeof(s[0]), "%0*lx", PTR_DIGITS, v);
+  return p;
 }
 
-/* A value outside every kernel window is not an address the component may
- * report. Gated twice: emit_addr drops REGION_UNKNOWN, and kasld__emit_check
- * refuses the region again in the emitter, so this asserts that the value stays
- * off the wire rather than which of the two kept it off. */
-static void test_drops_a_non_kernel_value(void) {
-  th_sysroot_write("/proc/spl/kstat/zfs/dbgmsg",
-                   "1700000000   0000000000badbee zfs.c:1:f(): user pointer\n");
+/* Run the component over the log as staged. */
+static int run_staged(void) {
+  char a0[] = "zfs_dbgmsg";
+  char *av[] = {a0, NULL};
   int rc;
-  {
-    char a0[] = "zfs_dbgmsg";
-    char *av[] = {a0, NULL};
-    TH_RUN_COMPONENT(rc, zfs_dbgmsg_main(1, av));
-  }
-  TH_CHECK(rc == 0);
-  TH_CHECK(th_cap[0] == '\0');
+  g_nseen = 0;
+  TH_RUN_COMPONENT(rc, zfs_dbgmsg_main(1, av));
+  return rc;
 }
 
-/* The upper width bound, isolated. A run longer than 16 digits is not a
- * pointer however it parses, and padding a real kernel address to 17 digits is
- * the only way to say so on the wire: the value is in a kernel window, so the
- * window check would admit it and only the width rule refuses.
- *
- * The lower bound cannot be isolated the same way. No kernel address on any
- * supported target is expressible in fewer than eight hex digits, so a short
- * run is always rejected by the window check too — the bound is a filter ahead
- * of the classifier, not an independent gate, and the test below asserts the
- * contract without claiming to separate them. */
-static void test_over_width_run_is_not_a_pointer(void) {
-  unsigned long dm = (unsigned long)PAGE_OFFSET + 0x26000;
-  if (kasld_addr_classify(dm) != REGION_DIRECTMAP_BAND)
+/* Run the component over a log holding one message. */
+static void run_message(const char *message) {
+  char log[1024];
+  snprintf(log, sizeof(log),
+           "timestamp    message \n1700000000   spa.c:123:f(): %s\n", message);
+  th_sysroot_write(LOG, log);
+  TH_CHECK(run_staged() == 0);
+}
+
+/* The wire line for one address. */
+static const char *wire(unsigned long v) {
+  static char s[2][128];
+  static int n;
+  char *p = s[n++ % 2];
+  snprintf(p, sizeof(s[0]), "V %s pos=interior conf=parsed sample=0x%lx\n",
+           kasld_region_wire(kasld_addr_classify(v)), v);
+  return p;
+}
+
+/* --- recovery ------------------------------------------------------------ */
+
+/* The current task leads each line, and the message carries pointers of its
+ * own. */
+static void test_every_pointer_on_a_line(void) {
+  char log[512], want[256];
+  snprintf(log, sizeof(log),
+           "timestamp    message \n"
+           "1700000000   %s vdev_raidz.c:7:r(): reconstruct_p(rm=%s x=1)\n",
+           ptr(ADDR), ptr(ADDR2));
+  th_sysroot_write(LOG, log);
+  TH_CHECK(run_staged() == 0);
+  snprintf(want, sizeof(want), "%s%s", wire(ADDR), wire(ADDR2));
+  TH_CHECK(strcmp(th_cap, want) == 0);
+}
+
+/* The ways the messages introduce a pointer, and what follows one. */
+static void test_every_place_a_pointer_is_printed(void) {
+  static const char *const forms[] = {
+      "slow zio[2]: zio=%s timestamp=12 delta=3",
+      "zil (%s) is dirty, txg 12",
+      "txg 12, spa tank, sm %s, reallocating object[34]",
+      "i=3, hist=%s, hist=12, rt_hist=13",
+      "condensing: txg 12, msp[3] %s, vdev id 0",
+      "bad blkptr at %s: DVA[0]=0x1/0x2",
+      "metaslab allocation failure: zio %s",
+  };
+  for (size_t i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
+    char message[256];
+    const char *at = strstr(forms[i], "%s");
+    snprintf(message, sizeof(message), "%.*s%s%s", (int)(at - forms[i]),
+             forms[i], ptr(ADDR), at + 2);
+    run_message(message);
+    TH_CHECK(strcmp(th_cap, wire(ADDR)) == 0);
+  }
+}
+
+/* A pointer can happen to have no letter in it. Its leading zeros tell it from
+ * a decimal number, where the kernel's addresses are low enough to have any. */
+static void test_pointer_of_digits_only(void) {
+#if ULONG_MAX > 0xffffffffUL
+  const unsigned long v = 0x82345600ul;
+  char message[128];
+  if (kasld_addr_classify(v) == REGION_UNKNOWN)
     return;
-  char fx[512];
-  /* Same value, one leading zero too many. */
-  snprintf(fx, sizeof(fx), "1700000000   0%016lx zil.c:4:z(): padded\n", dm);
-  th_sysroot_write("/proc/spl/kstat/zfs/dbgmsg", fx);
-  int rc;
-  {
-    char a0[] = "zfs_dbgmsg";
-    char *av[] = {a0, NULL};
-    TH_RUN_COMPONENT(rc, zfs_dbgmsg_main(1, av));
-  }
-  TH_CHECK(rc == 0);
-  TH_CHECK(th_cap[0] == '\0');
-}
-
-/* Hex that is not pointer-width is not a pointer: the leading timestamp and a
- * short byte count are both hex runs on a real line. Neither is a kernel
- * address either, so the window check backs the width rule up here — this
- * asserts that they stay off the wire, not which rule kept them off. */
-static void test_ignores_hex_that_is_not_pointer_width(void) {
-  unsigned long dm = (unsigned long)PAGE_OFFSET + 0x22000;
-  if (kasld_addr_classify(dm) != REGION_DIRECTMAP_BAND)
-    return;
-  char fx[512];
-  /* 17 hex digits is too long to be a pointer, 7 too short; the real pointer
-   * sits between them and must still be found. */
-  snprintf(
-      fx, sizeof(fx),
-      "1700000000   %016lx vdev.c:9:v(): len=abcdef1 huge=123456789abcdef01\n",
-      dm);
-  th_sysroot_write("/proc/spl/kstat/zfs/dbgmsg", fx);
-  int rc;
-  {
-    char a0[] = "zfs_dbgmsg";
-    char *av[] = {a0, NULL};
-    TH_RUN_COMPONENT(rc, zfs_dbgmsg_main(1, av));
-  }
-  TH_CHECK(rc == 0);
-  char want[64];
-  snprintf(want, sizeof(want), "sample=0x%lx", dm);
-  TH_CHECK(strstr(th_cap, want) != NULL);
-  TH_CHECK(strstr(th_cap, "sample=0xabcdef1") == NULL);
-  TH_CHECK(strstr(th_cap, "123456789abcdef01") == NULL);
-}
-
-/* Every hex run on a line is scanned, not just the first: message bodies carry
- * their own pointers after the curthread one. */
-static void test_scans_every_pointer_on_a_line(void) {
-  unsigned long a = (unsigned long)PAGE_OFFSET + 0x23000;
-  unsigned long b = (unsigned long)PAGE_OFFSET + 0x24000;
-  if (kasld_addr_classify(a) != REGION_DIRECTMAP_BAND ||
-      kasld_addr_classify(b) != REGION_DIRECTMAP_BAND)
-    return;
-  char fx[512];
-  snprintf(fx, sizeof(fx),
-           "1700000000   %016lx raidz.c:7:r(): reconstruct rm=%016lx\n", a, b);
-  th_sysroot_write("/proc/spl/kstat/zfs/dbgmsg", fx);
-  int rc;
-  {
-    char a0[] = "zfs_dbgmsg";
-    char *av[] = {a0, NULL};
-    TH_RUN_COMPONENT(rc, zfs_dbgmsg_main(1, av));
-  }
-  TH_CHECK(rc == 0);
-  char wa[64], wb[64];
-  snprintf(wa, sizeof(wa), "sample=0x%lx", a);
-  snprintf(wb, sizeof(wb), "sample=0x%lx", b);
-  TH_CHECK(strstr(th_cap, wa) != NULL);
-  TH_CHECK(strstr(th_cap, wb) != NULL);
+  snprintf(message, sizeof(message), "zio=%s", ptr(v));
+  run_message(message);
+  TH_CHECK(strcmp(th_cap, wire(v)) == 0);
+#endif
 }
 
 /* The same pointer repeats on nearly every line — it is the current task. One
  * observation is the honest count; repeating it would weight the evidence by
  * how chatty the log is. */
 static void test_repeated_pointer_is_emitted_once(void) {
-  unsigned long dm = (unsigned long)PAGE_OFFSET + 0x25000;
-  if (kasld_addr_classify(dm) != REGION_DIRECTMAP_BAND)
-    return;
-  char fx[768];
-  snprintf(fx, sizeof(fx),
-           "1700000000   %016lx a.c:1:a(): one\n"
-           "1700000001   %016lx b.c:2:b(): two\n"
-           "1700000002   %016lx c.c:3:c(): three\n",
-           dm, dm, dm);
-  th_sysroot_write("/proc/spl/kstat/zfs/dbgmsg", fx);
-  int rc;
-  {
-    char a0[] = "zfs_dbgmsg";
-    char *av[] = {a0, NULL};
-    TH_RUN_COMPONENT(rc, zfs_dbgmsg_main(1, av));
+  char log[768];
+  snprintf(log, sizeof(log),
+           "1700000000   %s a.c:1:a(): one\n"
+           "1700000001   %s b.c:2:b(): two\n"
+           "1700000002   %s c.c:3:c(): three\n",
+           ptr(ADDR), ptr(ADDR), ptr(ADDR));
+  th_sysroot_write(LOG, log);
+  TH_CHECK(run_staged() == 0);
+  TH_CHECK(strcmp(th_cap, wire(ADDR)) == 0);
+}
+
+/* A message can fill the kernel's 1 KiB buffer, and the timestamp is added to
+ * that. A pointer at the end of one is read whole. */
+static void test_pointer_at_the_end_of_a_long_line(void) {
+  for (int at = 1000; at < 1040; at++) {
+    char log[1200];
+    int n = snprintf(log, sizeof(log), "1700000000   spa.c:1:f(): ");
+    memset(log + n, 'z', (size_t)(at - n));
+    snprintf(log + at, sizeof(log) - (size_t)at, " zio=%s\n", ptr(ADDR));
+    th_sysroot_write(LOG, log);
+    TH_CHECK(run_staged() == 0);
+    TH_CHECK(strcmp(th_cap, wire(ADDR)) == 0);
   }
-  TH_CHECK(rc == 0);
-  char want[64];
-  snprintf(want, sizeof(want), "sample=0x%lx", dm);
-  const char *first = strstr(th_cap, want);
-  TH_CHECK(first != NULL);
-  TH_CHECK(strstr(first + 1, want) == NULL);
+}
+
+/* --- rejection ----------------------------------------------------------- */
+
+static void test_other_widths_are_not_pointers(void) {
+  char message[128];
+  /* The same value with one digit too many. */
+  snprintf(message, sizeof(message), "zio=0%s", ptr(ADDR));
+  run_message(message);
+  TH_CHECK(th_cap[0] == '\0');
+  /* And with one too few. */
+  snprintf(message, sizeof(message), "zio=%s", ptr(ADDR) + 1);
+  run_message(message);
+  TH_CHECK(th_cap[0] == '\0');
+  /* A timestamp or a small count, which an architecture whose window starts at
+   * zero would take for an address. */
+  run_message("timestamp=1700000000 size=12345678901 off 1f000");
+  TH_CHECK(th_cap[0] == '\0');
+}
+
+/* A decimal number with as many digits as a pointer. Read as hex, each of these
+ * is in a kernel window on some architecture of its width. */
+static void test_decimal_number_is_not_a_pointer(void) {
+#if ULONG_MAX == 0xffffffffUL
+  run_message("smp size 67108864, segments 81234567, hist=90000000");
+#else
+  run_message("smp size 9000000012345678, delta=1234567890123456");
+#endif
+  TH_CHECK(th_cap[0] == '\0');
+}
+
+/* A run that is part of something longer: a 0x-prefixed number, a device path,
+ * a UUID, a word. */
+static void test_part_of_a_longer_field_is_not_a_pointer(void) {
+  static const char *const forms[][2] = {
+      {"max offset=0x", ""},
+      {"path=/dev/disk/by-id/", ""},
+      {"path=/dev/nvme-eui.", ""},
+      {"vdev '/dev/disk/by-partuuid/", "-1234'"},
+      {"guid ", "-1234"},
+      {"name ", "_tank"},
+      {"name ", "xyz"},
+      {"name tank", ""}};
+  for (size_t i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
+    char message[256];
+    snprintf(message, sizeof(message), "%s%s%s", forms[i][0], ptr(ADDR),
+             forms[i][1]);
+    run_message(message);
+    TH_CHECK(th_cap[0] == '\0');
+  }
+}
+
+/* A value outside every kernel window is not an address the component may
+ * report, where there is one to be outside of. */
+static void test_drops_a_non_kernel_value(void) {
+  char message[128];
+  snprintf(message, sizeof(message), "zio=%s", ptr(0));
+  run_message(message);
+  TH_CHECK(th_cap[0] == '\0');
+  if ((unsigned long)KERNEL_VIRT_VAS_START <= 0xbad000ul)
+    return;
+  snprintf(message, sizeof(message), "zio=%s", ptr(0xbad000ul));
+  run_message(message);
+  TH_CHECK(th_cap[0] == '\0');
 }
 
 /* An empty log is a live ZFS with nothing recorded: the source is present and
  * the technique applied, so this is exit 0 with no result rather than a claim
  * that ZFS is absent. */
 static void test_empty_log_emits_nothing(void) {
-  th_sysroot_write("/proc/spl/kstat/zfs/dbgmsg", "");
-  int rc;
-  {
-    char a0[] = "zfs_dbgmsg";
-    char *av[] = {a0, NULL};
-    TH_RUN_COMPONENT(rc, zfs_dbgmsg_main(1, av));
-  }
-  TH_CHECK(rc == 0);
+  th_sysroot_write(LOG, "");
+  TH_CHECK(run_staged() == 0);
   TH_CHECK(th_cap[0] == '\0');
 }
 
 /* No file at all is ZFS not loaded — provably inapplicable, not a miss. */
 static void test_absent_log_is_unavailable(void) {
   char full[TH_SYSROOT_MAX];
-  th_sysroot_path("/proc/spl/kstat/zfs/dbgmsg", full, sizeof(full));
+  th_sysroot_path(LOG, full, sizeof(full));
   unlink(full);
-  int rc;
-  {
-    char a0[] = "zfs_dbgmsg";
-    char *av[] = {a0, NULL};
-    TH_RUN_COMPONENT(rc, zfs_dbgmsg_main(1, av));
-  }
-  TH_CHECK(rc == KASLD_EXIT_UNAVAILABLE);
+  TH_CHECK(run_staged() == KASLD_EXIT_UNAVAILABLE);
   TH_CHECK(th_cap[0] == '\0');
 }
 
@@ -224,14 +242,17 @@ int main(void) {
   TEST_SUITE("zfs_dbgmsg");
 
   BEGIN_CATEGORY("Pointer recovery");
-  RUN(test_emits_a_directmap_pointer);
-  RUN(test_scans_every_pointer_on_a_line);
+  RUN(test_every_pointer_on_a_line);
+  RUN(test_every_place_a_pointer_is_printed);
+  RUN(test_pointer_of_digits_only);
   RUN(test_repeated_pointer_is_emitted_once);
+  RUN(test_pointer_at_the_end_of_a_long_line);
 
   BEGIN_CATEGORY("Rejection");
+  RUN(test_other_widths_are_not_pointers);
+  RUN(test_decimal_number_is_not_a_pointer);
+  RUN(test_part_of_a_longer_field_is_not_a_pointer);
   RUN(test_drops_a_non_kernel_value);
-  RUN(test_ignores_hex_that_is_not_pointer_width);
-  RUN(test_over_width_run_is_not_a_pointer);
   RUN(test_empty_log_emits_nothing);
   RUN(test_absent_log_is_unavailable);
 

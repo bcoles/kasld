@@ -16,9 +16,11 @@
 //   message bodies additionally print other %px pointers (e.g. RAID-Z
 //   reconstruct rm=%px), occasionally including code/module pointers.
 //
-// Every hex run on each line is parsed and classified against the kernel
-// virtual address windows; values that land in a window are emitted, others
-// (timestamps, counts, hardware values) are dropped.
+// The log is also full of sizes, offsets, object ids and device paths, and on
+// several architectures any of those can look like a kernel address. A pointer
+// is told from them by how the kernel prints it: zero-padded to the full width
+// of a pointer, and as a field of its own. Such a value is then classified
+// against the kernel virtual address windows, and dropped if it is in none.
 //
 // Because the disclosure uses %px (raw), it is NOT affected by
 // kernel.kptr_restrict, which sanitises only %pK. The pointer is printed
@@ -51,6 +53,7 @@
 // ---
 // <bcoles@gmail.com>
 
+#define _GNU_SOURCE
 #include "include/kasld/api.h"
 #include "include/kasld/cli.h"
 #include <ctype.h>
@@ -114,29 +117,43 @@ static int emit_addr(unsigned long addr) {
   return 1;
 }
 
-/* Scan one log line for maximal hex runs (optionally 0x-prefixed) of
- * pointer width, parse each, and emit those inside a kernel window. The window
- * test rejects timestamps / counts / hardware values that are merely hex. */
+/* True if the `len` hex digits at `run`, on `line`, are how the kernel prints a
+ * pointer.
+ *
+ * %p and %px pad to the full width of a pointer, so a run of any other length
+ * is something else. The numbers beside them are printed at their natural
+ * length, and may have that many digits by chance: eight, on a 32-bit kernel,
+ * is an ordinary size in bytes. A decimal number has neither a letter nor a
+ * leading zero, so a run with neither is refused.
+ *
+ * A pointer is also a field of its own. A run inside a device path, a UUID or a
+ * 0x-prefixed number is not. */
+static int is_pointer(const char *line, const char *run, size_t len) {
+  if (len != 2 * sizeof(void *))
+    return 0;
+  if (run == line || !strchr(" =(", run[-1]))
+    return 0;
+  if (!strchr(" ,):\n", run[len])) /* the end of the string is found too */
+    return 0;
+  return run[0] == '0' || strspn(run, "0123456789") < len;
+}
+
+/* Scan one log line for pointers, and emit those inside a kernel window. */
 static int scan_line(const char *line) {
   const char *p = line;
   int emitted = 0;
   while (*p) {
-    if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X'))
-      p += 2;
     if (!isxdigit((unsigned char)*p)) {
       p++;
       continue;
     }
-    const char *start = p;
+    const char *run = p;
     while (isxdigit((unsigned char)*p))
       p++;
-    size_t len = (size_t)(p - start);
-    /* pointer width: 8 hex (32-bit) .. 16 hex (64-bit) */
-    if (len >= 8 && len <= 16) {
-      unsigned long v;
-      if (kasld_addr_parse(start, 16, &v, NULL) && v && !already_seen(v))
-        emitted += emit_addr(v);
-    }
+    unsigned long v;
+    if (is_pointer(line, run, (size_t)(p - run)) &&
+        kasld_addr_parse(run, 16, &v, NULL) && v && !already_seen(v))
+      emitted += emit_addr(v);
   }
   return emitted;
 }
@@ -158,10 +175,12 @@ int main(int argc, char **argv) {
   kasld_info("scanning %s for kernel pointers (raw %%px - not kptr_restricted)",
              DBGMSG_PATH);
 
-  char line[1024];
+  char *line = NULL;
+  size_t size = 0;
   int total = 0;
-  while (fgets(line, sizeof(line), f))
+  while (getline(&line, &size, f) != -1)
     total += scan_line(line);
+  free(line);
   fclose(f);
 
   if (!total)
