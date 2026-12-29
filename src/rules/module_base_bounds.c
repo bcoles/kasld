@@ -15,7 +15,8 @@
 //   makes the quantity worth resolving.
 //
 //   LOWER + UPPER, from the band: the region lies inside
-//   [MODULES_START, MODULES_END], so its base does too. The band is only usable
+//   [MODULES_START, MODULES_END], or one of the ranges in MODULES_PLACES where
+//   the arch has several, so its base does too. The band is only usable
 //   as a BOUND where its edges hold under every configuration the arch models —
 //   a stronger claim than admission needs, which is why it is gated on
 //   MODULES_BAND_STRENGTH (see vocabulary.h). Where the band follows
@@ -143,7 +144,7 @@ int rule_module_base_bounds(const struct evidence_set *ev,
     mbb_emit(&out[n++], C_EQUALS, (unsigned long)MODULES_START, 0);
 #elif MODULES_BAND_STRENGTH == MOD_BAND_BOUNDS
   if (n < out_max)
-    mbb_emit(&out[n++], C_LOWER_BOUND, (unsigned long)MODULES_START, 0);
+    mbb_emit(&out[n++], C_LOWER_BOUND, kasld_module_lowest(), 0);
   if (n < out_max)
     mbb_emit(&out[n++], C_UPPER_BOUND, (unsigned long)MODULES_END, 0);
 #else

@@ -2517,6 +2517,41 @@ static void test_module_band_keeps_its_range(void) {
   TH_CHECK(with.hi - with.lo > obs_hi - obs_lo);
 }
 
+/* Where kernels have used several ranges, the band spans those above the image
+ * until the region's base is resolved, and is then the one that base opens --
+ * including one below the image, which the span does not reach. */
+static void test_module_band_follows_the_resolved_range(void) {
+#ifdef MODULES_PLACES
+  static const unsigned long places[][2] = MODULES_PLACES;
+  const size_t n = sizeof(places) / sizeof(places[0]);
+  struct engine e;
+  memset(&e, 0, sizeof(e));
+
+  /* What the header promises: ascending, disjoint, and spanned by the pair. */
+  int starts = 0;
+  for (size_t i = 0; i < n; i++) {
+    TH_CHECK(places[i][0] < places[i][1]);
+    TH_CHECK(i == 0 || places[i - 1][1] < places[i][0]);
+    starts += places[i][0] == (unsigned long)MODULES_START;
+  }
+  TH_CHECK(starts == 1);
+  TH_CHECK(places[n - 1][1] == (unsigned long)MODULES_END);
+  TH_CHECK(kasld_module_lowest() == places[0][0]);
+
+  e.est[Q_MODULE_BASE].lo = places[0][0];
+  e.est[Q_MODULE_BASE].hi = places[n - 1][0];
+  struct kasld_module_band band = engine_module_band(&e);
+  TH_CHECK(band.lo == (unsigned long)MODULES_START);
+  TH_CHECK(band.hi == (unsigned long)MODULES_END);
+
+  for (size_t i = 0; i < n; i++) {
+    e.est[Q_MODULE_BASE].lo = e.est[Q_MODULE_BASE].hi = places[i][0];
+    band = engine_module_band(&e);
+    TH_CHECK(band.lo == places[i][0] && band.hi == places[i][1]);
+  }
+#endif
+}
+
 /* An out-of-union module observation must never be adopted as the rendered
  * band. This holds on every arch: static-module arches keep the validation
  * window; text-relative arches (riscv64/s390) project the band onto the
@@ -5056,6 +5091,7 @@ int main(void) {
   RUN(test_discard_ledger_aggregates_and_reports_truncation);
   RUN(test_report_resolution_directmap_base_by_level);
   RUN(test_module_band_keeps_its_range);
+  RUN(test_module_band_follows_the_resolved_range);
   RUN(test_module_band_rejects_out_of_union);
   RUN(test_module_band_never_degenerate);
 #if MODULES_MAY_TRACK_TEXT && !MODULES_ANCHOR_IS_RUNTIME

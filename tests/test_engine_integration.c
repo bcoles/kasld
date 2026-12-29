@@ -3217,7 +3217,11 @@ static void test_full_engine_property_riscv32(void) {
  * of memory, which is the ordinary case under kdump. The linear map is anchored
  * at a compile-time PHYS_OFFSET, so that placement carries straight through to
  * the virtual base — one slide, no randomization. Drawing it is what keeps the
- * property about the coupling rather than about the default. */
+ * property about the coupling rather than about the default.
+ *
+ * Where modules go is drawn as well, over every kernel: the MMU and the page
+ * size select the base on one kernel, and the bases have changed between them.
+ */
 static void test_full_engine_property_ppc64(void) {
 #if defined(__powerpc64__) || defined(__ppc64__)
   int nr = 0, nv = 0;
@@ -3231,7 +3235,22 @@ static void test_full_engine_property_ppc64(void) {
     unsigned long gap = (1ul + prop_rand(&r) % 16ul) * 0x100000ul;
     unsigned long image =
         gap + (unsigned long)(prop_rand(&r) % 4096ul) * 0x1000ul;
-    const unsigned long page = prop_coin(&r) ? 0x1000ul : 0x10000ul;
+    static const struct {
+      unsigned long mmu, page, base; /* mmu 0: Book3E, which reports none */
+    } vmalloc[] = {
+        {KASLD_PPC64_MMU_RADIX, 0x1000ul, 0xc008000000000000ul},
+        {KASLD_PPC64_MMU_RADIX, 0x10000ul, 0xc008000000000000ul},
+        {KASLD_PPC64_MMU_HASH, 0x10000ul, 0xc008000000000000ul},
+        {KASLD_PPC64_MMU_HASH, 0x10000ul, 0xd000000000000000ul},
+        {KASLD_PPC64_MMU_HASH, 0x1000ul, 0xc0003d0000000000ul},
+        {KASLD_PPC64_MMU_HASH, 0x1000ul, 0xc000100000000000ul},
+        {KASLD_PPC64_MMU_HASH, 0x1000ul, 0xd000000000000000ul},
+        {0, 0x1000ul, 0xc000100000000000ul},
+        {0, 0x1000ul, 0x8000000000000000ul},
+    };
+    const size_t layout =
+        prop_rand(&r) % (sizeof(vmalloc) / sizeof(vmalloc[0]));
+    const unsigned long page = vmalloc[layout].page;
     /* CONFIG_RELOCATABLE asks for a 16 KiB aligned base
      * (arch/powerpc/Kconfig). */
     unsigned long phys =
@@ -3259,11 +3278,20 @@ static void test_full_engine_property_ppc64(void) {
     if (prop_coin(&r))
       add_scalar(&e, SF_PHYS_MEMTOTAL, memtotal);
     prop_top_frame(&r, &e, memtotal, page);
+    if (vmalloc[layout].mmu && prop_coin(&r))
+      add_scalar(&e, SF_PPC64_MMU_MODE, vmalloc[layout].mmu);
+    if (prop_coin(&r))
+      add_scalar(&e, SF_PAGE_SIZE, page);
+    if (prop_coin(&r))
+      add_addr(&e, KASLD_TYPE_VIRT, REGION_MODULE,
+               vmalloc[layout].base + (prop_rand(&r) % 0x1000ul) * page, 0,
+               NULL);
 
     struct prop_check chk[] = {
         {Q_VIRT_IMAGE_BASE, virt},
         {Q_PHYS_IMAGE_BASE, phys},
         {Q_PAGE_OFFSET, (unsigned long)PAGE_OFFSET},
+        {Q_MODULE_BASE, vmalloc[layout].base},
     };
     prop_check_containment(&e, rules, nr, vrules, nv, chk,
                            (int)(sizeof(chk) / sizeof(chk[0])), "ppc64", seed);

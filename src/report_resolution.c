@@ -31,14 +31,25 @@
  *
  * MODULES_START/END is the widest range over every in-scope kernel, which is
  * what an address is checked against while components run. Where modules follow
- * the image or PAGE_OFFSET, resolving that anchor moves the band with it.
- * Elsewhere, and wherever the anchor is not resolved far enough to say, the
+ * the image or PAGE_OFFSET, resolving that anchor moves the band with it, and
+ * where kernels have used several ranges, resolving the region's base picks
+ * one. Elsewhere, and wherever neither is resolved far enough to say, the
  * static band stands. */
 struct kasld_module_band
 kasld_module_band_of(const struct kasld_resolutions *res) {
   struct kasld_module_band band = {MODULES_START, MODULES_END};
   const struct estimate *est = res->guaranteed.est;
   (void)est; /* unread where the band is fixed */
+
+#ifdef MODULES_PLACES
+  /* A kernel uses one of several ranges, and its base says which. Until that is
+   * resolved the band spans them. */
+  {
+    unsigned long base = 0;
+    if (quantity_pinned(Q_MODULE_BASE, &est[Q_MODULE_BASE], &base))
+      (void)kasld_module_place(base, &band.lo, &band.hi);
+  }
+#endif
 
 #if MODULES_MAY_TRACK_TEXT
   const struct estimate *vt = &est[Q_VIRT_IMAGE_BASE];

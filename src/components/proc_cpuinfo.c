@@ -153,9 +153,8 @@ static int detect_riscv_mmu(void) {
 /* ppc64: "MMU : Radix" or "MMU : Hash".
  *
  * 64-bit PowerPC has no MODULES_VADDR — modules come from vmalloc, whose base
- * differs by translation mode and page size across a 32 TiB spread. This field
- * supplies the mode half; SF_PAGE_SIZE supplies the other, and a rule combines
- * them.
+ * differs by translation mode and page size. This field supplies the mode half;
+ * SF_PAGE_SIZE supplies the other, and a rule combines them.
  *
  * Trustworthy for the purpose: the platform code prints it from
  * radix_enabled(), and that same runtime feature bit selects __vmalloc_start

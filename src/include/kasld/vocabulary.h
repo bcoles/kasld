@@ -118,7 +118,9 @@ static inline int kasld_mul_ovf(unsigned long a, unsigned long b,
  *   is off. Widening far enough to do that can leave range-classification
  *   vacuous on an arch -- that is the correct trade, and it is contained by
  *   the REGION_MODULE / REGION_MODULE_BAND provenance split (see the region
- *   table), never by narrowing the union back.
+ *   table), never by narrowing the union back. An arch whose kernels have used
+ *   several separate ranges lists them in MODULES_PLACES, and the union is then
+ *   those.
  *
  * - MODULES_RELATIVE_TO_TEXT: 1 if the module region shifts with KASLR text.
  * - IMAGE_ALIGN:              Kernel text address alignment.
@@ -885,6 +887,18 @@ __extension__ _Static_assert(!TEXT_TRACKS_DIRECTMAP ||
 #error "MODULES_END is below the band's own ceiling at the compile-time split"
 #endif
 #endif
+
+/* MODULES_PLACES is opt-in: an arch declares it when its kernels have put the
+ * module region in one of several separate ranges, as an initializer of
+ * {first, last} pairs in ascending order. A given kernel uses one of them, and
+ * its region starts at that range's first address.
+ *
+ * It says two things a single [MODULES_START, MODULES_END] cannot. An address
+ * between two places is not a module's, so the places may lie either side of
+ * the image without admitting the image. And an address KNOWN to be a module's
+ * names the range, and so the base. START and END are still required, as the
+ * span of the places that lie above the image; the bound on the base takes in
+ * all of them, through kasld_module_lowest(). */
 
 /* MODULES_BRACKET_TEXT is opt-in: an arch declares it as a byte size W when
  * its module allocator draws a window of at most W bytes that is GUARANTEED to
@@ -1697,11 +1711,42 @@ static inline int kasld_module_band_floor_sane(unsigned long po,
 }
 #endif
 
+/* The range `va` lies in, of those a module may occupy on this arch: one of
+ * MODULES_PLACES, or [MODULES_START, MODULES_END] where the arch has the one.
+ * Returns 0, leaving *lo and *hi alone, for an address in none. */
+static inline int kasld_module_place(unsigned long va, unsigned long *lo,
+                                     unsigned long *hi) {
+#ifdef MODULES_PLACES
+  static const unsigned long places[][2] = MODULES_PLACES;
+#else
+  static const unsigned long places[][2] = {
+      {(unsigned long)MODULES_START, (unsigned long)MODULES_END}};
+#endif
+  for (size_t i = 0; i < sizeof(places) / sizeof(places[0]); i++) {
+    if (!kasld_addr_in_range(va, places[i][0], places[i][1]))
+      continue;
+    *lo = places[i][0];
+    *hi = places[i][1];
+    return 1;
+  }
+  return 0;
+}
+
+/* The lowest address a module may occupy on this arch. */
+static inline unsigned long kasld_module_lowest(void) {
+#ifdef MODULES_PLACES
+  static const unsigned long places[][2] = MODULES_PLACES;
+  return places[0][0];
+#else
+  return (unsigned long)MODULES_START;
+#endif
+}
+
 /* Predicate: is `va` plausibly inside the kernel module BAND on this arch?
  *
- * Wraps the MODULES_START/END validation union (see the CONTRACT in the
- * arch-header contract banner above). Centralising the check here means the
- * per-arch widening / future per-version handling lives in one place.
+ * Wraps the validation union (see the CONTRACT in the arch-header contract
+ * banner above). Centralising the check here means the per-arch widening /
+ * future per-version handling lives in one place.
  *
  * Two different uses, and the difference decides the region tag. A source that
  * already KNOWS it read a module's address (proc_modules,
@@ -1711,8 +1756,8 @@ static inline int kasld_module_band_floor_sane(unsigned long po,
  * address is a module, since the band overlaps other regions on several arches
  * (see the region note by the region table). */
 static inline int kasld_addr_is_module_band(unsigned long va) {
-  return kasld_addr_in_range(va, (unsigned long)MODULES_START,
-                             (unsigned long)MODULES_END);
+  unsigned long lo, hi;
+  return kasld_module_place(va, &lo, &hi);
 }
 
 /* Predicate: is `va` plausibly a kernel direct-map (lowmem) address — in
@@ -2188,9 +2233,8 @@ static inline enum kasld_region kasld_addr_classify(unsigned long va) {
  *     KASLR, but always above the image, so the lowest of several code
  *     addresses is an upper bound on the image base whichever it belongs to.
  *
- * Everywhere else the answer is REGION_KERNEL_TEXT_BAND. That includes an
- * address past the END of the band: ppc64 kernels with the hash MMU have placed
- * modules at 0xd000000000000000, above the band and inside the window. */
+ * Everywhere else the answer is REGION_KERNEL_TEXT_BAND, including an address
+ * past the end of the band. */
 static inline enum kasld_region kasld_addr_classify_code(unsigned long va) {
   if (!kasld_addr_is_kernel_text(va))
     return kasld_addr_is_module_band(va) ? REGION_MODULE_BAND : REGION_UNKNOWN;

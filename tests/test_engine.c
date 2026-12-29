@@ -10577,8 +10577,15 @@ static void test_module_base_band_bounds(void) {
   TH_CHECK(e.est[Q_MODULE_BASE].lo == (unsigned long)MODULES_START &&
            e.est[Q_MODULE_BASE].hi == (unsigned long)MODULES_START);
 #elif MODULES_BAND_STRENGTH == MOD_BAND_BOUNDS
-  TH_CHECK(e.est[Q_MODULE_BASE].lo >= (unsigned long)MODULES_START);
+  TH_CHECK(e.est[Q_MODULE_BASE].lo >= kasld_module_lowest());
   TH_CHECK(e.est[Q_MODULE_BASE].hi <= (unsigned long)MODULES_END);
+#ifdef MODULES_PLACES
+  /* Whichever range the kernel uses, its base is still possible. */
+  static const unsigned long places[][2] = MODULES_PLACES;
+  for (size_t i = 0; i < sizeof(places) / sizeof(places[0]); i++)
+    TH_CHECK(e.est[Q_MODULE_BASE].lo <= places[i][0] &&
+             places[i][0] <= e.est[Q_MODULE_BASE].hi);
+#endif
 #elif MODULES_RELATIVE_TO_PAGE_OFFSET
   /* Derived from the resolved PAGE_OFFSET, which with only this rule running is
    * still its honest top -- so the band is the widest the arch admits, and the
@@ -10741,11 +10748,12 @@ static void test_loongarch64_module_base(void) {
 #endif
 }
 
-/* ppc64 has no MODULES_VADDR: modules come from vmalloc, whose base is one of
- * three constants selected at boot by the translation mode and page size. Both
- * selectors are observable, so knowing them pins the quantity. Every branch
- * requires POSITIVE evidence -- Book3E is identified only by printing no MMU
- * line, which a restricted /proc mimics, so it must not be inferred. */
+/* ppc64 has no MODULES_VADDR: modules come from vmalloc, whose base is a
+ * constant selected by the MMU and the page size, and for the hash MMU and
+ * Book3E by the kernel as well. A radix MMU pins the quantity and a hash MMU
+ * bounds it. Every branch requires POSITIVE evidence -- Book3E is identified
+ * only by printing no MMU line, which a restricted /proc mimics, so it must not
+ * be inferred. */
 static void test_module_base_ppc64_vmalloc(void) {
   struct engine e;
   const rule_fn rules[] = {rule_module_base_ppc64_vmalloc};
@@ -10770,29 +10778,85 @@ static void test_module_base_ppc64_vmalloc(void) {
   TH_CHECK(e.est[Q_MODULE_BASE].lo == (unsigned long)MODULES_BASE_PPC64_RADIX &&
            e.est[Q_MODULE_BASE].hi == (unsigned long)MODULES_BASE_PPC64_RADIX);
 
-  /* Hash needs the page size too; 4K and 64K select different bases. */
-  engine_init(&e);
-  struct observation hs =
+  /* Hash bounds it by every base a hash kernel of that page size has used, and
+   * by every base of either where the page size is not known. */
+  const struct observation hs =
       mk_scalar(SF_PPC64_MMU_MODE, KASLD_PPC64_MMU_HASH, CONF_PARSED);
-  evidence_add(&e.ev, &hs);
-  engine_run(&e, rules, 1);
-  TH_CHECK(e.est[Q_MODULE_BASE].lo == top.lo); /* mode alone is not enough */
+  static const struct {
+    unsigned long page, lo;
+  } hash[] = {
+      {0, MODULES_BASE_PPC64_HASH_4K_16T},
+      {4096, MODULES_BASE_PPC64_HASH_4K_16T},
+      {65536, MODULES_BASE_PPC64_HASH_64K},
+  };
+  for (size_t i = 0; i < sizeof(hash) / sizeof(hash[0]); i++) {
+    engine_init(&e);
+    evidence_add(&e.ev, &hs);
+    if (hash[i].page) {
+      struct observation p = mk_scalar(SF_PAGE_SIZE, hash[i].page, CONF_PARSED);
+      evidence_add(&e.ev, &p);
+    }
+    engine_run(&e, rules, 1);
+    TH_CHECK(e.est[Q_MODULE_BASE].lo == hash[i].lo);
+    TH_CHECK(e.est[Q_MODULE_BASE].hi ==
+             (unsigned long)MODULES_BASE_PPC64_HASH_OWN_REGION);
+  }
+#endif
+}
 
+/* The ranges ppc64 kernels have put modules in are disjoint, so a module's
+ * address names the base, whatever else is known. */
+static void test_module_base_ppc64_from_an_address(void) {
+#ifdef MODULES_PLACES
+  static const unsigned long places[][2] = MODULES_PLACES;
+  const rule_fn rules[] = {rule_module_base_ppc64_vmalloc};
+  const struct observation hs =
+      mk_scalar(SF_PPC64_MMU_MODE, KASLD_PPC64_MMU_HASH, CONF_PARSED);
+  struct engine e;
+
+  for (size_t i = 0; i < sizeof(places) / sizeof(places[0]); i++) {
+    const unsigned long base = places[i][0], last = places[i][1];
+    const unsigned long at[] = {base, base + 0x270000ul, last};
+    for (size_t j = 0; j < sizeof(at) / sizeof(at[0]); j++) {
+      engine_init(&e);
+      struct observation m = mk_obs(KASLD_TYPE_VIRT, REGION_MODULE, at[j],
+                                    SAMPLE_SET, POS_INTERIOR, CONF_PARSED);
+      evidence_add(&e.ev, &m);
+      if (j == 1)
+        evidence_add(&e.ev, &hs);
+      engine_run(&e, rules, 1);
+      TH_CHECK(e.est[Q_MODULE_BASE].lo == base);
+      TH_CHECK(e.est[Q_MODULE_BASE].hi == base);
+    }
+  }
+
+  /* An address that only fell in a range may be the linear map's. */
+  struct estimate top;
+  quantities[Q_MODULE_BASE].init_top(&top);
   engine_init(&e);
+  struct observation band =
+      mk_obs(KASLD_TYPE_VIRT, REGION_MODULE_BAND, places[1][0] + 0x270000ul,
+             SAMPLE_SET, POS_INTERIOR, CONF_PARSED);
+  evidence_add(&e.ev, &band);
+  engine_run(&e, rules, 1);
+  TH_CHECK(e.est[Q_MODULE_BASE].lo == top.lo);
+  TH_CHECK(e.est[Q_MODULE_BASE].hi == top.hi);
+
+  /* A kernel uses one range, so addresses in two settle nothing, and what the
+   * MMU says still stands. */
+  engine_init(&e);
+  for (size_t i = 1; i < 3; i++) {
+    struct observation m =
+        mk_obs(KASLD_TYPE_VIRT, REGION_MODULE, places[i][0] + 0x1000ul,
+               SAMPLE_SET, POS_INTERIOR, CONF_PARSED);
+    evidence_add(&e.ev, &m);
+  }
   evidence_add(&e.ev, &hs);
-  struct observation p4 = mk_scalar(SF_PAGE_SIZE, 4096, CONF_PARSED);
-  evidence_add(&e.ev, &p4);
   engine_run(&e, rules, 1);
   TH_CHECK(e.est[Q_MODULE_BASE].lo ==
-           (unsigned long)MODULES_BASE_PPC64_HASH_4K);
-
-  engine_init(&e);
-  evidence_add(&e.ev, &hs);
-  struct observation p64 = mk_scalar(SF_PAGE_SIZE, 65536, CONF_PARSED);
-  evidence_add(&e.ev, &p64);
-  engine_run(&e, rules, 1);
-  TH_CHECK(e.est[Q_MODULE_BASE].lo ==
-           (unsigned long)MODULES_BASE_PPC64_HASH_64K);
+           (unsigned long)MODULES_BASE_PPC64_HASH_4K_16T);
+  TH_CHECK(e.est[Q_MODULE_BASE].hi ==
+           (unsigned long)MODULES_BASE_PPC64_HASH_OWN_REGION);
 #endif
 }
 
@@ -11596,6 +11660,7 @@ int main(void) {
   RUN(test_module_base_from_text);
   RUN(test_loongarch64_module_base);
   RUN(test_module_base_ppc64_vmalloc);
+  RUN(test_module_base_ppc64_from_an_address);
 
   BEGIN_CATEGORY("Text-base pin from observation");
   RUN(test_text_pin_from_observation_virt);

@@ -116,12 +116,20 @@ static void test_module_in_the_text_window(void) {
 #endif
 }
 
-/* The hash MMU has placed ppc64 modules past the end of the module band. */
-static void test_module_above_the_band(void) {
-#if defined(__powerpc64__)
-  const unsigned long mod = 0xd000000002000000ul;
-  TH_CHECK(!kasld_addr_is_module_band(mod));
-  TH_CHECK(kasld_addr_classify_code(mod) == REGION_KERNEL_TEXT_BAND);
+/* Where kernels have used several ranges for modules, code in any of them may
+ * be a module's, and an address between them is not one. */
+static void test_every_module_range(void) {
+#ifdef MODULES_PLACES
+  static const unsigned long places[][2] = MODULES_PLACES;
+  for (size_t i = 0; i < sizeof(places) / sizeof(places[0]); i++) {
+    const unsigned long mod = places[i][0] + 0x2000000ul;
+    TH_CHECK(kasld_addr_is_module_band(mod));
+    TH_CHECK(kasld_addr_classify_code(mod) == (kasld_addr_is_kernel_text(mod)
+                                                   ? REGION_KERNEL_TEXT_BAND
+                                                   : REGION_MODULE_BAND));
+    TH_CHECK(!kasld_addr_is_module_band(places[i][0] - 1));
+    TH_CHECK(!kasld_addr_is_module_band(places[i][1] + 1));
+  }
 #endif
 }
 
@@ -281,7 +289,7 @@ int main(void) {
   BEGIN_CATEGORY("region of a code address");
   RUN(test_region_of_a_code_address);
   RUN(test_module_in_the_text_window);
-  RUN(test_module_above_the_band);
+  RUN(test_every_module_range);
   BEGIN_CATEGORY("sampled instruction pointers");
   RUN(test_lowest_sample);
   RUN(test_sample_outside_the_window);

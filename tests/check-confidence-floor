@@ -197,10 +197,12 @@ RULES=$ROOT/src/rules
 #                                 with, which is not always the width cpuinfo
 #                                 reports (SHIFT_BIAS), and the page term follows
 #                                 the target's page size, not the build's
-#   module_base_ppc64_vmalloc     computed: VMALLOC_START selected by translation
-#                                 mode and page size. __vmalloc_start is assigned
-#                                 only these constants; Book3E and unmodelled
-#                                 page sizes decline rather than guess
+#   module_base_ppc64_vmalloc     computed: the base of the one range a module's
+#                                 address lies in, or VMALLOC_START as selected
+#                                 by the translation mode. Radix has one value
+#                                 in every kernel; hash has several, so its mode
+#                                 and page size bound rather than pin. Book3E and
+#                                 unmodelled modes decline rather than guess
 #   page_offset_from_config       read: parsed CONFIG_PAGE_OFFSET
 #   page_offset_invariant_pin     arch-fixed PAGE_OFFSET (MIPS CKSEG0, ppc linear
 #                                 base, etc.); ISA constant, not a guess -- gated

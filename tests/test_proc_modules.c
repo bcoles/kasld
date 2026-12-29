@@ -78,6 +78,24 @@ static void test_emits_module_addresses_as_samples(void) {
   TH_CHECK(strstr(th_cap, "conf=parsed") != NULL);
 }
 
+/* Where kernels have used several ranges for modules, an address in any of them
+ * is reported. */
+static void test_every_module_range_is_read(void) {
+#ifdef MODULES_PLACES
+  static const unsigned long places[][2] = MODULES_PLACES;
+  for (size_t i = 0; i < sizeof(places) / sizeof(places[0]); i++) {
+    const unsigned long mod = places[i][0] + 0x270000ul;
+    char fx[128];
+    snprintf(fx, sizeof(fx), "overlay 151552 1 - Live 0x%016lx\n", mod);
+    stage_modules(fx);
+    int rc;
+    TH_RUN_COMPONENT(rc, proc_modules_main());
+    TH_CHECK(rc == 0);
+    TH_CHECK(th_cap_field_is("sample", mod));
+  }
+#endif
+}
+
 /* kptr_restrict masks every address to zero. The file is present and parses
  * cleanly, so nothing about its shape says the addresses are gone.
  *
@@ -175,6 +193,7 @@ int main(void) {
   RUN(test_addressless_line_does_not_end_the_scan);
 
   BEGIN_CATEGORY("Filtering");
+  RUN(test_every_module_range_is_read);
   RUN(test_masked_addresses_emit_nothing);
   RUN(test_out_of_band_address_is_ignored);
   RUN(test_no_modules_emits_nothing);
