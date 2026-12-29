@@ -6943,7 +6943,8 @@ static void hr_seed_meta(struct component_log *cl, const char *k,
 }
 
 /* Start from a report input carrying nothing: no components, no scalar facts,
- * an unconfined vantage and a known perf_event_paranoid. Each test below adds
+ * no KASLR state but the default, an unconfined vantage and a known
+ * perf_event_paranoid. Each test below adds
  * exactly the state its branch needs, so a field it asserts cannot be the
  * residue of an earlier case. */
 static void hr_reset_state(void) {
@@ -6951,6 +6952,7 @@ static void hr_reset_state(void) {
   reset_comp_logs();
   stage_likely_reset();
   num_scalar_facts = 0;
+  wrap_render_rep.posture = RPOSTURE_RANDOMIZED;
   kasld_env.hardening.kptr_restrict = 0;
   kasld_env.hardening.dmesg_restrict = 0;
   kasld_env.hardening.perf_event_paranoid = 0;
@@ -7270,52 +7272,6 @@ static void test_render_run_endings(void) {
   TH_CHECK(strcmp(render_cap, want) == 0);
 }
 
-/* A deliberate KASLR opt-out collapses the posture: the kernel sits at its
- * compile-time base and no slot entropy survives. The report says so on all
- * three fields, and the renderers key their headline off them. */
-static void test_hardening_posture_kaslr_disabled(void) {
-  if (!KASLR_SUPPORTED)
-    return; /* the unsupported branch outranks this one; see below */
-  hr_reset_state();
-  hr_seed_fact(SF_VIRT_KASLR_DISABLED, 1, "proc_cmdline");
-  struct hardening_report rep;
-  stage_hardening_report(&rep);
-  TH_CHECK(rep.posture == HR_POSTURE_DISABLED);
-  TH_CHECK(rep.slot_entropy_zero == 1);
-  TH_CHECK(rep.kernel_at_default == 1);
-}
-
-/* A zero-valued fact is absent, not false: the loop skips it before it can be
- * read as an opt-out, so an emitter that reports "KASLR disabled = 0" must not
- * collapse the posture. */
-static void test_hardening_zero_valued_fact_is_not_an_opt_out(void) {
-  if (!KASLR_SUPPORTED)
-    return;
-  hr_reset_state();
-  hr_seed_fact(SF_VIRT_KASLR_DISABLED, 0, "proc_cmdline");
-  struct hardening_report rep;
-  stage_hardening_report(&rep);
-  TH_CHECK(rep.posture != HR_POSTURE_DISABLED);
-  TH_CHECK(rep.kernel_at_default == 0);
-}
-
-/* The posture states are ordered, and a run can witness more than one. A
- * deliberate opt-out outranks a randomization failure: the kernel did not try,
- * so "it tried and failed" is the wrong thing to report. */
-static void test_hardening_disabled_outranks_randomization_failed(void) {
-  if (!KASLR_SUPPORTED)
-    return;
-  hr_reset_state();
-  hr_seed_fact(SF_VIRT_KASLR_RANDOMIZATION_FAILED, 1, "dmesg_kaslr");
-  hr_seed_fact(SF_VIRT_KASLR_DISABLED, 1, "proc_cmdline");
-  struct hardening_report rep;
-  stage_hardening_report(&rep);
-  TH_CHECK(rep.posture == HR_POSTURE_DISABLED);
-  /* The failure witness is still recorded — the report drops the state, not
-   * the evidence. */
-  TH_CHECK(rep.n_rand_detectors == 1);
-}
-
 /* A perf denial under a seccomp filter, on a host whose perf_event_paranoid is
  * permissive enough that the sysctl cannot explain it. The gate is synthesised
  * rather than declared: no component carries "sysctl: seccomp". Attributing it
@@ -7517,12 +7473,6 @@ static void test_build_hardening_report(void) {
   hr_seed_meta(c, "method", "detection");
   hr_seed_meta(c, "discloses", "virtual");
 
-  scalar_facts[num_scalar_facts].fact = SF_VIRT_KASLR_RANDOMIZATION_FAILED;
-  scalar_facts[num_scalar_facts].value = 1;
-  scalar_facts[num_scalar_facts].conf = CONF_PARSED;
-  scalar_facts[num_scalar_facts].origin = test_origin("dmesg_kaslr");
-  num_scalar_facts++;
-
   struct hardening_report rep;
   stage_hardening_report(&rep);
 
@@ -7532,14 +7482,6 @@ static void test_build_hardening_report(void) {
    * exposure, which would drop `c_detection_addr` and keep `c_detection`. */
   TH_CHECK(rep.total == 9);
   TH_CHECK(rep.succeeded == 7);
-
-  /* Posture: the randomization-failure witness is always collected, but the
-   * prioritised state is "unsupported" on arches without KASLR (that priority
-   * outranks randomization_failed). slot_entropy_zero holds in both cases. */
-  TH_CHECK(rep.n_rand_detectors == 1);
-  TH_CHECK(rep.posture == (KASLR_SUPPORTED ? HR_POSTURE_RANDOMIZATION_FAILED
-                                           : HR_POSTURE_UNSUPPORTED));
-  TH_CHECK(rep.slot_entropy_zero == 1);
 
   /* Gates: all three are gated by >= 1 component. */
   TH_CHECK(rep.n_gates == 3);
@@ -8114,28 +8056,57 @@ static void wrap_render_hardening_markdown(void *a) {
   render_hardening_markdown(stage_report_sections(), &out_style);
 }
 
-/* The posture section describes the state the report resolved. A log that spans
- * two boots supplies both signals at once: KASLR off in one, and failing in the
- * other. Off outranks failed, so no format may go on to say that the kernel can
- * be away from its link-time default. */
-static void test_render_posture_section_follows_the_state(void) {
-  if (!KASLR_SUPPORTED)
-    return;
-  for (int opted_out = 0; opted_out < 2; opted_out++) {
+/* The assessment states the KASLR state of the report it is given, and settles
+ * none of its own: components that saw it off, and that saw it fail, stand
+ * beside every state here. A log that spans two boots supplies both. Only a
+ * failed kernel gets the section saying that it can be away from its link-time
+ * default, and what saw the failure is listed in JSON whatever the state. */
+static void test_render_hardening_states_the_reports_kaslr_state(void) {
+  static const struct {
+    enum kasld_posture posture;
+    const char *state, *entropy_zero, *at_link_time_default;
+  } cases[] = {
+      {RPOSTURE_RANDOMIZED, "active", "false", "false"},
+      {RPOSTURE_DISABLED, "disabled", "true", "true"},
+      {RPOSTURE_UNSUPPORTED, "unsupported", "true", "false"},
+      {RPOSTURE_FAILED, "randomization_failed", "true", "false"},
+      {RPOSTURE_LIKELY_DISABLED, "active", "false", "false"},
+  };
+  char want[320];
+
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    const int failed = cases[i].posture == RPOSTURE_FAILED;
     hr_reset_state();
     hr_seed_fact(SF_VIRT_KASLR_RANDOMIZATION_FAILED, 1, "dmesg_kaslr");
-    if (opted_out)
-      hr_seed_fact(SF_VIRT_KASLR_DISABLED, 1, "no_seed");
+    hr_seed_fact(SF_VIRT_KASLR_RANDOMIZATION_FAILED, 1, NULL);
+    hr_seed_fact(SF_VIRT_KASLR_DISABLED, 1, "no_seed");
+    wrap_render_rep.posture = cases[i].posture;
 
     capture_stdout(wrap_render_hardening_json, NULL);
-    TH_CHECK((strstr(render_cap, "\"kernel_at_link_time_default\": true") !=
-              NULL) == opted_out);
+    snprintf(want, sizeof(want),
+             "\"kaslr_posture\": {\n"
+             "      \"state\": \"%s\",\n"
+             "      \"slot_entropy_zero\": %s,\n"
+             "      \"kernel_at_link_time_default\": %s,\n"
+             "      \"detected_by\": [\"dmesg_kaslr\", \"unknown\"]\n    },\n",
+             cases[i].state, cases[i].entropy_zero,
+             cases[i].at_link_time_default);
+    TH_CHECK(strstr(render_cap, want) != NULL);
+
     capture_stdout(wrap_render_hardening_text, NULL);
+    TH_CHECK((strstr(render_cap, "KASLR posture:") != NULL) == failed);
+    TH_CHECK(
+        (strstr(render_cap, "Detected by:\n    dmesg_kaslr\n    (unknown)\n") !=
+         NULL) == failed);
     TH_CHECK((strstr(render_cap, "may not be at the link-time default") !=
-              NULL) == !opted_out);
+              NULL) == failed);
     capture_stdout(wrap_render_hardening_markdown, NULL);
-    TH_CHECK((strstr(render_cap, "andomization failed") != NULL) == !opted_out);
+    TH_CHECK((strstr(render_cap, "### KASLR posture\n") != NULL) == failed);
+    TH_CHECK(
+        (strstr(render_cap, "Detected by:\n\n- dmesg_kaslr\n- (unknown)\n") !=
+         NULL) == failed);
   }
+  hr_reset_state();
 }
 
 struct hardening_draw {
@@ -9884,16 +9855,13 @@ static void test_render_hardening_text_rand_failed_surfaces(void) {
   scalar_facts[num_scalar_facts].conf = CONF_PARSED;
   scalar_facts[num_scalar_facts].origin = test_origin("dmesg_kaslr_disabled");
   num_scalar_facts++;
+  s.posture = RPOSTURE_FAILED;
   set_render_mode(OUT_TEXT);
   hardening_mode = 1;
   capture_stdout(wrap_render_summary, &s);
   hardening_mode = 0;
-  /* The dedicated posture section names the state and the detector. An
-   * architecture without KASLR is unsupported whatever was observed, and draws
-   * no such section. */
-  TH_CHECK((strstr(render_cap, "KASLR posture") != NULL) == KASLR_SUPPORTED);
-  if (!KASLR_SUPPORTED)
-    return;
+  /* The dedicated posture section names the state and the detector. */
+  TH_CHECK(strstr(render_cap, "KASLR posture") != NULL);
   TH_CHECK(strstr(render_cap, "randomization failed") != NULL);
   TH_CHECK(strstr(render_cap, "dmesg_kaslr_disabled") != NULL);
 }
@@ -9912,23 +9880,17 @@ static void test_render_hardening_json_rand_failed_state(void) {
   scalar_facts[num_scalar_facts].conf = CONF_PARSED;
   scalar_facts[num_scalar_facts].origin = test_origin("dmesg_kaslr_disabled");
   num_scalar_facts++;
+  s.posture = RPOSTURE_FAILED;
   set_render_mode(OUT_JSON);
   hardening_mode = 1;
   capture_stdout(wrap_render_summary, &s);
   hardening_mode = 0;
   set_render_mode(OUT_TEXT);
   TH_CHECK(strstr(render_cap, "\"kaslr_posture\"") != NULL);
-  /* The JSON posture state is mutually exclusive and prioritises capability:
-   * on arches without KASLR support it is "unsupported" regardless of the
-   * injected rand-failed scalar (and the detector origin is not echoed);
-   * everywhere else it is "randomization_failed". Branch on the compile-time
-   * capability so the test asserts the arch-correct state on every target
-   * without skipping. */
-  TH_CHECK(strstr(render_cap, KASLR_SUPPORTED ? "\"randomization_failed\""
-                                              : "\"unsupported\"") != NULL);
-  if (KASLR_SUPPORTED)
-    /* The detector origin is echoed in the JSON detected_by array. */
-    TH_CHECK(strstr(render_cap, "dmesg_kaslr_disabled") != NULL);
+  TH_CHECK(strstr(render_cap, "\"state\": \"randomization_failed\"") != NULL);
+  /* What saw it is named in the JSON detected_by array. */
+  TH_CHECK(strstr(render_cap, "\"detected_by\": [\"dmesg_kaslr_disabled\"]") !=
+           NULL);
 }
 
 /* Without the new scalar, the posture section must NOT appear in text mode.
@@ -10144,10 +10106,7 @@ int main(void) {
   RUN(test_render_json_states_each_kaslr_flag);
   RUN(test_kaslr_state_weighs_the_evidence);
   RUN(test_render_likely_disabled);
-  RUN(test_hardening_posture_kaslr_disabled);
-  RUN(test_hardening_zero_valued_fact_is_not_an_opt_out);
-  RUN(test_hardening_disabled_outranks_randomization_failed);
-  RUN(test_render_posture_section_follows_the_state);
+  RUN(test_render_hardening_states_the_reports_kaslr_state);
   RUN(test_render_markdown_lockdown_unreadable);
   RUN(test_render_hardening_unread_setting_is_not_active);
   RUN(test_render_hardening_reads_what_it_is_handed);

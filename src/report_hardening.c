@@ -543,32 +543,6 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
       r->succeeded++;
   }
 
-  /* KASLR posture: the witnesses to a failed randomization, then the
-   * prioritised state (unsupported > disabled > randomization_failed >
-   * active). */
-  for (int i = 0; i < rep->components->n_kaslr_failed_by &&
-                  r->n_rand_detectors < HR_NAME_MAX;
-       i++)
-    r->rand_detectors[r->n_rand_detectors++] =
-        rep->components->kaslr_failed_by[i];
-  if (!KASLR_SUPPORTED) {
-    r->posture = HR_POSTURE_UNSUPPORTED;
-    r->slot_entropy_zero = 1;
-    r->kernel_at_default = 0;
-  } else if (rep->components->n_kaslr_off_by > 0) {
-    r->posture = HR_POSTURE_DISABLED;
-    r->slot_entropy_zero = 1;
-    r->kernel_at_default = 1;
-  } else if (r->n_rand_detectors > 0) {
-    r->posture = HR_POSTURE_RANDOMIZATION_FAILED;
-    r->slot_entropy_zero = 1;
-    r->kernel_at_default = 0;
-  } else {
-    r->posture = HR_POSTURE_ACTIVE;
-    r->slot_entropy_zero = 0;
-    r->kernel_at_default = 0;
-  }
-
   r->text_order = rep->facts.text_order;
   r->text_order_conf = rep->facts.text_order_conf;
 

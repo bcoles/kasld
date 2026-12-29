@@ -67,13 +67,6 @@ typedef void (*kasld_posture_projector)(const char *const *exclude,
 #define HR_NOMIT_MAX 128
 #define HR_SUGG_MAX 8
 
-enum hr_posture {
-  HR_POSTURE_ACTIVE = 0,
-  HR_POSTURE_RANDOMIZATION_FAILED,
-  HR_POSTURE_DISABLED,
-  HR_POSTURE_UNSUPPORTED,
-};
-
 /* What a gate's exemption was owed to: a privilege the account holds that the
  * gate's own check accepts, rather than the gate having been got around. */
 enum hr_exempt_kind {
@@ -178,14 +171,6 @@ struct hardening_report {
   /* Of `succeeded`, those that went through a privilege this account holds
    * rather than past a defense (hr_gate.exempt, summed over the gates). */
   int exempt;
-
-  /* KASLR posture. rand_detectors[] is the raw set of randomization-failure
-   * witnesses, kept whatever `posture` resolved to. A format describes the
-   * state from `posture` and lists these beside it. */
-  enum hr_posture posture;
-  int slot_entropy_zero, kernel_at_default;
-  const char *rand_detectors[HR_NAME_MAX];
-  int n_rand_detectors;
 
   struct hr_gate gates[HR_GATES_MAX];
   int n_gates; /* gates with a readable value and >= 1 gated component */

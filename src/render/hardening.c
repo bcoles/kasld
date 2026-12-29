@@ -13,6 +13,7 @@
 #include "include/kasld/region_info.h"
 #include "include/kasld/render_internal.h"
 #include "include/kasld/report.h"
+#include "include/kasld/report_components.h"
 #include "include/kasld/report_environment.h"
 #include "include/kasld/report_hardening.h"
 
@@ -500,16 +501,17 @@ void render_hardening_text(const struct kasld_report *rep,
    * Drawn from the resolved posture and not from the witnesses: a log that
    * spans two boots can supply both signals, and disabled outranks failed, so
    * there the statements below would be false. */
-  if (hr->posture == HR_POSTURE_RANDOMIZATION_FAILED) {
+  if (rep->posture == RPOSTURE_FAILED) {
+    const struct kasld_report_components *ran = rep->components;
     printf("%sKASLR posture:%s\n", style_color(st, C_BOLD),
            style_color(st, C_RESET));
     printf("  %s** KASLR randomization failed - random offset not applied "
            "at boot **%s\n",
            style_color(st, C_YELLOW), style_color(st, C_RESET));
     printf("  Detected by:\n");
-    for (int i = 0; i < hr->n_rand_detectors; i++)
-      printf("    %s\n",
-             hr->rand_detectors[i][0] ? hr->rand_detectors[i] : "(unknown)");
+    for (int i = 0; i < ran->n_kaslr_failed_by; i++)
+      printf("    %s\n", ran->kaslr_failed_by[i][0] ? ran->kaslr_failed_by[i]
+                                                    : "(unknown)");
     printf("  Effective KASLR slot entropy: %s0 bits%s "
            "(kernel at firmware-determined position).\n",
            style_color(st, C_YELLOW), style_color(st, C_RESET));
@@ -914,6 +916,7 @@ void render_hardening_json(const struct kasld_report *rep) {
   printf("  \"hardening\": {\n");
 
   const struct hardening_report *hr = rep->hardening;
+  const struct kasld_report_components *ran = rep->components;
 
   /* Exposure summary */
   printf("    \"exposure\": {\n");
@@ -948,40 +951,40 @@ void render_hardening_json(const struct kasld_report *rep) {
          symbol_resolution_json(hr->text_order));
   printf("    },\n");
 
-  /* KASLR posture: distinguishes randomization-failed from active /
-   * disabled / unsupported. See render_hardening_text() Section 0 for
-   * the rationale. The state field is mutually exclusive (priorities:
-   * unsupported > disabled > randomization_failed > active) so JSON
-   * consumers can switch on it directly. detected_by lists the
-   * randomization-failure witnesses regardless of the resolved state. */
-  const char *state;
-  switch (hr->posture) {
-  case HR_POSTURE_UNSUPPORTED:
+  /* The report's KASLR state, as one value for a consumer to switch on. A
+   * likely-disabled kernel reads "active", because nothing proves it is not;
+   * the top-level `kaslr` object marks that state. detected_by lists those that
+   * saw randomization fail, whatever state the run settled on. */
+  const char *state = "active";
+  int entropy_zero = 1, at_link_time_default = 0;
+  switch (rep->posture) {
+  case RPOSTURE_UNSUPPORTED:
     state = "unsupported";
     break;
-  case HR_POSTURE_DISABLED:
+  case RPOSTURE_DISABLED:
     state = "disabled";
+    at_link_time_default = 1;
     break;
-  case HR_POSTURE_RANDOMIZATION_FAILED:
+  case RPOSTURE_FAILED:
     state = "randomization_failed";
     break;
-  default:
-    state = "active";
+  case RPOSTURE_RANDOMIZED:
+  case RPOSTURE_LIKELY_DISABLED:
+    entropy_zero = 0;
     break;
   }
 
   printf("    \"kaslr_posture\": {\n");
   printf("      \"state\": \"%s\",\n", state);
-  printf("      \"slot_entropy_zero\": %s,\n",
-         hr->slot_entropy_zero ? "true" : "false");
+  printf("      \"slot_entropy_zero\": %s,\n", entropy_zero ? "true" : "false");
   printf("      \"kernel_at_link_time_default\": %s,\n",
-         hr->kernel_at_default ? "true" : "false");
+         at_link_time_default ? "true" : "false");
   printf("      \"detected_by\": [");
-  for (int i = 0; i < hr->n_rand_detectors && i < 16; i++) {
+  for (int i = 0; i < ran->n_kaslr_failed_by; i++) {
     if (i > 0)
       printf(", ");
-    json_print_escaped(hr->rand_detectors[i][0] ? hr->rand_detectors[i]
-                                                : "unknown");
+    json_print_escaped(ran->kaslr_failed_by[i][0] ? ran->kaslr_failed_by[i]
+                                                  : "unknown");
   }
   printf("]\n");
   printf("    },\n");
@@ -1274,15 +1277,16 @@ void render_hardening_markdown(const struct kasld_report *rep,
 
   /* KASLR posture downgrade, from the resolved posture as in the plain
    * renderer. */
-  if (hr->posture == HR_POSTURE_RANDOMIZATION_FAILED) {
+  if (rep->posture == RPOSTURE_FAILED) {
+    const struct kasld_report_components *ran = rep->components;
     printf("### KASLR posture\n\n");
     printf("> **KASLR randomization failed - random offset not applied at "
            "boot.** Effective slot entropy: **0 bits** (kernel at a "
            "firmware-determined position).\n\n");
     printf("Detected by:\n\n");
-    for (int i = 0; i < hr->n_rand_detectors; i++)
-      printf("- %s\n",
-             hr->rand_detectors[i][0] ? hr->rand_detectors[i] : "(unknown)");
+    for (int i = 0; i < ran->n_kaslr_failed_by; i++)
+      printf("- %s\n", ran->kaslr_failed_by[i][0] ? ran->kaslr_failed_by[i]
+                                                  : "(unknown)");
     printf("\n");
   }
 
