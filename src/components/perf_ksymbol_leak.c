@@ -212,6 +212,7 @@ static int drain_ring(struct perf_event_mmap_page *meta, const char *ring,
        * arrangement that places the band against the image). Mirrors the
        * window check perf_text_poke_leak already applies. */
       if (!(k->flags & KSYM_FLAG_UNREGISTER) && k->addr != 0 &&
+          kasld_addr_fits(k->addr) &&
           kasld_addr_is_module_band((unsigned long)k->addr)) {
         kasld_found("ksymbol: addr=0x%lx len=%u type=%u name=%s",
                     (unsigned long)k->addr, k->len, k->ksym_type,

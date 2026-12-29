@@ -88,9 +88,10 @@ int main(void) {
   struct dirent *ent;
   char path[512];
   char line[256];
-  unsigned long lo_mmio = ~0ul, hi_mmio = 0;
+  unsigned long long lo_mmio = ~0ull, hi_mmio = 0;
   int device_count = 0;
   int bar_count = 0;
+  int wide_count = 0;
 
   kasld_info("searching %s for PCI device MMIO BAR addresses ...", base);
 
@@ -140,17 +141,24 @@ int main(void) {
 
       bar_count++;
 
-      if ((unsigned long)start < lo_mmio)
-        lo_mmio = (unsigned long)start;
-      if ((unsigned long)end > hi_mmio)
-        hi_mmio = (unsigned long)end;
+      if (start < lo_mmio)
+        lo_mmio = start;
+      if (end > hi_mmio)
+        hi_mmio = end;
+
+      /* A 32-bit kernel with a wider physical address space can place a BAR
+       * above 4 GiB. Its low half names another address, which may be RAM. */
+      if (!kasld_addr_fits(start) || !kasld_addr_fits(end)) {
+        wide_count++;
+        continue;
+      }
 
       /* Each BAR is one contiguous MMIO window [start, end]; emit it as its own
        * bounded range so the engine excludes every forbidden BAR band, not just
        * the lowest. BARs are scattered across the address space, so collapsing
        * them to one [min, max] span would wrongly forbid the DRAM between them
        * — range per BAR, never a covering extent. */
-      if ((unsigned long)end > (unsigned long)start)
+      if (end > start)
         kasld_result_range(KASLD_TYPE_PHYS, REGION_PCI_MMIO,
                            (unsigned long)start, (unsigned long)end,
                            ent->d_name, CONF_PARSED);
@@ -165,11 +173,14 @@ int main(void) {
   }
 
   kasld_info("PCI devices: %d, memory BARs: %d", device_count, bar_count);
+  if (wide_count)
+    kasld_err("%d memory BAR(s) are wider than this build's word; not emitted",
+              wide_count);
 
   /* Per-BAR forbidden bands are emitted in the scan loop above. */
-  kasld_found("lowest PCI MMIO start:  0x%016lx", lo_mmio);
+  kasld_found("lowest PCI MMIO start:  0x%016llx", lo_mmio);
   if (hi_mmio && hi_mmio != lo_mmio)
-    kasld_found("highest PCI MMIO end:   0x%016lx", hi_mmio);
+    kasld_found("highest PCI MMIO end:   0x%016llx", hi_mmio);
 
   return 0;
 }

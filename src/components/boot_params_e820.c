@@ -146,7 +146,7 @@ static void emit_acpi_band(uint32_t type, uint64_t start, uint64_t size) {
   if (size == 0)
     return;
   uint64_t end = start + size - 1; /* inclusive last byte */
-  if ((unsigned long)start != start || (unsigned long)end != end)
+  if (!kasld_addr_fits(start) || !kasld_addr_fits(end))
     return;
   /* `<=` not `<`: a band ending at-or-below the floor is equally useless to
    * carve, and `<=` avoids a -Wtype-limits tautology on arch headers where
@@ -202,7 +202,7 @@ int main(void) {
      * boot loader passes any others in a setup_data node, so a full table may
      * be the front part of a longer one. */
     int truncated = e820_entries >= E820_MAX_ENTRIES;
-    int covering_ok = !truncated; /* or a RAM entry exceeds unsigned long */
+    int wide = 0; /* a RAM entry runs past this build's address word */
 
     for (unsigned int i = 0; i < (unsigned int)e820_entries; i++) {
       const uint8_t *entry = buf + OFF_E820_TABLE + i * E820_BYTES_PER_ENTRY;
@@ -225,22 +225,21 @@ int main(void) {
 
       uint64_t end = start + size - 1; /* inclusive last byte */
 
-      /* A covering extent silently truncated to unsigned long (32-bit / PAE)
-       * would fabricate a false gap; if any RAM entry would truncate, suppress
-       * the covering entirely (an incomplete map is worse than none). */
-      if ((unsigned long)start != start || (unsigned long)end != end)
-        covering_ok = 0;
-
       kasld_info("E820 RAM: 0x%016llx - 0x%016llx", (unsigned long long)start,
                  (unsigned long long)end);
 
-      /* Skip physical address 0: trivially known, no KASLR information. */
-      if (start != 0 && (unsigned long)start < lo)
-        lo = (unsigned long)start;
-      if ((unsigned long)end > hi)
-        hi = (unsigned long)end;
-
       ram_count++;
+
+      /* Each edge counts only where the word holds it: the low half of a wider
+       * one is another address. RAM past the word also leaves the highest end
+       * and the map incomplete, and a map missing an entry shows a gap where
+       * there is RAM. Physical address 0 is trivially known. */
+      if (start != 0 && kasld_addr_fits(start) && start < lo)
+        lo = (unsigned long)start;
+      if (!kasld_addr_fits(end))
+        wide = 1;
+      else if (end > hi)
+        hi = (unsigned long)end;
     }
 
     if (ram_count == 0) {
@@ -253,6 +252,9 @@ int main(void) {
       if (truncated) {
         kasld_info("the E820 table is full, and may continue elsewhere; "
                    "withholding the highest end and the RAM map");
+      } else if (wide) {
+        kasld_info("RAM continues past this build's address word; withholding "
+                   "the highest end and the RAM map");
       } else if (hi) {
         kasld_found("leaked E820 DRAM high: 0x%016lx", hi);
         kasld_result_top(KASLD_TYPE_PHYS, REGION_RAM, hi, NULL, CONF_PARSED);
@@ -260,14 +262,14 @@ int main(void) {
 
       /* Emit the whole RAM map as a covering: each E820 type-RAM entry is one
        * RAM extent, and the gaps between a source's extents are non-RAM the
-       * kernel image cannot occupy. A table that is not full is the
-       * complete, authoritative one, making this a sound covering, and the only
-       * E820 one available when CONFIG_FIRMWARE_MEMMAP=n hides
-       * /sys/firmware/memmap. Every RAM entry must be emitted (including
-       * any at address 0): a skipped extent would synthesize a false gap. The
-       * covering goes out-of-band into coverings[] (pos=extent), complementing
-       * the base/top envelope above. */
-      if (covering_ok) {
+       * kernel image cannot occupy. A table that is not full, with every entry
+       * inside the word, is the complete, authoritative one, making this a
+       * sound covering, and the only E820 one available when
+       * CONFIG_FIRMWARE_MEMMAP=n hides /sys/firmware/memmap. Every RAM entry
+       * must be emitted (including any at address 0): a skipped extent would
+       * synthesize a false gap. The covering goes out-of-band into coverings[]
+       * (pos=extent), complementing the base/top envelope above. */
+      if (!truncated && !wide) {
         for (unsigned int i = 0; i < (unsigned int)e820_entries; i++) {
           const uint8_t *e = buf + OFF_E820_TABLE + i * E820_BYTES_PER_ENTRY;
           if (read_le32(e + E820_OFF_TYPE) != E820_TYPE_RAM)
@@ -313,6 +315,10 @@ int main(void) {
               (unsigned long long)initrd_start);
   kasld_found("leaked initrd physical end:   0x%016llx",
               (unsigned long long)initrd_end);
+  if (!kasld_addr_fits(initrd_start) || !kasld_addr_fits(initrd_end)) {
+    kasld_err("the initrd runs past this build's address word; not emitted");
+    return 0;
+  }
   kasld_result_range(KASLD_TYPE_PHYS, REGION_INITRD,
                      (unsigned long)initrd_start, (unsigned long)initrd_end,
                      NULL, CONF_PARSED);

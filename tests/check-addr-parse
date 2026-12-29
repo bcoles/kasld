@@ -2,8 +2,9 @@
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
 # check-addr-parse — kernel addresses are converted with `kasld_addr_parse`
-# outside a reviewed allowlist — `sscanf("%lx")` reports success on an address
-# wider than the word and hands back a truncated one
+# outside a reviewed allowlist, and one read with `%llx` is checked against the
+# word — `sscanf("%lx")` reports success on an address wider than the word and
+# hands back a truncated one
 #
 # -- end of published summary (docs/testing.md) --
 #
@@ -25,13 +26,16 @@
 #
 # This check fails if a component or fact-reading header parses with strtoul /
 # strtoull, or any scanf-family %lx, outside the reviewed ALLOW list below.
-# A %llx field is not flagged: it converts at full width, so narrowing it on
-# assignment is check-truncation's business, not this guard's. It does not prove
-# a conversion is correct — only that no new address parse slips in unchecked.
+#
+# A %llx field converts at full width, and the cast that narrows it afterwards
+# drops the high half just as quietly. A file that scans one fails unless it
+# also calls kasld_addr_fits(). That holds the file to asking the question, not
+# every cast in it to the answer: the check does not prove a conversion is
+# correct, only that no new address parse slips in unchecked.
 #
 # Distinct from check-truncation, which catches a value that is WIDE in C being
-# assigned to the word (a compiler-visible narrowing). Here nothing is narrowed:
-# the wide value is never constructed, so the compiler has nothing to see.
+# assigned to the word (a compiler-visible narrowing). A cast is not visible to
+# it, and with %lx or strtoul the wide value is never constructed.
 #
 # Usage: tests/check-addr-parse   (also run by `make test`)
 # ---
@@ -97,15 +101,25 @@ raw_parse() { # $1=file
     "$1" 2>/dev/null | grep -vE '^[0-9]+:[[:space:]]*(\*[[:space:]/]|//|/\*)'
 }
 
+# A full-width scan with no range check anywhere in the file.
+unchecked_wide() { # $1=file
+  grep -qE 'scanf[[:space:]]*\(.*%[0-9]*ll[xX]' "$1" &&
+    ! grep -q 'kasld_addr_fits(' "$1"
+}
+
 fail=0
 nfiles=0
 detected=
+wide=
 
 for f in "$COMPONENTS"/*.c; do
   [ -e "$f" ] || continue
   nfiles=$((nfiles + 1))
   if raw_parse "$f" >/dev/null; then
     detected="$detected $(basename "$f" .c)"
+  fi
+  if unchecked_wide "$f"; then
+    wide="$wide $(basename "$f" .c)"
   fi
 done
 
@@ -115,6 +129,9 @@ for f in "$INCLUDES"/*.h "$INCLUDES"/kasld/*.h; do
   b=$(basename "$f" .h)
   if raw_parse "$f" >/dev/null && ! contains "$b" "$ALLOW_HDR"; then
     detected="$detected $b"
+  fi
+  if unchecked_wide "$f"; then
+    wide="$wide $b"
   fi
 done
 
@@ -128,6 +145,12 @@ for d in $detected; do
     printf '  %s\n' "$d" >&2
     fail=1
   fi
+done
+
+for w in $wide; do
+  printf '%saddr-parse guard: %s reads an address with %%llx and never calls kasld_addr_fits()%s\n' \
+    "$RED" "$w" "$RESET" >&2
+  fail=1
 done
 
 # Keep the list honest: an allowlisted file that no longer parses raw should

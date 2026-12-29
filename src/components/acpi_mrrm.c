@@ -106,6 +106,14 @@ int main(void) {
 
     if (!addr)
       continue;
+    count++;
+
+    if (!kasld_addr_fits(addr)) {
+      kasld_err("acpi_mrrm %s: phys = 0x%016llx is wider than this build's "
+                "word; not emitted",
+                ent->d_name, addr);
+      continue;
+    }
 
     /* Each MRRM entry describes a range of addressable SYSTEM MEMORY tagged
      * for bandwidth monitoring (RDT-style region IDs) — ordinary DRAM the
@@ -122,7 +130,6 @@ int main(void) {
     kasld_found("acpi_mrrm %s: phys = 0x%016llx", label, addr);
     kasld_result_sample(KASLD_TYPE_PHYS, REGION_RAM, (unsigned long)addr, label,
                         CONF_PARSED);
-    count++;
   }
   closedir(d);
 

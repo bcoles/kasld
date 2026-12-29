@@ -5,7 +5,9 @@
 // /sys/kernel/boot_params/data — a 4096-byte zero-page whose E820 table is
 // hand-built here. Asserts the covering contract: every E820 type-RAM entry
 // (including one at address 0) is emitted as a pos=extent RAM record, non-RAM
-// entries are not, and the base/top envelope is still emitted alongside.
+// entries are not, and the base/top envelope is still emitted alongside. A
+// 32-bit build given RAM above 4 GiB states only what its word holds: neither
+// the map nor the highest end, since both would be wrong.
 //
 // boot_params is x86-only (the component #errors elsewhere), so the body is
 // gated to x86; on other hosts the suite is a trivial pass.
@@ -96,11 +98,10 @@ static void run_capture(int (*fn)(void)) {
  * envelope skips address 0 for its low edge. */
 static void test_boot_params_e820_covering(void) {
   memset(zp, 0, sizeof(zp));
-  e820_set(0, 0x0, 0x100000, E820_TYPE_RAM);        /* [0, 0xfffff]        */
-  e820_set(1, 0x100000, 0xbff00000, E820_TYPE_RAM); /* [0x100000,0xbfffffff]*/
-  e820_set(2, 0xe0000000, 0x1000, 2u);              /* reserved, in the hole*/
-  e820_set(3, 0x100000000ULL, 0x40000000,
-           E820_TYPE_RAM); /* [4GiB,0x13fffffff]*/
+  e820_set(0, 0x0, 0x100000, E820_TYPE_RAM);         /* [0, 0xfffff]        */
+  e820_set(1, 0x100000, 0xbff00000, E820_TYPE_RAM);  /* [0x100000,0xbfffffff]*/
+  e820_set(2, 0xe0000000, 0x1000, 2u);               /* reserved, in the hole*/
+  e820_set(3, 0xf0000000, 0x8000000, E820_TYPE_RAM); /* to 0xf7ffffff     */
   stage_zeropage(4);
   run_capture(bpe820_main);
 
@@ -110,13 +111,66 @@ static void test_boot_params_e820_covering(void) {
   TH_CHECK(
       strstr(cap, "ram pos=extent conf=parsed lo=0x100000 hi=0xbfffffff") !=
       NULL);
-  TH_CHECK(strstr(cap, "ram pos=extent conf=parsed lo=0x100000000 "
-                       "hi=0x13fffffff") != NULL);
+  TH_CHECK(strstr(cap, "ram pos=extent conf=parsed lo=0xf0000000 "
+                       "hi=0xf7ffffff\n") != NULL);
   /* the reserved entry is not part of the RAM map */
   TH_CHECK(strstr(cap, "0xe0000000") == NULL);
   /* envelope still emitted: lowest non-zero RAM start + highest RAM end */
   TH_CHECK(strstr(cap, "ram pos=base conf=parsed lo=0x100000") != NULL);
-  TH_CHECK(strstr(cap, "ram pos=top conf=parsed hi=0x13fffffff") != NULL);
+  TH_CHECK(strstr(cap, "ram pos=top conf=parsed hi=0xf7ffffff\n") != NULL);
+}
+
+/* RAM above 4 GiB, as an entry of its own and as one that starts below. A
+ * 32-bit build cannot hold those ends. The low half of each is an address
+ * inside or below the RAM it does hold, so it states neither a highest end nor
+ * a map, and keeps the lowest start. */
+static void test_boot_params_e820_above_4g(void) {
+  const int wide_word = sizeof(unsigned long) > 4;
+
+  memset(zp, 0, sizeof(zp));
+  e820_set(0, 0x100000, 0xbff00000, E820_TYPE_RAM);       /* below 4 GiB */
+  e820_set(1, 0x100001000ULL, 0x3ffff000, E820_TYPE_RAM); /* above       */
+  e820_set(2, 0x140000000ULL, 0x100000, E820_TYPE_ACPI);  /* above       */
+  stage_zeropage(3);
+  run_capture(bpe820_main);
+  TH_CHECK(strstr(cap, "ram pos=base conf=parsed lo=0x100000\n") != NULL);
+  TH_CHECK((strstr(cap, "ram pos=extent conf=parsed lo=0x100001000 "
+                        "hi=0x13fffffff\n") != NULL) == wide_word);
+  TH_CHECK((strstr(cap, "ram pos=top conf=parsed hi=0x13fffffff\n") != NULL) ==
+           wide_word);
+  TH_CHECK((strstr(cap, "ram pos=extent") != NULL) == wide_word);
+  TH_CHECK((strstr(cap, "ram pos=top") != NULL) == wide_word);
+  TH_CHECK((strstr(cap, "acpi_table") != NULL) == wide_word);
+
+  memset(zp, 0, sizeof(zp));
+  e820_set(0, 0x100000, 0x13ff00000ULL, E820_TYPE_RAM); /* to 0x13fffffff */
+  stage_zeropage(1);
+  run_capture(bpe820_main);
+  TH_CHECK(strstr(cap, "ram pos=base conf=parsed lo=0x100000\n") != NULL);
+  TH_CHECK((strstr(cap, "ram pos=top conf=parsed hi=0x13fffffff\n") != NULL) ==
+           wide_word);
+  TH_CHECK((strstr(cap, "ram pos=extent") != NULL) == wide_word);
+  TH_CHECK((strstr(cap, "ram pos=top") != NULL) == wide_word);
+}
+
+/* The initrd's address and size are each stored as two 32-bit halves. */
+static void test_boot_params_e820_initrd(void) {
+  memset(zp, 0, sizeof(zp));
+  e820_set(0, 0x100000, 0xbff00000, E820_TYPE_RAM);
+  put_le(zp + 0x218, 0x36000000, 4);
+  put_le(zp + 0x21c, 0x1000000, 4);
+  stage_zeropage(1);
+  run_capture(bpe820_main);
+  TH_CHECK(strstr(cap, "initrd pos=base conf=parsed lo=0x36000000 "
+                       "hi=0x36ffffff\n") != NULL);
+
+  put_le(zp + 0x0c0, 1, 4); /* the same address, 4 GiB higher */
+  stage_zeropage(1);
+  run_capture(bpe820_main);
+  TH_CHECK((strstr(cap, "initrd pos=base conf=parsed lo=0x136000000 "
+                        "hi=0x136ffffff\n") != NULL) ==
+           (sizeof(unsigned long) > 4));
+  TH_CHECK((strstr(cap, "initrd") != NULL) == (sizeof(unsigned long) > 4));
 }
 
 /* The zero page holds 128 entries and a longer map continues elsewhere, so a
@@ -156,16 +210,19 @@ static void test_boot_params_e820_acpi_bands(void) {
       strstr(cap,
              "acpi_nvs pos=base conf=parsed lo=0xbf000000 hi=0xbf00ffff") !=
       NULL);
-  /* the sub-KERNEL_PHYS_DEFAULT ACPI band is not emitted */
-  TH_CHECK(strstr(cap, "lo=0x1000 hi=0x1fff") == NULL);
+  /* a band below KERNEL_PHYS_DEFAULT is not emitted; x86_32 declares none */
+  TH_CHECK((strstr(cap, "lo=0x1000 hi=0x1fff") != NULL) ==
+           ((unsigned long)KERNEL_PHYS_DEFAULT < 0x1fff));
 }
 
 int main(void) {
   th_sysroot_init("boot_params_e820");
 
   TEST_SUITE("test_boot_params_e820");
-  BEGIN_CATEGORY("boot_params E820 RAM covering");
+  BEGIN_CATEGORY("boot_params E820 map and initrd");
   RUN(test_boot_params_e820_covering);
+  RUN(test_boot_params_e820_above_4g);
+  RUN(test_boot_params_e820_initrd);
   RUN(test_boot_params_e820_full_table);
   RUN(test_boot_params_e820_acpi_bands);
   return TEST_DONE();

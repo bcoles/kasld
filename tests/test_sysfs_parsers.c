@@ -20,6 +20,10 @@
 // wrappers, so the fixture tree is read in place of the live system. Each
 // parser's main() is captured on stdout (the wire channel) and the emitted
 // P/V record is checked.
+//
+// An address above 4 GiB is stated by a 64-bit build only. A 32-bit one cannot
+// hold it, and its low half is the address of something else, so each reader
+// of physical addresses is also given one of those.
 // ---
 // <bcoles@gmail.com>
 #define _GNU_SOURCE
@@ -239,53 +243,94 @@ static void run_capture(int (*fn)(void)) {
   unlink(tmpl);
 }
 
+/* `record` states an address above 4 GiB, and `source` names what it was read
+ * from. A build whose word is too narrow for the address says nothing about
+ * that source. */
+static void check_above_4g(const char *source, const char *record) {
+  if (sizeof(unsigned long) > 4)
+    TH_CHECK(strstr(cap, record) != NULL);
+  else
+    TH_CHECK(strstr(cap, source) == NULL);
+}
+
 /* --- ACPI MRRM: base is "0x%llx" text. MRRM ranges are addressable system
  * memory (the image can live there), so they are a RAM landmark, never a
  * forbidden region. ------------------------------------------------------- */
 static void test_acpi_mrrm_base(void) {
-  stage_text("/sys/firmware/acpi/memory_ranges/range0/base", "0x100000000\n");
+  stage_text("/sys/firmware/acpi/memory_ranges/range0/base", "0x40000000\n");
+  stage_text("/sys/firmware/acpi/memory_ranges/range1/base", "0x150000000\n");
   run_capture(acpi_main);
-  TH_CHECK(strstr(cap, "P ram:range0") != NULL);
-  TH_CHECK(strstr(cap, "sample=0x100000000") != NULL);
+  TH_CHECK(strstr(cap, "P ram:range0 pos=interior conf=parsed "
+                       "sample=0x40000000\n") != NULL);
+  check_above_4g("range1", "P ram:range1 pos=interior conf=parsed "
+                           "sample=0x150000000\n");
 }
 
 /* --- coreboot CBMEM: address + sibling size ("0x%llx") -> reserved range. */
 static void test_cbmem_address(void) {
   stage_text("/sys/bus/coreboot/devices/cbmem-00000abc/address",
-             "0x100000000\n");
+             "0x7f000000\n");
   stage_text("/sys/bus/coreboot/devices/cbmem-00000abc/size", "0x10000\n");
+  stage_text("/sys/bus/coreboot/devices/cbmem-00000def/address",
+             "0x17f000000\n");
+  stage_text("/sys/bus/coreboot/devices/cbmem-00000def/size", "0x10000\n");
+  /* Starts below 4 GiB and ends above it: a 32-bit build states the start. */
+  stage_text("/sys/bus/coreboot/devices/cbmem-00000fed/address",
+             "0xffff0000\n");
+  stage_text("/sys/bus/coreboot/devices/cbmem-00000fed/size", "0x20000\n");
   run_capture(cbmem_main);
   TH_CHECK(strstr(cap, "dram_carveout:cbmem-00000abc pos=base conf=parsed "
-                       "lo=0x100000000 hi=0x10000ffff") != NULL);
+                       "lo=0x7f000000 hi=0x7f00ffff\n") != NULL);
+  check_above_4g("cbmem-00000def",
+                 "dram_carveout:cbmem-00000def pos=base conf=parsed "
+                 "lo=0x17f000000 hi=0x17f00ffff\n");
+  TH_CHECK(strstr(cap, sizeof(unsigned long) > 4
+                           ? "cbmem-00000fed pos=base conf=parsed "
+                             "lo=0xffff0000 hi=0x10000ffff\n"
+                           : "cbmem-00000fed pos=interior conf=parsed "
+                             "sample=0xffff0000\n") != NULL);
 }
 
 /* --- CXL region: resource + sibling size ("%#llx") -> pmem range; -1 means
  * unallocated and is skipped. ------------------------------------------------
  */
 static void test_cxl_region(void) {
-  stage_text("/sys/bus/cxl/devices/region0/resource", "0x100000000\n");
+  stage_text("/sys/bus/cxl/devices/region0/resource", "0x40000000\n");
   stage_text("/sys/bus/cxl/devices/region0/size", "0x40000000\n");
+  stage_text("/sys/bus/cxl/devices/region2/resource", "0x150000000\n");
+  stage_text("/sys/bus/cxl/devices/region2/size", "0x10000000\n");
   /* An unallocated region reports 0xff..ff and must be skipped. */
   stage_text("/sys/bus/cxl/devices/region1/resource", "0xffffffffffffffff\n");
   run_capture(cxl_main);
-  TH_CHECK(strstr(cap, "pmem:region0 pos=base conf=parsed lo=0x100000000 "
-                       "hi=0x13fffffff") != NULL);
-  TH_CHECK(strstr(cap, "ffffffffffffffff") == NULL);
+  TH_CHECK(strstr(cap, "pmem:region0 pos=base conf=parsed lo=0x40000000 "
+                       "hi=0x7fffffff\n") != NULL);
+  check_above_4g("region2", "pmem:region2 pos=base conf=parsed lo=0x150000000 "
+                            "hi=0x15fffffff\n");
+  TH_CHECK(strstr(cap, "region1") == NULL);
 }
 
 /* --- Qualcomm RMTFS: phys_addr + sibling size ("%pa" = "0x%llx") -> reserved
  * range; a region with no size attribute falls back to a base-only sample. --
  */
 static void test_qcom_rmtfs(void) {
-  stage_text("/sys/class/rmtfs/qcom_rmtfs_mem0/phys_addr", "0x100000000\n");
+  stage_text("/sys/class/rmtfs/qcom_rmtfs_mem0/phys_addr", "0x9c800000\n");
   stage_text("/sys/class/rmtfs/qcom_rmtfs_mem0/size", "0x200000\n");
-  stage_text("/sys/class/rmtfs/qcom_rmtfs_mem1/phys_addr", "0x200000000\n");
+  stage_text("/sys/class/rmtfs/qcom_rmtfs_mem1/phys_addr", "0x9d000000\n");
+  stage_text("/sys/class/rmtfs/qcom_rmtfs_mem2/phys_addr", "0x19c800000\n");
+  stage_text("/sys/class/rmtfs/qcom_rmtfs_mem2/size", "0x200000\n");
+  stage_text("/sys/class/rmtfs/qcom_rmtfs_mem3/phys_addr", "0x19d000000\n");
   run_capture(qcom_main);
   TH_CHECK(strstr(cap, "dram_carveout:qcom_rmtfs_mem0 pos=base conf=parsed "
-                       "lo=0x100000000 hi=0x1001fffff") != NULL);
-  /* no size sibling -> base-only sample (degrades to the prior behavior) */
+                       "lo=0x9c800000 hi=0x9c9fffff\n") != NULL);
+  /* no size sibling -> base-only sample */
   TH_CHECK(strstr(cap, "dram_carveout:qcom_rmtfs_mem1 pos=interior conf=parsed "
-                       "sample=0x200000000") != NULL);
+                       "sample=0x9d000000\n") != NULL);
+  check_above_4g("qcom_rmtfs_mem2",
+                 "dram_carveout:qcom_rmtfs_mem2 pos=base conf=parsed "
+                 "lo=0x19c800000 hi=0x19c9fffff\n");
+  check_above_4g("qcom_rmtfs_mem3",
+                 "dram_carveout:qcom_rmtfs_mem3 pos=interior conf=parsed "
+                 "sample=0x19d000000\n");
 }
 
 /* --- IOMMU reserved_regions: "0x%016llx 0x%016llx <type>" lines.
@@ -294,21 +339,35 @@ static void test_qcom_rmtfs(void) {
  * contiguous span (each line is one fully-reserved region). --------------- */
 static void test_iommu_reserved_regions(void) {
   stage_text("/sys/kernel/iommu_groups/0/reserved_regions",
-             "0x0000000100000000 0x000000010000ffff msi\n"
-             "0x0000000200000000 0x000000020000ffff reserved\n");
+             "0x0000000080000000 0x000000008000ffff msi\n"
+             "0x0000000090000000 0x000000009000ffff reserved\n");
+  stage_text("/sys/kernel/iommu_groups/1/reserved_regions",
+             "0x00000001a0000000 0x00000001a000ffff reserved\n");
+  /* Starts below 4 GiB and ends above it: a 32-bit build states the start. */
+  stage_text("/sys/kernel/iommu_groups/2/reserved_regions",
+             "0x00000000b0000000 0x00000001b000ffff direct\n");
   run_capture(iommu_main);
   /* the reserved range is emitted as one bounded range [start, end], not two
    * disconnected interior points */
-  TH_CHECK(strstr(cap, "lo=0x200000000 hi=0x20000ffff") != NULL);
+  TH_CHECK(strstr(cap, "P dram_carveout:0 pos=base conf=parsed lo=0x90000000 "
+                       "hi=0x9000ffff\n") != NULL);
   /* the msi range is skipped despite its DRAM address */
-  TH_CHECK(strstr(cap, "0x100000000") == NULL);
+  TH_CHECK(strstr(cap, "0x80000000") == NULL);
+  check_above_4g("dram_carveout:1 ",
+                 "P dram_carveout:1 pos=base conf=parsed lo=0x1a0000000 "
+                 "hi=0x1a000ffff\n");
+  TH_CHECK(strstr(cap, sizeof(unsigned long) > 4
+                           ? "P dram_carveout:2 pos=base conf=parsed "
+                             "lo=0xb0000000 hi=0x1b000ffff\n"
+                           : "P dram_carveout:2 pos=interior conf=parsed "
+                             "sample=0xb0000000\n") != NULL);
 }
 
 /* --- device-tree elfcorehdr: two big-endian u64 (address, size) --------- */
 static void test_devicetree_elfcorehdr(void) {
   unsigned char blob[16];
-  put_be64(blob + 0, 0x100000000ULL); /* address */
-  put_be64(blob + 8, 0x10000ULL);     /* size    */
+  put_be64(blob + 0, 0x90000000ULL); /* address */
+  put_be64(blob + 8, 0x10000ULL);    /* size    */
   stage("/sys/firmware/devicetree/base/chosen/linux,elfcorehdr", blob,
         sizeof(blob));
   run_capture(dt_main);
@@ -317,8 +376,15 @@ static void test_devicetree_elfcorehdr(void) {
    * seeing it does not prove the kernel reserved the range. */
   TH_CHECK(strstr(cap, "P dram_carveout:elfcorehdr") != NULL);
   TH_CHECK(strstr(cap, "P crashkernel:elfcorehdr") == NULL);
-  /* big-endian decode: address 0x100000000, hi = addr + size - 1 */
-  TH_CHECK(strstr(cap, "lo=0x100000000 hi=0x10000ffff") != NULL);
+  /* big-endian decode: address 0x90000000, hi = addr + size - 1 */
+  TH_CHECK(strstr(cap, "lo=0x90000000 hi=0x9000ffff\n") != NULL);
+
+  put_be64(blob + 0, 0x190000000ULL);
+  stage("/sys/firmware/devicetree/base/chosen/linux,elfcorehdr", blob,
+        sizeof(blob));
+  run_capture(dt_main);
+  check_above_4g("elfcorehdr", "P dram_carveout:elfcorehdr pos=base "
+                               "conf=parsed lo=0x190000000 hi=0x19000ffff\n");
 }
 
 /* --- EFI runtime-map: virt_addr / phys_addr "0x%llx" text; the parser
@@ -329,29 +395,32 @@ static void test_efi_runtime_map(void) {
    * anchors the linear map somewhere other than physical zero, so the component
    * declines by construction and there is nothing to assert. */
 #if EFI_VIRT_MINUS_PHYS_IS_PAGE_OFFSET
-  const unsigned long off = 0xffff888000000000UL; /* x86_64 L4 page_offset */
-  /* Only meaningful where the chosen virt is in the host's direct-map window
-   * and virt-phys lands in the page-offset window (true on x86_64). */
-  if (!kasld_addr_is_directmap(off + 0x1000UL))
+  const unsigned long off = (unsigned long)PAGE_OFFSET;
+  /* Only meaningful where the chosen virt is in the direct-map window and
+   * virt - phys lands in the page-offset window: not where the text shares the
+   * direct map's addresses. */
+  if (!kasld_addr_is_directmap(off + 0x1000UL) ||
+      off >= (unsigned long)VIRT_TEXT_PLAUSIBLE_MIN)
     return;
-  char want[64];
+  char want[64], virt[3][32];
   snprintf(want, sizeof(want), "sample=0x%lx", off);
+  snprintf(virt[0], sizeof(virt[0]), "0x%lx\n", off + 0x1000UL);
+  snprintf(virt[1], sizeof(virt[1]), "0x%lx\n", off + 0x2000UL);
+  snprintf(virt[2], sizeof(virt[2]), "0x%lx\n", off + 0x9000UL);
 
   /* One entry establishes nothing. A single virt/phys pair is one subtraction;
    * it cannot show that the mapping it came from is linear, and believing it
    * pinned the guaranteed direct-map base to a wrong value on every UEFI x86_64
    * machine, where the EFI runtime mapping is a dedicated region rather than
    * the linear map. */
-  stage_text("/sys/firmware/efi/runtime-map/0/virt_addr",
-             "0xffff888000001000\n");
+  stage_text("/sys/firmware/efi/runtime-map/0/virt_addr", virt[0]);
   stage_text("/sys/firmware/efi/runtime-map/0/phys_addr", "0x1000\n");
   run_capture(efi_main);
   TH_CHECK(strstr(cap, "V virt_page_offset") == NULL);
 
   /* A second entry at the SAME offset does establish it: one constant offset
    * shared by independent entries is what being a linear map means. */
-  stage_text("/sys/firmware/efi/runtime-map/1/virt_addr",
-             "0xffff888000002000\n");
+  stage_text("/sys/firmware/efi/runtime-map/1/virt_addr", virt[1]);
   stage_text("/sys/firmware/efi/runtime-map/1/phys_addr", "0x2000\n");
   run_capture(efi_main);
   TH_CHECK(strstr(cap, "V virt_page_offset") != NULL);
@@ -362,8 +431,7 @@ static void test_efi_runtime_map(void) {
    * descend while physical addresses ascend. Entry 1's phys is rewritten so no
    * two of the three share an offset. */
   stage_text("/sys/firmware/efi/runtime-map/1/phys_addr", "0x3000\n");
-  stage_text("/sys/firmware/efi/runtime-map/2/virt_addr",
-             "0xffff888000009000\n");
+  stage_text("/sys/firmware/efi/runtime-map/2/virt_addr", virt[2]);
   stage_text("/sys/firmware/efi/runtime-map/2/phys_addr", "0x4000\n");
   run_capture(efi_main);
   TH_CHECK(strstr(cap, "V virt_page_offset") == NULL);
@@ -407,42 +475,62 @@ static void test_efi_present(void) {
  * pair bounds the region at both edges; size alone carries no capability gate
  * but is useless without the base. ---------------------------------------- */
 static void test_nd_region(void) {
-  stage_text("/sys/bus/nd/devices/ndregion0/resource", "0x4000000000\n");
-  stage_text("/sys/bus/nd/devices/ndregion0/size", "137438953472\n"); /* 128G */
+  stage_text("/sys/bus/nd/devices/ndregion0/resource", "0x40000000\n");
+  stage_text("/sys/bus/nd/devices/ndregion0/size", "1073741824\n"); /* 1G */
+  stage_text("/sys/bus/nd/devices/ndregion2/resource", "0x4040000000\n");
+  stage_text("/sys/bus/nd/devices/ndregion2/size", "137438953472\n"); /* 128G */
   run_capture(nd_main);
-  /* 128 GiB: 0x4000000000 + 0x2000000000 - 1 = 0x5fffffffff */
-  TH_CHECK(strstr(cap, "P pmem:ndregion0") != NULL);
-  TH_CHECK(strstr(cap, "lo=0x4000000000 hi=0x5fffffffff") != NULL);
+  /* 1 GiB: 0x40000000 + 0x40000000 - 1 = 0x7fffffff */
+  TH_CHECK(strstr(cap, "P pmem:ndregion0 pos=base conf=parsed lo=0x40000000 "
+                       "hi=0x7fffffff\n") != NULL);
+  /* 128 GiB: 0x4040000000 + 0x2000000000 - 1 = 0x603fffffff */
+  check_above_4g("ndregion2", "P pmem:ndregion2 pos=base conf=parsed "
+                              "lo=0x4040000000 hi=0x603fffffff\n");
 }
 
 /* With no readable size, the base alone is reported rather than an invented
  * extent. */
 static void test_nd_region_size_absent_fallback(void) {
-  stage_text("/sys/bus/nd/devices/ndregion1/resource", "0x4000000000\n");
+  stage_text("/sys/bus/nd/devices/ndregion1/resource", "0x50000000\n");
+  stage_text("/sys/bus/nd/devices/ndregion3/resource", "0x4050000000\n");
   run_capture(nd_main);
   TH_CHECK(strstr(cap, "P pmem:ndregion1 pos=interior conf=parsed "
-                       "sample=0x4000000000") != NULL);
+                       "sample=0x50000000\n") != NULL);
+  check_above_4g("ndregion3", "P pmem:ndregion3 pos=interior conf=parsed "
+                              "sample=0x4050000000\n");
 }
 
 /* --- UIO map: maps/mapN/addr is "%pa" text ("0x%llx"); region defaults to
  * mmio when /proc/iomem does not place the address in System RAM. ---------- */
 static void test_uio_map(void) {
-  stage_text("/sys/class/uio/uio0/maps/map0/addr", "0x90000000\n");
+  stage_text("/sys/class/uio/uio0/maps/map0/addr", "0x10000000\n");
   stage_text("/sys/class/uio/uio0/maps/map0/name", "uio-mem\n");
+  /* Its low half is map0's address. */
+  stage_text("/sys/class/uio/uio0/maps/map1/addr", "0x110000000\n");
   run_capture(uio_main);
+
+  /* Where kernel pointers start at zero, any value may be one, and the
+   * attribute does not say which kind it holds. */
+  if ((unsigned long)KERNEL_VIRT_VAS_START == 0) {
+    TH_CHECK(cap[0] == '\0');
+    return;
+  }
+
   /* No /proc/iomem staged: the map cannot place the address, and the MMIO
    * label stands. Calling true MMIO "DRAM" would feed a device window to the
    * DRAM bounds, so an unreadable map must not reclassify. */
-  TH_CHECK(strstr(cap, "P mmio:uio0/map0") != NULL);
-  TH_CHECK(strstr(cap, "sample=0x90000000") != NULL);
+  TH_CHECK(strstr(cap, "P mmio:uio0/map0 pos=interior conf=parsed "
+                       "sample=0x10000000\n") != NULL);
+  check_above_4g("map1", "P mmio:uio0/map1 pos=interior conf=parsed "
+                         "sample=0x110000000\n");
 
   /* With the map readable, the outermost containing range decides. A UIO map
    * the kernel places inside System RAM is DRAM the driver exposed, not a
    * device window; one in a device range stays MMIO. Entries nest, so the
    * "System RAM" parent must win over the child listed under it. */
-  stage_text("/proc/iomem", "00000000-bfffffff : System RAM\n"
-                            "  90000000-9000ffff : uio-mem\n"
-                            "c0000000-c0ffffff : PCI Bus 0000:00\n");
+  stage_text("/proc/iomem", "00000000-1fffffff : System RAM\n"
+                            "  10000000-1000ffff : uio-mem\n"
+                            "20000000-20ffffff : PCI Bus 0000:00\n");
   run_capture(uio_main);
   /* dram_carveout, not reserved_mem: the map is DRAM, but a driver buffer was
    * not allocated over free memblock after the image was placed, so it carries
@@ -451,27 +539,28 @@ static void test_uio_map(void) {
   TH_CHECK(strstr(cap, "P mmio:uio0/map0") == NULL);
   TH_CHECK(strstr(cap, "P reserved_mem:uio0/map0") == NULL);
 
-  stage_text("/sys/class/uio/uio0/maps/map0/addr", "0xc0800000\n");
+  stage_text("/sys/class/uio/uio0/maps/map0/addr", "0x20800000\n");
   run_capture(uio_main);
-  TH_CHECK(strstr(cap, "P mmio:uio0/map0") != NULL);
-  TH_CHECK(strstr(cap, "sample=0xc0800000") != NULL);
+  TH_CHECK(strstr(cap, "P mmio:uio0/map0 pos=interior conf=parsed "
+                       "sample=0x20800000\n") != NULL);
 }
 
 /* --- iSCSI transport handle (CVE-2021-27363): the "handle" attribute is a
  * decimal kernel pointer. KASLD_SYSROOT short-circuits the netlink autoload,
- * so the fixture is read directly. Uses host-arch kernel-text addresses.
+ * so the fixture is read directly. Uses addresses at the architecture's own
+ * default image base, which some architectures share with their modules.
  *
  * The class directory is enumerated, so any registered transport is read —
  * including the HBA drivers (be2iscsi, bnx2i, qedi, qla4xxx, cxgb3i/cxgb4i)
  * alongside tcp and iser. Each handle points into its own driver's module data,
  * so each is emitted as a separate named sample. ------------------------- */
 static void test_iscsi_transport_handle(void) {
-  unsigned long iser = 0xffffffff81000000UL; /* host kernel-text window */
-  unsigned long tcp = 0xffffffff81001000UL;
-  unsigned long hba = 0xffffffff81002000UL;
-  if (!kasld_addr_is_kernel_text(iser) || !kasld_addr_is_kernel_text(tcp) ||
-      !kasld_addr_is_kernel_text(hba))
-    return;
+  const unsigned long iser = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
+  const unsigned long tcp = iser + 0x1000UL;
+  const unsigned long hba = iser + 0x2000UL;
+  const char *region =
+      kasld_region_wire(kasld_addr_is_module_band(iser) ? REGION_MODULE_BAND
+                                                        : REGION_KERNEL_DATA);
   char dec[32];
   snprintf(dec, sizeof(dec), "%lu\n", iser);
   stage_text("/sys/class/iscsi_transport/iser/handle", dec);
@@ -485,18 +574,13 @@ static void test_iscsi_transport_handle(void) {
    * its own address — not one record collapsed from the set. */
   char want[96];
   snprintf(want, sizeof(want),
-           "V kernel_data:iser pos=interior conf=parsed "
-           "sample=0x%lx",
-           iser);
+           "V %s:iser pos=interior conf=parsed sample=0x%lx\n", region, iser);
   TH_CHECK(strstr(cap, want) != NULL);
   snprintf(want, sizeof(want),
-           "V kernel_data:tcp pos=interior conf=parsed "
-           "sample=0x%lx",
-           tcp);
+           "V %s:tcp pos=interior conf=parsed sample=0x%lx\n", region, tcp);
   TH_CHECK(strstr(cap, want) != NULL);
   snprintf(want, sizeof(want),
-           "V kernel_data:be2iscsi pos=interior "
-           "conf=parsed sample=0x%lx",
+           "V %s:be2iscsi pos=interior conf=parsed sample=0x%lx\n", region,
            hba);
   TH_CHECK(strstr(cap, want) != NULL);
 }
@@ -587,18 +671,30 @@ static void test_devicetree_reserved_memory(void) {
  * bare 0x%lx (no kptr_restrict gate). Kernel-text addresses are emitted as
  * interior witnesses; userspace addresses are skipped. Lowest+highest only. */
 static void test_tracefs_printk_formats(void) {
-  unsigned long ktext = 0xffffffff81000040UL; /* host kernel-text window */
-  if (!kasld_addr_is_kernel_text(ktext))
-    return;
-  stage_text("/sys/kernel/tracing/printk_formats",
-             "0xffffffff81000040 : \"alloc %d bytes\\n\"\n"
-             "0xffffffff81234560 : \"hello %s\\n\"\n"
-             "0x00007f0012340000 : \"userspace bogus\\n\"\n");
+  const unsigned long lowest = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT + 0x40;
+  const unsigned long highest = lowest + 0x234520;
+  const unsigned long user = 0x10000;
+  char table[256], want[96];
+
+  snprintf(table, sizeof(table),
+           "0x%lx : \"alloc %%d bytes\\n\"\n"
+           "0x%lx : \"hello %%s\\n\"\n",
+           lowest, highest);
+  /* Only where the kernel's addresses start above user space. */
+  if ((unsigned long)KERNEL_VIRT_VAS_START > user)
+    snprintf(table + strlen(table), sizeof(table) - strlen(table),
+             "0x%lx : \"userspace bogus\\n\"\n", user);
+  stage_text("/sys/kernel/tracing/printk_formats", table);
   run_capture(printk_run);
-  TH_CHECK(strstr(cap, "V kernel_text:printk_fmt") != NULL);
-  TH_CHECK(strstr(cap, "sample=0xffffffff81000040") != NULL); /* lowest */
-  TH_CHECK(strstr(cap, "sample=0xffffffff81234560") != NULL); /* highest */
-  TH_CHECK(strstr(cap, "0x00007f0012340000") == NULL);        /* user skipped */
+  snprintf(want, sizeof(want),
+           "V kernel_text:printk_fmt pos=interior conf=parsed sample=0x%lx\n",
+           lowest);
+  TH_CHECK(strstr(cap, want) != NULL);
+  snprintf(want, sizeof(want),
+           "V kernel_text:printk_fmt pos=interior conf=parsed sample=0x%lx\n",
+           highest);
+  TH_CHECK(strstr(cap, want) != NULL);
+  TH_CHECK(strstr(cap, "sample=0x10000\n") == NULL); /* user skipped */
 }
 
 /* --- PCI BARs: /sys/bus/pci/devices/<BDF>/resource — "start end flags" per
@@ -617,6 +713,9 @@ static void test_pci_resource_per_bar(void) {
   stage_text("/sys/bus/pci/devices/0000:00:14.0/resource",
              "0x00000000fe000000 0x00000000fe00ffff 0x0000000000040200\n"
              "0x000000000000c000 0x000000000000c0ff 0x0000000000040101\n");
+  /* dev C: one 64 KiB memory BAR above 4 GiB */
+  stage_text("/sys/bus/pci/devices/0000:01:00.0/resource",
+             "0x0000004040000000 0x000000404000ffff 0x0000000000140204\n");
   run_capture(pci_main);
   /* each memory BAR -> its own BDF-named PCI_MMIO range */
   TH_CHECK(strstr(cap,
@@ -627,6 +726,9 @@ static void test_pci_resource_per_bar(void) {
                   "hi=0xfe00ffff") != NULL);
   /* the I/O-port BAR is skipped (not emitted as a band) */
   TH_CHECK(strstr(cap, "0xc000") == NULL);
+  check_above_4g("0000:01:00.0",
+                 "pci_mmio:0000:01:00.0 pos=base conf=parsed lo=0x4040000000 "
+                 "hi=0x404000ffff\n");
 }
 
 /* A BAR the kernel never accepted is still published at its raw address:

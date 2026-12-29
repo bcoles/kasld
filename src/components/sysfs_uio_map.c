@@ -205,7 +205,7 @@ int main(void) {
   char label[512];
   int device_count = 0;
   int map_count = 0;
-  int undecided_count = 0;
+  int declined_count = 0;
 
   kasld_info("searching %s for UIO device map addresses ...", base);
 
@@ -265,6 +265,14 @@ int main(void) {
       snprintf(label, sizeof(label), "%.32s/%.32s", ent_uio->d_name,
                ent_map->d_name);
 
+      if (!kasld_addr_fits(addr)) {
+        kasld_err("sysfs_uio_map %s [%.64s]: 0x%016llx is wider than this "
+                  "build's word; not emitted",
+                  label, name, addr);
+        declined_count++;
+        continue;
+      }
+
       struct uio_addr_kind kind = classify_uio_addr((unsigned long)addr);
 
       if (kind.type == KASLD_TYPE_UNKNOWN) {
@@ -273,7 +281,7 @@ int main(void) {
                   "and a kernel pointer are indistinguishable on this "
                   "target; not emitted",
                   label, name, addr);
-        undecided_count++;
+        declined_count++;
         continue;
       }
 
@@ -292,10 +300,10 @@ int main(void) {
   if (!map_count) {
     if (!device_count)
       kasld_err("no UIO devices found in %s", base);
-    else if (undecided_count)
-      kasld_err("%d UIO device(s) found; %d map address(es) read, none of a "
-                "kind this target can decide from the value",
-                device_count, undecided_count);
+    else if (declined_count)
+      kasld_err("%d UIO device(s) found; %d map address(es) read, none of "
+                "which this build can state",
+                device_count, declined_count);
     else
       kasld_err("%d UIO device(s) found but no non-zero map addresses",
                 device_count);

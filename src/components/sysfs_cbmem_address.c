@@ -109,6 +109,14 @@ int main(void) {
 
     if (!addr)
       continue;
+    count++;
+
+    if (!kasld_addr_fits(addr)) {
+      kasld_err("sysfs_cbmem %s: phys = 0x%016llx is wider than this build's "
+                "word; not emitted",
+                ent->d_name, addr);
+      continue;
+    }
 
     /* CBMEM (CoreBoot's bookkeeping table) is firmware-reserved memory.
      * The CBMEM entry directory name (e.g. "cb_acpi") identifies which
@@ -127,7 +135,7 @@ int main(void) {
       (void)sscanf(buf, "0x%llx", &size);
     unsigned long long end = addr + size - 1; /* inclusive last byte */
 
-    if (size && end > addr && (unsigned long)end == end) {
+    if (size && end > addr && kasld_addr_fits(end)) {
       kasld_found("sysfs_cbmem %s: phys = 0x%016llx - 0x%016llx", label, addr,
                   end);
       kasld_result_range(KASLD_TYPE_PHYS, REGION_DRAM_CARVEOUT,
@@ -138,7 +146,6 @@ int main(void) {
       kasld_result_sample(KASLD_TYPE_PHYS, REGION_DRAM_CARVEOUT,
                           (unsigned long)addr, label, CONF_PARSED);
     }
-    count++;
   }
   closedir(d);
 

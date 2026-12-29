@@ -231,7 +231,7 @@ static void drain_ring(struct perf_event_mmap_page *meta, const char *ring,
       kasld_ring_copy(ring, ring_size, tail, buf, header.size);
       uint64_t addr64;
       memcpy(&addr64, buf + sizeof(header), sizeof(addr64));
-      unsigned long addr = (unsigned long)addr64;
+      unsigned long addr = kasld_addr_fits(addr64) ? (unsigned long)addr64 : 0;
 
       if (addr != 0 && kasld_addr_is_kernel_text(addr)) {
         if (acc->text_n == 0 || addr < acc->text_lo)

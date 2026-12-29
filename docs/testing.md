@@ -194,7 +194,7 @@ note below, and is derived from whether that note exists.
 | `check-vantage-coverage` | every filesystem source `kasld_gather_vantage()` reads is staged by a test, the suite actually calls the gatherer, and the absent direction is asserted † |
 | `check-test-staging` | every test binary stages its filesystem through `test_sysroot.h`, which names the root after the binary and registers its own removal † |
 | `check-truncation` | no silent 64-bit→word narrowing when compiled for 32-bit (compiles a TU with `i686-linux-gnu-gcc`) |
-| `check-addr-parse` | kernel addresses are converted with `kasld_addr_parse` outside a reviewed allowlist — `sscanf("%lx")` reports success on an address wider than the word and hands back a truncated one |
+| `check-addr-parse` | kernel addresses are converted with `kasld_addr_parse` outside a reviewed allowlist, and one read with `%llx` is checked against the word — `sscanf("%lx")` reports success on an address wider than the word and hands back a truncated one |
 | `check-hostname-scrub` | anonymizing a capture replaces the hostname only where it stands as a whole name — matched as a bare substring, a host called `debian` rewrites the distro build address in `/proc/version` |
 | `check-absence-vs-denial` | no component reports a denied source as an absent one — a failed probe's reason is in `errno`, and UNAVAILABLE claims the target's build while NOPERM reports its hardening |
 | `check-component-output` | components write only wire lines to stdout (stdout is the machine channel; diagnostics go to stderr) |
@@ -972,7 +972,7 @@ elsewhere, such as a self-built qemu in a non-standard prefix.
 make test-cross        # or: tests/test-cross
 ```
 
-Compiles twenty-eight suites — `test_engine`, `test_engine_integration`,
+Compiles thirty suites — `test_engine`, `test_engine_integration`,
 `test_resolve`, `test_estimate`, `test_report`, `test_kasld`, `test_render`,
 `test_addr_parse`, `test_target_model`, `test_proc_kallsyms`,
 `test_sysfs_devicetree_memory`, `test_sysfs_memory_blocks`,
@@ -980,8 +980,9 @@ Compiles twenty-eight suites — `test_engine`, `test_engine_integration`,
 `test_alsa_seq_ext_ptr`, `test_proc_iomem_kernel`, `test_kernel_image`,
 `test_dmesg_mem_sizes`, `test_dmesg_efi_memmap`, `test_align`, `test_evidence`,
 `test_meminfo_facts`, `test_dmesg_backtrace`, `test_dmesg_layout`,
-`test_firmware_memmap` and `test_keyring_index_order` — with each cross toolchain
-and runs them under qemu-user, so arch-gated rule bodies
+`test_firmware_memmap`, `test_keyring_index_order`, `test_sysfs_parsers` and
+`test_boot_params_e820` — with each cross toolchain and runs them under
+qemu-user, so arch-gated rule bodies
 (`#if defined(__aarch64__)` …) execute on their own architecture instead of
 compiling to no-ops on the host. The engine tests are pure, syscall-free C, so
 this is sound under emulation.

@@ -195,14 +195,22 @@ int main(void) {
       kasld_found("iommu_group %s: %s 0x%016llx - 0x%016llx", ent->d_name, type,
                   start, end_addr);
 
+      if (!kasld_addr_fits(start)) {
+        kasld_err("iommu_group %s: 0x%016llx is wider than this build's word; "
+                  "not emitted",
+                  ent->d_name, start);
+        continue;
+      }
+
       /* Each reserved_regions line is one contiguous reserved range fully
        * spanning [start, end_addr], so emit it as a bounded range: the engine
        * can then exclude the whole forbidden band (phys_reservation_exclude),
        * which two disconnected interior points cannot drive (each point has
        * hi==lo and is skipped). Not a covering — these are forbidden bands, not
        * a RAM map, so the gaps between them are NOT known-empty: range, not
-       * extent. */
-      if (end_addr > start)
+       * extent. One whose end is wider than this build's word states only
+       * that its start is reserved. */
+      if (end_addr > start && kasld_addr_fits(end_addr))
         kasld_result_range(KASLD_TYPE_PHYS, REGION_DRAM_CARVEOUT,
                            (unsigned long)start, (unsigned long)end_addr,
                            ent->d_name, CONF_PARSED);
