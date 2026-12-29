@@ -39,16 +39,17 @@
 // &pmu_sb_events) in perf_iterate_sb_cpu(), so an event opened on cpu=N only
 // sees pokes fired while cpu N is current — subscribe on every online CPU.
 //
-// A text poke can patch either core .text or a module-region trampoline, so
-// each leaked address is emitted only under the region it actually falls in: a
-// core-.text address as a KERNEL_TEXT interior sample (bounds the image base
-// from above), a module-region address (ftrace trampoline / kprobe page) as
-// REGION_MODULE_BAND; anything outside both windows is skipped.
+// A text poke can patch core .text, a module's code, an ftrace trampoline or a
+// kprobe page, so each address is emitted as what its position proves: a
+// KERNEL_TEXT interior sample (bounds the image base from above) where only the
+// image can be, REGION_MODULE_BAND where only the others can, and
+// REGION_KERNEL_TEXT_BAND where both can. The last shapes the likely range
+// alone. Anything outside both windows is skipped.
 //
 // Requires:
 // - kernel.perf_event_paranoid <= 0 (or CAP_PERFMON / CAP_SYS_ADMIN)
-// - x86_64 in practice (the text-poke emitters are largely x86 alternative /
-//   kprobe patching plus generic ftrace)
+// - x86 in practice (the text-poke emitters are x86 alternative / kprobe
+//   patching plus generic ftrace)
 //
 // Leak primitive:
 //   Data leaked:      core kernel .text virtual addresses (live-patch sites)
@@ -201,14 +202,31 @@ static void trigger_text_pokes(int cycles) {
  * tightest ceiling — for .text, the closest approach to _stext) and the HIGHEST
  * is a floor witness. Collect all, emit only the extremes (mirrors the
  * alsa_seq_ext_ptr min/max emission) rather than one line per poke. */
-struct tp_acc {
-  unsigned long text_lo, text_hi;
-  unsigned long mod_lo, mod_hi;
-  int text_n, mod_n;
+struct poke_range {
+  unsigned long lo, hi;
+  int n;
 };
 
-/* Drain one ring; classify each poked address by region and fold it into the
- * accumulator's per-region min/max. */
+struct tp_acc {
+  struct poke_range text; /* in the image */
+  struct poke_range band; /* in the text window, image or module */
+  struct poke_range mod;  /* in the module band only */
+};
+
+static void range_add(struct poke_range *r, unsigned long addr) {
+  if (r->n == 0 || addr < r->lo)
+    r->lo = addr;
+  if (r->n == 0 || addr > r->hi)
+    r->hi = addr;
+  r->n++;
+}
+
+static int any_poke(const struct tp_acc *acc) {
+  return acc->text.n || acc->band.n || acc->mod.n;
+}
+
+/* Drain one ring, folding each poked address into the range of the region it is
+ * known to be in. */
 static void drain_ring(struct perf_event_mmap_page *meta, const char *ring,
                        size_t ring_size, struct tp_acc *acc) {
   uint64_t head = *(volatile __u64 *)&meta->data_head;
@@ -233,19 +251,14 @@ static void drain_ring(struct perf_event_mmap_page *meta, const char *ring,
       memcpy(&addr64, buf + sizeof(header), sizeof(addr64));
       unsigned long addr = kasld_addr_fits(addr64) ? (unsigned long)addr64 : 0;
 
-      if (addr != 0 && kasld_addr_is_kernel_text(addr)) {
-        if (acc->text_n == 0 || addr < acc->text_lo)
-          acc->text_lo = addr;
-        if (acc->text_n == 0 || addr > acc->text_hi)
-          acc->text_hi = addr;
-        acc->text_n++;
-      } else if (addr != 0 && kasld_addr_is_module_band(addr)) {
-        if (acc->mod_n == 0 || addr < acc->mod_lo)
-          acc->mod_lo = addr;
-        if (acc->mod_n == 0 || addr > acc->mod_hi)
-          acc->mod_hi = addr;
-        acc->mod_n++;
-      }
+      enum kasld_region region =
+          addr != 0 ? kasld_addr_classify_code(addr) : REGION_UNKNOWN;
+      if (region == REGION_KERNEL_TEXT)
+        range_add(&acc->text, addr);
+      else if (region == REGION_KERNEL_TEXT_BAND)
+        range_add(&acc->band, addr);
+      else if (region == REGION_MODULE_BAND)
+        range_add(&acc->mod, addr);
       /* addresses outside both windows are skipped (not mislabelled) */
     }
 
@@ -254,6 +267,34 @@ static void drain_ring(struct perf_event_mmap_page *meta, const char *ring,
 
   __atomic_thread_fence(__ATOMIC_RELEASE);
   *(volatile __u64 *)&meta->data_tail = tail;
+}
+
+static void state_range(enum kasld_region region, const struct poke_range *r) {
+  if (r->n == 0)
+    return;
+  kasld_result_sample(KASLD_TYPE_VIRT, region, r->lo, NULL, CONF_PARSED);
+  if (r->hi != r->lo)
+    kasld_result_sample(KASLD_TYPE_VIRT, region, r->hi, NULL, CONF_PARSED);
+}
+
+static void state_pokes(const struct tp_acc *acc) {
+  /* Core .text: lowest = tightest image-base ceiling, highest = floor witness.
+   */
+  if (acc->text.n)
+    kasld_found("%d core .text poke(s); lowest 0x%lx highest 0x%lx",
+                acc->text.n, acc->text.lo, acc->text.hi);
+  state_range(REGION_KERNEL_TEXT, &acc->text);
+  /* The kernel patches module code through the same path, so where modules
+   * share the text window the address does not say which was patched. */
+  if (acc->band.n)
+    kasld_found("%d kernel or module poke(s); lowest 0x%lx highest 0x%lx",
+                acc->band.n, acc->band.lo, acc->band.hi);
+  state_range(REGION_KERNEL_TEXT_BAND, &acc->band);
+  /* Module-region pokes (module code, ftrace trampoline, kprobe page). */
+  if (acc->mod.n)
+    kasld_found("%d module-region poke(s); lowest 0x%lx highest 0x%lx",
+                acc->mod.n, acc->mod.lo, acc->mod.hi);
+  state_range(REGION_MODULE_BAND, &acc->mod);
 }
 
 int main(int argc, char *argv[]) {
@@ -360,7 +401,7 @@ int main(int argc, char *argv[]) {
       const char *ring = (const char *)maps[cpu] + page_size;
       drain_ring(meta, ring, ring_size, &acc);
     }
-    if (acc.text_n || acc.mod_n)
+    if (any_poke(&acc))
       break;
   }
 
@@ -375,31 +416,11 @@ int main(int argc, char *argv[]) {
   free(maps);
   free(pfds);
 
-  if (acc.text_n == 0 && acc.mod_n == 0) {
+  if (!any_poke(&acc)) {
     kasld_err("no text_poke events arrived in the polling window");
     return KASLD_EXIT_UNAVAILABLE;
   }
 
-  /* Core .text: lowest = tightest image-base ceiling, highest = floor witness.
-   */
-  if (acc.text_n) {
-    kasld_found("%d core .text poke(s); lowest 0x%lx highest 0x%lx", acc.text_n,
-                acc.text_lo, acc.text_hi);
-    kasld_result_sample(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, acc.text_lo, NULL,
-                        CONF_PARSED);
-    if (acc.text_hi != acc.text_lo)
-      kasld_result_sample(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, acc.text_hi,
-                          NULL, CONF_PARSED);
-  }
-  /* Module-region pokes (ftrace trampoline / kprobe page), if any. */
-  if (acc.mod_n) {
-    kasld_found("%d module-region poke(s); lowest 0x%lx highest 0x%lx",
-                acc.mod_n, acc.mod_lo, acc.mod_hi);
-    kasld_result_sample(KASLD_TYPE_VIRT, REGION_MODULE_BAND, acc.mod_lo, NULL,
-                        CONF_PARSED);
-    if (acc.mod_hi != acc.mod_lo)
-      kasld_result_sample(KASLD_TYPE_VIRT, REGION_MODULE_BAND, acc.mod_hi, NULL,
-                          CONF_PARSED);
-  }
+  state_pokes(&acc);
   return 0;
 }

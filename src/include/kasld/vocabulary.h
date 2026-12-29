@@ -2173,6 +2173,35 @@ static inline enum kasld_region kasld_addr_classify(unsigned long va) {
   return REGION_UNKNOWN;
 }
 
+/* Classify an address known to be kernel CODE: one the kernel was running at,
+ * or one it patched as an instruction.
+ *
+ * That rules out data in the linear map, which a bare address cannot, so the
+ * linear map sharing the text window does not matter here. It does not rule out
+ * a module, a BPF program or an ftrace trampoline. Those come from the module
+ * band, so the address is the image's own only where the band is out of reach:
+ *
+ *   - below the start of the band (loongarch64, mips32, mips64, ppc64);
+ *   - anywhere in the window, where the whole band lies below it (riscv32);
+ *   - anywhere in the window, where TEXT_WINDOW_EXCLUSIVE says so (x86_64).
+ *     Modules do reach the upper half of that window on a kernel built without
+ *     KASLR, but always above the image, so the lowest of several code
+ *     addresses is an upper bound on the image base whichever it belongs to.
+ *
+ * Everywhere else the answer is REGION_KERNEL_TEXT_BAND. That includes an
+ * address past the END of the band: ppc64 kernels with the hash MMU have placed
+ * modules at 0xd000000000000000, above the band and inside the window. */
+static inline enum kasld_region kasld_addr_classify_code(unsigned long va) {
+  if (!kasld_addr_is_kernel_text(va))
+    return kasld_addr_is_module_band(va) ? REGION_MODULE_BAND : REGION_UNKNOWN;
+  if (TEXT_WINDOW_EXCLUSIVE ||
+      (unsigned long)MODULES_END <= (unsigned long)VIRT_TEXT_PLAUSIBLE_MIN ||
+      kasld_addr_in_window(va, (unsigned long)VIRT_TEXT_PLAUSIBLE_MIN,
+                           (unsigned long)MODULES_START))
+    return REGION_KERNEL_TEXT;
+  return REGION_KERNEL_TEXT_BAND;
+}
+
 static inline char kasld_type_wire(enum kasld_addr_type t) {
   switch (t) {
   case KASLD_TYPE_PHYS:

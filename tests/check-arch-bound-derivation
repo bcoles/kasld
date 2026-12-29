@@ -188,7 +188,7 @@ fi
 HELPER_PHASE="kasld_floor_virt_text_bound kasld_ceil_virt_text_bound
 kasld_floor_text_base kasld_ceil_text_base"
 HELPER_FILTER="kasld_addr_is_kernel_text kasld_addr_is_directmap
-kasld_perf_min_cb"
+kasld_addr_classify_code kasld_perf_min_cb"
 #   arch_default_text_base  returns the architecture's compile-time text base.
 #                           Its callers place that value, so they are reviewed
 #                           below like any other derivation.

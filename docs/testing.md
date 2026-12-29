@@ -517,8 +517,9 @@ directions.
 
 **`check-text-provenance`** — A component may claim `REGION_KERNEL_TEXT` in the
 sound band only where its *source* establishes image membership; where the
-region rests on a range test it must come from `kasld_addr_classify()`, which
-returns `REGION_KERNEL_TEXT_BAND` wherever the windows are not exclusive. The
+region rests on a range test it must come from `kasld_addr_classify()`, or from
+`kasld_addr_classify_code()` for an address known to be code, which return
+`REGION_KERNEL_TEXT_BAND` wherever the windows are not exclusive. The
 text window is the KASLR-*admissible* range, not the image's extent, so on most
 architectures it contains the linear map, the module band, or both —
 `[0x40000000, 0xf0000000]` on ppc32/arm32/x86_32, and beginning at
@@ -972,7 +973,7 @@ elsewhere, such as a self-built qemu in a non-standard prefix.
 make test-cross        # or: tests/test-cross
 ```
 
-Compiles thirty-one suites — `test_engine`, `test_engine_integration`,
+Compiles thirty-two suites — `test_engine`, `test_engine_integration`,
 `test_resolve`, `test_estimate`, `test_report`, `test_kasld`, `test_render`,
 `test_addr_parse`, `test_target_model`, `test_proc_kallsyms`,
 `test_sysfs_devicetree_memory`, `test_sysfs_memory_blocks`,
@@ -981,11 +982,11 @@ Compiles thirty-one suites — `test_engine`, `test_engine_integration`,
 `test_dmesg_mem_sizes`, `test_dmesg_efi_memmap`, `test_align`, `test_evidence`,
 `test_meminfo_facts`, `test_dmesg_backtrace`, `test_dmesg_layout`,
 `test_firmware_memmap`, `test_keyring_index_order`, `test_sysfs_parsers`,
-`test_boot_params_e820` and `test_dmesg_free_reserved_area` — with each cross
-toolchain and runs them under qemu-user, so arch-gated rule bodies
-(`#if defined(__aarch64__)` …) execute on their own architecture instead of
-compiling to no-ops on the host. The engine tests are pure, syscall-free C, so
-this is sound under emulation.
+`test_boot_params_e820`, `test_dmesg_free_reserved_area` and
+`test_perf_code_address` — with each cross toolchain and runs them under
+qemu-user, so arch-gated rule bodies (`#if defined(__aarch64__)` …) execute on
+their own architecture instead of compiling to no-ops on the host. The engine
+tests are pure, syscall-free C, so this is sound under emulation.
 
 `test_report` is here for a variant of the same reason. Its assertions are about
 the report model rather than a rule, but several of the model's rules are stated

@@ -87,10 +87,8 @@ kernel_notes_buildid
 mali_timeline
 page_size
 perf_amd_branch_user
-perf_event_open
 perf_ksymbol_leak
 perf_lbr_sampling
-perf_text_poke_leak
 pppd_kallsyms
 proc_pid_syscall
 proc_stat_wchan

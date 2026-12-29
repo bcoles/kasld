@@ -77,11 +77,11 @@ bpf_verifier_ksym.c              ksym resolved through the uname-keyed table
 kernfs_ns_hash.c                 &init_net, the salt of the net-tagged sysfs hashes
 dmesg_android_ion_snapshot.c     the last_ion_buf symbol's address
 dmesg_mmu_idmap.c                virt_to_phys(__idmap_text), a named section
-# An instruction address: whatever executed was text.
-perf_event_open.c                sampled kernel instruction pointer
+# An instruction address. The two branch readers build on x86_64 alone, whose
+# text window is the image's; a reader that builds elsewhere takes the region
+# from kasld_addr_classify_code(), since the kernel runs module code too.
 perf_lbr_sampling.c              LBR kernel branch addresses
 perf_amd_branch_user.c           AMD branch-from kernel .text (SYSRET/ERET)
-perf_text_poke_leak.c            a text_poke target
 dmesg_backtrace.c                call-trace frames named as the kernel's own
 dmesg_ex_handler_msr.c           the faulting instruction's address
 qemu_tcg_iret.c                  an exception handler's return address
@@ -91,7 +91,7 @@ proc_kcore.c                     the text segment's ELF program header
 ptdump_kernel_page_tables.c      first mapped run of the high kernel mapping = _text
 sysfs_kernel_notes_xen.c         XEN_ELFNOTE_ENTRY, the entry point
 dmesg_riscv_relocation.c         the relocated base the kernel printed
-tracefs_printk_formats.c         format strings, in the image's rodata
+tracefs_printk_formats.c         the entries down to the name of the RCU flavour
 tracefs_available_filter_addrs.c fentry call sites, interior kernel text
 # Declines unless the value lands in the image; pre-3.10 IDT layout only.
 sidt.c                           an IDT handler entry inside the image
@@ -173,9 +173,10 @@ if [ "$bad" -ne 0 ]; then
   echo "and on most arches it contains the linear map and the module band. A"
   echo "component that decides the region by range test must take it from"
   echo "kasld_addr_classify(), which returns REGION_KERNEL_TEXT_BAND where the"
-  echo "windows are not exclusive. A component whose SOURCE establishes image"
-  echo "membership — a named symbol, an instruction address, an ELF phdr —"
-  echo "belongs on the allowlist above, with the reason on its line."
+  echo "windows are not exclusive, or from kasld_addr_classify_code() where the"
+  echo "address is known to be code. A component whose SOURCE establishes image"
+  echo "membership — a named symbol, an ELF phdr — belongs on the allowlist above,"
+  echo "with the reason on its line."
   exit 1
 fi
 

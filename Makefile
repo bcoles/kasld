@@ -1022,6 +1022,13 @@ $(TEST_FREED_BIN): $(TEST_DIR)/test_dmesg_free_reserved_area.c $(SRC_DIR)/compon
 	$(call ccv,CCLD,$@)
 	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_dmesg_free_reserved_area.c -o $@
 
+# The perf readers that report a code address: #includes both components (mains
+# renamed), driven over a ring built by the test.
+TEST_PERFCODE_BIN := $(TEST_OBJ_DIR)/test_perf_code_address
+$(TEST_PERFCODE_BIN): $(TEST_DIR)/test_perf_code_address.c $(SRC_DIR)/components/perf_event_open.c $(SRC_DIR)/components/perf_text_poke_leak.c $(HDRS) | $(TEST_OBJ_DIR)
+	$(call ccv,CCLD,$@)
+	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_perf_code_address.c -o $@
+
 # boot_config provenance: #includes the component (main renamed), driven over a
 # staged KASLD_SYSROOT to assert keyed configs stay CONF_PARSED while the
 # unkeyed /boot/config is demoted to CONF_HEURISTIC (and never shadows a keyed).
@@ -1370,7 +1377,7 @@ TEST_ALL_BINS := $(TEST_BIN) \
   $(TEST_RESOLVE_BIN) \
   $(TEST_DMESG_BIN) \
   $(TEST_BACKTRACE_BIN) \
-  $(TEST_FREED_BIN) \
+  $(TEST_FREED_BIN) $(TEST_PERFCODE_BIN) \
   $(TEST_BOOTCFG_BIN) \
   $(TEST_PROCCFG_BIN) \
   $(TEST_KASLRDIS_BIN) \

@@ -129,8 +129,7 @@ Three regions come in pairs — `KERNEL_TEXT` / `KERNEL_TEXT_BAND`, `MODULE` /
 records **how the component knows**, not how confident it is:
 
 - The bare constant asserts the *source* established membership: a resolved
-  symbol, a sampled instruction pointer, an ELF program header, a slab pointer,
-  a `/proc/iomem` line.
+  symbol, an ELF program header, a slab pointer, a `/proc/iomem` line.
 - The `_BAND` constant says only that the value landed inside the region's
   address window.
 
@@ -147,8 +146,11 @@ window.
 Emit the `_BAND` form whenever the address came from a range test, and whenever
 in doubt: it is the weaker, always-safe tag. Where a component holds a bare
 pointer and wants it classified, call `kasld_addr_classify()`, which returns the
-`_BAND` form wherever the windows are not exclusive. `tests/check-text-provenance`
-enforces this for text claims at or above the sound floor.
+`_BAND` form wherever the windows are not exclusive. A sampled instruction
+pointer is known to be code but not whose, since the kernel runs module code
+too: call `kasld_addr_classify_code()`, which keeps the bare constant where no
+module can be in the text window. `tests/check-text-provenance` enforces this for
+text claims at or above the sound floor.
 
 ### Confidence
 

@@ -667,34 +667,126 @@ static void test_devicetree_reserved_memory(void) {
 #undef RMB
 }
 
-/* --- tracefs printk_formats: "0x<addr> : \"<fmt>\"" lines. The address is a
- * bare 0x%lx (no kptr_restrict gate). Kernel-text addresses are emitted as
- * interior witnesses; userspace addresses are skipped. Lowest+highest only. */
-static void test_tracefs_printk_formats(void) {
-  const unsigned long lowest = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT + 0x40;
-  const unsigned long highest = lowest + 0x234520;
-  const unsigned long user = 0x10000;
-  char table[256], want[96];
+/* --- tracefs printk_formats: "0x<addr> : \"<fmt>\"" lines, with a bare 0x%lx
+ * (no kptr_restrict gate). The kernel prints its own entries first and the
+ * modules' after them, and a module's is a heap address. The name of the RCU
+ * flavour is one of the kernel's own, so the lines down to it are in the image.
+ */
+#define PRINTK_LOW ((unsigned long)KERNEL_VIRT_TEXT_DEFAULT + 0x200040ul)
+#define PRINTK_HIGH (PRINTK_LOW + 0x234520ul)
 
-  snprintf(table, sizeof(table),
-           "0x%lx : \"alloc %%d bytes\\n\"\n"
-           "0x%lx : \"hello %%s\\n\"\n",
-           lowest, highest);
-  /* Only where the kernel's addresses start above user space. */
-  if ((unsigned long)KERNEL_VIRT_VAS_START > user)
-    snprintf(table + strlen(table), sizeof(table) - strlen(table),
-             "0x%lx : \"userspace bogus\\n\"\n", user);
+/* What an entry that nothing identifies is stated as. On x86_64 the text window
+ * holds no heap, so an address there needs no name. */
+#if defined(__x86_64__)
+#define PRINTK_UNNAMED "kernel_text"
+#else
+#define PRINTK_UNNAMED "kernel_text_band"
+#endif
+
+static int printk_status;
+static int printk_run_status(void) {
+  printk_status = printk_run();
+  return printk_status;
+}
+
+static void run_printk(const char *table) {
   stage_text("/sys/kernel/tracing/printk_formats", table);
-  run_capture(printk_run);
-  snprintf(want, sizeof(want),
-           "V kernel_text:printk_fmt pos=interior conf=parsed sample=0x%lx\n",
-           lowest);
-  TH_CHECK(strstr(cap, want) != NULL);
-  snprintf(want, sizeof(want),
-           "V kernel_text:printk_fmt pos=interior conf=parsed sample=0x%lx\n",
-           highest);
-  TH_CHECK(strstr(cap, want) != NULL);
-  TH_CHECK(strstr(cap, "sample=0x10000\n") == NULL); /* user skipped */
+  run_capture(printk_run_status);
+}
+
+/* True if the run stated exactly `lo` and `hi` as `region`. */
+static int printk_stated(const char *region, unsigned long lo,
+                         unsigned long hi) {
+  char want[192];
+  int n = snprintf(want, sizeof(want),
+                   "V %s:printk_fmt pos=interior conf=parsed sample=0x%lx\n",
+                   region, lo);
+  if (hi != lo)
+    snprintf(want + n, sizeof(want) - (size_t)n,
+             "V %s:printk_fmt pos=interior conf=parsed sample=0x%lx\n", region,
+             hi);
+  return strcmp(cap, want) == 0;
+}
+
+static void test_tracefs_printk_formats(void) {
+  static const char *const names[] = {"rcu_sched", "rcu_preempt", "rcu_bh"};
+  char table[512];
+  for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+    snprintf(table, sizeof(table),
+             "0x%lx : \"alloc %%d bytes\\n\"\n"
+             "0x%lx : \"Start\"\n"
+             "0x%lx : \"%s\"\n",
+             PRINTK_LOW + 0x100, PRINTK_LOW, PRINTK_HIGH, names[i]);
+    run_printk(table);
+    TH_CHECK(printk_stated("kernel_text", PRINTK_LOW, PRINTK_HIGH));
+    TH_CHECK(printk_status == 0);
+  }
+}
+
+/* What follows the last RCU name may be a module's, wherever it points. */
+static void test_tracefs_printk_formats_modules(void) {
+  char table[512];
+  snprintf(table, sizeof(table),
+           "0x%lx : \"rcu_sched\"\n"
+           "0x%lx : \"End\"\n"
+           "0x%lx : \"rcu_bh\"\n"
+           "0x%lx : \"module: rcu_sched\\n\"\n"
+           "0x%lx : \"module %%s\\n\"\n",
+           PRINTK_LOW + 0x40, PRINTK_LOW, PRINTK_HIGH, PRINTK_LOW - 0x100000,
+           PRINTK_HIGH + 0x100000);
+  run_printk(table);
+#if defined(__x86_64__)
+  TH_CHECK(printk_stated("kernel_text", PRINTK_LOW - 0x100000,
+                         PRINTK_HIGH + 0x100000));
+#else
+  TH_CHECK(printk_stated("kernel_text", PRINTK_LOW, PRINTK_HIGH));
+#endif
+}
+
+/* Without the name nothing says whose the entries are. A string that contains
+ * the name, or that it contains, is not the name. */
+static void test_tracefs_printk_formats_unnamed(void) {
+  static const char *const strings[] = {"rcu_sched\\n", "rcu_schedule", "rcu",
+                                        "x rcu_preempt", ""};
+  char table[512];
+  for (size_t i = 0; i < sizeof(strings) / sizeof(strings[0]); i++) {
+    snprintf(table, sizeof(table), "0x%lx : \"hello\"\n0x%lx : \"%s\"\n",
+             PRINTK_HIGH, PRINTK_LOW, strings[i]);
+    run_printk(table);
+    TH_CHECK(printk_stated(PRINTK_UNNAMED, PRINTK_LOW, PRINTK_HIGH));
+  }
+}
+
+/* An address outside the text window is not the image's, whatever it is listed
+ * with, and a table with nothing else states nothing. */
+static void test_tracefs_printk_formats_outside(void) {
+  char table[512];
+  if ((unsigned long)VIRT_TEXT_PLAUSIBLE_MIN > 0x10000ul) {
+    snprintf(table, sizeof(table), "0x10000 : \"low\"\n0x%lx : \"rcu_sched\"\n",
+             PRINTK_LOW);
+    run_printk(table);
+    TH_CHECK(printk_stated("kernel_text", PRINTK_LOW, PRINTK_LOW));
+
+    run_printk("0x10000 : \"low\"\n0x10000 : \"rcu_sched\"\n");
+    TH_CHECK(cap[0] == '\0');
+    TH_CHECK(printk_status == KASLD_EXIT_UNAVAILABLE);
+  }
+  run_printk("");
+  TH_CHECK(cap[0] == '\0');
+  TH_CHECK(printk_status == KASLD_EXIT_UNAVAILABLE);
+}
+
+/* A format longer than any buffer is one line, so an address inside its text is
+ * not read as an entry. */
+static void test_tracefs_printk_formats_long_line(void) {
+  static char table[8192];
+  size_t n = (size_t)snprintf(table, sizeof(table), "0x%lx : \"", PRINTK_HIGH);
+  while (n < 5000)
+    n += (size_t)snprintf(table + n, sizeof(table) - n, "0x%lx : ", PRINTK_LOW);
+  snprintf(table + n, sizeof(table) - n, "\"\n0x%lx : \"rcu_sched\"\n",
+           PRINTK_HIGH + 0x10);
+  run_printk(table);
+  TH_CHECK(printk_stated("kernel_text", PRINTK_HIGH, PRINTK_HIGH + 0x10));
 }
 
 /* --- PCI BARs: /sys/bus/pci/devices/<BDF>/resource — "start end flags" per
@@ -777,5 +869,9 @@ int main(void) {
   RUN(test_pci_resource_per_bar);
   RUN(test_pci_resource_skips_dead_windows);
   RUN(test_tracefs_printk_formats);
+  RUN(test_tracefs_printk_formats_modules);
+  RUN(test_tracefs_printk_formats_unnamed);
+  RUN(test_tracefs_printk_formats_outside);
+  RUN(test_tracefs_printk_formats_long_line);
   return TEST_DONE();
 }

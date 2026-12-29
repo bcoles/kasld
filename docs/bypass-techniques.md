@@ -241,7 +241,7 @@ The following KASLD components read from debugfs:
 The ftrace tracing interface (tracefs, `/sys/kernel/tracing`, historically mounted under debugfs) also exposes kernel text addresses:
 
 * [tracefs_available_filter_addrs.c](../src/components/tracefs_available_filter_addrs.c) — kernel text (and module) virtual addresses from `/sys/kernel/tracing/available_filter_functions_addrs` (independent of `kptr_restrict`)
-* [tracefs_printk_formats.c](../src/components/tracefs_printk_formats.c) — kernel text/rodata virtual addresses from the format strings at `/sys/kernel/tracing/printk_formats`
+* [tracefs_printk_formats.c](../src/components/tracefs_printk_formats.c) — kernel image virtual addresses from the format strings at `/sys/kernel/tracing/printk_formats`; the strings of loaded modules are listed after the kernel's own, at heap addresses, and are left out
 
 ### Procfs and sysfs
 
@@ -445,11 +445,11 @@ never involved. The attack surface exists entirely within the emulation layer.
 
 The following KASLD components exploit syscall and interface leaks:
 
-* [perf_event_open.c](../src/components/perf_event_open.c) — samples kernel instruction pointer addresses via `perf_event_open()` (requires `kernel.perf_event_paranoid < 2`)
+* [perf_event_open.c](../src/components/perf_event_open.c) — samples kernel instruction pointer addresses via `perf_event_open()`; where modules share the kernel's address window a sample may be a module's, and narrows the likely range only (requires `kernel.perf_event_paranoid < 2`)
 * [perf_ksymbol_leak.c](../src/components/perf_ksymbol_leak.c) — BPF JIT / kprobe / ftrace trampoline addresses from `PERF_RECORD_KSYMBOL` records via `perf_event_open()` (requires `kernel.perf_event_paranoid <= 0` or `CAP_PERFMON`)
 * [perf_lbr_sampling.c](../src/components/perf_lbr_sampling.c) — kernel branch addresses via Last Branch Record sampling through `perf_event_open()` (requires `kernel.perf_event_paranoid <= 1` or `CAP_PERFMON`)
 * [perf_amd_branch_user.c](../src/components/perf_amd_branch_user.c) — kernel `.text` addresses via an AMD branch-record filter bug: a user-only (`PERF_SAMPLE_BRANCH_USER`) request still captures kernel branches, so it leaks even at the default `kernel.perf_event_paranoid=2` when sampling one's own process
-* [perf_text_poke_leak.c](../src/components/perf_text_poke_leak.c) — core-kernel `.text` addresses from `PERF_RECORD_TEXT_POKE` side-band records (live-patch, jump-label, ftrace, and kprobe rewrites); the component forces the patching itself by toggling a refcounted static key (requires `kernel.perf_event_paranoid <= 0` or `CAP_PERFMON`)
+* [perf_text_poke_leak.c](../src/components/perf_text_poke_leak.c) — kernel `.text` addresses from `PERF_RECORD_TEXT_POKE` side-band records (live-patch, jump-label, ftrace, and kprobe rewrites); the component forces the patching itself by toggling a refcounted static key (requires `kernel.perf_event_paranoid <= 0` or `CAP_PERFMON`)
 * [bpf_verifier_log.c](../src/components/bpf_verifier_log.c) — a kernel heap address (direct-map band) from unmasked pointers in the BPF verifier log (requires `kernel.unprivileged_bpf_disabled=0`, or `CAP_BPF`)
 * [bpf_verifier_ksym.c](../src/components/bpf_verifier_ksym.c) — kernel `.text` addresses from `BPF_PSEUDO_BTF_ID` ldimm64 immediates, resolved against BTF from `/sys/kernel/btf/vmlinux`: the verifier writes each symbol's `kallsyms` address into the instruction before any capability gate, and it is read back from the verifier log or, where the log is masked, from the xlated instruction dump returned by `BPF_OBJ_GET_INFO_BY_FD` (requires `kernel.unprivileged_bpf_disabled=0`, or `CAP_BPF`; the xlated dump requires init-ns `CAP_BPF`; verifier log masked in v7.2, xlated dump gated behind `CAP_PERFMON` in v7.4)
 * [alsa_seq_ext_ptr.c](../src/components/alsa_seq_ext_ptr.c) — a kernel heap address (direct-map band) from an ALSA sequencer variable-length event echoed back through `/dev/snd/seq` (unprivileged with `audio`-group device access; independent of `kptr_restrict`; present in every kernel in git history, fixed in v7.2)
