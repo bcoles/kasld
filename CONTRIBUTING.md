@@ -411,10 +411,11 @@ an address, emit one tagged result — is the one most components share.
 #include <stdlib.h>
 #include <string.h>
 
-/* dmesg_search() invokes this for every log line containing "Freeing".
+/* dmesg_search() invokes this for every log line about "unused kernel" memory.
  * Old kernels print:
  *   Freeing unused kernel memory: 1476K (ffffffff81f41000 - ffffffff820b2000)
- * The address inside the parentheses lies within the kernel image. */
+ * The name is what places the address inside the kernel image: the same message
+ * reports the initrd, which is not in it. */
 static int on_match(const char *line, void *ctx) {
   (void)ctx;
   const char *paren = strchr(line, '(');
@@ -429,11 +430,11 @@ static int on_match(const char *line, void *ctx) {
    * the value is parsed from a structured log line: pos=interior, conf=parsed. */
   kasld_result_sample(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, addr, NULL,
                       CONF_PARSED);
-  return 1; /* keep scanning for further "Freeing" lines */
+  return 1; /* keep scanning for further lines */
 }
 
 int main(void) {
-  if (dmesg_search("Freeing ", on_match, NULL) < 0)
+  if (dmesg_search("Freeing unused kernel memory", on_match, NULL) < 0)
     return KASLD_EXIT_NOPERM; /* dmesg_restrict blocked the read */
   return 0;
 }
@@ -454,10 +455,10 @@ V kernel_image pos=interior conf=parsed sample=0xffffffff81f41000
 
 That single `V …` line is the component's entire contract with the engine — the
 orchestrator reads it from stdout and the rest is automatic. KASLD ships a
-fuller version of this technique as `dmesg_free_reserved_area.c`, which
-additionally classifies the address by range and derives the physical address on
-coupled architectures. To see this exact result flow through a rule, the engine,
-and the rendered output, follow [the end-to-end
+fuller version of this technique as `dmesg_free_reserved_area.c`, which reads
+every name the message carries, and allows for the architectures where a kernel
+prints the direct-map address of the memory it freed. To see this exact result
+flow through a rule, the engine, and the rendered output, follow [the end-to-end
 walkthrough](docs/architecture.md#a-leak-from-end-to-end).
 
 Components that leak a physical address with a known extent (e.g. a

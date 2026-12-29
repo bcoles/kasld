@@ -73,23 +73,58 @@ KASLD_META("method:parsed\n"
            "fallback:/var/log/dmesg\n"
            "patch:v4.10\n");
 
+/* The pieces of the kernel image a kernel frees once it has booted: the init
+ * section and the gaps around .rodata, two tables of instruction patches, and
+ * the arm32 code copied to tightly coupled memory. */
+static const char *const image_names[] = {
+    "unused kernel",
+    "SMP alternatives",
+    "alternatives",
+    "TCM link",
+};
+
+static int name_is(const char *name, size_t len, const char *want) {
+  return len == strlen(want) && strncmp(name, want, len) == 0;
+}
+
+/* The region a freed range belongs to. The text window alone does not say: on
+ * most architectures it also holds the linear map, where the initrd is, and an
+ * initrd taken for the image bounds the image base by an unrelated address.
+ *
+ * Nor does the name alone, for a piece of the image. Some kernels print the
+ * address of its alias in the linear map: arm64 for the init section, x86_64
+ * for the gaps around .rodata. That is the image's own address where the image
+ * is part of the linear map, and lies outside the window on x86_64. Elsewhere
+ * the alias can lie in the window too, far from the image, so the address may
+ * be either. */
+static enum kasld_region freed_region(const char *name, size_t len,
+                                      unsigned long addr) {
+  if (name_is(name, len, "initrd"))
+    return REGION_INITRD;
+  if (!kasld_addr_is_kernel_text(addr))
+    return REGION_DIRECTMAP;
+  if (TEXT_TRACKS_DIRECTMAP || TEXT_WINDOW_EXCLUSIVE)
+    for (size_t i = 0; i < sizeof(image_names) / sizeof(image_names[0]); i++)
+      if (name_is(name, len, image_names[i]))
+        return REGION_KERNEL_IMAGE;
+  return REGION_KERNEL_TEXT_BAND;
+}
+
 /* Parse a "Freeing <name> memory: <size>K (<start> - <end>)" line.
  * Emits a kasld_result_sample() for the start address. Returns 1 on success. */
 static int on_match(const char *line, void *ctx) {
   (void)ctx;
-  const char *name_start;
+  const char *name;
   const char *name_end;
   const char *paren;
   unsigned long addr;
-  enum kasld_region region;
-  size_t name_len;
 
-  name_start = strstr(line, "Freeing ");
-  if (name_start == NULL)
+  name = strstr(line, "Freeing ");
+  if (name == NULL)
     return 1;
-  name_start += 8; /* skip "Freeing " */
+  name += 8; /* skip "Freeing " */
 
-  name_end = strstr(name_start, " memory:");
+  name_end = strstr(name, " memory:");
   if (name_end == NULL)
     return 1;
 
@@ -103,24 +138,10 @@ static int on_match(const char *line, void *ctx) {
   if (!kasld_addr_is_kernel_vas(addr))
     return 1;
 
-  /* free_reserved_area() always prints virtual addresses.
-   * Assign section and region by address range, not by message name:
-   *
-   *   kernel text range  → TEXT / KERNEL_IMAGE
-   *   direct-map range   → DIRECTMAP, with region INITRD for "initrd"
-   *                        messages, DIRECTMAP for everything else */
-  name_len = (size_t)(name_end - name_start);
-
-  if (kasld_addr_is_kernel_text(addr)) {
-    region = REGION_KERNEL_IMAGE;
-  } else {
-    region = (name_len >= 6 && strncmp(name_start, "initrd", 6) == 0)
-                 ? REGION_INITRD
-                 : REGION_DIRECTMAP;
-  }
-
   kasld_found("leaked address: %lx", addr);
-  kasld_result_sample(KASLD_TYPE_VIRT, region, addr, NULL, CONF_PARSED);
+  kasld_result_sample(KASLD_TYPE_VIRT,
+                      freed_region(name, (size_t)(name_end - name), addr), addr,
+                      NULL, CONF_PARSED);
 
   return 1; /* keep scanning for more sections */
 }

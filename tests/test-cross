@@ -272,6 +272,9 @@ run_target() {
            test_dmesg_layout test_firmware_memmap test_keyring_index_order; do
     compile_obj "$ROOT/tests/$t.c" "$obj/$t.o" || { echo fail >"$st"; return; }
   done
+  # The name of a freed range decides what it is, and what a piece of the image
+  # may claim depends on whether the image is part of the linear map.
+  compile_obj "$ROOT/tests/test_dmesg_free_reserved_area.c" "$obj/test_dmesg_free_reserved_area.o" || { echo fail >"$st"; return; }
   # The readers of physical addresses are each given one above 4 GiB, which a
   # 64-bit build states and a 32-bit one must not: its low half is the address
   # of something else.
@@ -297,7 +300,8 @@ run_target() {
            test_proc_iomem_kernel test_kernel_image test_dmesg_mem_sizes \
            test_dmesg_efi_memmap test_align test_meminfo_facts \
            test_dmesg_backtrace test_dmesg_layout test_firmware_memmap \
-           test_keyring_index_order test_sysfs_parsers test_boot_params_e820; do
+           test_keyring_index_order test_sysfs_parsers test_boot_params_e820 \
+           test_dmesg_free_reserved_area; do
     link_bin "$d/$t" "$obj/$t.o" || { echo fail >"$st"; return; }
   done
   ok=1
@@ -309,13 +313,14 @@ run_target() {
            test_proc_iomem_kernel test_kernel_image test_dmesg_mem_sizes \
            test_dmesg_efi_memmap test_align test_evidence test_meminfo_facts \
            test_dmesg_backtrace test_dmesg_layout test_firmware_memmap \
-           test_keyring_index_order test_sysfs_parsers test_boot_params_e820; do
+           test_keyring_index_order test_sysfs_parsers test_boot_params_e820 \
+           test_dmesg_free_reserved_area; do
     if ! "$qemu" "$d/$t" >/dev/null 2>"$d/$t.run"; then
       printf 'FAIL  %-30s (%s under qemu)\n' "$triple" "$t"; tail -3 "$d/$t.run" | sed 's/^/      /'; ok=0
     fi
   done
   if [ "$ok" = 1 ]; then
-    printf 'PASS  %-30s engine + integration + resolve + estimate + report + kasld + render + addr_parse + target_model + proc_kallsyms + sysfs_devicetree_memory + sysfs_memory_blocks + proc_zoneinfo + arm64_no_seed + riscv64_no_seed + kcore + alsa_seq_ext_ptr + proc_iomem_kernel + kernel_image + dmesg_mem_sizes + dmesg_efi_memmap + align + evidence + meminfo_facts + dmesg_backtrace + dmesg_layout + firmware_memmap + keyring_index_order + sysfs_parsers + boot_params_e820\n' "$triple"; echo pass >"$st"
+    printf 'PASS  %-30s engine + integration + resolve + estimate + report + kasld + render + addr_parse + target_model + proc_kallsyms + sysfs_devicetree_memory + sysfs_memory_blocks + proc_zoneinfo + arm64_no_seed + riscv64_no_seed + kcore + alsa_seq_ext_ptr + proc_iomem_kernel + kernel_image + dmesg_mem_sizes + dmesg_efi_memmap + align + evidence + meminfo_facts + dmesg_backtrace + dmesg_layout + firmware_memmap + keyring_index_order + sysfs_parsers + boot_params_e820 + dmesg_free_reserved_area\n' "$triple"; echo pass >"$st"
   else
     echo fail >"$st"
   fi

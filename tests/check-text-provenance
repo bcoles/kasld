@@ -103,7 +103,7 @@ proc_net_sock_ptr.c              a struct sock, from a slab cache
 # The kernel's own account of where its image is.
 proc_iomem_kernel.c              the "Kernel code" iomem label
 dmesg_mem_init_kernel_layout.c   the kernel's own layout dump
-dmesg_free_reserved_area.c       the init-memory range it freed
+dmesg_free_reserved_area.c       the name of the range it freed
 sysfs_devicetree_kernel_end.c    linux,kernel-end from firmware
 dmesg_reserved_mem_opensbi.c     the OpenSBI M-mode reservation
 # Module band tested FIRST, then the image. The second branch is reachable only

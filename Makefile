@@ -1015,6 +1015,13 @@ $(TEST_BACKTRACE_BIN): $(TEST_DIR)/test_dmesg_backtrace.c $(SRC_DIR)/components/
 	$(call ccv,CCLD,$@)
 	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_dmesg_backtrace.c -o $@
 
+# dmesg_free_reserved_area region choice: #includes the component (main
+# renamed), driven over a staged KASLD_SYSROOT /var/log/dmesg.
+TEST_FREED_BIN := $(TEST_OBJ_DIR)/test_dmesg_free_reserved_area
+$(TEST_FREED_BIN): $(TEST_DIR)/test_dmesg_free_reserved_area.c $(SRC_DIR)/components/dmesg_free_reserved_area.c $(HDRS) | $(TEST_OBJ_DIR)
+	$(call ccv,CCLD,$@)
+	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_dmesg_free_reserved_area.c -o $@
+
 # boot_config provenance: #includes the component (main renamed), driven over a
 # staged KASLD_SYSROOT to assert keyed configs stay CONF_PARSED while the
 # unkeyed /boot/config is demoted to CONF_HEURISTIC (and never shadows a keyed).
@@ -1363,6 +1370,7 @@ TEST_ALL_BINS := $(TEST_BIN) \
   $(TEST_RESOLVE_BIN) \
   $(TEST_DMESG_BIN) \
   $(TEST_BACKTRACE_BIN) \
+  $(TEST_FREED_BIN) \
   $(TEST_BOOTCFG_BIN) \
   $(TEST_PROCCFG_BIN) \
   $(TEST_KASLRDIS_BIN) \
