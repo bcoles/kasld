@@ -973,7 +973,7 @@ elsewhere, such as a self-built qemu in a non-standard prefix.
 make test-cross        # or: tests/test-cross
 ```
 
-Compiles thirty-three suites — `test_engine`, `test_engine_integration`,
+Compiles thirty-four suites — `test_engine`, `test_engine_integration`,
 `test_resolve`, `test_estimate`, `test_report`, `test_kasld`, `test_render`,
 `test_addr_parse`, `test_target_model`, `test_proc_kallsyms`,
 `test_sysfs_devicetree_memory`, `test_sysfs_memory_blocks`,
@@ -983,8 +983,8 @@ Compiles thirty-three suites — `test_engine`, `test_engine_integration`,
 `test_meminfo_facts`, `test_dmesg_backtrace`, `test_dmesg_layout`,
 `test_firmware_memmap`, `test_keyring_index_order`, `test_sysfs_parsers`,
 `test_boot_params_e820`, `test_dmesg_free_reserved_area`,
-`test_perf_code_address` and `test_zfs_dbgmsg` — with each cross toolchain and
-runs them under qemu-user, so arch-gated rule bodies
+`test_perf_code_address`, `test_zfs_dbgmsg` and `test_proc_stat_wchan` — with
+each cross toolchain and runs them under qemu-user, so arch-gated rule bodies
 (`#if defined(__aarch64__)` …) execute on their own architecture instead of
 compiling to no-ops on the host. The engine tests are pure, syscall-free C, so
 this is sound under emulation.

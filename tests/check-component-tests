@@ -91,7 +91,6 @@ perf_ksymbol_leak
 perf_lbr_sampling
 pppd_kallsyms
 proc_pid_syscall
-proc_stat_wchan
 qemu_tcg_iret
 sidt
 sysfs_devicetree_memory_limit

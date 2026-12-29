@@ -85,7 +85,6 @@ perf_amd_branch_user.c           AMD branch-from kernel .text (SYSRET/ERET)
 dmesg_backtrace.c                call-trace frames named as the kernel's own
 dmesg_ex_handler_msr.c           the faulting instruction's address
 qemu_tcg_iret.c                  an exception handler's return address
-proc_stat_wchan.c                the function the task sleeps in
 # A structure the kernel published as the image itself.
 proc_kcore.c                     the text segment's ELF program header
 ptdump_kernel_page_tables.c      first mapped run of the high kernel mapping = _text

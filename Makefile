@@ -1157,6 +1157,11 @@ $(TEST_ZFSDBG_BIN): $(TEST_DIR)/test_zfs_dbgmsg.c $(SRC_DIR)/components/zfs_dbgm
 	$(call ccv,CCLD,$@)
 	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_zfs_dbgmsg.c -o $@
 
+TEST_WCHAN_BIN := $(TEST_OBJ_DIR)/test_proc_stat_wchan
+$(TEST_WCHAN_BIN): $(TEST_DIR)/test_proc_stat_wchan.c $(SRC_DIR)/components/proc_stat_wchan.c $(HDRS) | $(TEST_OBJ_DIR)
+	$(call ccv,CCLD,$@)
+	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_proc_stat_wchan.c -o $@
+
 TEST_FWMEMMAP_BIN := $(TEST_OBJ_DIR)/test_sysfs_firmware_memmap
 $(TEST_FWMEMMAP_BIN): $(TEST_DIR)/test_sysfs_firmware_memmap.c $(SRC_DIR)/components/sysfs_firmware_memmap.c $(HDRS) | $(TEST_OBJ_DIR)
 	$(call ccv,CCLD,$@)
@@ -1406,6 +1411,7 @@ TEST_ALL_BINS := $(TEST_BIN) \
   $(TEST_IOMEM_BIN) \
   $(TEST_UIO_MAP_BIN) \
   $(TEST_ZFSDBG_BIN) \
+  $(TEST_WCHAN_BIN) \
   $(TEST_FWMEMMAP_BIN) \
   $(TEST_ZONEINFO_BIN) \
   $(TEST_META_ELF_BIN) \
