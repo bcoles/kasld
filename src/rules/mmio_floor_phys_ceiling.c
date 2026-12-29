@@ -49,7 +49,7 @@ int rule_mmio_floor_phys_ceiling(const struct evidence_set *ev,
     const struct observation *o = &ev->obs[i];
     if (!o->valid || o->value_kind != OBS_ADDRESS)
       continue;
-    if (o->eff_type != KASLD_TYPE_PHYS || !is_phys_dram_region(o->eff_region))
+    if (o->type != KASLD_TYPE_PHYS || !is_phys_dram_region(o->region))
       continue;
     if (!HAS_LO(o))
       continue;
@@ -70,7 +70,7 @@ int rule_mmio_floor_phys_ceiling(const struct evidence_set *ev,
     const struct observation *o = &ev->obs[i];
     if (!o->valid || o->value_kind != OBS_ADDRESS)
       continue;
-    if (o->eff_type != KASLD_TYPE_PHYS || !is_mmio_region(o->eff_region))
+    if (o->type != KASLD_TYPE_PHYS || !is_mmio_region(o->region))
       continue;
     if (!HAS_LO(o) || o->lo <= dram_floor)
       continue;

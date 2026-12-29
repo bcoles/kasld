@@ -2,7 +2,8 @@
 //
 // Inference engine: the fixpoint loop that turns evidence into estimates.
 //
-//   evidence_resolve (apply curation verdicts)
+//   repeat until no curation rule adds a verdict (or round cap):
+//     run every curation rule over the evidence and apply its verdicts
 //   repeat:
 //     regenerate constraints by running every rule over (evidence, estimates)
 //     resolve each quantity's estimate from the full constraint set
@@ -59,7 +60,8 @@ typedef int (*rule_fn)(const struct evidence_set *ev,
  * constraint rule consumes them; this is what keeps the append-only constraint
  * store from retaining a claim derived from a later-invalidated observation.
  * Pure: no mutation. The engine dedups verdicts and applies them via
- * evidence_resolve() before the constraint rules run each pass. */
+ * evidence_resolve(), repeating until no rule adds one, before any constraint
+ * rule runs. */
 typedef int (*verdict_fn)(const struct evidence_set *ev, struct verdict *out,
                           int out_max);
 
@@ -101,20 +103,22 @@ struct engine {
    */
   uint32_t conflicts[Q__COUNT][ESTIMATE_MAX_CONFLICTS];
   int n_conflicts[Q__COUNT];
-  /* Bitmap of engine_saturation flags. Diagnostic only; resolved estimates are
-   * correct under truncation (the resolver sorts by confidence/lineage before
-   * the greedy meet — see estimate.c). */
+  /* Bitmap of engine_saturation flags. Nothing reads it while resolving. What
+   * a full store does to the estimates depends on the flag: see
+   * enum engine_saturation. */
   uint32_t saturation;
 };
 
-/* Reset estimates to tops, clear the constraint store. Evidence is left
- * intact (populate it before engine_run, or reuse across runs). */
+/* Empty the evidence and the constraint store and reset estimates to tops. Add
+ * the evidence after this and before a run. Another run may follow without a
+ * second call: a run keeps the observations and coverings and re-derives the
+ * rest. */
 void engine_init(struct engine *e);
 
-/* Run constraint rules + curation (verdict) rules to fixpoint. Each pass:
- * emit+dedup verdicts, evidence_resolve(), then emit+dedup constraints, then
- * resolve estimates. Populates e->est[], e->constraints[], and e->ev verdicts.
- */
+/* Run the curation (verdict) rules to fixpoint, then the constraint rules. The
+ * verdicts settle once, before any constraint is emitted. Each pass after that
+ * emits and dedups constraints, then resolves the estimates. Populates
+ * e->est[], e->constraints[], and e->ev verdicts. */
 void engine_run_full(struct engine *e, const rule_fn *rules, int n_rules,
                      const verdict_fn *vrules, int n_vrules);
 

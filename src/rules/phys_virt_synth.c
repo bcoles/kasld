@@ -102,10 +102,10 @@ static const struct observation *lowest_stated(const struct evidence_set *ev,
   const struct observation *low = NULL;
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
-    if (!o->valid || o->value_kind != OBS_ADDRESS || o->eff_type != type)
+    if (!o->valid || o->value_kind != OBS_ADDRESS || o->type != type)
       continue;
-    if (type == KASLD_TYPE_VIRT ? o->eff_region != REGION_DIRECTMAP
-                                : !is_phys_dram_region(o->eff_region))
+    if (type == KASLD_TYPE_VIRT ? o->region != REGION_DIRECTMAP
+                                : !is_phys_dram_region(o->region))
       continue;
     if (!origin_set_has(&o->origins, source))
       continue;
@@ -149,7 +149,7 @@ int rule_phys_virt_synth(const struct evidence_set *ev,
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
     if (o->valid && o->value_kind == OBS_ADDRESS &&
-        o->eff_type == KASLD_TYPE_VIRT && o->eff_region == REGION_DIRECTMAP)
+        o->type == KASLD_TYPE_VIRT && o->region == REGION_DIRECTMAP)
       origin_set_union(&stated_virt, &o->origins);
   }
 

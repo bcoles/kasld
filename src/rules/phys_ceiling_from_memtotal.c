@@ -69,8 +69,8 @@ int rule_phys_ceiling_from_memtotal(const struct evidence_set *ev,
       memtotal = o->scalar_value;
       mconf = o->conf;
       msrc = o->id;
-    } else if (o->value_kind == OBS_ADDRESS && o->eff_type == KASLD_TYPE_PHYS &&
-               is_phys_dram_region(o->eff_region)) {
+    } else if (o->value_kind == OBS_ADDRESS && o->type == KASLD_TYPE_PHYS &&
+               is_phys_dram_region(o->region)) {
       unsigned long a = obs_anchor(o);
       if (a < phys_floor) {
         phys_floor = a;
@@ -81,7 +81,7 @@ int rule_phys_ceiling_from_memtotal(const struct evidence_set *ev,
        * carries an extent. POS_BASE observations on REGION_RAM (from
        * proc_zoneinfo's start_pfn) provide phys_floor only; POS_TOP
        * observations provide hi only — both are needed for the span. */
-      if (o->eff_region == REGION_RAM && HAS_HI(o) && o->hi > dram_top) {
+      if (o->region == REGION_RAM && HAS_HI(o) && o->hi > dram_top) {
         dram_top = o->hi;
         tconf = o->conf;
         tsrc = o->id;

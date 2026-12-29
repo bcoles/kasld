@@ -509,8 +509,8 @@ static void test_discard_project_engine_classifies_correctly(void) {
     memset(o, 0, sizeof(*o));
     o->id = ids[i];
     o->value_kind = OBS_ADDRESS;
-    o->type = o->eff_type = KASLD_TYPE_VIRT;
-    o->region = o->eff_region = REGION_KERNEL_TEXT;
+    o->type = KASLD_TYPE_VIRT;
+    o->region = REGION_KERNEL_TEXT;
     o->pos = POS_BASE;
     o->set_mask = LO_SET;
     o->lo = 0x1000ul * (unsigned long)(i + 1);

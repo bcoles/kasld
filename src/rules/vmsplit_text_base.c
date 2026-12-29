@@ -101,10 +101,9 @@ int rule_vmsplit_text_base(const struct evidence_set *ev,
     for (int i = 0; i < ev->n_obs; i++) {
       const struct observation *o = &ev->obs[i];
       if (!o->valid || o->value_kind != OBS_ADDRESS ||
-          o->eff_type != KASLD_TYPE_VIRT)
+          o->type != KASLD_TYPE_VIRT)
         continue;
-      if (o->eff_region != REGION_KERNEL_TEXT &&
-          o->eff_region != REGION_KERNEL_IMAGE)
+      if (o->region != REGION_KERNEL_TEXT && o->region != REGION_KERNEL_IMAGE)
         continue;
       unsigned long v = obs_anchor(o);
       if (v == 0)

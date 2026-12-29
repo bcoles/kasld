@@ -35,7 +35,7 @@
 // The bands are KASLR-invariant — KASLR randomizes only the kernel text
 // slot within VIRT_TEXT_PLAUSIBLE_MIN/MAX; the band containers are fixed by
 // hardware DMW windows or by vm_map_base which is set from cpu_vabits at
-// boot and never moves. An observation whose eff_region claims one band
+// boot and never moves. An observation whose region claims one band
 // but whose address falls in another is misclassified — typically a
 // heap pointer, percpu offset, or stack pointer mistakenly tagged.
 //

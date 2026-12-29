@@ -64,8 +64,8 @@ int rule_initrd_above_kernel(const struct evidence_set *ev,
     const struct observation *o = &ev->obs[i];
     if (!o->valid)
       continue;
-    if (o->value_kind == OBS_ADDRESS && o->eff_type == KASLD_TYPE_PHYS &&
-        o->eff_region == REGION_INITRD && HAS_LO(o)) {
+    if (o->value_kind == OBS_ADDRESS && o->type == KASLD_TYPE_PHYS &&
+        o->region == REGION_INITRD && HAS_LO(o)) {
       /* Lowest initrd-start across all sources; one observation is
        * enough, but if several emit the lowest is the binding edge. */
       if (o->lo < istart) {

@@ -116,7 +116,7 @@ static int dpo_emit_bounds(const struct evidence_set *ev,
     const struct observation *o = &ev->obs[i];
     if (!o->valid || o->value_kind != OBS_ADDRESS)
       continue;
-    if (o->eff_type != KASLD_TYPE_VIRT || o->eff_region != region)
+    if (o->type != KASLD_TYPE_VIRT || o->region != region)
       continue;
     unsigned long a = obs_anchor(o);
     if (a < vdmap_min) {
@@ -245,8 +245,8 @@ int rule_directmap_page_offset_bounds(const struct evidence_set *ev,
      * base is the region floor, so the lowest base claim is the soundest. Read
      * from the ESTABLISHED region only: a base claim is a statement about where
      * the region begins, which a range verdict cannot make. */
-    if (o->value_kind == OBS_ADDRESS && o->eff_type == KASLD_TYPE_VIRT &&
-        o->eff_region == REGION_DIRECTMAP && o->pos == POS_BASE && HAS_LO(o) &&
+    if (o->value_kind == OBS_ADDRESS && o->type == KASLD_TYPE_VIRT &&
+        o->region == REGION_DIRECTMAP && o->pos == POS_BASE && HAS_LO(o) &&
         o->lo < base_lo) {
       base_lo = o->lo;
       base_conf = o->conf;

@@ -74,7 +74,7 @@ int rule_cmdline_memmap_too_large_phys_pin(const struct evidence_set *ev,
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
     if (!o->valid || o->value_kind != OBS_ADDRESS ||
-        o->eff_type != KASLD_TYPE_PHYS || o->eff_region != REGION_KERNEL_IMAGE)
+        o->type != KASLD_TYPE_PHYS || o->region != REGION_KERNEL_IMAGE)
       continue;
     unsigned long a = HAS_LO(o) ? o->lo : (HAS_SAMPLE(o) ? o->sample : 0);
     if (a == 0)

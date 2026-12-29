@@ -64,10 +64,9 @@ int rule_image_floor_from_init_size(const struct evidence_set *ev,
   uint32_t a_src = 0;
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
-    if (!o->valid || o->value_kind != OBS_ADDRESS ||
-        o->eff_type != KASLD_TYPE_VIRT)
+    if (!o->valid || o->value_kind != OBS_ADDRESS || o->type != KASLD_TYPE_VIRT)
       continue;
-    if (!is_kernel_image_region(o->eff_region))
+    if (!is_kernel_image_region(o->region))
       continue;
     unsigned long a = obs_anchor(o);
     if (a == 0)

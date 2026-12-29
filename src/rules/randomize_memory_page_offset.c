@@ -38,13 +38,13 @@ int rule_randomize_memory_page_offset(const struct evidence_set *ev,
     const struct observation *o = &ev->obs[i];
     if (!o->valid || o->value_kind != OBS_ADDRESS)
       continue;
-    if (o->eff_type == KASLD_TYPE_VIRT && o->eff_region == REGION_DIRECTMAP) {
+    if (o->type == KASLD_TYPE_VIRT && o->region == REGION_DIRECTMAP) {
       unsigned long a = obs_anchor(o);
       if (a && a < vdmap_min) {
         vdmap_min = a;
         vsrc = o->id;
       }
-    } else if (o->eff_type == KASLD_TYPE_PHYS && o->eff_region == REGION_RAM &&
+    } else if (o->type == KASLD_TYPE_PHYS && o->region == REGION_RAM &&
                HAS_LO(o)) {
       if (o->lo < pram_min) {
         pram_min = o->lo;

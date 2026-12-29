@@ -2487,8 +2487,8 @@ static void test_module_band_keeps_its_range(void) {
   o1.id = 1;
   o1.valid = 1;
   o1.value_kind = OBS_ADDRESS;
-  o1.eff_type = KASLD_TYPE_VIRT;
-  o1.eff_region = REGION_MODULE_BAND;
+  o1.type = KASLD_TYPE_VIRT;
+  o1.region = REGION_MODULE_BAND;
   o1.pos = POS_INTERIOR;
   o1.sample = obs_lo;
   o1.set_mask = SAMPLE_SET;
@@ -2524,8 +2524,8 @@ static void test_module_band_rejects_out_of_union(void) {
   o.id = 1;
   o.valid = 1;
   o.value_kind = OBS_ADDRESS;
-  o.eff_type = KASLD_TYPE_VIRT;
-  o.eff_region = REGION_MODULE_BAND;
+  o.type = KASLD_TYPE_VIRT;
+  o.region = REGION_MODULE_BAND;
   o.pos = POS_INTERIOR;
   /* Just below the union floor — out of the validation union on every arch
    * (module unions never start at 0). A fixed sentinel like ULONG_MAX is not

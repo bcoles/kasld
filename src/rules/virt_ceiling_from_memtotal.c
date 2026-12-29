@@ -80,8 +80,8 @@ int rule_virt_ceiling_from_memtotal(const struct evidence_set *ev,
       memtotal = o->scalar_value;
       mconf = o->conf;
       msrc = o->id;
-    } else if (o->value_kind == OBS_ADDRESS && o->eff_type == KASLD_TYPE_PHYS &&
-               is_phys_dram_region(o->eff_region)) {
+    } else if (o->value_kind == OBS_ADDRESS && o->type == KASLD_TYPE_PHYS &&
+               is_phys_dram_region(o->region)) {
       unsigned long a = obs_anchor(o);
       if (a < phys_floor) {
         phys_floor = a;
@@ -89,7 +89,7 @@ int rule_virt_ceiling_from_memtotal(const struct evidence_set *ev,
         fsrc = o->id;
       }
       /* Spanned DRAM extent top (REGION_RAM POS_TOP, from zoneinfo). */
-      if (o->eff_region == REGION_RAM && HAS_HI(o) && o->hi > dram_top) {
+      if (o->region == REGION_RAM && HAS_HI(o) && o->hi > dram_top) {
         dram_top = o->hi;
         tconf = o->conf;
         tsrc = o->id;

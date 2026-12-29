@@ -58,8 +58,8 @@ static void resolve_all(struct engine *e, enum kasld_confidence floor) {
 /* evidence_resolve() plus a confidence-floor gate on observations: an
  * observation is in scope for this run only if its confidence is at or above
  * `floor`. Marking a below-floor observation invalid (the same bit verdicts
- * use) makes the pure rules skip it with no rule changes; the next
- * evidence_resolve resets `valid`, so the gate is re-applied every pass.
+ * use) makes the pure rules skip it with no rule changes; each
+ * evidence_resolve resets `valid`, so the gate is re-applied after it.
  * floor == CONF_BRUTE gates nothing — identical to an unfiltered resolve. This
  * is the structural soundness mechanism for a floored run: a rule can only ever
  * read >= floor facts, so whatever it emits was derived purely from >= floor
@@ -97,7 +97,7 @@ static int estimates_equal(const struct estimate *a, const struct estimate *b) {
 
 /* Two verdicts are duplicates if they make the same ruling on the same
  * observation from the same source (lineage ignored). Verdicts carry no id;
- * dedup keeps the append-only verdict list from growing across passes. */
+ * dedup keeps the append-only verdict list from growing across rounds. */
 static int same_verdict(const struct verdict *a, const struct verdict *b) {
   return a->observation_id == b->observation_id && a->kind == b->kind &&
          strncmp(a->origin, b->origin, ORIGIN_LEN) == 0;
@@ -114,14 +114,14 @@ static int already_have_verdict(const struct evidence_set *ev,
 /* Run the curation rules to fixpoint, so the constraint rules below only ever
  * read fully-curated evidence.
  *
- * One round is not enough. A verdict rule reads the EFFECTIVE view — an
- * observation's `valid` bit and its effective region/type — so one ruling can
- * enable another: text_cluster_filter takes the median of the surviving
- * kernel-image observations, and dropping an outlier moves that median, which
- * can expose a second outlier (or flip its strict-majority guard from refusing
- * to acting). Running the constraint rules against a half-curated set would
- * leave the append-only constraint store holding a claim derived from an
- * observation the engine went on to reject, and nothing retracts a constraint.
+ * One round is not enough. A verdict rule reads only the observations still in
+ * scope, so one ruling can enable another: text_cluster_filter takes the
+ * median of the surviving kernel-image observations, and dropping an outlier
+ * moves that median, which can expose a second outlier (or flip its
+ * strict-majority guard from refusing to acting). Running the constraint rules
+ * against a half-curated set would leave the append-only constraint store
+ * holding a claim derived from an observation the engine went on to reject,
+ * and nothing retracts a constraint.
  *
  * Terminates: verdicts are deduped and V_INVALID is a latch, so the valid set
  * shrinks monotonically and every round either adds a verdict or is the last.
@@ -151,7 +151,7 @@ static void curate_to_fixpoint(struct engine *e, enum kasld_confidence floor,
         added++;
       }
     }
-    /* Recompute the effective view so the next round — and the constraint
+    /* Recompute what is in scope so the next round — and the constraint
      * rules after it — see this round's rulings. */
     resolve_evidence(e, floor);
     if (!added)

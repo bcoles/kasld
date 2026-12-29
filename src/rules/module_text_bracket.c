@@ -78,10 +78,9 @@ int rule_module_text_bracket(const struct evidence_set *ev,
   uint32_t lo_src = 0, hi_src = 0;
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
-    if (!o->valid || o->value_kind != OBS_ADDRESS ||
-        o->eff_type != KASLD_TYPE_VIRT)
+    if (!o->valid || o->value_kind != OBS_ADDRESS || o->type != KASLD_TYPE_VIRT)
       continue;
-    if (o->eff_region != REGION_MODULE)
+    if (o->region != REGION_MODULE)
       continue;
     unsigned long a = obs_anchor(o);
     if (a == 0)

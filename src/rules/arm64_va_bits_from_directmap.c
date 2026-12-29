@@ -63,7 +63,7 @@ int rule_arm64_va_bits_from_directmap(const struct evidence_set *ev,
     const struct observation *o = &ev->obs[i];
     if (!o->valid || o->value_kind != OBS_ADDRESS)
       continue;
-    if (o->eff_type != KASLD_TYPE_VIRT || o->eff_region != REGION_DIRECTMAP)
+    if (o->type != KASLD_TYPE_VIRT || o->region != REGION_DIRECTMAP)
       continue;
     unsigned long a = obs_anchor(o);
     if (a == 0)
@@ -105,8 +105,7 @@ int rule_arm64_va_bits_from_directmap(const struct evidence_set *ev,
     for (int i = 0; i < ev->n_obs; i++) {
       const struct observation *o = &ev->obs[i];
       if (!o->valid || o->value_kind != OBS_ADDRESS ||
-          o->eff_type != KASLD_TYPE_VIRT ||
-          !is_kernel_image_region(o->eff_region))
+          o->type != KASLD_TYPE_VIRT || !is_kernel_image_region(o->region))
         continue;
       /* An image address above the linear-map base is impossible pre-v5.4
        * (image below PAGE_OFFSET there), so it proves the modern VA47 layout.

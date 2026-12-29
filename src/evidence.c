@@ -23,11 +23,9 @@ uint32_t evidence_add(struct evidence_set *ev, const struct observation *src) {
   struct observation *o = &ev->obs[ev->n_obs++];
   *o = *src;
   o->id = ev->next_id++;
-  /* Effective view starts equal to source; valid until a verdict says
-   * otherwise. evidence_resolve recomputes these from scratch each round,
-   * so the initial values here only matter before the first resolve. */
-  o->eff_type = o->type;
-  o->eff_region = o->region;
+  /* In scope until a verdict or the floor gate says otherwise.
+   * evidence_resolve() recomputes this each round, so the value here only
+   * matters before the first resolve. */
   o->valid = 1;
   return o->id;
 }
@@ -61,19 +59,15 @@ static struct observation *find_obs(struct evidence_set *ev, uint32_t id) {
 }
 
 void evidence_resolve(struct evidence_set *ev) {
-  /* Phase 1: reset every effective view to its immutable source. */
-  for (int i = 0; i < ev->n_obs; i++) {
-    struct observation *o = &ev->obs[i];
-    o->eff_type = o->type;
-    o->eff_region = o->region;
-    o->valid = 1;
-  }
-  /* Coverings have no effective view and no verdict targets them, but they
-   * share the reset so a re-resolve at a different floor starts from the
-   * source state rather than the previous run's gating. */
+  /* Put every observation back in scope. */
+  for (int i = 0; i < ev->n_obs; i++)
+    ev->obs[i].valid = 1;
+  /* No verdict targets a covering, but coverings share the reset so a
+   * re-resolve at a different floor does not start from the previous run's
+   * gating. */
   for (int i = 0; i < ev->n_coverings; i++)
     ev->coverings[i].valid = 1;
-  /* Phase 2: apply verdicts. Order-independent: V_INVALID is a latch (once
+  /* Then apply the verdicts. Order-independent: V_INVALID is a latch (once
    * invalid, stays invalid). */
   for (int i = 0; i < ev->n_verdicts; i++) {
     const struct verdict *v = &ev->verdicts[i];

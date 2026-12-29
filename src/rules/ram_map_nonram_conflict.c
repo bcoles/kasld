@@ -61,10 +61,9 @@ int rule_ram_map_nonram_conflict(const struct evidence_set *ev,
   int n = 0;
   for (int i = 0; i < ev->n_obs && n < out_max; i++) {
     const struct observation *o = &ev->obs[i];
-    if (!o->valid || o->value_kind != OBS_ADDRESS ||
-        o->eff_type != KASLD_TYPE_PHYS)
+    if (!o->valid || o->value_kind != OBS_ADDRESS || o->type != KASLD_TYPE_PHYS)
       continue;
-    if (phys_kernel_forbidden_reason(o->eff_region) != FORBIDDEN_NEVER_RAM)
+    if (phys_kernel_forbidden_reason(o->region) != FORBIDDEN_NEVER_RAM)
       continue;
     unsigned long a = obs_anchor(o);
     if (a == 0)

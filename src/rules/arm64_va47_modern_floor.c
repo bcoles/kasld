@@ -83,7 +83,7 @@ int rule_arm64_va47_modern_floor(const struct evidence_set *ev,
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
     if (!o->valid || o->value_kind != OBS_ADDRESS ||
-        o->eff_type != KASLD_TYPE_VIRT || o->eff_region != REGION_VMEMMAP)
+        o->type != KASLD_TYPE_VIRT || o->region != REGION_VMEMMAP)
       continue;
     unsigned long a = obs_anchor(o);
     if (a > po_pin) {

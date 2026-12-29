@@ -24,7 +24,7 @@
 // The bands themselves are KASLR-invariant — the kernel image's KASLR slot
 // inside the KASLR window is the only randomized position; the band
 // containers are fixed (modulo SATP mode, which the bands above absorb by
-// using the widest plausible edges). An observation whose eff_region claims
+// using the widest plausible edges). An observation whose region claims
 // one band but whose address falls in a different band's range is
 // misclassified — typically a heap pointer, percpu offset, or stack pointer
 // mistakenly tagged. The verdict rule emits V_INVALID for such observations

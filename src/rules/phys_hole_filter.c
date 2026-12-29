@@ -47,8 +47,7 @@ int rule_phys_hole_filter(const struct evidence_set *ev,
     const struct observation *o = &ev->obs[i];
     if (!o->valid || o->value_kind != OBS_ADDRESS)
       continue;
-    if (o->eff_type != KASLD_TYPE_PHYS ||
-        !is_phys_ram_coverage_region(o->eff_region))
+    if (o->type != KASLD_TYPE_PHYS || !is_phys_ram_coverage_region(o->region))
       continue;
     if (!HAS_LO(o) || !HAS_HI(o) || o->lo > o->hi)
       continue;

@@ -135,7 +135,7 @@ int rule_s390_text_from_belows(const struct evidence_set *ev,
     for (int i = 0; i < ev->n_obs; i++) {
       const struct observation *o = &ev->obs[i];
       if (!o->valid || o->value_kind != OBS_ADDRESS ||
-          o->eff_type != KASLD_TYPE_VIRT || o->eff_region != rungs[r].region)
+          o->type != KASLD_TYPE_VIRT || o->region != rungs[r].region)
         continue;
       unsigned long a = obs_anchor(o);
       if (a == 0)

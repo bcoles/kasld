@@ -47,8 +47,8 @@ int rule_cmdline_phys_exclude(const struct evidence_set *ev,
     const struct observation *o = &ev->obs[i];
     if (!o->valid)
       continue;
-    if (o->value_kind == OBS_ADDRESS && o->eff_type == KASLD_TYPE_PHYS &&
-        o->eff_region == REGION_CMDLINE && HAS_LO(o) && HAS_HI(o) &&
+    if (o->value_kind == OBS_ADDRESS && o->type == KASLD_TYPE_PHYS &&
+        o->region == REGION_CMDLINE && HAS_LO(o) && HAS_HI(o) &&
         o->hi >= o->lo) {
       /* Lowest cmdline interval seen (deterministic if several). */
       if (csrc == 0 || o->lo < cstart) {

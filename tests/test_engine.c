@@ -701,7 +701,7 @@ static int rule_pin_page_offset(const struct evidence_set *ev,
   (void)est;
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
-    if (!o->valid || o->eff_region != REGION_PAGE_OFFSET || !HAS_LO(o))
+    if (!o->valid || o->region != REGION_PAGE_OFFSET || !HAS_LO(o))
       continue;
     if (out_max < 1)
       return 0;
@@ -727,7 +727,7 @@ static int rule_cap_page_offset(const struct evidence_set *ev,
   (void)est;
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
-    if (!o->valid || o->eff_region != REGION_PAGE_OFFSET || !HAS_LO(o))
+    if (!o->valid || o->region != REGION_PAGE_OFFSET || !HAS_LO(o))
       continue;
     if (out_max < 1)
       return 0;
@@ -11202,7 +11202,7 @@ static int rule_lobound_page_offset(const struct evidence_set *ev,
   (void)est;
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
-    if (!o->valid || o->eff_region != REGION_PAGE_OFFSET || !HAS_LO(o))
+    if (!o->valid || o->region != REGION_PAGE_OFFSET || !HAS_LO(o))
       continue;
     if (out_max < 1)
       return 0;

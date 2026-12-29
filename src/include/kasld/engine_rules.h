@@ -57,13 +57,12 @@ static inline int kasld_emit_va_band_verdicts(const struct evidence_set *ev,
   int n = 0;
   for (int i = 0; i < ev->n_obs && n < out_max; i++) {
     const struct observation *o = &ev->obs[i];
-    if (!o->valid || o->value_kind != OBS_ADDRESS ||
-        o->eff_type != KASLD_TYPE_VIRT)
+    if (!o->valid || o->value_kind != OBS_ADDRESS || o->type != KASLD_TYPE_VIRT)
       continue;
     unsigned long a = obs_anchor(o);
     if (a == 0)
       continue;
-    if (!is_bad(o->eff_region, a))
+    if (!is_bad(o->region, a))
       continue;
     struct verdict *v = &out[n++];
     memset(v, 0, sizeof(*v));
@@ -210,7 +209,7 @@ kasld_module_anchor_proven(const struct evidence_set *ev, unsigned long vt_lo,
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
     if (!o->valid || o->value_kind != OBS_ADDRESS ||
-        o->eff_type != KASLD_TYPE_VIRT || o->eff_region != REGION_MODULE)
+        o->type != KASLD_TYPE_VIRT || o->region != REGION_MODULE)
       continue;
     unsigned long a = obs_anchor(o);
     if (a > vmod_hi)
@@ -586,10 +585,9 @@ static inline int kasld_emit_text_residue(
   int found = 0;
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
-    if (!o->valid || o->value_kind != OBS_ADDRESS || o->eff_type != want_type)
+    if (!o->valid || o->value_kind != OBS_ADDRESS || o->type != want_type)
       continue;
-    if (o->eff_region != REGION_KERNEL_IMAGE &&
-        o->eff_region != REGION_KERNEL_TEXT)
+    if (o->region != REGION_KERNEL_IMAGE && o->region != REGION_KERNEL_TEXT)
       continue;
     if (o->pos != POS_BASE || !HAS_LO(o))
       continue;
@@ -600,13 +598,13 @@ static inline int kasld_emit_text_residue(
      * equality on the low bits, so there is no weaker form to fall back to --
      * skip the witness. An image-base witness carries no gap and is unaffected.
      */
-    if (o->eff_region == REGION_KERNEL_TEXT && !STEXT_GAP_EXACT)
+    if (o->region == REGION_KERNEL_TEXT && !STEXT_GAP_EXACT)
       continue;
     unsigned long base = obs_anchor(o);
     if (base == 0)
       continue;
     unsigned long img =
-        kasld_image_base_from(base, o->eff_region == REGION_KERNEL_TEXT);
+        kasld_image_base_from(base, o->region == REGION_KERNEL_TEXT);
     if (!found || img < img_base) {
       img_base = img;
       conf = o->conf;

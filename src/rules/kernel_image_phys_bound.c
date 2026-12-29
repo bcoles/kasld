@@ -48,15 +48,13 @@ static unsigned long kipb_virt_gap(const struct evidence_set *ev) {
   unsigned long min_text = ULONG_MAX, max_data = 0;
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
-    if (!o->valid || o->value_kind != OBS_ADDRESS ||
-        o->eff_type != KASLD_TYPE_VIRT)
+    if (!o->valid || o->value_kind != OBS_ADDRESS || o->type != KASLD_TYPE_VIRT)
       continue;
-    if (o->eff_region == REGION_KERNEL_TEXT ||
-        o->eff_region == REGION_KERNEL_IMAGE) {
+    if (o->region == REGION_KERNEL_TEXT || o->region == REGION_KERNEL_IMAGE) {
       unsigned long a = obs_anchor(o);
       if (a < min_text)
         min_text = a;
-    } else if (o->eff_region == REGION_KERNEL_DATA) {
+    } else if (o->region == REGION_KERNEL_DATA) {
       unsigned long a = obs_anchor(o);
       if (a > max_data)
         max_data = a;
@@ -80,10 +78,9 @@ int rule_kernel_image_phys_bound(const struct evidence_set *ev,
 
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
-    if (!o->valid || o->value_kind != OBS_ADDRESS ||
-        o->eff_type != KASLD_TYPE_PHYS)
+    if (!o->valid || o->value_kind != OBS_ADDRESS || o->type != KASLD_TYPE_PHYS)
       continue;
-    if (!is_kernel_locating_region(o->eff_region))
+    if (!is_kernel_locating_region(o->region))
       continue;
     unsigned long a = obs_anchor(o);
     if (!kasld_addr_in_range(a, MIN_PLAUSIBLE_KERNEL_PHYS,
@@ -94,7 +91,7 @@ int rule_kernel_image_phys_bound(const struct evidence_set *ev,
     if (a > hi)
       hi = a;
     unsigned long contrib = a;
-    if (virt_gap > 0 && o->eff_region == REGION_KERNEL_BSS && a > virt_gap)
+    if (virt_gap > 0 && o->region == REGION_KERNEL_BSS && a > virt_gap)
       contrib = a - virt_gap;
     if (contrib < lo_tight) {
       lo_tight = contrib;

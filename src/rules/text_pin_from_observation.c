@@ -61,10 +61,9 @@ static int emit_pin(const struct evidence_set *ev, enum kasld_addr_type type,
   int found = 0;
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
-    if (!o->valid || o->value_kind != OBS_ADDRESS || o->eff_type != type)
+    if (!o->valid || o->value_kind != OBS_ADDRESS || o->type != type)
       continue;
-    if (o->eff_region != REGION_KERNEL_TEXT &&
-        o->eff_region != REGION_KERNEL_IMAGE)
+    if (o->region != REGION_KERNEL_TEXT && o->region != REGION_KERNEL_IMAGE)
       continue;
     if (o->pos != POS_BASE || !HAS_LO(o))
       continue;
@@ -75,7 +74,7 @@ static int emit_pin(const struct evidence_set *ev, enum kasld_addr_type type,
       base = o->lo;
       conf = o->conf;
       src = o->id;
-      base_is_stext = (o->eff_region == REGION_KERNEL_TEXT);
+      base_is_stext = (o->region == REGION_KERNEL_TEXT);
       found = 1;
     }
   }

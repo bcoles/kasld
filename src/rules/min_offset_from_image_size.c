@@ -60,18 +60,16 @@ int rule_min_offset_from_image_size(const struct evidence_set *ev,
   uint32_t tsrc = 0, dsrc = 0;
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
-    if (!o->valid || o->value_kind != OBS_ADDRESS ||
-        o->eff_type != KASLD_TYPE_VIRT)
+    if (!o->valid || o->value_kind != OBS_ADDRESS || o->type != KASLD_TYPE_VIRT)
       continue;
     unsigned long a = obs_anchor(o);
-    if (o->eff_region == REGION_KERNEL_TEXT ||
-        o->eff_region == REGION_KERNEL_IMAGE) {
+    if (o->region == REGION_KERNEL_TEXT || o->region == REGION_KERNEL_IMAGE) {
       if (a < min_text) {
         min_text = a;
         tsrc = o->id;
       }
-    } else if (o->eff_region == REGION_KERNEL_DATA ||
-               o->eff_region == REGION_KERNEL_BSS) {
+    } else if (o->region == REGION_KERNEL_DATA ||
+               o->region == REGION_KERNEL_BSS) {
       if (a > max_data) {
         max_data = a;
         dsrc = o->id;

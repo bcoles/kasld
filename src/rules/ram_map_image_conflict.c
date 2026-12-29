@@ -67,14 +67,12 @@ int rule_ram_map_image_conflict(const struct evidence_set *ev,
   int n = 0;
   for (int i = 0; i < ev->n_obs && n < out_max; i++) {
     const struct observation *o = &ev->obs[i];
-    if (!o->valid || o->value_kind != OBS_ADDRESS ||
-        o->eff_type != KASLD_TYPE_PHYS)
+    if (!o->valid || o->value_kind != OBS_ADDRESS || o->type != KASLD_TYPE_PHYS)
       continue;
     /* Only text, data and image addresses locate the base: not BSS, not RAM
      * landmarks, not MMIO. */
-    if (o->eff_region != REGION_KERNEL_TEXT &&
-        o->eff_region != REGION_KERNEL_DATA &&
-        o->eff_region != REGION_KERNEL_IMAGE)
+    if (o->region != REGION_KERNEL_TEXT && o->region != REGION_KERNEL_DATA &&
+        o->region != REGION_KERNEL_IMAGE)
       continue;
     unsigned long a = obs_anchor(o);
     if (a == 0 || !left_out_of_a_map(ev, a))

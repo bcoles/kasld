@@ -55,7 +55,7 @@ int rule_text_cluster_filter(const struct evidence_set *ev, struct verdict *out,
   for (int i = 0; i < ev->n_obs && count < TCF_MAX_SAMPLES; i++) {
     const struct observation *o = &ev->obs[i];
     if (o->valid && o->value_kind == OBS_ADDRESS &&
-        o->eff_type == KASLD_TYPE_VIRT && is_kernel_image_region(o->eff_region))
+        o->type == KASLD_TYPE_VIRT && is_kernel_image_region(o->region))
       vals[count++] = obs_anchor(o);
   }
   if (count < CLUSTER_MIN)
@@ -76,8 +76,7 @@ int rule_text_cluster_filter(const struct evidence_set *ev, struct verdict *out,
   for (int i = 0; i < ev->n_obs && n < out_max; i++) {
     const struct observation *o = &ev->obs[i];
     if (!o->valid || o->value_kind != OBS_ADDRESS ||
-        o->eff_type != KASLD_TYPE_VIRT ||
-        !is_kernel_image_region(o->eff_region))
+        o->type != KASLD_TYPE_VIRT || !is_kernel_image_region(o->region))
       continue;
     if (abs_diff(obs_anchor(o), median) <= CLUSTER_OUTLIER_THRESHOLD)
       continue;

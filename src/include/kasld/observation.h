@@ -3,10 +3,9 @@
 // Observation: a measurement produced by a component (Layer 1 / evidence).
 //
 // An observation is immutable input: what a component leaked, with the
-// trust level of the method that produced it. Inference never mutates an
-// observation's source fields — curation (invalidate) is applied as a
-// recomputed *effective* view (see evidence.h), keeping the source genuinely
-// immutable.
+// trust level of the method that produced it. Inference never changes what it
+// says. Curation and the confidence floor only take an observation out of
+// scope, by clearing its `valid` bit (see evidence.h).
 //
 // An observation says which components stated it and not what they are called:
 // what an address implies follows from the address, its region and its
@@ -74,7 +73,7 @@ struct observation {
 
   enum obs_value_kind value_kind; /* OBS_ADDRESS (default) or OBS_SCALAR */
 
-  /* --- source fields (immutable after evidence_add) --- */
+  /* --- what was stated (immutable after evidence_add) --- */
   /* OBS_ADDRESS: */
   enum kasld_addr_type type;
   enum kasld_region region;
@@ -93,10 +92,10 @@ struct observation {
   enum kasld_confidence conf;
   struct origin_set origins; /* every component that stated it */
 
-  /* --- effective view (recomputed each round by evidence_resolve) --- */
-  enum kasld_addr_type eff_type; /* OBS_ADDRESS only */
-  enum kasld_region eff_region;  /* OBS_ADDRESS only */
-  int valid; /* 0 if invalidated by a verdict this round (both kinds) */
+  /* --- whether it is in scope (recomputed by evidence_resolve) --- */
+  /* 0 when a verdict invalidated it, or its confidence is below the floor the
+   * run resolves at. A rule reads this before anything else. */
+  int valid;
 };
 
 /* The single address an address-observation anchors to, preferring a known

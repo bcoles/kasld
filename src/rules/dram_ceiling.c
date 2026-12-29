@@ -51,8 +51,8 @@ int rule_dram_ceiling(const struct evidence_set *ev, const struct estimate *est,
     const struct observation *o = &ev->obs[i];
     if (!o->valid)
       continue;
-    if (o->value_kind == OBS_ADDRESS && o->eff_type == KASLD_TYPE_PHYS &&
-        o->eff_region == REGION_RAM && HAS_HI(o)) {
+    if (o->value_kind == OBS_ADDRESS && o->type == KASLD_TYPE_PHYS &&
+        o->region == REGION_RAM && HAS_HI(o)) {
       if (o->hi > dram_top) {
         dram_top = o->hi;
         tconf = o->conf;

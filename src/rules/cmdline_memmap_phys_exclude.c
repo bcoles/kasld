@@ -52,9 +52,8 @@ int rule_cmdline_memmap_phys_exclude(const struct evidence_set *ev,
   for (int i = 0; i < ev->n_obs && n < out_max; i++) {
     const struct observation *o = &ev->obs[i];
     if (!o->valid || o->value_kind != OBS_ADDRESS ||
-        o->eff_type != KASLD_TYPE_PHYS ||
-        o->eff_region != REGION_CMDLINE_MEMMAP || !HAS_LO(o) || !HAS_HI(o) ||
-        o->hi < o->lo)
+        o->type != KASLD_TYPE_PHYS || o->region != REGION_CMDLINE_MEMMAP ||
+        !HAS_LO(o) || !HAS_HI(o) || o->hi < o->lo)
       continue;
 
     unsigned long hole_lo = (o->lo > ksize) ? (o->lo - ksize + 1) : 0;

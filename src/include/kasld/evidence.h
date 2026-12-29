@@ -2,10 +2,9 @@
 //
 // Evidence set: the observation store plus curation verdicts.
 //
-// Observations are immutable. Curation rules do NOT mutate observations —
-// they emit *verdicts*. evidence_resolve() applies the
-// verdicts each round to recompute the per-observation `valid` bit and
-// effective region/type. This keeps the source immutable, makes an
+// What an observation states is immutable. Curation rules do NOT mutate
+// observations — they emit *verdicts*. evidence_resolve() applies the verdicts
+// each round to recompute the per-observation `valid` bit. This makes an
 // invalidation traceable to the observation it removed and the rule that
 // removed it, and keeps curation in the same pure-recompute shape as
 // estimate resolution.
@@ -82,7 +81,7 @@ struct covering {
  * — V_RECLASSIFY — but its only use, MIPS64 XKPHYS, is a value decode handled
  * at the observation boundary instead; see kasld_addr_is_xkphys.) */
 enum verdict_kind {
-  V_INVALID = 0, /* drop the observation from the effective set */
+  V_INVALID = 0, /* take the observation out of scope */
 };
 
 /* A verdict carries no confidence, deliberately. A retraction needs no floor
@@ -132,34 +131,28 @@ struct evidence_set {
 /* Reset to empty (next_id starts at 1; 0 is reserved "no observation"). */
 void evidence_init(struct evidence_set *ev);
 
-/* Append an observation (copied). Assigns and returns a fresh id; sets the
- * effective view to the source and valid=1. Returns 0 if full. */
+/* Append an observation (copied). Assigns and returns a fresh id, and sets
+ * valid=1. Returns 0 if full. */
 uint32_t evidence_add(struct evidence_set *ev, const struct observation *src);
 
 /* Append a covering extent (copied). Assigns and returns a fresh id from the
- * same id space as observations, and sets valid=1. Coverings carry no
- * effective view — they are not curated, and no verdict targets them, only
- * grouped by origin and read by map rules — but they do take the floor gate.
- * Returns 0 if full. */
+ * same id space as observations, and sets valid=1. Coverings are not curated:
+ * no verdict targets them, and map rules read them grouped by source. They do
+ * take the floor gate. Returns 0 if full. */
 uint32_t evidence_add_covering(struct evidence_set *ev,
                                const struct covering *src);
 
 /* Append a verdict (copied). Returns 1 on success, 0 if full. */
 int evidence_add_verdict(struct evidence_set *ev, const struct verdict *v);
 
-/* Recompute the effective view of every observation from its source plus
- * the verdict list. Pure and idempotent: removing a verdict and resolving
- * again un-applies it. Verdicts targeting unknown ids are ignored. */
+/* Recompute every observation's `valid` bit from the verdict list. Idempotent:
+ * removing a verdict and resolving again un-applies it. Verdicts targeting
+ * unknown ids are ignored. */
 void evidence_resolve(struct evidence_set *ev);
 
-/* Convenience: is this observation part of the current effective set? */
-static inline int evidence_active(const struct observation *o) {
-  return o->valid;
-}
-
-/* The same question for a covering. Every rule reading coverings[] must ask it
- * before using the extent, exactly as it would evidence_active() for an
- * observation: below the run's floor, the map is out of scope. */
+/* Is this covering in scope? Every rule reading coverings[] must ask before
+ * using the extent, exactly as it reads `valid` on an observation: below the
+ * run's floor, the map is out of scope. */
 static inline int covering_active(const struct covering *c) { return c->valid; }
 
 /* The kernel image footprint is a two-ended interval [size_min, size_max].
@@ -257,10 +250,9 @@ static inline int evidence_lowest_dram_base(const struct evidence_set *ev,
   uint32_t s = 0;
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
-    if (!o->valid || o->value_kind != OBS_ADDRESS ||
-        o->eff_type != KASLD_TYPE_PHYS)
+    if (!o->valid || o->value_kind != OBS_ADDRESS || o->type != KASLD_TYPE_PHYS)
       continue;
-    if (o->eff_region != REGION_RAM || o->pos != POS_BASE)
+    if (o->region != REGION_RAM || o->pos != POS_BASE)
       continue;
     unsigned long a = obs_anchor(o);
     if (!found || a < best) {

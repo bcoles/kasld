@@ -68,10 +68,10 @@ int rule_phys_reservation_exclude(const struct evidence_set *ev,
   for (int i = 0; i < ev->n_obs && n < out_max; i++) {
     const struct observation *o = &ev->obs[i];
     if (!o->valid || o->value_kind != OBS_ADDRESS ||
-        o->eff_type != KASLD_TYPE_PHYS || !HAS_LO(o) || !HAS_HI(o) ||
+        o->type != KASLD_TYPE_PHYS || !HAS_LO(o) || !HAS_HI(o) ||
         o->hi <= o->lo)
       continue;
-    if (!is_phys_kernel_forbidden_region(o->eff_region))
+    if (!is_phys_kernel_forbidden_region(o->region))
       continue;
 
     /* base forbidden in [lo - ksize + 1, hi]; clamp the low end. */

@@ -50,9 +50,8 @@ int rule_initrd_phys_exclude(const struct evidence_set *ev,
     const struct observation *o = &ev->obs[i];
     if (!o->valid)
       continue;
-    if (o->value_kind == OBS_ADDRESS && o->eff_type == KASLD_TYPE_PHYS &&
-        o->eff_region == REGION_INITRD && HAS_LO(o) && HAS_HI(o) &&
-        o->hi > o->lo) {
+    if (o->value_kind == OBS_ADDRESS && o->type == KASLD_TYPE_PHYS &&
+        o->region == REGION_INITRD && HAS_LO(o) && HAS_HI(o) && o->hi > o->lo) {
       /* Lowest initrd interval seen (deterministic if several). */
       if (isrc == 0 || o->lo < istart) {
         istart = o->lo;

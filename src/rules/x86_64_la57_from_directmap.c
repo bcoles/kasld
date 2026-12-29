@@ -44,7 +44,7 @@ int rule_x86_64_la57_from_directmap(const struct evidence_set *ev,
     const struct observation *o = &ev->obs[i];
     if (!o->valid || o->value_kind != OBS_ADDRESS)
       continue;
-    if (o->eff_type != KASLD_TYPE_VIRT || o->eff_region != REGION_DIRECTMAP)
+    if (o->type != KASLD_TYPE_VIRT || o->region != REGION_DIRECTMAP)
       continue;
     unsigned long a = obs_anchor(o);
     if (a == 0)

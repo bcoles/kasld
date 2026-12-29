@@ -39,7 +39,7 @@ int rule_page_offset_from_landmark(const struct evidence_set *ev,
     const struct observation *o = &ev->obs[i];
     if (!o->valid || o->value_kind != OBS_ADDRESS)
       continue;
-    if (o->eff_type != KASLD_TYPE_VIRT || o->eff_region != REGION_PAGE_OFFSET)
+    if (o->type != KASLD_TYPE_VIRT || o->region != REGION_PAGE_OFFSET)
       continue;
     unsigned long val = obs_anchor(o);
     if (val == 0)

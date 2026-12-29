@@ -82,8 +82,8 @@ int rule_x86_64_efi_phys_seed_zero(const struct evidence_set *ev,
         if (o->conf < trigger_conf)
           trigger_conf = o->conf;
       }
-    } else if (o->value_kind == OBS_ADDRESS && o->eff_type == KASLD_TYPE_PHYS &&
-               o->eff_region == REGION_CMDLINE_MEMMAP) {
+    } else if (o->value_kind == OBS_ADDRESS && o->type == KASLD_TYPE_PHYS &&
+               o->region == REGION_CMDLINE_MEMMAP) {
       has_memmap = 1;
       if (n_lineage < MAX_LINEAGE)
         lineage[n_lineage++] = o->id;
@@ -103,7 +103,7 @@ int rule_x86_64_efi_phys_seed_zero(const struct evidence_set *ev,
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
     if (!o->valid || o->value_kind != OBS_ADDRESS ||
-        o->eff_type != KASLD_TYPE_PHYS || o->eff_region != REGION_KERNEL_IMAGE)
+        o->type != KASLD_TYPE_PHYS || o->region != REGION_KERNEL_IMAGE)
       continue;
     unsigned long a = HAS_LO(o) ? o->lo : (HAS_SAMPLE(o) ? o->sample : 0);
     if (a == 0)

@@ -50,7 +50,7 @@ int rule_x86_64_vmalloc_vmemmap_invariant(const struct evidence_set *ev,
   for (int i = 0; i < ev->n_obs && n < out_max; i++) {
     const struct observation *vi = &ev->obs[i];
     if (!vi->valid || vi->value_kind != OBS_ADDRESS ||
-        vi->eff_type != KASLD_TYPE_VIRT || vi->eff_region != REGION_VMALLOC)
+        vi->type != KASLD_TYPE_VIRT || vi->region != REGION_VMALLOC)
       continue;
     unsigned long va = obs_anchor(vi);
     if (va == 0)
@@ -59,7 +59,7 @@ int rule_x86_64_vmalloc_vmemmap_invariant(const struct evidence_set *ev,
     for (int j = 0; j < ev->n_obs && n < out_max; j++) {
       const struct observation *vj = &ev->obs[j];
       if (!vj->valid || vj->value_kind != OBS_ADDRESS ||
-          vj->eff_type != KASLD_TYPE_VIRT || vj->eff_region != REGION_VMEMMAP)
+          vj->type != KASLD_TYPE_VIRT || vj->region != REGION_VMEMMAP)
         continue;
       unsigned long mm = obs_anchor(vj);
       if (mm == 0)

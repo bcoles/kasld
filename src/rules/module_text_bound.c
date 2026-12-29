@@ -84,8 +84,7 @@ int rule_module_text_bound(const struct evidence_set *ev,
   uint32_t lo_src = 0, hi_src = 0;
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
-    if (!o->valid || o->value_kind != OBS_ADDRESS ||
-        o->eff_type != KASLD_TYPE_VIRT)
+    if (!o->valid || o->value_kind != OBS_ADDRESS || o->type != KASLD_TYPE_VIRT)
       continue;
     /* REGION_MODULE only, never REGION_MODULE_BAND. This rule moves
      * Q_VIRT_IMAGE_BASE at the sound floor, so it may consume only addresses
@@ -101,7 +100,7 @@ int rule_module_text_bound(const struct evidence_set *ev,
      * out of the guaranteed window. Requiring structural provenance removes
      * the whole class, rather than relying on every emitter to filter -- see
      * the region note in api.h. */
-    if (o->eff_region != REGION_MODULE)
+    if (o->region != REGION_MODULE)
       continue;
     unsigned long a = obs_anchor(o);
     if (a < vmod_lo) {

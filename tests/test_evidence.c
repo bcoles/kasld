@@ -70,8 +70,8 @@ static void test_resolve_no_verdicts_all_active(void) {
   uint32_t id = evidence_add(&ev, &a);
   evidence_resolve(&ev);
   struct observation *o = obs_by_id(&ev, id);
-  TH_CHECK(evidence_active(o));
-  TH_CHECK(o->eff_region == REGION_RAM && o->eff_type == KASLD_TYPE_PHYS);
+  TH_CHECK(o->valid);
+  TH_CHECK(o->region == REGION_RAM && o->type == KASLD_TYPE_PHYS);
 }
 
 static void test_invalidate(void) {
@@ -84,8 +84,8 @@ static void test_invalidate(void) {
   struct verdict v = mk_invalidate(ib, "initrd_phys_avoid");
   evidence_add_verdict(&ev, &v);
   evidence_resolve(&ev);
-  TH_CHECK(evidence_active(obs_by_id(&ev, ia)));
-  TH_CHECK(!evidence_active(obs_by_id(&ev, ib)));
+  TH_CHECK(obs_by_id(&ev, ia)->valid);
+  TH_CHECK(!obs_by_id(&ev, ib)->valid);
 }
 
 static void test_resolve_idempotent_and_reversible(void) {
@@ -97,15 +97,15 @@ static void test_resolve_idempotent_and_reversible(void) {
   evidence_add_verdict(&ev, &v);
 
   evidence_resolve(&ev);
-  TH_CHECK(!evidence_active(obs_by_id(&ev, id)));
+  TH_CHECK(!obs_by_id(&ev, id)->valid);
   evidence_resolve(&ev); /* idempotent */
-  TH_CHECK(!evidence_active(obs_by_id(&ev, id)));
+  TH_CHECK(!obs_by_id(&ev, id)->valid);
 
   /* Drop the verdict and re-resolve: invalidation is un-applied (pure
    * recompute from source). */
   ev.n_verdicts = 0;
   evidence_resolve(&ev);
-  TH_CHECK(evidence_active(obs_by_id(&ev, id)));
+  TH_CHECK(obs_by_id(&ev, id)->valid);
 }
 
 static void test_stale_verdict_ignored(void) {
@@ -116,7 +116,7 @@ static void test_stale_verdict_ignored(void) {
   struct verdict v = mk_invalidate(9999, "ghost"); /* no such observation */
   evidence_add_verdict(&ev, &v);
   evidence_resolve(&ev); /* must not crash */
-  TH_CHECK(evidence_active(obs_by_id(&ev, id)));
+  TH_CHECK(obs_by_id(&ev, id)->valid);
 }
 
 /* Scalar observations: a component emits a non-address measurement
@@ -143,13 +143,13 @@ static void test_scalar_observation(void) {
   TH_CHECK(o->value_kind == OBS_SCALAR);
   TH_CHECK(o->scalar_fact == SF_PHYS_MEMTOTAL);
   TH_CHECK(o->scalar_value == 12884901888ul);
-  TH_CHECK(evidence_active(o));
+  TH_CHECK(o->valid);
 
   /* Invalidate works on a scalar. */
   struct verdict iv = mk_invalidate(id, "x");
   evidence_add_verdict(&ev, &iv);
   evidence_resolve(&ev);
-  TH_CHECK(!evidence_active(o));
+  TH_CHECK(!o->valid);
 }
 
 /* The two-ended image-size interval: min = max-over-lower-bounds (ceiling),

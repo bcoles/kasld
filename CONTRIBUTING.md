@@ -734,9 +734,9 @@ int rule_text_ceiling_from_interior(const struct evidence_set *ev,
   enum kasld_confidence conf = CONF_UNKNOWN;
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
-    if (!o->valid || o->eff_type != KASLD_TYPE_VIRT)
+    if (!o->valid || o->type != KASLD_TYPE_VIRT)
       continue;
-    if (o->eff_region != REGION_KERNEL_IMAGE || !HAS_SAMPLE(o))
+    if (o->region != REGION_KERNEL_IMAGE || !HAS_SAMPLE(o))
       continue;
     if (o->sample < ceil) {
       ceil = o->sample;

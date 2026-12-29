@@ -93,17 +93,16 @@ int rule_x86_64_page_offset_from_vmalloc_vmemmap(const struct evidence_set *ev,
   enum kasld_confidence va_conf = CONF_UNKNOWN, mm_conf = CONF_UNKNOWN;
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
-    if (!o->valid || o->value_kind != OBS_ADDRESS ||
-        o->eff_type != KASLD_TYPE_VIRT)
+    if (!o->valid || o->value_kind != OBS_ADDRESS || o->type != KASLD_TYPE_VIRT)
       continue;
     unsigned long a = obs_anchor(o);
     if (a == 0)
       continue;
-    if (o->eff_region == REGION_VMALLOC && a < va) {
+    if (o->region == REGION_VMALLOC && a < va) {
       va = a;
       va_src = o->id;
       va_conf = o->conf;
-    } else if (o->eff_region == REGION_VMEMMAP && a < mm) {
+    } else if (o->region == REGION_VMEMMAP && a < mm) {
       mm = a;
       mm_src = o->id;
       mm_conf = o->conf;

@@ -4368,8 +4368,8 @@ static void test_full_engine_property_coverage(void) {
 /* =========================================================================
  * Curation settles before any constraint is emitted
  *
- * A verdict rule reads the EFFECTIVE view (an observation's valid bit and its
- * effective region), so one ruling can enable another. The constraint store is
+ * A verdict rule reads only the observations still in scope (their valid bit is
+ * set), so one ruling can enable another. The constraint store is
  * append-only with no retraction path, so a constraint emitted against a
  * half-curated set would outlive the observation it came from — the engine
  * would then narrow on evidence it had itself rejected.

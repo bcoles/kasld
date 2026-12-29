@@ -351,8 +351,8 @@ which admits only signals at or above `CONF_INFERRED`.
 > whose confidence is at least `f`, together with the architecture's constants.
 
 *Proof.* `resolve_evidence()` invalidates every observation and covering below
-`f` before any rule runs, and re-applies the gate each time the effective view
-is recomputed. A rule sees the gate by reading that effective view — an
+`f` before any rule runs, and re-applies the gate each time the verdicts are
+applied. A rule sees the gate by asking whether its input is in scope — an
 observation's `valid` bit, and `covering_active()` for a map. Gating the input
 rather than the output is what makes this independent of how a rule labels what
 it emits, and it is the only mechanism available to a rule emitting verdicts,
@@ -362,7 +362,7 @@ rather than inherited: `engine_run_full_floored()` discards any standing
 verdicts before resolving, so a verdict reached from evidence this run excludes
 cannot invalidate an in-scope observation.
 
-The proof rests on rules consulting the effective view, which is a discipline
+The proof rests on rules asking that of every input, which is a discipline
 rather than something the type system can impose. For coverings it is
 machine-checked: `tests/check-covering-consumers` requires every rule reading
 `ev->coverings[]` to ask `covering_active()` first, and to be on a reviewed
