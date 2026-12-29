@@ -57,7 +57,7 @@
   <text x="48"  y="344" class="key" fill="#00838f">conf</text>
   <text x="150" y="344" class="val">parsed &gt; derived &gt; inferred &gt; heuristic &gt; timing &gt; brute &#160;&#160;(strongest wins on dedup)</text>
   <text x="48"  y="370" class="key" fill="#c62828">addr</text>
-  <text x="150" y="370" class="val">lo= &#160; hi= &#160; sample= &#160; base_align=  &#160;&#160;(hex). A bounded extent carries both lo= and hi=.</text>
+  <text x="150" y="370" class="val">lo= &#160; hi= &#160; sample=  &#160;&#160;(hex). A bounded extent carries both lo= and hi=.</text>
 
   <!-- variants panel -->
   <rect x="32" y="412" width="896" height="222" rx="8" fill="#eceff1" stroke="#b0bec5"/>

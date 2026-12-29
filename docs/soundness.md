@@ -164,10 +164,10 @@ On `LK_INTERVAL` the test is `lo > hi`, plus the check that the residue class
 meets the interval — exactly emptiness. On `LK_FINSET` it is the empty mask,
 exactly emptiness. On `LK_MAXALIGN` it compares `lo` against a stated
 granularity `hi`, which is emptiness exactly when both are powers of two; the
-producers hold that side-condition — `base_align` is rejected at the wire seam
-unless `is_pow2()` accepts it (`src/capture.c`), the alignment a rule reads from
-the target's own configuration is range- and power-of-two-checked before
-emission, and the rest are architecture constants.
+producers hold that side-condition: the alignment a rule reads from the target's
+own configuration is range- and power-of-two-checked before emission, the one
+computed from a resolved base is a power of two by construction, and the rest are
+architecture constants.
 
 ## Obligation W: an observation states something true
 
@@ -469,7 +469,7 @@ the round cap raise their own saturation bits rather than sharing one.
 |---|---|
 | A — honest tops contain the truth | the architecture headers and `src/quantities.c`; `test_honest_tops_admit_known_values` in `tests/test_estimate.c`, which asserts known real layouts for the host architecture lie inside the top; `tests/check-arch-axes` refuses a header that leaves a mandatory axis unanswered |
 | M — the meet narrows and does not drop | `tests/test_estimate.c` over the lattice-and-operator pairs; `tests/check-lattice-seam` keeps consumers on the accessors, so what a test asserts about `gamma` is what a consumer reads |
-| B — bottom means empty | `tests/test_estimate.c`; the power-of-two side-condition at the wire seam (`is_pow2()` in `src/capture.c`) and in the rules that read an alignment from the target |
+| B — bottom means empty | `tests/test_estimate.c`; `test_boot_params_kaslr_align_refuses_a_bad_value` in `tests/test_engine.c` for the power-of-two side-condition |
 | W — observations state something true | the components and their tests, and the orchestrator-filled `origin`. Not checkable inside the engine; a violation that reaches the result is caught, if at all, end-to-end by the corpus below |
 | S — a rule never excludes the truth | one dedicated test per rule, with `tests/check-rule-registry` refusing a rule that has none; `tests/check-self-edges` for the self-referential case; `tests/check-confidence-floor` for collapsing constraints that would reach the guaranteed window |
 | T1 — truth containment | `test_full_engine_property_<arch>` per architecture: over randomly drawn legal layouts and random subsets of faithful leaks, the resolved guaranteed window still contains the truth. `tests/check-property-arches` requires every supported architecture to have one and to run it; `make test-cross` settles it by exit status. On real captures rather than generated ones, `extra/validate-bundle` asserts the same containment against ground truth extracted from the capture, and `tests/validate-fixtures` runs it over every truth-bearing fixture |

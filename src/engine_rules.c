@@ -69,7 +69,6 @@ static const rule_fn k_rules[] = {
     rule_boot_params_kaslr_align,
     rule_kaslr_align_from_phys_base,
     rule_s390_thread_size_align,
-    rule_base_align_cross_validate,
 
     /* KASLR-off pin */
     rule_virt_kaslr_disabled_pin,

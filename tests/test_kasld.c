@@ -134,8 +134,7 @@ static void test_result_init_zeroes_everything(void) {
   TH_CHECK(r.conf == CONF_UNKNOWN);
   TH_CHECK(origin_set_count(&r.origins) == 0);
   TH_CHECK(r.name[0] == '\0');
-  TH_CHECK(!HAS_LO(&r) && !HAS_HI(&r) && !HAS_SAMPLE(&r) &&
-           !HAS_BASE_ALIGN(&r));
+  TH_CHECK(!HAS_LO(&r) && !HAS_HI(&r) && !HAS_SAMPLE(&r));
 }
 
 /* =========================================================================
@@ -214,21 +213,6 @@ static void test_method_bits_are_distinct(void) {
   }
   /* KM_COUNT distinct values, each one bit. */
   TH_CHECK(seen == (uint16_t)((1u << KM_COUNT) - 1u));
-}
-
-static void test_is_pow2_classifies_alignments(void) {
-  /* Gates the base-align field on the wire. 0 is not an alignment, and the
-   * classic failure is accepting a value with more than one bit set. */
-  TH_CHECK(!is_pow2(0));
-  TH_CHECK(is_pow2(1));
-  TH_CHECK(is_pow2(2));
-  TH_CHECK(is_pow2(0x200000UL)); /* 2 MiB, the x86_64 KASLR grain */
-  TH_CHECK(is_pow2(0x10000UL));  /* 64 KiB, the arm64 grain */
-  TH_CHECK(!is_pow2(3));
-  TH_CHECK(!is_pow2(6));
-  TH_CHECK(!is_pow2(0x300000UL));
-  TH_CHECK(is_pow2(1UL << (sizeof(unsigned long) * 8 - 1)));
-  TH_CHECK(!is_pow2(~0UL));
 }
 
 static void test_parse_base_record(void) {
@@ -375,22 +359,6 @@ static void test_parse_rejects_sz_overflow(void) {
   snprintf(line, sizeof(line), "P ram pos=base conf=parsed lo=0x%lx sz=0x2",
            ULONG_MAX);
   TH_CHECK(parse_line(line, NULL, NULL) == 0);
-}
-
-static void test_parse_rejects_non_power_of_two_base_align(void) {
-  reset_results();
-  TH_CHECK(parse_line("V kernel_text pos=base conf=parsed lo=0x1000 "
-                      "base_align=0x3",
-                      NULL, NULL) == 0);
-}
-
-static void test_parse_accepts_power_of_two_base_align(void) {
-  reset_results();
-  TH_CHECK(parse_line("V kernel_text pos=base conf=parsed lo=0x1000 "
-                      "base_align=0x200000",
-                      NULL, NULL) == 1);
-  TH_CHECK(HAS_BASE_ALIGN(&filed_results[0]));
-  TH_CHECK(filed_results[0].base_align == 0x200000ul);
 }
 
 static void test_parse_genuine_zero_lo(void) {
@@ -1553,7 +1521,7 @@ static void test_synthesized_result_sets_fields_correctly(void) {
   TH_CHECK(picked == r);
   /* set_mask correctly reflects what was set. */
   TH_CHECK(HAS_LO(picked) && HAS_HI(picked));
-  TH_CHECK(!HAS_SAMPLE(picked) && !HAS_BASE_ALIGN(picked));
+  TH_CHECK(!HAS_SAMPLE(picked));
 }
 
 /* Each image base is stated on its own axis, with the _stext seen on that axis
@@ -1755,7 +1723,6 @@ static void test_report_resolution_locates_no_base_without_a_record(void) {
  * ========================================================================= */
 static void test_is_phys_dram_region_includes_ram_landmarks(void) {
   TH_CHECK(is_phys_dram_region(REGION_RAM));
-  TH_CHECK(is_phys_dram_region(REGION_DMA));
   TH_CHECK(is_phys_dram_region(REGION_DMA32));
   TH_CHECK(is_phys_dram_region(REGION_INITRD));
   TH_CHECK(is_phys_dram_region(REGION_RESERVED_MEM));
@@ -2133,67 +2100,6 @@ static void test_parse_sz_before_lo_normalizes(void) {
   TH_CHECK(HAS_LO(&filed_results[0]) && HAS_HI(&filed_results[0]));
   TH_CHECK(filed_results[0].lo == 0x100000ul);
   TH_CHECK(filed_results[0].hi == 0x10ffffu); /* lo + sz - 1 */
-}
-
-/* =========================================================================
- * Merge: base_align LCM-of-powers-of-two (= max)
- *
- * The spec restricts base_align to powers of two so the merge rule
- * simplifies to max() (no LCM overflow risk).
- * ========================================================================= */
-static void test_merge_base_align_takes_max(void) {
-  reset_results();
-  struct result *a = push_result();
-  a->type = KASLD_TYPE_VIRT;
-  a->region = REGION_KERNEL_TEXT;
-  a->pos = POS_BASE;
-  a->conf = CONF_PARSED;
-  a->lo = FX_TEXT;
-  a->base_align = 0x1000; /* 4 KiB */
-  a->set_mask = LO_SET | BASE_ALIGN_SET;
-
-  struct result *b = push_result();
-  b->type = KASLD_TYPE_VIRT;
-  b->region = REGION_KERNEL_TEXT;
-  b->pos = POS_BASE;
-  b->conf = CONF_PARSED;
-  b->lo = FX_TEXT;
-  b->base_align = 0x200000; /* 2 MiB */
-  b->set_mask = LO_SET | BASE_ALIGN_SET;
-
-  merge_pushed();
-  TH_CHECK(num_results == 1);
-  TH_CHECK(HAS_BASE_ALIGN(&results[0]));
-  /* LCM of powers of two = max. Merged record carries the stricter
-   * (larger) alignment claim. */
-  TH_CHECK(results[0].base_align == 0x200000);
-}
-
-static void test_merge_base_align_propagates_from_either_contributor(void) {
-  reset_results();
-  /* One contributor with base_align, one without. The set bit must
-   * propagate. */
-  struct result *a = push_result();
-  a->type = KASLD_TYPE_VIRT;
-  a->region = REGION_KERNEL_TEXT;
-  a->pos = POS_BASE;
-  a->conf = CONF_PARSED;
-  a->lo = FX_TEXT;
-  a->set_mask = LO_SET;
-
-  struct result *b = push_result();
-  b->type = KASLD_TYPE_VIRT;
-  b->region = REGION_KERNEL_TEXT;
-  b->pos = POS_BASE;
-  b->conf = CONF_PARSED;
-  b->lo = FX_TEXT;
-  b->base_align = 0x200000;
-  b->set_mask = LO_SET | BASE_ALIGN_SET;
-
-  merge_pushed();
-  TH_CHECK(num_results == 1);
-  TH_CHECK(HAS_BASE_ALIGN(&results[0]));
-  TH_CHECK(results[0].base_align == 0x200000);
 }
 
 /* =========================================================================
@@ -4985,7 +4891,6 @@ int main(void) {
   RUN(test_method_bit_maps_every_value);
   RUN(test_method_bit_rejects_off_vocabulary);
   RUN(test_method_bits_are_distinct);
-  RUN(test_is_pow2_classifies_alignments);
 
   BEGIN_CATEGORY("Wire parser");
   RUN(test_prose_is_not_a_rejection);
@@ -5023,8 +4928,6 @@ int main(void) {
   RUN(test_parse_rejects_lo_above_hi);
   RUN(test_parse_rejects_sample_outside_extent);
   RUN(test_parse_rejects_sz_overflow);
-  RUN(test_parse_rejects_non_power_of_two_base_align);
-  RUN(test_parse_accepts_power_of_two_base_align);
   RUN(test_parse_genuine_zero_lo);
   RUN(test_parse_key_order_independent);
   RUN(test_parse_sz_before_lo_normalizes);
@@ -5072,8 +4975,6 @@ int main(void) {
   RUN(test_merged_set_comes_from_the_filed_records);
   RUN(test_merge_is_capture_order_independent);
   RUN(test_merge_orders_shared_extents_by_contributor);
-  RUN(test_merge_base_align_takes_max);
-  RUN(test_merge_base_align_propagates_from_either_contributor);
   RUN(test_phys_virt_linkage_stays_two_records);
 
   BEGIN_CATEGORY("Component discovery");

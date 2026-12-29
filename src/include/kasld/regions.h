@@ -56,7 +56,6 @@ static inline int is_kernel_image_region(enum kasld_region r) {
 static inline int is_phys_dram_region(enum kasld_region r) {
   switch (r) {
   case REGION_RAM:
-  case REGION_DMA:
   case REGION_DMA32:
   case REGION_INITRD:
   case REGION_CMDLINE:
@@ -92,7 +91,6 @@ static inline int is_phys_dram_region(enum kasld_region r) {
 static inline int is_phys_ram_coverage_region(enum kasld_region r) {
   switch (r) {
   case REGION_RAM:
-  case REGION_DMA:
   case REGION_DMA32:
   case REGION_NUMA_NODE:
     return 1;
@@ -163,7 +161,7 @@ enum kasld_forbidden_reason {
 
 /* The reason a leaked extent of this region forbids the physical base.
  *
- * Deliberately FORBIDDEN_NO: RAM / DMA / DMA32 / NUMA (the image CAN live
+ * Deliberately FORBIDDEN_NO: RAM / DMA32 / NUMA (the image CAN live
  * there); the kernel-image / EFI-loader-image regions (that IS the image);
  * VMCOREINFO (kernel data, may overlap the image); INITRD / CMDLINE /
  * *_MEMMAP (each carved by its own dedicated exclude rule); and
@@ -229,7 +227,6 @@ static inline int is_kernel_locating_region(enum kasld_region r) {
 static inline int is_machine_describing_region(enum kasld_region r) {
   switch (r) {
   case REGION_RAM:
-  case REGION_DMA:
   case REGION_DMA32:
   case REGION_NUMA_NODE:
   case REGION_MMIO:

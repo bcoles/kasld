@@ -45,7 +45,7 @@
  * compiler may produce the binary, but it executes on the target's kernel).
  * So the build word == the target kernel word, and a kernel address is exactly
  * `unsigned long`. kasld_addr_t names that domain: use it for stored addresses
- * (result/observation lo/hi/sample/base_align, ...) so the intent is explicit
+ * (result/observation lo/hi/sample, ...) so the intent is explicit
  * and the type lives in one place.
  *
  * Two things deliberately do NOT use kasld_addr_t:
@@ -1900,7 +1900,7 @@ static inline unsigned long kasld_image_base_from(unsigned long base,
  *
  * Tagged wire format:
  *   <type> <region>[:<name>] pos=<pos> conf=<conf> \
- *       [lo=<hex>] [hi=<hex>|sz=<hex>] [sample=<hex>] [base_align=<hex>]
+ *       [lo=<hex>] [hi=<hex>|sz=<hex>] [sample=<hex>]
  *
  *   type:    P (physical), V (virtual). Scalar system facts use the parallel
  *            `S <fact> conf=<c> value=<hex>` record (see kasld_emit_scalar).
@@ -2001,7 +2001,6 @@ enum kasld_confidence {
 #define KASLD_REGION_LIST(X)                                                     \
   /* ---- Physical landmarks (DRAM-resident and MMIO) -------------------- */    \
   X(REGION_RAM, "ram", "dram", K_OPEN)                                           \
-  X(REGION_DMA, "dma", "dram", K_OPEN)                                           \
   X(REGION_DMA32, "dma32", "dram", K_OPEN)                                       \
   X(REGION_INITRD, "initrd", "dram", K_OPEN)                                     \
   X(REGION_CMDLINE, "cmdline", "dram", K_OPEN)                                   \

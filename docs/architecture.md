@@ -14,7 +14,7 @@ Where that diagram shows the stages, this one shows what travels between them â€
 the struct each layer owns, its fields, and the call that converts one into the
 next:
 
-![Data structures by layer: six structs cross a layer boundary. A component emits text on stdout, so no struct crosses the process boundary; the orchestrator parses each address record into struct result (type, region, name, lo, hi, sample, base_align, set_mask, pos, conf, origins, method_set); engine_build_evidence() gathers those into struct evidence_set (obs, verdicts, coverings), whose struct observation carries value_kind, type, region, name, pos, conf and origin, with value_kind selecting whether lo/hi/sample, scalar_fact, or c_quantity and c_op are live; rules read evidence and estimates and emit struct constraint (q, op, value, value2, conf, origin) or a verdict invalidating an observation; meet and narrow apply those to struct estimate (kind, lo, hi, stride, stride_offset, lo_binding, hi_binding, lo_conf, hi_conf), one per quantity, which only ever narrows; and kasld_report_build() turns the resolved estimates into the report model, a struct kasld_report (quantities, posture, replay, map) whose struct kasld_report_quantity entries each carry a guaranteed and a likely window, for the renderer. Confidence travels the whole way, and estimate's lo_conf and hi_conf record which trust level set each edge](diagrams/struct-layers.svg)
+![Data structures by layer: six structs cross a layer boundary. A component emits text on stdout, so no struct crosses the process boundary; the orchestrator parses each address record into struct result (type, region, name, lo, hi, sample, set_mask, pos, conf, origins, method_set); engine_build_evidence() gathers those into struct evidence_set (obs, verdicts, coverings), whose struct observation carries value_kind, type, region, name, pos, conf and origin, with value_kind selecting whether lo/hi/sample, scalar_fact, or c_quantity and c_op are live; rules read evidence and estimates and emit struct constraint (q, op, value, value2, conf, origin) or a verdict invalidating an observation; meet and narrow apply those to struct estimate (kind, lo, hi, stride, stride_offset, lo_binding, hi_binding, lo_conf, hi_conf), one per quantity, which only ever narrows; and kasld_report_build() turns the resolved estimates into the report model, a struct kasld_report (quantities, posture, replay, map) whose struct kasld_report_quantity entries each carry a guaranteed and a likely window, for the renderer. Confidence travels the whole way, and estimate's lo_conf and hi_conf record which trust level set each edge](diagrams/struct-layers.svg)
 
 This document is the conceptual reference for how KASLD works. For the actionable
 mechanics of adding a component or rule, see
@@ -425,7 +425,7 @@ own signals applied *without* assuming a build.)
 Components communicate results to the orchestrator via tagged lines on stdout:
 
 ```
-<type> <region>[:<name>] pos=<pos> conf=<conf> [lo=<hex>] [hi=<hex>|sz=<hex>] [sample=<hex>] [base_align=<hex>]
+<type> <region>[:<name>] pos=<pos> conf=<conf> [lo=<hex>] [hi=<hex>|sz=<hex>] [sample=<hex>]
 ```
 
 ![Field-by-field anatomy of a tagged result line, the field vocabulary, and the six emitter outputs](diagrams/wire-line-anatomy.svg)
@@ -440,7 +440,6 @@ Components communicate results to the orchestrator via tagged lines on stdout:
 | `lo` / `hi` | `0x`-prefixed hex | Inclusive extent bounds. Either may be absent. |
 | `sz` | `0x`-prefixed hex | Mutually exclusive with `hi`. Parser normalizes to `hi = lo + sz - 1`. Rejected on overflow or `sz == 0`. |
 | `sample` | `0x`-prefixed hex | A representative interior point. |
-| `base_align` | `0x`-prefixed hex, power of two | Declared alignment of the extent base. Optional. |
 
 A bounded extent is emitted as `pos=base` carrying both `lo` and `hi`; there is
 no literal `pos=range` token on the wire. `pos=extent` is reserved for one member

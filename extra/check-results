@@ -14,11 +14,11 @@
 #
 # Wire format (see src/include/kasld/api.h):
 #   <type> <region>[:<name>] pos=<pos> conf=<conf> \
-#       [lo=<hex>] [hi=<hex>|sz=<hex>] [sample=<hex>] [base_align=<hex>]
+#       [lo=<hex>] [hi=<hex>|sz=<hex>] [sample=<hex>]
 #
 #   type:   P (physical), V (virtual), S (scalar-fact), R (disposition)
 #   region: closed enum (kernel_text, kernel_data, kernel_bss,
-#           kernel_image, module, module_band, ram, dma, dma32,
+#           kernel_image, module, module_band, ram, dma32,
 #           initrd, cmdline, cmdline_memmap, reserved_mem, dram_carveout,
 #           swiotlb,
 #           vmcoreinfo, crashkernel, pmem, acpi_table, acpi_nvs,
@@ -1076,7 +1076,7 @@ printf '%s\n' "$tagged_lines" | while IFS= read -r line; do
       ;;
 
     # ---- Physical: DRAM-resident regions -------------------------------
-    "P ram"|"P dma"|"P dma32"|"P initrd"|"P cmdline"|"P cmdline_memmap"|\
+    "P ram"|"P dma32"|"P initrd"|"P cmdline"|"P cmdline_memmap"|\
     "P reserved_mem"|"P dram_carveout"|"P swiotlb"|"P vmcoreinfo"|\
     "P crashkernel"|"P pmem"|\
     "P acpi_table"|"P acpi_nvs"|"P numa_node"|"P efi_memmap")

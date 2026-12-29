@@ -392,8 +392,7 @@ static int located_only_physically(const struct kasld_report_point *pts,
   for (int i = 0; i < num_results; i++) {
     const struct result *r = &results[i];
     if (r->type == KASLD_TYPE_PHYS &&
-        (r->region == REGION_RAM || r->region == REGION_DMA ||
-         r->region == REGION_DMA32) &&
+        (r->region == REGION_RAM || r->region == REGION_DMA32) &&
         result_in_bounds(r, modules))
       return 1;
   }

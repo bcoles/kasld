@@ -35,7 +35,6 @@ enum kasld_set_bits {
   LO_SET = 1u << 0,
   HI_SET = 1u << 1,
   SAMPLE_SET = 1u << 2,
-  BASE_ALIGN_SET = 1u << 3,
 };
 #endif
 
@@ -43,7 +42,6 @@ enum kasld_set_bits {
 #define HAS_LO(r) ((r)->set_mask & LO_SET)
 #define HAS_HI(r) ((r)->set_mask & HI_SET)
 #define HAS_SAMPLE(r) ((r)->set_mask & SAMPLE_SET)
-#define HAS_BASE_ALIGN(r) ((r)->set_mask & BASE_ALIGN_SET)
 #endif
 
 /* An observation carries one of three input kinds. Components are the sole
@@ -81,7 +79,7 @@ struct observation {
   enum kasld_addr_type type;
   enum kasld_region region;
   char name[NAME_LEN]; /* "" if no specific instance */
-  kasld_addr_t lo, hi, sample, base_align;
+  kasld_addr_t lo, hi, sample;
   uint32_t set_mask;
   enum kasld_position pos;
   /* OBS_SCALAR: */

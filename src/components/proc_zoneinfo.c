@@ -187,10 +187,8 @@ int main(void) {
   /* lo: the start of the lowest zone — in RAM, but not always where RAM
    * begins (see the file header). Emit as an interior
    * sample. hi: the end of the highest zone — a sound TOP bound (RAM
-   * does not extend above the highest published zone end). The component
-   * currently aggregates across zones rather than reporting per-zone
-   * DMA_TOP / DMA32_TOP — finer-grained reporting is a future
-   * enhancement. */
+   * does not extend above the highest published zone end). No single zone's own
+   * bounds are reported. */
   kasld_found("lowest zone start PFN:  %lu (phys 0x%016lx)", lo_pfn, lo);
   kasld_result_sample(KASLD_TYPE_PHYS, REGION_RAM, lo, NULL, CONF_PARSED);
 

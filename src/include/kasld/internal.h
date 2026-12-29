@@ -149,8 +149,8 @@ struct kasld_layout {
  * Result: (extent, position, confidence) over a typed region
  *
  * Optionality is via set_mask bits, never sentinel values — lo=0 and
- * hi=ULONG_MAX are both legitimate addresses. HAS_LO/HAS_HI/HAS_SAMPLE/
- * HAS_BASE_ALIGN are the only correct "is this field meaningful?" checks.
+ * hi=ULONG_MAX are both legitimate addresses. HAS_LO/HAS_HI/HAS_SAMPLE
+ * are the only correct "is this field meaningful?" checks.
  *
  * `pos` describes what `sample` represents (BASE/TOP/INTERIOR/UNKNOWN).
  * It is NEVER a check for "is there a known base?" — that is HAS_LO(r).
@@ -167,7 +167,6 @@ enum kasld_set_bits {
   LO_SET = 1u << 0,
   HI_SET = 1u << 1,
   SAMPLE_SET = 1u << 2,
-  BASE_ALIGN_SET = 1u << 3,
 };
 #endif
 

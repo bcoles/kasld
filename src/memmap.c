@@ -613,7 +613,7 @@ int kasld_phys_band_holds(const struct kasld_phys_band *b,
 
 /* Boundary markers are single-valued by definition, so the map shows one line
  * for each regardless of how many components reported it. */
-enum { BM_RAM_BASE, BM_RAM_TOP, BM_DMA_TOP, BM_DMA32_TOP };
+enum { BM_RAM_BASE, BM_RAM_TOP, BM_DMA32_TOP };
 enum boundary_edge { BE_LO, BE_HI };
 static const struct boundary_marker {
   enum kasld_region region;
@@ -622,7 +622,6 @@ static const struct boundary_marker {
 } boundary_markers[] = {
     [BM_RAM_BASE] = {REGION_RAM, BE_LO, "ram_base"},
     [BM_RAM_TOP] = {REGION_RAM, BE_HI, "ram_top"},
-    [BM_DMA_TOP] = {REGION_DMA, BE_HI, "dma_top"},
     [BM_DMA32_TOP] = {REGION_DMA32, BE_HI, "dma32_top"},
 };
 #define N_BOUNDARY_MARKERS                                                     \

@@ -55,7 +55,6 @@ struct result {
 
   kasld_addr_t lo, hi;
   kasld_addr_t sample;
-  kasld_addr_t base_align;
   uint32_t set_mask;
 
   enum kasld_position pos;
@@ -70,7 +69,6 @@ struct result {
 #define HAS_LO(r) ((r)->set_mask & LO_SET)
 #define HAS_HI(r) ((r)->set_mask & HI_SET)
 #define HAS_SAMPLE(r) ((r)->set_mask & SAMPLE_SET)
-#define HAS_BASE_ALIGN(r) ((r)->set_mask & BASE_ALIGN_SET)
 
 /* Zero-initialise a result. set_mask=0, no contributors, all enums to their
  * _UNKNOWN values, empty strings — all the correct unset state. */

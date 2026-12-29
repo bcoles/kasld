@@ -4,7 +4,7 @@
 // Wire format reference (see src/include/kasld/api.h):
 //   <P|V> <region>[:<name>] pos=<pos> conf=<conf> [lo=<hex>]
 //   [hi=<hex>|sz=<hex>]
-//     [sample=<hex>] [base_align=<hex>]
+//     [sample=<hex>]
 //
 // Build with the make fuzz target:
 //   make fuzz FUZZ_CC=clang

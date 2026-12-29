@@ -8,7 +8,7 @@
 //
 // Tagged line format (full spec: src/include/kasld/api.h):
 //   <type> <region>[:<name>] pos=<pos> conf=<conf>
-//       [lo=<hex>] [hi=<hex>|sz=<hex>] [sample=<hex>] [base_align=<hex>]
+//       [lo=<hex>] [hi=<hex>|sz=<hex>] [sample=<hex>]
 //
 //   type:   P (physical), V (virtual)
 //   region: closed vocabulary (enum kasld_region; snake_case wire names)

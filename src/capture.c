@@ -147,10 +147,6 @@ static uint16_t method_bit(const char *s) {
   return m < 0 ? 0u : (uint16_t)(1u << m);
 }
 
-/* Power-of-two test, allowing v=0 to mean "no constraint" but the caller
- * gates on v != 0 separately. */
-static int is_pow2(unsigned long v) { return v && !(v & (v - 1)); }
-
 static enum kasld_addr_type type_from_wire(char c) {
   switch (c) {
   case 'P':
@@ -251,14 +247,13 @@ static enum kasld_region parse_region_field(const char *region_field,
  * pos-requires-field validation. Returns 1 if the tail is well-formed and
  * self-consistent, 0 to reject the line. */
 /* Collected key/value fields from a tagged line's tail (pos= conf= lo= hi=
- * sz= sample= base_align=), after sz→hi normalization. Filled by
+ * sz= sample=), after sz→hi normalization. Filled by
  * parse_result_tail(); consumed by the VAS check and the slot append. */
 struct parsed_tail {
   int seen_pos, seen_conf, seen_lo, seen_hi, seen_sz, seen_sample;
-  int seen_base_align;
   enum kasld_position pos;
   enum kasld_confidence conf;
-  unsigned long lo, hi, sz, sample, base_align;
+  unsigned long lo, hi, sz, sample;
 };
 
 static int parse_result_tail(const char *tail_start, struct parsed_tail *p) {
@@ -317,12 +312,6 @@ static int parse_result_tail(const char *tail_start, struct parsed_tail *p) {
       if (p->seen_sample || !parse_hex(val, &p->sample))
         return 0;
       p->seen_sample = 1;
-    } else if (strcmp(key, "base_align") == 0) {
-      if (p->seen_base_align || !parse_hex(val, &p->base_align))
-        return 0;
-      if (!is_pow2(p->base_align))
-        return 0;
-      p->seen_base_align = 1;
     } else {
       /* Unknown key rejects the line (spec: no forward-compat silence). */
       return 0;
@@ -465,10 +454,6 @@ static int append_result(enum kasld_addr_type type, enum kasld_region region,
     r->sample = p->sample;
     r->set_mask |= SAMPLE_SET;
   }
-  if (p->seen_base_align) {
-    r->base_align = p->base_align;
-    r->set_mask |= BASE_ALIGN_SET;
-  }
   /* Provenance: this is the first contributor. */
   origin_set_add(&r->origins, src->slot);
   r->method_set = method_bit(src->method);
@@ -479,7 +464,7 @@ static int append_result(enum kasld_addr_type type, enum kasld_region region,
  *
  * Wire format:
  *   <type> <region>[:<name>] pos=<pos> conf=<conf> \
- *       [lo=<hex>] [hi=<hex>|sz=<hex>] [sample=<hex>] [base_align=<hex>]
+ *       [lo=<hex>] [hi=<hex>|sz=<hex>] [sample=<hex>]
  *
  * Pipeline: sscanf the positional prefix, then parse_region_field (region +
  * name), parse_result_tail (key/value tail + normalization + validation),
@@ -866,11 +851,6 @@ static void merge_into(struct result *a, const struct result *b,
    * text_pin_from_observation) fire on the merged record. */
   if (b->pos == POS_BASE && a->pos != POS_BASE)
     a->pos = POS_BASE;
-  if (HAS_BASE_ALIGN(b)) {
-    if (!HAS_BASE_ALIGN(a) || b->base_align > a->base_align)
-      a->base_align = b->base_align;
-    a->set_mask |= BASE_ALIGN_SET;
-  }
   if (conf_weight(b->conf) > conf_weight(a->conf))
     a->conf = b->conf;
   a->method_set |= b->method_set;
@@ -1027,8 +1007,6 @@ static int result_canonical_cmp(const void *va, const void *vb) {
     return a->hi < b->hi ? -1 : 1;
   if (a->sample != b->sample)
     return a->sample < b->sample ? -1 : 1;
-  if (a->base_align != b->base_align)
-    return a->base_align < b->base_align ? -1 : 1;
   /* Records equal in every field above can still differ in who reported them,
    * as when two components publish the same extent: covering extents never
    * merge, so both records survive. Their order is decided by the

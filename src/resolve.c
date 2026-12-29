@@ -172,7 +172,6 @@ static void engine_build_evidence(struct evidence_set *ev,
     o.lo = r->lo;
     o.hi = r->hi;
     o.sample = r->sample;
-    o.base_align = r->base_align;
     o.set_mask = r->set_mask;
     o.pos = r->pos;
     o.conf = r->conf;

@@ -27,7 +27,7 @@
   <text class="band" x="32" y="216">Orchestrator</text>
   <rect x="150" y="194" width="560" height="64" rx="7" fill="#fff3e0" stroke="#ef6c00" stroke-width="1.4"/>
   <text class="hdr" x="164" y="214" fill="#e65100">struct result &#8212; one parsed address record</text>
-  <text class="fld" x="164" y="232">type &#183; region &#183; name &#183; lo &#183; hi &#183; sample &#183; base_align &#183; set_mask</text>
+  <text class="fld" x="164" y="232">type &#183; region &#183; name &#183; lo &#183; hi &#183; sample &#183; set_mask</text>
   <text class="fld" x="164" y="249">pos &#183; conf &#183; origins &#183; method_set</text>
   <text class="note" x="726" y="214">siblings carry the other</text>
   <text class="note" x="726" y="228">wire kinds: scalar_fact_record,</text>

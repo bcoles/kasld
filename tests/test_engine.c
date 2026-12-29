@@ -7718,6 +7718,20 @@ static void test_boot_params_kaslr_align_subdefault(void) {
 #endif
 }
 
+/* A reading that no kernel can have been built with is not the granularity:
+ * one that is no power of two, and one above what the option admits. */
+static void test_boot_params_kaslr_align_refuses_a_bad_value(void) {
+  static const unsigned long bad[] = {0x300000ul, 0x2000000ul};
+  for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+    struct evidence_set ev;
+    struct constraint out[4];
+    evidence_init(&ev);
+    struct observation a = mk_scalar(SF_PHYS_KERNEL_ALIGN, bad[i], CONF_PARSED);
+    evidence_add(&ev, &a);
+    TH_CHECK(rule_boot_params_kaslr_align(&ev, NULL, out, 4) == 0);
+  }
+}
+
 /* The baseline states the value it is entitled to and no more.
  *
  * Where the architecture's placement code steps by a constant,
@@ -9217,25 +9231,6 @@ static void test_directmap_page_offset_bounds_pud_aligned(void) {
 #endif
 }
 #endif /* __SIZEOF_LONG__ >= 8 (randomized direct-map bounds) */
-
-static void test_base_align_cross_validate(void) {
-  struct engine e;
-  engine_init(&e);
-  struct observation o;
-  memset(&o, 0, sizeof(o));
-  o.value_kind = OBS_ADDRESS;
-  o.type = KASLD_TYPE_VIRT;
-  o.region = REGION_KERNEL_TEXT;
-  o.lo = (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG;
-  o.base_align = 0x400000ul; /* 4 MiB observed alignment */
-  o.set_mask = LO_SET | BASE_ALIGN_SET;
-  o.pos = POS_BASE;
-  o.conf = CONF_PARSED;
-  evidence_add(&e.ev, &o);
-  const rule_fn rules[] = {rule_base_align_cross_validate};
-  engine_run(&e, rules, 1);
-  TH_CHECK(e.est[Q_VIRT_KASLR_ALIGN].lo >= 0x400000ul);
-}
 
 /* ram_map_image_conflict: a kernel-image address outside System RAM is not one.
  * Every whole map counts, whoever stated it, and each is judged by itself. On
@@ -11391,38 +11386,6 @@ static void test_page_offset_from_landmark_window(void) {
 #endif
 }
 
-/* rule_base_align_cross_validate: complements test_base_align_cross_validate
- * (a single VIRT hint) — two VIRT hints exercise the max-over-observations
- * helper (the coarser must win), and a PHYS hint drives the decoupled-arch
- * Q_PHYS_KASLR_ALIGN block. */
-static void test_base_align_cross_validate_phys(void) {
-  struct engine e;
-  engine_init(&e);
-  struct observation v1 =
-      mk_obs(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT,
-             (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
-             LO_SET | BASE_ALIGN_SET, POS_BASE, CONF_PARSED);
-  v1.base_align = 0x10000ul; /* 64 KiB (finer) */
-  struct observation v2 =
-      mk_obs(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT,
-             (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG,
-             LO_SET | BASE_ALIGN_SET, POS_BASE, CONF_PARSED);
-  v2.base_align = 0x400000ul; /* 4 MiB (coarser — must win) */
-  struct observation p =
-      mk_obs(KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, 0x1000000ul,
-             LO_SET | BASE_ALIGN_SET, POS_BASE, CONF_PARSED);
-  p.base_align = 0x400000ul; /* 4 MiB */
-  evidence_add(&e.ev, &v1);
-  evidence_add(&e.ev, &v2);
-  evidence_add(&e.ev, &p);
-  const rule_fn rules[] = {rule_base_align_cross_validate};
-  engine_run(&e, rules, 1);
-  TH_CHECK(e.est[Q_VIRT_KASLR_ALIGN].lo >= 0x400000ul); /* coarsest hint wins */
-#if !TEXT_TRACKS_DIRECTMAP
-  TH_CHECK(e.est[Q_PHYS_KASLR_ALIGN].lo >= 0x400000ul); /* phys block ran */
-#endif
-}
-
 int main(void) {
   TEST_SUITE("test_engine");
 
@@ -11581,14 +11544,13 @@ int main(void) {
   RUN(test_kaslr_align_arch_default);
   RUN(test_boot_params_kaslr_align);
   RUN(test_boot_params_kaslr_align_subdefault);
+  RUN(test_boot_params_kaslr_align_refuses_a_bad_value);
   RUN(test_s390_thread_size_align);
   RUN(test_kaslr_align_from_phys_base);
   RUN(test_kaslr_align_from_phys_base_pins_the_grain);
   RUN(test_kaslr_align_arch_default_matches_its_declaration);
   RUN(test_ceiling_uses_resolved_align);
   RUN(test_resolved_grid_align_pins_x86_64);
-  RUN(test_base_align_cross_validate);
-  RUN(test_base_align_cross_validate_phys);
 
   BEGIN_CATEGORY("KASLR-off pin");
   RUN(test_load_physical_addr);

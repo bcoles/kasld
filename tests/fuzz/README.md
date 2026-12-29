@@ -18,7 +18,7 @@ from.
 | Harness | Target | Wire format |
 |---|---|---|
 | `fuzz_parse_hex` | `parse_hex(s, *out)` | `0x` + hex digits |
-| `fuzz_capture_result` | `capture_result(line, src, *why)` | `<P\|V> <region>[:<name>] pos=<pos> conf=<conf> [lo=...] [hi=...\|sz=...] [sample=...] [base_align=...]` |
+| `fuzz_capture_result` | `capture_result(line, src, *why)` | `<P\|V> <region>[:<name>] pos=<pos> conf=<conf> [lo=...] [hi=...\|sz=...] [sample=...]` |
 | `fuzz_capture_scalar` | `capture_scalar(line, src)` | `S <fact> conf=<c> value=0x<hex>` |
 | `fuzz_parse_meta` | `parse_meta(raw, *m)` | newline-delimited `key:value` pairs |
 | `fuzz_parse_disposition` | `parse_disposition(s, *d)` | `cat=<category> [gate=<token>] [msg="<text>"]` (the `R`-line body) |

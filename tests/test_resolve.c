@@ -124,7 +124,6 @@ static void test_every_kind_of_record_becomes_evidence(void) {
   r->conf = CONF_HEURISTIC;
   r->hi = 0x3000ul;
   r->sample = 0x2000ul;
-  r->base_align = 0x400ul;
   r->set_mask = LO_SET | HI_SET | SAMPLE_SET;
   snprintf(r->name, sizeof(r->name), "%s", "_text");
   push_extent(0x100000ul, 0x1fffffful, "c_map");
@@ -139,7 +138,7 @@ static void test_every_kind_of_record_becomes_evidence(void) {
   TH_CHECK(o->value_kind == OBS_ADDRESS && o->type == KASLD_TYPE_VIRT);
   TH_CHECK(o->region == REGION_KERNEL_IMAGE && o->pos == POS_INTERIOR);
   TH_CHECK(o->lo == 0x1000ul && o->hi == 0x3000ul && o->sample == 0x2000ul);
-  TH_CHECK(o->base_align == 0x400ul && o->set_mask == r->set_mask);
+  TH_CHECK(o->set_mask == r->set_mask);
   TH_CHECK(o->conf == CONF_HEURISTIC);
   TH_CHECK(strcmp(o->name, "_text") == 0 && only_from(o, "c_addr"));
 
