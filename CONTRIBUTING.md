@@ -948,9 +948,9 @@ these applies depends on the kernel that booted, so a rule has to establish the
 anchor from evidence before deriving anything from it.
 
 Where the architecture's kernels have put the region in several separate ranges,
-as on ppc64, the header also lists them in `MODULES_PLACES`. Every kernel in
-scope counts, not only current ones: a range left out is one whose module
-addresses are refused, and whose base the guaranteed window excludes.
+as on ppc64 and mips64, the header also lists them in `MODULES_PLACES`. Every
+kernel in scope counts, not only current ones: a range left out is one whose
+module addresses are refused, and whose base the guaranteed window excludes.
 
 **`TEXT_TRACKS_DIRECTMAP`** — whether a physical bound may propagate to the
 virtual text base. **`DIRECTMAP_STATIC`** — whether a direct-map base

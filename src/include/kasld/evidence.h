@@ -299,6 +299,43 @@ static inline int evidence_linear_map_anchor(const struct evidence_set *ev,
 #endif
 }
 
+/* evidence_module_place — the first address of the range the modules lie in, of
+ * those the arch lists in MODULES_PLACES. A kernel uses one range, so an
+ * address known to be a module's names it. *conf and *src are those of the
+ * best-attested address.
+ *
+ * REGION_MODULE only: an address that merely fell in a range may belong to
+ * something else there. Returns 0, leaving the outputs alone, when there is no
+ * such address, and when they lie in more than one range: some address is then
+ * not what it was reported to be, and there is no telling which. */
+static inline int evidence_module_place(const struct evidence_set *ev,
+                                        unsigned long *first,
+                                        enum kasld_confidence *conf,
+                                        uint32_t *src) {
+  const struct observation *best = NULL;
+  unsigned long place = 0;
+  for (int i = 0; i < ev->n_obs; i++) {
+    const struct observation *o = &ev->obs[i];
+    if (!o->valid || o->value_kind != OBS_ADDRESS ||
+        o->type != KASLD_TYPE_VIRT || o->region != REGION_MODULE)
+      continue;
+    unsigned long lo, hi;
+    if (!kasld_module_place(obs_anchor(o), &lo, &hi))
+      continue;
+    if (best && lo != place)
+      return 0;
+    place = lo;
+    if (!best || o->conf > best->conf)
+      best = o;
+  }
+  if (!best)
+    return 0;
+  *first = place;
+  *conf = best->conf;
+  *src = best->id;
+  return 1;
+}
+
 /* Minimum plausible kernel image size in bytes: the conservative floor the
  * ceiling rules subtract when nothing tighter was observed.
  *

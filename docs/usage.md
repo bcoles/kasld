@@ -270,16 +270,18 @@ class.
 
 The module region exists everywhere, and is resolved from whichever directions
 the architecture affords. Where its placement is fully determined the row is a
-single address: a fixed segment base (MIPS), a base computed from the hardware
-virtual-address width (LoongArch), one selected by the translation mode (ppc64
-with a radix MMU), or one derived from a resolved `PAGE_OFFSET` (arm32, ppc32,
-riscv32). On ppc64 with a hash MMU the base has differed between kernels, so the
-row is a window until a module address shows which one applies. Where something
-is randomized or unknown it is a window instead, narrowed by the architecture's
-module band, by the allocator's own placement window (on x86_64 the base sits
-within 1024 pages of `MODULES_VADDR`), by the resolved text base where the
-region is anchored to the image (riscv64, s390), and by the lowest module
-address a leak discloses, which caps where the region can start.
+single address: a fixed segment base (32-bit MIPS), a base computed from the
+hardware virtual-address width (LoongArch), one selected by the translation mode
+(ppc64 with a radix MMU), or one derived from a resolved `PAGE_OFFSET` (arm32,
+ppc32, riscv32). On ppc64 with a hash MMU, and on 64-bit MIPS, the base differs
+between kernels, so the row is a window until a module address shows which one
+applies. 64-bit MIPS kernels normally use one of theirs, which is given as the
+likely base until then. Where something is randomized or unknown it is a window
+instead, narrowed by the architecture's module band, by the allocator's own
+placement window (on x86_64 the base sits within 1024 pages of `MODULES_VADDR`),
+by the resolved text base where the region is anchored to the image (riscv64,
+s390), and by the lowest module address a leak discloses, which caps where the
+region can start.
 
 No leak is required for any of that: with no module address in evidence at all,
 the sample below still narrows the row from the architectural band to the 1025

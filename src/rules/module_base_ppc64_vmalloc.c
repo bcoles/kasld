@@ -55,34 +55,6 @@ static struct constraint *mbp_claim(struct constraint *c, unsigned long value,
   snprintf(c->origin, ORIGIN_LEN, "module_base_ppc64_vmalloc");
   return c;
 }
-
-/* The base of the range the module addresses lie in, with the best-attested
- * address to cite for it. Returns 0 when there is none, and when they lie in
- * more than one: a kernel uses one range, so some address is not what it was
- * reported to be, and there is no telling which. */
-static int place_from_modules(const struct evidence_set *ev,
-                              unsigned long *base, enum kasld_confidence *conf,
-                              uint32_t *src) {
-  int found = 0;
-  for (int i = 0; i < ev->n_obs; i++) {
-    const struct observation *o = &ev->obs[i];
-    if (!o->valid || o->value_kind != OBS_ADDRESS ||
-        o->type != KASLD_TYPE_VIRT || o->region != REGION_MODULE)
-      continue;
-    unsigned long lo, hi;
-    if (!kasld_module_place(obs_anchor(o), &lo, &hi))
-      continue;
-    if (found && lo != *base)
-      return 0;
-    if (!found || o->conf > *conf) {
-      *base = lo;
-      *conf = o->conf;
-      *src = o->id;
-    }
-    found = 1;
-  }
-  return found;
-}
 #endif
 
 int rule_module_base_ppc64_vmalloc(const struct evidence_set *ev,
@@ -97,7 +69,7 @@ int rule_module_base_ppc64_vmalloc(const struct evidence_set *ev,
   unsigned long base = 0;
   enum kasld_confidence conf = CONF_UNKNOWN;
   uint32_t src = 0;
-  if (place_from_modules(ev, &base, &conf, &src))
+  if (evidence_module_place(ev, &base, &conf, &src))
     mbp_claim(&out[n++], base, conf, src)->op = C_EQUALS;
 
   unsigned long mode =

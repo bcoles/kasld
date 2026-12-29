@@ -3687,10 +3687,10 @@ static void test_full_engine_mips_link_address_off_step_sound(void) {
  * dangerous direction, since a low bound is what carves truth out of the
  * guaranteed window, and no 64-bit arch can produce it.
  *
- * Q_PAGE_OFFSET and Q_MODULE_BASE are regression nets here, as on mips64: KSEG0
- * and the module region are both fixed by the ISA, so their truths are
- * constants the engine pins from the same headers this test reads. They catch a
- * rule that empties or moves one, and nothing more. */
+ * Q_PAGE_OFFSET and Q_MODULE_BASE are regression nets here: KSEG0 and the
+ * module region are both fixed by the ISA, so their truths are constants the
+ * engine pins from the same headers this test reads. They catch a rule that
+ * empties or moves one, and nothing more. */
 static void test_full_engine_property_mips32(void) {
 #if defined(__mips__) && !defined(__mips64) && !defined(__mips64__)
   int nr = 0, nv = 0;
@@ -4059,8 +4059,8 @@ static void test_full_engine_property_arm64_va(void) {
  * unlike x86_32 no page-offset landmark is needed: the arch axiom pins it and
  * the coupling rules project from there. What mips64 brings that no other
  * covered arch does is that pairing — a build-known linear map, a module band
- * at a fixed address independent of both text and the map, and a head gap that
- * is a range rather than a constant.
+ * independent of both text and the map, and a head gap that is a range rather
+ * than a constant.
  *
  * The head gap is DRAWN, not assumed. mips reserves a fill before _stext only
  * where the exception fill is compiled in, and several platforms select it out,
@@ -4069,10 +4069,15 @@ static void test_full_engine_property_arm64_va(void) {
  * it ships; generating both is what makes this a claim about mips64 rather than
  * about one config of it.
  *
- * Q_PAGE_OFFSET and Q_MODULE_BASE are checked as a regression net rather than
- * as a discovery. Both truths are architectural constants the engine pins from
- * the same headers this test reads, so containment cannot fail here unless a
- * rule empties or moves one — which is the failure they are here to catch. */
+ * Where modules go is drawn as well. A kernel built with 32-bit symbols puts
+ * them in a segment of their own, and any other loads them into vmalloc, whose
+ * start depends on the page size and the machine. The bases are literals from
+ * arch/mips, so the generator can contradict the header.
+ *
+ * Q_PAGE_OFFSET is checked as a regression net rather than as a discovery. Its
+ * truth is an architectural constant the engine pins from the same header this
+ * test reads, so containment cannot fail here unless a rule empties or moves
+ * it — which is the failure it is here to catch. */
 static void test_full_engine_property_mips64(void) {
 #if defined(__mips64) || defined(__mips64__)
   int nr = 0, nv = 0;
@@ -4105,11 +4110,25 @@ static void test_full_engine_property_mips64(void) {
     unsigned long head = prop_coin(&r) ? 0x400ul : 0ul;
     unsigned long memtotal =
         prop_ram_end(&r, phys + image, 0x1000ul, 0x20000000ul);
+    /* CKSSEG, or two pages above where vmalloc is mapped: the bottom of XKSEG,
+     * or on Loongson 64 above its PCI I/O window. */
+    unsigned long mpage = 0x1000ul << (prop_rand(&r) % 5ul);
+    unsigned long mbase =
+        prop_coin(&r)
+            ? 0xffffffffc0000000ul
+            : (prop_coin(&r) ? 0xc000000000000000ul : 0xc000000001020000ul) +
+                  2ul * mpage;
 
     struct engine e;
     engine_init(&e);
 
     /* A random subset of faithful leaks, all consistent with the truth. */
+    unsigned long module = mbase + (prop_rand(&r) % 0x1000ul) * mpage;
+    /* The components drop an address the band refuses, so a real one the header
+     * leaves out never gets here. */
+    TH_CHECK(kasld_addr_is_module_band(module));
+    if (prop_coin(&r))
+      add_addr(&e, KASLD_TYPE_VIRT, REGION_MODULE, module, 0, NULL);
     if (prop_coin(&r))
       add_addr(&e, KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, virt + head, 0,
                "_stext");
@@ -4134,7 +4153,7 @@ static void test_full_engine_property_mips64(void) {
         {Q_VIRT_IMAGE_BASE, virt},
         {Q_PHYS_IMAGE_BASE, phys},
         {Q_PAGE_OFFSET, (unsigned long)PAGE_OFFSET},
-        {Q_MODULE_BASE, (unsigned long)MODULES_START},
+        {Q_MODULE_BASE, mbase},
     };
     prop_check_containment(&e, rules, nr, vrules, nv, chk,
                            (int)(sizeof(chk) / sizeof(chk[0])), "mips64", seed);

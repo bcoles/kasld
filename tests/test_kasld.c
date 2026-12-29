@@ -2537,6 +2537,10 @@ static void test_module_band_follows_the_resolved_range(void) {
   TH_CHECK(starts == 1);
   TH_CHECK(places[n - 1][1] == (unsigned long)MODULES_END);
   TH_CHECK(kasld_module_lowest() == places[0][0]);
+  /* A range that pins the base is the highest one, so every other bounds it
+   * from below. */
+  if (MODULES_BAND_STRENGTH == MOD_BAND_PINNED)
+    TH_CHECK(places[n - 1][0] == (unsigned long)MODULES_START);
 
   e.est[Q_MODULE_BASE].lo = places[0][0];
   e.est[Q_MODULE_BASE].hi = places[n - 1][0];
@@ -2544,10 +2548,14 @@ static void test_module_band_follows_the_resolved_range(void) {
   TH_CHECK(band.lo == (unsigned long)MODULES_START);
   TH_CHECK(band.hi == (unsigned long)MODULES_END);
 
+  /* The base itself, or a window that lies in one range. */
   for (size_t i = 0; i < n; i++) {
-    e.est[Q_MODULE_BASE].lo = e.est[Q_MODULE_BASE].hi = places[i][0];
-    band = engine_module_band(&e);
-    TH_CHECK(band.lo == places[i][0] && band.hi == places[i][1]);
+    for (unsigned long width = 0; width <= 0x270000ul; width += 0x270000ul) {
+      e.est[Q_MODULE_BASE].lo = places[i][0];
+      e.est[Q_MODULE_BASE].hi = places[i][0] + width;
+      band = engine_module_band(&e);
+      TH_CHECK(band.lo == places[i][0] && band.hi == places[i][1]);
+    }
   }
 #endif
 }

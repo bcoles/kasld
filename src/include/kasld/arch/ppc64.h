@@ -97,9 +97,9 @@
 #define MODULES_BASE_PPC64_BOOK3E_OWN_REGION 0x8000000000000000ul
 
 // The ranges those bases open, each at least as long as any vmalloc region a
-// kernel has put there. They are disjoint, so an address in one of them that is
-// known to be a module's names the base. Book3E and 4K-page hash share the
-// second, whose base is the same for both.
+// kernel has put there. They are disjoint, and each starts at the base itself,
+// so an address in one of them that is known to be a module's names the base.
+// Book3E and 4K-page hash share the second, whose base is the same for both.
 #define MODULES_PLACES                                                         \
   {                                                                            \
       {MODULES_BASE_PPC64_BOOK3E_OWN_REGION, 0x800003fffffffffful},            \

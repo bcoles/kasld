@@ -105,7 +105,9 @@
 // the base itself, not merely a bound on it: a fixed address, not a randomized
 // or runtime-derived one. The machine-specific MAP_BASE override (Loongson) is
 // 64-bit only, and MODULES_END is the top of the address space, so the ceiling
-// the level also asserts holds trivially.
+// the level also asserts holds trivially. A guest kernel built with
+// CONFIG_KVM_GUEST had a MAP_BASE of 0x60000000, but its unmapped segment moved
+// too, to 0x40000000, so it is outside the layout modelled here altogether.
 #define MODULES_BAND_STRENGTH MOD_BAND_PINNED
 
 // _text sits at the address the image was linked for, plus the KASLR offset.

@@ -95,15 +95,34 @@
 
 // Where the module band is anchored: a fixed address range, independent of both
 // the image and the linear map.
+//
+// START and END are CKSSEG, where a kernel built with 32-bit symbols
+// (KBUILD_SYM32) puts its modules. That is the default for an image linked into
+// CKSEG0, but it takes a compiler with -msym32, which Clang does not have, and
+// the builder can turn it off.
 #define MODULES_ANCHOR MOD_ANCHOR_FIXED
 #define MODULES_START 0xffffffffc0000000ul
 #define MODULES_END 0xfffffffffffffffful
 
-// PINNED: MODULES_VADDR is CKSSEG (0xffffffffc0000000), a fixed MIPS segment
-// address, so the region starts there on every 64-bit MIPS configuration --
-// the floor is the base itself, not merely a bound on it. The ceiling the
-// level also asserts holds: MODULES_END is FIXADDR_START - 2 pages, below the
-// one declared here, and neither varies with config.
+// Any other kernel defines no MODULES_VADDR and loads modules into vmalloc, at
+// the bottom of XKSEG. vmalloc starts two pages above MAP_BASE, so its start
+// depends on the page size. It also depends on the machine: MAP_BASE is
+// 0xc000000000000000 generally, and Loongson 64 puts it 16 MiB + 128 KiB
+// higher, above its PCI I/O window. It ends at most 2^55 - 4 GiB above
+// MAP_BASE, 2^55 being the reach of the largest page tables (64 KiB pages with
+// MIPS_VA_BITS_48), so the range below holds it on either machine.
+// https://elixir.bootlin.com/linux/v6.12/source/arch/mips/include/asm/pgtable-64.h
+// https://elixir.bootlin.com/linux/v6.12/source/arch/mips/include/asm/mach-loongson64/spaces.h
+#define MODULES_PLACES                                                         \
+  {                                                                            \
+      {0xc000000000000000ul, 0xc07ffffffffffffful},                            \
+      {MODULES_START, MODULES_END},                                            \
+  }
+
+// PINNED: MODULES_VADDR is the segment address itself, so a region in CKSSEG
+// starts at MODULES_START exactly. The ceiling the level also asserts holds:
+// the kernel's MODULES_END is FIXADDR_START - 2 pages, below the one declared
+// here.
 #define MODULES_BAND_STRENGTH MOD_BAND_PINNED
 
 // _text sits at the address the image was linked for, plus the KASLR offset.

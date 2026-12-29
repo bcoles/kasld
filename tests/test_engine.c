@@ -10550,7 +10550,7 @@ static void test_module_base_ignores_range_classified(void) {
   struct engine e;
   const rule_fn rules[] = {rule_module_base_bounds};
   engine_init(&e);
-  engine_run(&e, rules, 1);
+  engine_run_full_floored(&e, CONF_INFERRED, rules, 1, NULL, 0);
   unsigned long bare_lo = e.est[Q_MODULE_BASE].lo;
   unsigned long bare_hi = e.est[Q_MODULE_BASE].hi;
 
@@ -10559,7 +10559,7 @@ static void test_module_base_ignores_range_classified(void) {
       mk_obs(KASLD_TYPE_VIRT, REGION_MODULE_BAND, MBB_TEST_ADDR,
              LO_SET | SAMPLE_SET, POS_INTERIOR, CONF_PARSED);
   evidence_add(&e.ev, &m);
-  engine_run(&e, rules, 1);
+  engine_run_full_floored(&e, CONF_INFERRED, rules, 1, NULL, 0);
   TH_CHECK(e.est[Q_MODULE_BASE].lo == bare_lo);
   TH_CHECK(e.est[Q_MODULE_BASE].hi == bare_hi);
 }
@@ -10570,8 +10570,17 @@ static void test_module_base_band_bounds(void) {
   struct engine e;
   engine_init(&e);
   const rule_fn rules[] = {rule_module_base_bounds};
+  engine_run_full_floored(&e, CONF_INFERRED, rules, 1, NULL, 0);
+#if MODULES_BAND_STRENGTH == MOD_BAND_PINNED && defined(MODULES_PLACES)
+  /* The region starts at the floor of the highest range if it is there at all,
+   * and nothing says it is. That it usually is makes it the likely answer. */
+  TH_CHECK(e.est[Q_MODULE_BASE].lo == kasld_module_lowest());
+  TH_CHECK(e.est[Q_MODULE_BASE].hi == (unsigned long)MODULES_START);
+  engine_init(&e);
   engine_run(&e, rules, 1);
-#if MODULES_BAND_STRENGTH == MOD_BAND_PINNED
+  TH_CHECK(e.est[Q_MODULE_BASE].lo == (unsigned long)MODULES_START &&
+           e.est[Q_MODULE_BASE].hi == (unsigned long)MODULES_START);
+#elif MODULES_BAND_STRENGTH == MOD_BAND_PINNED
   /* Stronger than a bound: the arch places the region AT the floor, so the
    * quantity resolves to that one address rather than to the band. */
   TH_CHECK(e.est[Q_MODULE_BASE].lo == (unsigned long)MODULES_START &&
@@ -10598,6 +10607,57 @@ static void test_module_base_band_bounds(void) {
   quantities[Q_MODULE_BASE].init_top(&top);
   TH_CHECK(e.est[Q_MODULE_BASE].lo == top.lo &&
            e.est[Q_MODULE_BASE].hi == top.hi);
+#endif
+}
+
+/* Where the arch lists several ranges, a module's address names the one in use:
+ * its first address is a floor, and the base itself where the arch puts the
+ * region there. */
+static void test_module_base_from_the_named_range(void) {
+#ifdef MODULES_PLACES
+  static const unsigned long places[][2] = MODULES_PLACES;
+  const size_t n = sizeof(places) / sizeof(places[0]);
+  const rule_fn rules[] = {rule_module_base_bounds};
+  struct engine e;
+
+  for (size_t i = 0; i < n; i++) {
+    const unsigned long at = places[i][0] + 0x270000ul;
+    const int exact = MODULES_BAND_STRENGTH == MOD_BAND_PINNED &&
+                      places[i][0] == (unsigned long)MODULES_START;
+    /* Both windows: a range the evidence rules out is not the likely one. */
+    for (int likely = 0; likely < 2; likely++) {
+      engine_init(&e);
+      struct observation m = mk_obs(KASLD_TYPE_VIRT, REGION_MODULE, at,
+                                    SAMPLE_SET, POS_INTERIOR, CONF_PARSED);
+      evidence_add(&e.ev, &m);
+      engine_run_full_floored(&e, likely ? CONF_BRUTE : CONF_INFERRED, rules, 1,
+                              NULL, 0);
+      TH_CHECK(e.est[Q_MODULE_BASE].lo == places[i][0]);
+      TH_CHECK(e.est[Q_MODULE_BASE].hi == (exact ? places[i][0] : at));
+      TH_CHECK(e.n_conflicts[Q_MODULE_BASE] == 0);
+    }
+  }
+
+  /* Addresses in two ranges name neither, in whichever order they arrive. The
+   * lowest of them still caps the base. */
+  const unsigned long lo = places[0][0] + 0x1000ul;
+  const unsigned long hi = places[n - 1][0] + 0x1000ul;
+  for (int swap = 0; swap < 2; swap++) {
+    for (int likely = 0; likely < 2; likely++) {
+      engine_init(&e);
+      for (int i = 0; i < 2; i++) {
+        struct observation m =
+            mk_obs(KASLD_TYPE_VIRT, REGION_MODULE, i == swap ? lo : hi,
+                   SAMPLE_SET, POS_INTERIOR, CONF_PARSED);
+        evidence_add(&e.ev, &m);
+      }
+      engine_run_full_floored(&e, likely ? CONF_BRUTE : CONF_INFERRED, rules, 1,
+                              NULL, 0);
+      TH_CHECK(e.est[Q_MODULE_BASE].lo == kasld_module_lowest());
+      TH_CHECK(e.est[Q_MODULE_BASE].hi == lo);
+      TH_CHECK(e.n_conflicts[Q_MODULE_BASE] == 0);
+    }
+  }
 #endif
 }
 
@@ -10807,7 +10867,7 @@ static void test_module_base_ppc64_vmalloc(void) {
 /* The ranges ppc64 kernels have put modules in are disjoint, so a module's
  * address names the base, whatever else is known. */
 static void test_module_base_ppc64_from_an_address(void) {
-#ifdef MODULES_PLACES
+#ifdef MODULES_BASE_PPC64_RADIX
   static const unsigned long places[][2] = MODULES_PLACES;
   const rule_fn rules[] = {rule_module_base_ppc64_vmalloc};
   const struct observation hs =
@@ -11656,6 +11716,7 @@ int main(void) {
   RUN(test_module_base_upper_from_observation);
   RUN(test_module_base_ignores_range_classified);
   RUN(test_module_base_band_bounds);
+  RUN(test_module_base_from_the_named_range);
   RUN(test_module_base_execmem_window);
   RUN(test_module_base_from_text);
   RUN(test_loongarch64_module_base);

@@ -311,9 +311,13 @@ static inline int kasld_mul_ovf(unsigned long a, unsigned long b,
  *   MOD_BAND_BOUNDS     [MODULES_START, MODULES_END] spans the region under
  *                       every configuration the header models, so both edges
  *                       bound the base.
- *   MOD_BAND_PINNED     the region STARTS at MODULES_START exactly -- a fixed
- *                       address with no randomization, allocator offset or
- *                       runtime term. The floor IS the base, so the rule pins.
+ *   MOD_BAND_PINNED     a region in [MODULES_START, MODULES_END] STARTS at
+ *                       MODULES_START exactly -- a fixed address with no
+ *                       randomization, allocator offset or runtime term. The
+ *                       floor IS the base, so the rule pins. Where the arch
+ *                       lists other ranges in MODULES_PLACES, all lie below
+ * this one, which is the one its kernels normally use: a module's address
+ * decides between them, and without one the pin is only the likely answer.
  *
  * PINNED sits above BOUNDS rather than beside it, which asks an arch that pins
  * to have verified its ceiling too even though the pin never reads it. That is
@@ -890,15 +894,16 @@ __extension__ _Static_assert(!TEXT_TRACKS_DIRECTMAP ||
 
 /* MODULES_PLACES is opt-in: an arch declares it when its kernels have put the
  * module region in one of several separate ranges, as an initializer of
- * {first, last} pairs in ascending order. A given kernel uses one of them, and
- * its region starts at that range's first address.
+ * {first, last} pairs in ascending order. A given kernel's region lies within
+ * one of them. Whether it also starts at that range's first address is for the
+ * arch to establish, not something the list says.
  *
  * It says two things a single [MODULES_START, MODULES_END] cannot. An address
  * between two places is not a module's, so the places may lie either side of
  * the image without admitting the image. And an address KNOWN to be a module's
- * names the range, and so the base. START and END are still required, as the
- * span of the places that lie above the image; the bound on the base takes in
- * all of them, through kasld_module_lowest(). */
+ * names the range, and so a floor for the base. START and END are still
+ * required, as the span of the places that lie above the image; the bound on
+ * the base takes in all of them, through kasld_module_lowest(). */
 
 /* MODULES_BRACKET_TEXT is opt-in: an arch declares it as a byte size W when
  * its module allocator draws a window of at most W bytes that is GUARANTEED to

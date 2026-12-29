@@ -197,6 +197,13 @@ RULES=$ROOT/src/rules
 #                                 with, which is not always the width cpuinfo
 #                                 reports (SHIFT_BIAS), and the page term follows
 #                                 the target's page size, not the build's
+#   module_base_bounds            the start of the module range, on MIPS only: the
+#                                 ISA fixes the segment and the kernel names it as
+#                                 the start. mips32 has the one range. mips64 has
+#                                 a second, for kernels built without 32-bit
+#                                 symbols, so it pins only where a module's
+#                                 address lies in the first; with no address the
+#                                 same value is CONF_HEURISTIC, likely window only
 #   module_base_ppc64_vmalloc     computed: the base of the one range a module's
 #                                 address lies in, or VMALLOC_START as selected
 #                                 by the translation mode. Radix has one value
@@ -307,6 +314,7 @@ initrd_phys_exclude
 kaslr_align_arch_default
 loongarch64_module_base
 s390_thread_size_align
+module_base_bounds
 module_base_ppc64_vmalloc
 page_offset_from_config
 page_offset_invariant_pin

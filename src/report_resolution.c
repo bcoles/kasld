@@ -32,9 +32,9 @@
  * MODULES_START/END is the widest range over every in-scope kernel, which is
  * what an address is checked against while components run. Where modules follow
  * the image or PAGE_OFFSET, resolving that anchor moves the band with it, and
- * where kernels have used several ranges, resolving the region's base picks
- * one. Elsewhere, and wherever neither is resolved far enough to say, the
- * static band stands. */
+ * where kernels have used several ranges, a base that can only lie in one of
+ * them picks it. Elsewhere, and wherever neither is resolved far enough to say,
+ * the static band stands. */
 struct kasld_module_band
 kasld_module_band_of(const struct kasld_resolutions *res) {
   struct kasld_module_band band = {MODULES_START, MODULES_END};
@@ -42,12 +42,15 @@ kasld_module_band_of(const struct kasld_resolutions *res) {
   (void)est; /* unread where the band is fixed */
 
 #ifdef MODULES_PLACES
-  /* A kernel uses one of several ranges, and its base says which. Until that is
-   * resolved the band spans them. */
+  /* A kernel uses one of several ranges, and its base says which once every
+   * value left for it is in the same one. Until then the band spans them. */
   {
-    unsigned long base = 0;
-    if (quantity_pinned(Q_MODULE_BASE, &est[Q_MODULE_BASE], &base))
-      (void)kasld_module_place(base, &band.lo, &band.hi);
+    unsigned long blo = 0, bhi = 0;
+    struct kasld_module_band at_lo = band, at_hi = band;
+    if (quantity_window(Q_MODULE_BASE, &est[Q_MODULE_BASE], &blo, &bhi) &&
+        kasld_module_place(blo, &at_lo.lo, &at_lo.hi) &&
+        kasld_module_place(bhi, &at_hi.lo, &at_hi.hi) && at_lo.lo == at_hi.lo)
+      band = at_lo;
   }
 #endif
 
