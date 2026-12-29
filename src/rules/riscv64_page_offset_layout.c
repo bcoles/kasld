@@ -1,13 +1,16 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Rule: tell the two kinds of riscv64 linear-map base apart.
+// Rule: riscv64 linear-map base from the paging mode and the kind of kernel.
 //
 // Up to v5.16 PAGE_OFFSET is CONFIG_PAGE_OFFSET, 0xffffffe000000000 or
 // 0xffffffff80000000. From v5.17 it is chosen at boot along with the paging
-// mode, and no choice is above 0xffffffd800000000. An SV39 kernel can be of
-// either kind, and which one decides where its text can be
-// (riscv64_text_base). Three things tell them apart, none of them a version
-// number:
+// mode, and no choice is above 0xffffffd800000000. SV48 came with that change
+// and SV57 one release later. Each has had one base, so a resolved width of 48
+// or 57 states the base, with the confidence of the width.
+//
+// An SV39 kernel can be of either kind, and which one decides where its text
+// can be (riscv64_text_base). Three things tell them apart, none of them a
+// version number:
 //
 //   CONFIG_PAGE_OFFSET. A value at or above RISCV_LEGACY_PAGE_OFFSET is the
 //     base itself. A lower one is the base of the widest paging mode, so the
@@ -37,6 +40,7 @@
 // <bcoles@gmail.com>
 
 #include "include/kasld/engine_rules.h"
+#include "include/kasld/quantity.h"
 
 #include <string.h>
 
@@ -59,11 +63,20 @@ static int state(struct constraint *c, enum constraint_op op,
 int rule_riscv64_page_offset_layout(const struct evidence_set *ev,
                                     const struct estimate *est,
                                     struct constraint *out, int out_max) {
-  (void)est;
 #if defined(__riscv) && __riscv_xlen == 64
   int n = 0;
   enum kasld_confidence conf = CONF_UNKNOWN;
   uint32_t src = 0;
+
+  const struct estimate *va = &est[Q_VA_BITS];
+  unsigned long va_bits = 0;
+  if (estimate_finset_value(&quantities[Q_VA_BITS], va, &va_bits) &&
+      (va_bits == 48ul || va_bits == 57ul) && n < out_max)
+    n +=
+        state(&out[n], C_EQUALS,
+              va_bits == 48ul ? RISCV_SV48_PAGE_OFFSET : RISCV_SV57_PAGE_OFFSET,
+              kasld_conf_min(kasld_edge_conf(va->lo_conf), CONF_INFERRED),
+              va->lo_binding);
 
   /* A no-MMU kernel's value is a physical address, which says nothing here. */
   const unsigned long config =
@@ -103,6 +116,7 @@ int rule_riscv64_page_offset_layout(const struct evidence_set *ev,
   return n;
 #else
   (void)ev;
+  (void)est;
   (void)out;
   (void)out_max;
   return 0;

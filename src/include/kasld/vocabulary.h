@@ -2543,6 +2543,11 @@ enum kasld_scalar_fact {
   /* kernel width directly; where one userspace width      */
   /* admits several, it publishes this and a rule states   */
   /* what actually follows.                                */
+  SF_CPU_VIRT_ADDR_BITS, /* width the CPU is reported to support, where the */
+  /* source does not show which width the kernel uses. The */
+  /* running one is this or narrower, so it is             */
+  /* SF_VIRT_ADDR_BITS only where something else shows the */
+  /* source reports the running mode.                      */
   SF__COUNT,
 };
 
@@ -2580,6 +2585,7 @@ static const char *const kasld_scalar_fact_wire_table[SF__COUNT] = {
     [SF_VIRT_LINK_BASE] = "virt_link_base",
     [SF_TEXT_OFFSET] = "text_offset",
     [SF_USER_VIRT_ADDR_BITS] = "user_virt_addr_bits",
+    [SF_CPU_VIRT_ADDR_BITS] = "cpu_virt_addr_bits",
     [SF_PPC64_MMU_MODE] = "ppc64_mmu_mode",
     [SF_KMSAN_ENABLED] = "kmsan_enabled",
     [SF_KASLR_RANDOMIZED] = "kaslr_randomized",

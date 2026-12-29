@@ -21,12 +21,14 @@
 // 5.10 Sv39 board has its text in the linear map at 0xffffffe000229000, 126 GiB
 // below the floor.
 //
-// The width can only be UNDER-reported, never over-. It comes from an mmap
-// boundary probe, and riscv64 derives the user ceiling from the kernel's own
-// width (TASK_SIZE_64 = PGDIR_SIZE * PTRS_PER_PGD / 2, and arch_get_mmap_end
-// returns TASK_SIZE_64), so a probe that fails to reach the higher boundary
-// reports the smaller width and leaves this rule inert. There is no direction
-// in which a probe error turns into an unsound floor.
+// The width can only be UNDER-reported, never over-. An mmap boundary probe
+// measures it, and riscv64 derives the user ceiling from the kernel's own width
+// (TASK_SIZE = PGDIR_SIZE * PTRS_PER_PGD / 2), so a probe that fails to reach
+// the higher boundary reports the smaller width and leaves this rule inert.
+// There is no direction in which a probe error turns into an unsound floor. The
+// other source is /proc/cpuinfo, which can print sv48 on an SV39 kernel; that
+// is taken as the width only where the kernel is known to be a newer one
+// (riscv64_va_bits_from_cpuinfo).
 //
 // ASSUMPTION, stated because it is the one way this can be wrong: that a kernel
 // running Sv48 or Sv57 necessarily carries the layout move. True of every

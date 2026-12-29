@@ -124,15 +124,20 @@ __attribute__((unused)) static void add_interior(struct engine *e,
   add_interior_from(e, type, region, addr, ORIGIN_NONE);
 }
 
-static void add_scalar(struct engine *e, enum kasld_scalar_fact f,
-                       unsigned long v) {
+static void add_scalar_conf(struct engine *e, enum kasld_scalar_fact f,
+                            unsigned long v, enum kasld_confidence conf) {
   struct observation o;
   memset(&o, 0, sizeof(o));
   o.value_kind = OBS_SCALAR;
   o.scalar_fact = f;
   o.scalar_value = v;
-  o.conf = CONF_PARSED;
+  o.conf = conf;
   evidence_add(&e->ev, &o);
+}
+
+static void add_scalar(struct engine *e, enum kasld_scalar_fact f,
+                       unsigned long v) {
+  add_scalar_conf(e, f, v, CONF_PARSED);
 }
 
 /* A direct bound on a quantity (the constraint input channel). Used only by the
@@ -1653,55 +1658,94 @@ static void test_full_engine_riscv64_legacy_2gb(void) {
 #endif
 }
 
-/* Every kind of sv39 kernel there has been, with KASLR reported off, against
- * every combination of the evidence that tells them apart. The mode alone gives
- * the same range on all of them, so a kernel nothing identifies must keep its
- * real addresses in both windows, and one that is identified must not be taken
- * for the other kind. */
-static void test_full_engine_riscv64_sv39_kernels_sound(void) {
+/* Every kind of riscv64 kernel there has been, with KASLR reported off, against
+ * every combination of the evidence about it. /proc/cpuinfo names a paging mode
+ * and never the kind of kernel, and up to v5.16 the mode it names can be one
+ * the kernel does not run. So a kernel nothing identifies must keep its real
+ * addresses in both windows, and one that is identified must not be taken for
+ * another. */
+static void test_full_engine_riscv64_kernels_sound(void) {
 #if (defined(__riscv) || defined(__riscv__)) && __riscv_xlen == 64
   const unsigned long link = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
   static const struct {
     const char *kernels;
-    unsigned long po, text;
+    unsigned long bits, line; /* the running width, and cpuinfo's */
+    unsigned long po;
+    unsigned long text;      /* 0 for KERNEL_VIRT_TEXT_DEFAULT */
     unsigned long config_po; /* CONFIG_PAGE_OFFSET, 0 where there is none */
     int kaslr;               /* CONFIG_RANDOMIZE_BASE=y */
     unsigned long vmalloc_kb;
   } k[] = {
-      {"v5.12, 128 GiB", 0xffffffe000000000ul, 0xffffffe000229000ul,
+      {"v5.12, 128 GiB", 39, 39, 0xffffffe000000000ul, 0xffffffe000229000ul,
        0xffffffe000000000ul, 0, 67108863ul},
-      {"v5.12, 2 GiB", 0xffffffff80000000ul, 0xffffffff80229000ul,
+      {"v5.12, 2 GiB", 39, 39, 0xffffffff80000000ul, 0xffffffff80229000ul,
        0xffffffff80000000ul, 0, 1048575ul},
-      {"v5.13", 0xffffffe000000000ul, (unsigned long)KERNEL_VIRT_TEXT_DEFAULT,
-       0xffffffe000000000ul, 0, 67108863ul},
-      {"v5.17", 0xffffffd800000000ul, (unsigned long)KERNEL_VIRT_TEXT_DEFAULT,
-       0xffffaf8000000000ul, 0, 67108864ul},
-      {"v5.18", 0xffffffd800000000ul, (unsigned long)KERNEL_VIRT_TEXT_DEFAULT,
-       0xff60000000000000ul, 0, 67108864ul},
-      {"v6.6", 0xffffffd800000000ul, (unsigned long)KERNEL_VIRT_TEXT_DEFAULT,
-       0xff60000000000000ul, 1, 67108864ul},
-      {"v6.11", 0xffffffd600000000ul, (unsigned long)KERNEL_VIRT_TEXT_DEFAULT,
-       0xff60000000000000ul, 1, 67108864ul},
-      {"v6.15", 0xffffffd600000000ul, (unsigned long)KERNEL_VIRT_TEXT_DEFAULT,
-       0, 1, 67108864ul},
-      {"v6.15, no KASLR", 0xffffffd600000000ul,
-       (unsigned long)KERNEL_VIRT_TEXT_DEFAULT, 0, 0, 67108864ul},
+      {"v5.13", 39, 39, 0xffffffe000000000ul, 0, 0xffffffe000000000ul, 0,
+       67108863ul},
+      {"v5.12, 128 GiB, sv48 CPU", 39, 48, 0xffffffe000000000ul,
+       0xffffffe000229000ul, 0xffffffe000000000ul, 0, 67108863ul},
+      {"v5.12, 2 GiB, sv48 CPU", 39, 48, 0xffffffff80000000ul,
+       0xffffffff80229000ul, 0xffffffff80000000ul, 0, 1048575ul},
+      {"v5.13, sv48 CPU", 39, 48, 0xffffffe000000000ul, 0, 0xffffffe000000000ul,
+       0, 67108863ul},
+      {"v5.17 sv39", 39, 39, 0xffffffd800000000ul, 0, 0xffffaf8000000000ul, 0,
+       67108864ul},
+      {"v5.18 sv39", 39, 39, 0xffffffd800000000ul, 0, 0xff60000000000000ul, 0,
+       67108864ul},
+      {"v6.6 sv39", 39, 39, 0xffffffd800000000ul, 0, 0xff60000000000000ul, 1,
+       67108864ul},
+      {"v6.11 sv39", 39, 39, 0xffffffd600000000ul, 0, 0xff60000000000000ul, 1,
+       67108864ul},
+      {"v6.15 sv39", 39, 39, 0xffffffd600000000ul, 0, 0, 1, 67108864ul},
+      {"v6.15 sv39, no KASLR", 39, 39, 0xffffffd600000000ul, 0, 0, 0,
+       67108864ul},
+      {"v5.17 sv48", 48, 48, 0xffffaf8000000000ul, 0, 0xffffaf8000000000ul, 0,
+       34359738368ul},
+      {"v5.18 sv48", 48, 48, 0xffffaf8000000000ul, 0, 0xff60000000000000ul, 0,
+       34359738368ul},
+      {"v6.6 sv48", 48, 48, 0xffffaf8000000000ul, 0, 0xff60000000000000ul, 1,
+       34359738368ul},
+      {"v6.15 sv48", 48, 48, 0xffffaf8000000000ul, 0, 0, 1, 34359738368ul},
+      {"v6.15 sv48, no KASLR", 48, 48, 0xffffaf8000000000ul, 0, 0, 0,
+       34359738368ul},
+      {"v5.18 sv57", 57, 57, 0xff60000000000000ul, 0, 0xff60000000000000ul, 0,
+       17592186044416ul},
+      {"v6.15 sv57", 57, 57, 0xff60000000000000ul, 0, 0, 1, 17592186044416ul},
+      {"v6.15 sv57, no KASLR", 57, 57, 0xff60000000000000ul, 0, 0, 0,
+       17592186044416ul},
   };
   int nr = 0, nv = 0;
   const rule_fn *rules = engine_rules(&nr);
   const verdict_fn *vrules = engine_verdict_rules(&nv);
 
   for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++)
-    for (int seen = 0; seen < 4; seen++)
+    for (int seen = 0; seen < 8; seen++)
       for (int likely = 0; likely < 2; likely++) {
-        const int config = seen & 1, meminfo = seen & 2;
+        const int config = seen & 1, meminfo = seen & 2, probe = seen & 4;
+        const unsigned long text = k[i].text ? k[i].text : link;
         struct engine e;
         engine_init(&e);
-        add_scalar(&e, SF_VIRT_ADDR_BITS, 39ul);
         add_scalar(&e, SF_VIRT_KASLR_DISABLED, 1ul);
-        add_addr_conf(&e, KASLD_TYPE_VIRT, REGION_PAGE_OFFSET,
-                      RISCV_SV39_PAGE_OFFSET_MIN, RISCV_SV39_PAGE_OFFSET_MAX,
-                      CONF_INFERRED, NULL);
+        /* What proc_cpuinfo states for the line. */
+        add_scalar(&e,
+                   k[i].line == 48 ? SF_CPU_VIRT_ADDR_BITS : SF_VIRT_ADDR_BITS,
+                   k[i].line);
+        if (k[i].line != 57)
+          add_addr_conf(&e, KASLD_TYPE_VIRT, REGION_PAGE_OFFSET,
+                        k[i].line == 48 ? RISCV_SV48_PAGE_OFFSET
+                                        : RISCV_SV39_PAGE_OFFSET_MIN,
+                        RISCV_SV39_PAGE_OFFSET_MAX, CONF_INFERRED, NULL);
+        /* What mmap_riscv64_va_bits states for the running mode. */
+        if (probe) {
+          add_scalar_conf(&e, SF_VIRT_ADDR_BITS, k[i].bits, CONF_INFERRED);
+          if (k[i].bits == 39)
+            add_addr_conf(&e, KASLD_TYPE_VIRT, REGION_PAGE_OFFSET,
+                          RISCV_SV39_PAGE_OFFSET_MIN,
+                          RISCV_SV39_PAGE_OFFSET_MAX, CONF_INFERRED, NULL);
+          else
+            add_addr_conf(&e, KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, k[i].po, 0,
+                          CONF_INFERRED, NULL);
+        }
         if (config && k[i].config_po)
           add_scalar(&e, SF_VIRT_CONFIG_PAGE_OFFSET, k[i].config_po);
         if (config && k[i].kaslr)
@@ -1713,24 +1757,29 @@ static void test_full_engine_riscv64_sv39_kernels_sound(void) {
 
         const struct estimate *po = &e.est[Q_PAGE_OFFSET];
         const struct estimate *vt = &e.est[Q_VIRT_IMAGE_BASE];
+        const struct estimate *va = &e.est[Q_VA_BITS];
         const int sound = quantity_admits(Q_PAGE_OFFSET, po, k[i].po) &&
-                          quantity_admits(Q_VIRT_IMAGE_BASE, vt, k[i].text);
+                          quantity_admits(Q_VIRT_IMAGE_BASE, vt, text) &&
+                          quantity_admits(Q_VA_BITS, va, k[i].bits);
         if (!sound)
-          printf("  %s: config %d meminfo %d likely %d: page offset "
+          printf("  %s: config %d meminfo %d probe %d likely %d: page offset "
                  "[%#lx, %#lx], text [%#lx, %#lx]\n",
-                 k[i].kernels, config, !!meminfo, likely, po_lo(po), po_hi(po),
-                 vt->lo, vt->hi);
+                 k[i].kernels, config, !!meminfo, !!probe, likely, po_lo(po),
+                 po_hi(po), vt->lo, vt->hi);
         TH_CHECK(sound);
 
-        /* What identifies a kernel. A config proves it. meminfo, which a
-         * container can substitute, is enough for the likely window only. */
+        /* What identifies a kernel. A config proves it, and so does a mode only
+         * the newer ones run. meminfo, which a container can substitute, is
+         * enough for the likely window only. */
         const int newer = k[i].po < (unsigned long)RISCV_LEGACY_PAGE_OFFSET;
-        const int proven = config && (k[i].config_po || k[i].kaslr);
-        const int known = proven || (meminfo && likely);
+        const int known = (config && (k[i].config_po || k[i].kaslr)) ||
+                          (meminfo && likely) || k[i].line == 57 ||
+                          (probe && k[i].bits != 39);
+        const int po_exact = po_lo(po) == k[i].po && po_hi(po) == k[i].po;
         if (newer)
           TH_CHECK((vt->lo == link && vt->hi == link) == known);
-        else
-          TH_CHECK((po_lo(po) == k[i].po && po_hi(po) == k[i].po) == known);
+        if (!newer || k[i].bits != 39)
+          TH_CHECK(po_exact == known);
       }
 #endif
 }
@@ -4820,7 +4869,7 @@ int main(void) {
   RUN(test_full_engine_arm32_no_kaslr_shape);
   RUN(test_full_engine_riscv64_legacy_no_kaslr);
   RUN(test_full_engine_riscv64_legacy_2gb);
-  RUN(test_full_engine_riscv64_sv39_kernels_sound);
+  RUN(test_full_engine_riscv64_kernels_sound);
   RUN(test_full_engine_arm64_va39_sub48);
   RUN(test_full_engine_arm64_va39_no_kaslr);
   RUN(test_full_engine_arm64_va48_no_kaslr);

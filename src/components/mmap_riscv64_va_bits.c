@@ -1,6 +1,7 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// riscv64 SATP mode detection via mmap boundary probes, emitting PAGE_OFFSET.
+// riscv64 SATP mode detection via mmap boundary probes, emitting the virtual
+// address width and PAGE_OFFSET.
 //
 // PROBING-phase component. On riscv64
 // TASK_SIZE = 1UL << (VA_BITS - 1), and the kernel rejects MAP_FIXED mappings
@@ -55,11 +56,6 @@ KASLD_META("method:inferred\n"
            "discloses:virtual\n"
            "source:live\n");
 
-/* PAGE_OFFSET values from arch/riscv/include/asm/page.h */
-#define RISCV_PAGE_OFFSET_SV57                                                 \
-  0xff60000000000000ul                              /* SV57 (compile default)  \
-                                                     */
-#define RISCV_PAGE_OFFSET_SV48 0xffffaf8000000000ul /* SV48 */
 #define RISCV_TASK_SIZE_SV39 ((void *)(1UL << 38))
 #define RISCV_TASK_SIZE_SV48 ((void *)(1UL << 47))
 #define RISCV_PROBE_LEN 0x1000ul
@@ -111,6 +107,7 @@ int main(void) {
   switch (probe_boundary(RISCV_TASK_SIZE_SV39)) {
   case PROBE_BEYOND:
     kasld_info("mmap(1<<38) rejected: SV39");
+    kasld_emit_scalar(SF_VIRT_ADDR_BITS, 39, CONF_INFERRED);
     kasld_found("PAGE_OFFSET: [%#lx, %#lx]", RISCV_SV39_PAGE_OFFSET_MIN,
                 RISCV_SV39_PAGE_OFFSET_MAX);
     kasld_result_range(KASLD_TYPE_VIRT, REGION_PAGE_OFFSET,
@@ -124,19 +121,22 @@ int main(void) {
   }
 
   /* --- probe 2: SV48 boundary (1<<47) --- */
-  unsigned long virt_page_offset;
+  unsigned long virt_page_offset, va_bits;
   switch (probe_boundary(RISCV_TASK_SIZE_SV48)) {
   case PROBE_BEYOND:
-    virt_page_offset = RISCV_PAGE_OFFSET_SV48; /* SV48 */
+    va_bits = 48;
+    virt_page_offset = RISCV_SV48_PAGE_OFFSET;
     kasld_info("mmap(1<<47) rejected: SV48");
     break;
   case PROBE_WITHIN:
-    virt_page_offset = RISCV_PAGE_OFFSET_SV57; /* SV57 */
+    va_bits = 57;
+    virt_page_offset = RISCV_SV57_PAGE_OFFSET;
     kasld_info("mmap(1<<47) accepted: SV57");
     break;
   default:
     return 0;
   }
+  kasld_emit_scalar(SF_VIRT_ADDR_BITS, va_bits, CONF_INFERRED);
   kasld_found("PAGE_OFFSET: %#lx", virt_page_offset);
   kasld_result_base(KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, virt_page_offset, NULL,
                     CONF_INFERRED);

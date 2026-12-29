@@ -123,9 +123,11 @@
 #define TEXT_TRACKS_DIRECTMAP 0
 
 /* Q_VA_BITS candidate set: SV39, SV48, SV57 (pgtable_l4_enabled /
- * pgtable_l5_enabled at boot select one). proc_cpuinfo emits
- * SF_VIRT_ADDR_BITS from /proc/cpuinfo "mmu" line; va_bits_from_scalar
- * narrows Q_VA_BITS to the single selected value. */
+ * pgtable_l5_enabled at boot select one). mmap_riscv64_va_bits measures the
+ * mode and va_bits_from_scalar narrows Q_VA_BITS to it. The "mmu" line of
+ * /proc/cpuinfo names it too, but up to v5.16 that line is copied from the
+ * device tree, and an SV39 kernel can print sv48: see
+ * riscv64_va_bits_from_cpuinfo. */
 #define VA_BITS_CANDIDATES {39ul, 48ul, 57ul}
 
 // VAS start with SV57 (5-level page tables): ~0xff1bffff_fea00000
@@ -273,6 +275,9 @@
 #define RISCV_RUNTIME_PAGE_OFFSET_MAX 0xffffffd800000000ul
 #define RISCV_LEGACY_PAGE_OFFSET 0xffffffe000000000ul
 #define RISCV_SV39_PAGE_OFFSET_MAX 0xffffffff80000000ul
+// SV48 and SV57 have had one base each.
+#define RISCV_SV48_PAGE_OFFSET 0xffffaf8000000000ul
+#define RISCV_SV57_PAGE_OFFSET 0xff60000000000000ul
 // IMAGE_BASE_OFFSET: the offset from the image base (_start) to _stext — the
 // arch's .head.text section length. This is the ONE offset that is the SAME in
 // virtual and physical space (it is an image-internal layout fact), so generic

@@ -7307,6 +7307,69 @@ static void test_riscv64_text_floor_from_va_bits(void) {
 #endif
 }
 
+#if defined(__riscv) && __riscv_xlen == 64
+/* The direct-map window with one upper bound on it, resolved as a run would. */
+static struct estimate page_offset_below(unsigned long hi,
+                                         enum kasld_confidence conf) {
+  struct constraint c;
+  memset(&c, 0, sizeof(c));
+  c.q = Q_PAGE_OFFSET;
+  c.op = C_UPPER_BOUND;
+  c.value = hi;
+  c.conf = conf;
+  c.id = 77;
+  struct resolve_result r;
+  estimate_resolve(Q_PAGE_OFFSET, CONF_BRUTE, &c, 1, &r);
+  return r.est;
+}
+#endif
+
+/* riscv64_va_bits_from_cpuinfo: sv48 in /proc/cpuinfo is the running mode only
+ * on a kernel whose linear-map base is known to be a boot-time one. */
+static void test_riscv64_va_bits_from_cpuinfo(void) {
+  struct engine e;
+  struct constraint out[4];
+#if defined(__riscv) && __riscv_xlen == 64
+  const struct {
+    unsigned long po_hi;
+    enum kasld_confidence edge, line;
+    enum kasld_confidence said; /* CONF_UNKNOWN: nothing is stated */
+  } cases[] = {
+      {0xffffffd800000000ul, CONF_PARSED, CONF_PARSED, CONF_INFERRED},
+      {0xffffffd800000000ul, CONF_INFERRED, CONF_PARSED, CONF_INFERRED},
+      /* No more trusted than what shows the kernel, or than the line. */
+      {0xffffffd800000000ul, CONF_HEURISTIC, CONF_PARSED, CONF_HEURISTIC},
+      {0xffffffd800000000ul, CONF_PARSED, CONF_HEURISTIC, CONF_HEURISTIC},
+      /* The older kernels' lower base is still possible. */
+      {0xffffffe000000000ul, CONF_PARSED, CONF_PARSED, CONF_UNKNOWN},
+      {(unsigned long)PAGE_OFFSET_MAX, CONF_PARSED, CONF_PARSED, CONF_UNKNOWN},
+  };
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    engine_init(&e);
+    struct observation o =
+        mk_scalar(SF_CPU_VIRT_ADDR_BITS, 48ul, cases[i].line);
+    evidence_add(&e.ev, &o);
+    e.est[Q_PAGE_OFFSET] = page_offset_below(cases[i].po_hi, cases[i].edge);
+    int n = rule_riscv64_va_bits_from_cpuinfo(&e.ev, e.est, out, 4);
+    TH_CHECK(n == (cases[i].said != CONF_UNKNOWN));
+    if (n != 1)
+      continue;
+    TH_CHECK(out[0].q == Q_VA_BITS && out[0].op == C_EQUALS);
+    TH_CHECK(out[0].value == 48ul);
+    TH_CHECK(out[0].conf == cases[i].said);
+    TH_CHECK(out[0].lineage_count == 2 && out[0].derived_from[1] == 77);
+    TH_CHECK(rule_riscv64_va_bits_from_cpuinfo(&e.ev, e.est, out, 0) == 0);
+  }
+
+  /* No line: a boot-time base alone names no mode. */
+  engine_init(&e);
+  e.est[Q_PAGE_OFFSET] = page_offset_below(0xffffffd800000000ul, CONF_PARSED);
+  TH_CHECK(rule_riscv64_va_bits_from_cpuinfo(&e.ev, e.est, out, 4) == 0);
+#endif
+  engine_init(&e);
+  TH_CHECK(rule_riscv64_va_bits_from_cpuinfo(&e.ev, e.est, out, 4) == 0);
+}
+
 /* The failure this rule's two-candidate emission prevents, end to end at the
  * sound floor: an older-layout kernel whose width probes as 48 must not have
  * its linear-map base pinned to the flipped value, because every rule that
@@ -11544,6 +11607,28 @@ static void test_riscv64_page_offset_layout(void) {
     }
     TH_CHECK(rule_riscv64_page_offset_layout(&e.ev, e.est, out, 0) == 0);
   }
+
+  /* The paging mode: one base each for SV48 and SV57, as trusted as the width
+   * and never above inferred. SV39 has had four and states none. */
+  static const struct {
+    unsigned long bits, base;
+  } modes[] = {{48ul, 0xffffaf8000000000ul}, {57ul, 0xff60000000000000ul}};
+  for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++)
+    for (int weak = 0; weak < 2; weak++) {
+      engine_init(&e);
+      resolve_finset(&e.est[Q_VA_BITS], modes[i].bits);
+      e.est[Q_VA_BITS].lo_conf = weak ? CONF_HEURISTIC : CONF_PARSED;
+      e.est[Q_VA_BITS].lo_binding = 55;
+      TH_CHECK(rule_riscv64_page_offset_layout(&e.ev, e.est, out, 8) == 1);
+      TH_CHECK(out[0].q == Q_PAGE_OFFSET && out[0].op == C_EQUALS);
+      TH_CHECK(out[0].value == modes[i].base);
+      TH_CHECK(out[0].conf == (weak ? CONF_HEURISTIC : CONF_INFERRED));
+      TH_CHECK(out[0].lineage_count == 1 && out[0].derived_from[0] == 55);
+      TH_CHECK(rule_riscv64_page_offset_layout(&e.ev, e.est, out, 0) == 0);
+    }
+  engine_init(&e);
+  resolve_finset(&e.est[Q_VA_BITS], 39);
+  TH_CHECK(rule_riscv64_page_offset_layout(&e.ev, e.est, out, 8) == 0);
 #endif
   engine_init(&e);
   TH_CHECK(rule_riscv64_page_offset_layout(&e.ev, e.est, out, 8) == 0);
@@ -11919,6 +12004,7 @@ int main(void) {
   RUN(test_arm64_page_offset_admits_preflip_base);
   RUN(test_arm64_text_band_union_admits_both_layouts);
   RUN(test_riscv64_text_floor_from_va_bits);
+  RUN(test_riscv64_va_bits_from_cpuinfo);
   RUN(test_x86_64_page_offset_floor_from_va_bits);
   RUN(test_va_bits_pin_chains_to_arm64_page_offset);
 

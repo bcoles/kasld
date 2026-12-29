@@ -340,6 +340,7 @@ kaslr.module_base.excluded.[].min
 kaslr.module_base.excluded_total
 kaslr.physical.slide_speculative
 kaslr.physical.stext
+kaslr.virtual.speculative
 EOF
 
 python3 - "$SCHEMA" "$TMP/unexercised" "$TMP"/*.json <<'PYEOF' || rc=1

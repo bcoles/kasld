@@ -5,7 +5,7 @@
 //
 // Currently extracts:
 // - x86_64:  virtual address width -> 4-level vs 5-level paging
-// - riscv64: MMU mode (sv39/sv48/sv57) -> deterministic PAGE_OFFSET
+// - riscv64: MMU mode (sv39/sv48/sv57) -> PAGE_OFFSET, exact or a range
 //
 // Detection component — leaks no randomized (KASLR) address.
 //   Purpose: reads /proc/cpuinfo to extract architecture-specific
@@ -34,7 +34,7 @@ KASLD_EXPLAIN(
     "Reads /proc/cpuinfo (world-readable 0444) for architecture info: "
     "on x86_64, the virtual address width determines 4-level vs 5-level "
     "paging; on RISC-V, the MMU mode (sv39/sv48/sv57) constrains "
-    "PAGE_OFFSET (a single value for sv48/sv57, a range for sv39). This "
+    "PAGE_OFFSET (a single value for sv57, a range for sv39 and sv48). This "
     "constrains the kernel virtual address layout.");
 
 KASLD_META("method:detection\n"
@@ -77,16 +77,22 @@ __attribute__((unused)) static char *cpuinfo_get(const char *key, char *buf,
 }
 
 #if defined(__riscv) && __riscv_xlen == 64
-/* riscv64: /proc/cpuinfo contains "mmu : sv39" (or sv48, sv57). The MMU
- * mode determines PAGE_OFFSET and the VA width:
+/* riscv64: /proc/cpuinfo contains "mmu : sv39" (or sv48, sv57).
+ *
+ * Kernels from v5.17 on print the paging mode they run. Older ones copy the
+ * line from the CPU's mmu-type in the device tree, print it only for sv39 and
+ * sv48, and run SV39 whichever it is. So sv39 and sv57 name the running mode on
+ * every kernel, and sv48 means SV48 or, on an older kernel, SV39:
  *   sv39 -> va_bits = 39, PAGE_OFFSET in [RISCV_SV39_PAGE_OFFSET_MIN,
  *                                         RISCV_SV39_PAGE_OFFSET_MAX]
- *   sv48 -> va_bits = 48, PAGE_OFFSET = 0xffffaf8000000000
- *   sv57 -> va_bits = 57, PAGE_OFFSET = 0xff60000000000000
+ *   sv48 -> the CPU has 48, PAGE_OFFSET in [RISCV_SV48_PAGE_OFFSET,
+ *                                           RISCV_SV39_PAGE_OFFSET_MAX]
+ *   sv57 -> va_bits = 57, PAGE_OFFSET = RISCV_SV57_PAGE_OFFSET
  *
- * SV39 has had four bases across releases (listed in arch/riscv64.h) and this
- * file does not say which kernel is running, so the range spans all four. SV48
- * and SV57 each have a single value. */
+ * This file does not say which kernel is running, so the ranges span every
+ * base either mode has had. riscv64_va_bits_from_cpuinfo takes sv48 as the
+ * running mode where something else shows the newer kind of kernel.
+ * arch/riscv/kernel/cpu.c print_mmu() */
 static int detect_riscv_mmu(void) {
   char buf[256];
   char *mmu = cpuinfo_get("mmu", buf, sizeof(buf));
@@ -98,6 +104,7 @@ static int detect_riscv_mmu(void) {
 
   kasld_info("MMU mode: %s", mmu);
 
+  enum kasld_scalar_fact fact = SF_VIRT_ADDR_BITS;
   unsigned long va_bits = 0;
   unsigned long po_lo = 0, po_hi = 0;
 
@@ -107,17 +114,21 @@ static int detect_riscv_mmu(void) {
     po_hi = RISCV_SV39_PAGE_OFFSET_MAX;
   } else if (strcmp(mmu, "sv48") == 0) {
     va_bits = 48;
-    po_lo = po_hi = 0xffffaf8000000000ul;
+    fact = SF_CPU_VIRT_ADDR_BITS;
+    po_lo = RISCV_SV48_PAGE_OFFSET;
+    po_hi = RISCV_SV39_PAGE_OFFSET_MAX;
   } else if (strcmp(mmu, "sv57") == 0) {
     va_bits = 57;
-    po_lo = po_hi = 0xff60000000000000ul;
+    po_lo = po_hi = RISCV_SV57_PAGE_OFFSET;
   } else {
     kasld_err("unknown MMU mode: %s", mmu);
     return 0;
   }
 
-  kasld_emit_scalar(SF_VIRT_ADDR_BITS, va_bits, CONF_PARSED);
-  kasld_info("va_bits = %lu", va_bits);
+  kasld_emit_scalar(fact, va_bits, CONF_PARSED);
+  kasld_info("va_bits = %lu%s", va_bits,
+             fact == SF_CPU_VIRT_ADDR_BITS ? " or, on an older kernel, 39"
+                                           : "");
 
   /* PAGE_OFFSET here is DERIVED — the standard linear-map base assumed for the
    * detected SATP mode — not read from any PAGE_OFFSET field. Confidence tracks

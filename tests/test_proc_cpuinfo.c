@@ -25,8 +25,9 @@
 // wrong one. That is why the floor is emitted on the constraint channel for
 // both, while the level scalar is emitted for only one.
 //
-// On riscv64 it is the width of the SV39 range. The mode does not say which
-// kernel is running, and SV39 kernels have used four direct-map bases.
+// On riscv64 it is how much the paging mode proves. The line does not say which
+// kernel is running. SV39 kernels have used four direct-map bases, and the
+// older ones print the device tree's mode, so sv48 can come from one of them.
 // ---
 // <bcoles@gmail.com>
 #define _GNU_SOURCE
@@ -105,25 +106,56 @@ static void test_unparsable_widths_claim_nothing(void) {
 #endif
 
 #if defined(__riscv) && __riscv_xlen == 64
+/* The bases SV39 kernels have used, then the SV48 one. */
+static const unsigned long bases[] = {
+    0xffffffd600000000ul, 0xffffffd800000000ul, 0xffffffe000000000ul,
+    0xffffffff80000000ul, 0xffffaf8000000000ul};
+
+/* How many of the first `n` bases the range stated for the direct map holds. */
+static int bases_in_range(size_t n) {
+  const char *rec = strstr(th_cap, "V virt_page_offset pos=base conf=inferred");
+  unsigned long lo = 0, hi = 0;
+  if (!rec || sscanf(rec,
+                     "V virt_page_offset pos=base conf=inferred "
+                     "lo=%lx hi=%lx",
+                     &lo, &hi) != 2)
+    return -1;
+  int held = 0;
+  for (size_t i = 0; i < n; i++)
+    held += lo <= bases[i] && bases[i] <= hi;
+  return held;
+}
+
 /* Every base an SV39 kernel has used is inside the range stated for the mode.
  */
 static void test_sv39_range_holds_every_base(void) {
-  static const unsigned long bases[] = {
-      0xffffffd600000000ul, 0xffffffd800000000ul, 0xffffffe000000000ul,
-      0xffffffff80000000ul};
   with_widths("mmu\t\t: sv39\n");
   int rc;
   run(&rc);
+  TH_CHECK(strstr(th_cap, " virt_addr_bits ") != NULL);
   TH_CHECK(th_cap_field_is("value", 39));
-  const char *rec = strstr(th_cap, "V virt_page_offset pos=base conf=inferred");
-  TH_CHECK(rec != NULL);
-  unsigned long lo = 0, hi = 0;
-  TH_CHECK(rec && sscanf(rec,
-                         "V virt_page_offset pos=base conf=inferred "
-                         "lo=%lx hi=%lx",
-                         &lo, &hi) == 2);
-  for (size_t i = 0; i < sizeof(bases) / sizeof(bases[0]); i++)
-    TH_CHECK(lo <= bases[i] && bases[i] <= hi);
+  TH_CHECK(bases_in_range(4) == 4);
+}
+
+/* sv48 is the running mode, or the device tree's word on an SV39 kernel. The
+ * width is stated as the CPU's and the range holds the bases of both. */
+static void test_sv48_is_not_stated_as_the_running_mode(void) {
+  with_widths("mmu\t\t: sv48\n");
+  int rc;
+  run(&rc);
+  TH_CHECK(strstr(th_cap, " virt_addr_bits ") == NULL);
+  TH_CHECK(strstr(th_cap, " cpu_virt_addr_bits ") != NULL);
+  TH_CHECK(th_cap_field_is("value", 48));
+  TH_CHECK(bases_in_range(5) == 5);
+}
+
+/* No kernel copies sv57 from the device tree, so it is the running mode. */
+static void test_sv57_is_the_running_mode(void) {
+  with_widths("mmu\t\t: sv57\n");
+  int rc;
+  run(&rc);
+  TH_CHECK(strstr(th_cap, " virt_addr_bits ") != NULL);
+  TH_CHECK(th_cap_field_is("value", 57));
 }
 
 /* A mode the component does not know, or none, states nothing. */
@@ -155,6 +187,8 @@ int main(void) {
 #if defined(__riscv) && __riscv_xlen == 64
   BEGIN_CATEGORY("Direct-map base from the paging mode");
   RUN(test_sv39_range_holds_every_base);
+  RUN(test_sv48_is_not_stated_as_the_running_mode);
+  RUN(test_sv57_is_the_running_mode);
   RUN(test_unknown_mode_claims_nothing);
 #endif
   return TEST_DONE();
