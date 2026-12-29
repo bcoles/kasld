@@ -36,20 +36,27 @@ static void check(unsigned long addr, unsigned long align,
   TH_CHECK(v + align > addr);             /* (c) tightest */
 }
 
-/* sub-offset 0 (x86_64/arm64/ppc): identical to a plain `addr & -align`. */
+/* sub-offset 0 (x86/arm64/ppc): identical to a plain `addr & -align`. */
 static void test_suboffset_zero_is_plain_floor(void) {
+  check(0xc1abc000ul, 0x200000ul, 0xc1000000ul, 0xc1a00000ul);
+  check(0xc1000000ul, 0x200000ul, 0xc1000000ul,
+        0xc1000000ul); /* addr already on the boundary */
+#if __SIZEOF_LONG__ >= 8
   check(0xffffffff81abc000ul, 0x200000ul, 0xffffffff81000000ul,
         0xffffffff81a00000ul);
   check(0xffffffff81000000ul, 0x200000ul, 0xffffffff81000000ul,
-        0xffffffff81000000ul); /* addr already on the boundary */
+        0xffffffff81000000ul);
+#endif
 }
 
+#if __SIZEOF_LONG__ >= 8
 /* Real riscv64 case: base at PMD + 0x2000, leak at base + 0x52ec8. A plain
  * floor would give 0xffffffff80000000 — below _text, unsound. */
 static void test_riscv64_suboffset(void) {
   check(0xffffffff80054ec8ul, 0x200000ul, 0xffffffff80002000ul,
         0xffffffff80002000ul);
 }
+#endif
 
 /* Real armv7 (2G/2G VMSPLIT) case: base = PAGE_OFFSET + IMAGE_BASE_OFFSET (sub
  * 0x8000), leak 0x8010ce7c. Plain floor -> 0x80000000 (below _text). */
@@ -70,8 +77,11 @@ static void test_wraps_down_when_floor_plus_sub_overshoots(void) {
 
 /* addr exactly on a valid base => returns addr unchanged. */
 static void test_addr_equals_base(void) {
+  check(0xc0008000ul, 0x200000ul, 0xc0008000ul, 0xc0008000ul);
+#if __SIZEOF_LONG__ >= 8
   check(0xffffffff80002000ul, 0x200000ul, 0xffffffff80002000ul,
         0xffffffff80002000ul);
+#endif
 }
 
 /* The public wrapper binds this build's arch macros; assert the contract holds
@@ -93,7 +103,9 @@ int main(void) {
   TEST_SUITE("Text-base floor (kasld_floor_text_base)");
   BEGIN_CATEGORY("sub-offset-preserving floor");
   RUN(test_suboffset_zero_is_plain_floor);
+#if __SIZEOF_LONG__ >= 8
   RUN(test_riscv64_suboffset);
+#endif
   RUN(test_arm32_suboffset);
   RUN(test_s390_suboffset);
   RUN(test_wraps_down_when_floor_plus_sub_overshoots);

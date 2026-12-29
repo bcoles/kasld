@@ -70,16 +70,33 @@ static void test_publishes_ram_spans_and_omits_other_types(void) {
   th_sysroot_clear();
   entry("0", "System RAM\n", "0x100000\n", "0xbfecffff\n");
   entry("1", "reserved\n", "0xbfed0000\n", "0xbfefffff\n");
-  entry("2", "System RAM\n", "0x100000000\n", "0x33fffffff\n");
+  entry("2", "System RAM\n", "0xc0000000\n", "0xcfffffff\n");
   int rc;
   run(&rc);
   TH_CHECK(th_cap_count("pos=extent") == 2);
   TH_CHECK(th_cap_field_is("lo", 0x100000ul) &&
            th_cap_field_is("hi", 0xbfecfffful));
-  TH_CHECK(th_cap_field_is("lo", 0x100000000ul) &&
-           th_cap_field_is("hi", 0x33ffffffful));
+  TH_CHECK(th_cap_field_is("lo", 0xc0000000ul) &&
+           th_cap_field_is("hi", 0xcffffffful));
   /* The reserved span is a gap, not an extent. */
   TH_CHECK(!th_cap_field_is("lo", 0xbfed0000ul));
+}
+
+/* RAM above 4 GiB, as any machine with more than about 3 GiB has. A 32-bit
+ * build cannot hold the span, so the map it could state is not the map. */
+static void test_a_span_wider_than_the_word_withholds_the_whole_map(void) {
+  th_sysroot_clear();
+  entry("0", "System RAM\n", "0x100000\n", "0xbfecffff\n");
+  entry("1", "System RAM\n", "0x100000000\n", "0x33fffffff\n");
+  int rc;
+  run(&rc);
+#if __SIZEOF_LONG__ >= 8
+  TH_CHECK(th_cap_count("pos=extent") == 2);
+  TH_CHECK(th_cap_field_is("lo", 0x100000000ul) &&
+           th_cap_field_is("hi", 0x33ffffffful));
+#else
+  TH_CHECK(th_cap_count("pos=extent") == 0);
+#endif
 }
 
 /* The loader's verdict on an incomplete map, asserted directly: -1 for the
@@ -120,7 +137,7 @@ static void test_an_unreadable_span_withholds_the_whole_map(void) {
 static void test_a_map_too_large_for_the_array_is_withheld(void) {
   th_sysroot_clear();
   entry("0", "System RAM\n", "0x100000\n", "0xbfecffff\n");
-  entry("1", "System RAM\n", "0x100000000\n", "0x33fffffff\n");
+  entry("1", "System RAM\n", "0xc0000000\n", "0xcfffffff\n");
   struct kasld_ram_extent one[1];
   TH_CHECK(kasld_load_ram_extents(one, 1) == -1);
 }
@@ -144,6 +161,7 @@ int main(void) {
   RUN(test_a_typeless_entry_withholds_the_whole_map);
   RUN(test_an_unreadable_span_withholds_the_whole_map);
   RUN(test_a_map_too_large_for_the_array_is_withheld);
+  RUN(test_a_span_wider_than_the_word_withholds_the_whole_map);
 
   BEGIN_CATEGORY("Absence");
   RUN(test_absent_map_emits_nothing);

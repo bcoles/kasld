@@ -140,9 +140,11 @@ static void test_page_size_from_ram_totals(void) {
   /* Every size this architecture admits inverts, and the sizes come from the
    * arch's own range rather than a literal -- the function validates against
    * that range, so a test written in fixed numbers would assert one
-   * architecture's answer everywhere. The managed count is a real one; the RAM
-   * total is what a kernel of that granule would report for it. */
-  const unsigned long managed = 506949ul;
+   * architecture's answer everywhere. The managed count is small enough that
+   * the RAM total of every size tried below fits the word: a product that
+   * wrapped would be some other kernel's total. */
+  const unsigned long managed = 5001ul;
+  TH_CHECK(managed <= ULONG_MAX / ((unsigned long)PAGE_SIZE_MAX << 1));
   for (unsigned long ps = (unsigned long)PAGE_SIZE_MIN;
        ps <= (unsigned long)PAGE_SIZE_MAX; ps <<= 1)
     TH_CHECK(kasld_page_size_from_ram_totals(managed * ps, managed) == ps);

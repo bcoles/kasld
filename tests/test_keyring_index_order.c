@@ -102,7 +102,12 @@ static void build_descs(char bufs[][32], char **desc, int *dl, int n) {
   }
 }
 
-#if __SIZEOF_LONG__ == 8
+/* The kernel hashes a description four bytes at a time, as a number, so the
+ * order of the same keys differs with the byte order. Both pinned vectors are
+ * little-endian ones. */
+#define KEYRING_TEST_LE (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__)
+
+#if __SIZEOF_LONG__ == 8 && KEYRING_TEST_LE
 /* Pinned vector: the order a real pre-fix Oracle UEK kernel returned for these
  * two image addresses (validated against that live host). A faithful 64-bit
  * model must reproduce it exactly. */
@@ -215,10 +220,8 @@ static void test_patched_order_matches_no_base(void) {
 /* The 32-bit index fold (the extra `acc ^ acc >> 32` step, which a 64-bit build
  * never takes) and recovery over a 32-bit-shaped grid: a 128 MiB window at the
  * 8 KiB image alignment, 16384 slots, with the symbol offsets of a tabulated
- * 32-bit build. The order vector pins this model's own output, not a captured
- * kernel's — no pre-fix 32-bit capture backs it — so it holds the fold and the
- * array stepping to their current result and fails on a change to either.
- * Uniqueness over the grid is a property of the recovery and stands alone. */
+ * 32-bit build. Uniqueness over the grid is a property of the recovery and
+ * stands alone. */
 #define KEYRING_TEST32_LO 0xc0000000UL
 #define KEYRING_TEST32_HI 0xc8000000UL
 #define KEYRING_TEST32_STEP 0x2000UL
@@ -226,36 +229,43 @@ static void test_patched_order_matches_no_base(void) {
 #define KEYRING_TEST32_OFF_D 0x8a00e0UL
 #define KEYRING_TEST32_TRUTH 0xc1000000UL
 
-static const short keyring_order32[KEYRING_N] = {0,  10, 9,  8,  4,  2,  1, 16,
-                                                 18, 19, 21, 22, 15, 14, 5, 17,
-                                                 12, 3,  20, 13, 6,  11, 7, 23};
-
+#if KEYRING_TEST_LE
+/* The order vector pins this model's own output, not a captured kernel's — no
+ * pre-fix 32-bit capture backs it — so it holds the fold and the array stepping
+ * to their current result and fails on a change to either. */
 static void test_model_reproduces_pinned_order_32(void) {
   static char bufs[KEYRING_N][32];
   char *desc[KEYRING_N];
   int dl[KEYRING_N];
   short out[KEYRING_N];
+  static const short want[KEYRING_N] = {0,  10, 9,  8,  4,  2,  1, 16,
+                                        18, 19, 21, 22, 15, 14, 5, 17,
+                                        12, 3,  20, 13, 6,  11, 7, 23};
 
   build_descs(bufs, desc, dl, KEYRING_N);
   TH_CHECK(keyring_predict(KEYRING_TEST32_TRUTH + KEYRING_TEST32_OFF_T,
                            KEYRING_TEST32_TRUTH + KEYRING_TEST32_OFF_D, desc,
                            dl, KEYRING_N, out) == 0);
-  TH_CHECK(memcmp(out, keyring_order32, sizeof(keyring_order32)) == 0);
+  TH_CHECK(memcmp(out, want, sizeof(want)) == 0);
 }
+#endif
 
 static void test_unique_recovery_over_grid_32(void) {
   static char bufs[KEYRING_N][32];
   char *desc[KEYRING_N];
   int dl[KEYRING_N];
-  short cand[KEYRING_N];
+  short truth_order[KEYRING_N], cand[KEYRING_N];
   unsigned long b, found = 0;
   int surv = 0;
 
   build_descs(bufs, desc, dl, KEYRING_N);
+  TH_CHECK(keyring_predict(KEYRING_TEST32_TRUTH + KEYRING_TEST32_OFF_T,
+                           KEYRING_TEST32_TRUTH + KEYRING_TEST32_OFF_D, desc,
+                           dl, KEYRING_N, truth_order) == 0);
   for (b = KEYRING_TEST32_LO; b < KEYRING_TEST32_HI; b += KEYRING_TEST32_STEP)
     if (keyring_predict(b + KEYRING_TEST32_OFF_T, b + KEYRING_TEST32_OFF_D,
                         desc, dl, KEYRING_N, cand) == 0 &&
-        memcmp(cand, keyring_order32, sizeof(keyring_order32)) == 0) {
+        memcmp(cand, truth_order, sizeof(truth_order)) == 0) {
       surv++;
       found = b;
     }
@@ -269,12 +279,16 @@ int main(void) {
   BEGIN_CATEGORY("keyring index model");
   RUN(test_flat_bucket_below_floor);
 #if __SIZEOF_LONG__ == 8
+#if KEYRING_TEST_LE
   RUN(test_model_reproduces_pinned_order);
+#endif
   RUN(test_unique_recovery_over_grid);
   RUN(test_patched_order_matches_no_base);
 #endif
 #if __SIZEOF_LONG__ == 4
+#if KEYRING_TEST_LE
   RUN(test_model_reproduces_pinned_order_32);
+#endif
   RUN(test_unique_recovery_over_grid_32);
 #endif
   BEGIN_CATEGORY("keyring index BTF fix-tell");

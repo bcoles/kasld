@@ -67,7 +67,7 @@ static char cap[8192];
  * by IMAGE_BASE_OFFSET (a no-op on arches where it is 0, e.g. the x86_64 host).
  */
 static void test_kernel_line_pins_text_base(void) {
-  unsigned long start = (unsigned long)VIRT_TEXT_PLAUSIBLE_MIN;
+  unsigned long start = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
   unsigned long image_base = start + (unsigned long)IMAGE_BASE_OFFSET;
   char line[256], want[64];
   snprintf(line, sizeof(line),
@@ -81,6 +81,7 @@ static void test_kernel_line_pins_text_base(void) {
   TH_CHECK(strstr(cap, want) != NULL);
 }
 
+#if VIRT_TEXT_PLAUSIBLE_MIN > 0x1000
 /* An address below the kernel-text window is rejected by the section gate, so
  * the broad "kernel : 0x" needle cannot false-match an unrelated log line. The
  * accept path for this needle emits REGION_KERNEL_IMAGE (kernel_image), so the
@@ -89,6 +90,7 @@ static void test_kernel_line_below_text_rejected(void) {
   parse_capture("      kernel : 0x1000 - 0xffffffffffffffff", cap, sizeof(cap));
   TH_CHECK(strstr(cap, "kernel_image") == NULL);
 }
+#endif
 
 /* The ARM/arm64/x86_32 layout ".text : 0x<lo> - 0x<hi>" low edge IS _text (the
  * image base) directly, not _stext and not _start. It must pin
@@ -99,7 +101,7 @@ static void test_kernel_line_below_text_rejected(void) {
  * lo must equal the raw value on every arch, including those with
  * IMAGE_BASE_OFFSET != 0. */
 static void test_text_line_pins_image_base(void) {
-  unsigned long image_base = (unsigned long)VIRT_TEXT_PLAUSIBLE_MIN;
+  unsigned long image_base = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
   char line[256], want[64];
   snprintf(line, sizeof(line), "      .text : 0x%lx - 0x%lx   (  6208 KB)",
            image_base, image_base + 0x600000);
@@ -114,13 +116,13 @@ static void test_text_line_pins_image_base(void) {
 /* The layout dump's region lines print the address ONE PAST the region -- each
  * arch derives the size it shows as (hi - lo), and the constants behind them
  * are half-open bounds. An extent is stored inclusive, so the emitted hi must
- * be one below the printed figure. The staged span is a round 1 GiB, which the
- * printed pair can only express the half-open way. */
+ * be one below the printed figure. The staged span is a round 256 MiB, which
+ * the printed pair can only express the half-open way. */
 static void test_vmalloc_range_high_edge_is_exclusive(void) {
-  unsigned long lo = (unsigned long)VIRT_TEXT_PLAUSIBLE_MIN;
-  unsigned long printed_hi = lo + 0x40000000ul;
+  unsigned long lo = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
+  unsigned long printed_hi = lo + 0x10000000ul;
   char line[256], want[80];
-  snprintf(line, sizeof(line), "      vmalloc : 0x%lx - 0x%lx   (1024 MB)", lo,
+  snprintf(line, sizeof(line), "      vmalloc : 0x%lx - 0x%lx   (256 MB)", lo,
            printed_hi);
   parse_capture(line, cap, sizeof(cap));
   snprintf(want, sizeof(want),
@@ -132,11 +134,11 @@ static void test_vmalloc_range_high_edge_is_exclusive(void) {
 /* The vmemmap needle carries the same convention, and the s390 spelling has no
  * spaces around the dash -- both reach the same conversion. */
 static void test_vmemmap_and_s390_spelling(void) {
-  unsigned long lo = (unsigned long)VIRT_TEXT_PLAUSIBLE_MIN;
-  unsigned long printed_hi = lo + 0x40000000ul;
+  unsigned long lo = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
+  unsigned long printed_hi = lo + 0x10000000ul;
   char line[256], want[80];
 
-  snprintf(line, sizeof(line), "      vmemmap : 0x%lx - 0x%lx   (1024 MB)", lo,
+  snprintf(line, sizeof(line), "      vmemmap : 0x%lx - 0x%lx   (256 MB)", lo,
            printed_hi);
   parse_capture(line, cap, sizeof(cap));
   snprintf(want, sizeof(want),
@@ -156,7 +158,7 @@ static void test_vmemmap_and_s390_spelling(void) {
 /* A line whose two figures are equal describes no region; stepping the high
  * edge back would put it under the low one, so nothing is emitted. */
 static void test_degenerate_range_emits_nothing(void) {
-  unsigned long lo = (unsigned long)VIRT_TEXT_PLAUSIBLE_MIN;
+  unsigned long lo = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
   char line[256];
   snprintf(line, sizeof(line), "      vmalloc : 0x%lx - 0x%lx   (   0 MB)", lo,
            lo);
@@ -168,7 +170,9 @@ int main(void) {
   TEST_SUITE("test_dmesg_layout");
   BEGIN_CATEGORY("riscv layout-dump kernel line");
   RUN(test_kernel_line_pins_text_base);
+#if VIRT_TEXT_PLAUSIBLE_MIN > 0x1000 /* s390 text can begin at 0 */
   RUN(test_kernel_line_below_text_rejected);
+#endif
   BEGIN_CATEGORY("arm/x86_32 layout .text line");
   RUN(test_text_line_pins_image_base);
   BEGIN_CATEGORY("half-open region lines");

@@ -52,15 +52,15 @@ static void test_add_assigns_monotonic_ids(void) {
   struct evidence_set ev;
   evidence_init(&ev);
   struct observation a = mk_obs(KASLD_TYPE_PHYS, REGION_RAM, 0x100000);
-  struct observation b =
-      mk_obs(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, 0xffffffff81000000ul);
+  struct observation b = mk_obs(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT,
+                                (unsigned long)KERNEL_VIRT_TEXT_DEFAULT);
   uint32_t ia = evidence_add(&ev, &a);
   uint32_t ib = evidence_add(&ev, &b);
   TH_CHECK(ia == 1 && ib == 2); /* monotonic from 1 */
   TH_CHECK(ev.n_obs == 2);
   /* Source fields preserved. */
   TH_CHECK(obs_by_id(&ev, ia)->region == REGION_RAM);
-  TH_CHECK(obs_by_id(&ev, ib)->lo == 0xffffffff81000000ul);
+  TH_CHECK(obs_by_id(&ev, ib)->lo == (unsigned long)KERNEL_VIRT_TEXT_DEFAULT);
 }
 
 static void test_resolve_no_verdicts_all_active(void) {
@@ -135,14 +135,13 @@ static struct observation mk_scalar(enum kasld_scalar_fact fact,
 static void test_scalar_observation(void) {
   struct evidence_set ev;
   evidence_init(&ev);
-  struct observation m =
-      mk_scalar(SF_PHYS_MEMTOTAL, 12884901888ul); /* 12 GiB */
+  struct observation m = mk_scalar(SF_PHYS_MEMTOTAL, 3221225472ul); /* 3 GiB */
   uint32_t id = evidence_add(&ev, &m);
   evidence_resolve(&ev);
   struct observation *o = obs_by_id(&ev, id);
   TH_CHECK(o->value_kind == OBS_SCALAR);
   TH_CHECK(o->scalar_fact == SF_PHYS_MEMTOTAL);
-  TH_CHECK(o->scalar_value == 12884901888ul);
+  TH_CHECK(o->scalar_value == 3221225472ul);
   TH_CHECK(o->valid);
 
   /* Invalidate works on a scalar. */

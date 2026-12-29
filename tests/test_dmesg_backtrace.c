@@ -71,27 +71,41 @@ static void run_capture(void) {
 }
 
 /* The trigger case: a user-process (PID 633) WARNING. CR3 is the task PGD ->
- * REGION_RAM (not a false KERNEL_BSS); the RBX/RDI/R14 value is direct-map. */
+ * REGION_RAM (not a false KERNEL_BSS); the RBX value is direct-map. */
 static void test_user_cr3_is_ram_plus_directmap(void) {
   stage_dmesg(
       "kernel: CPU: 3 PID: 633 Comm: plymouthd Tainted: G OE 6.8.0-110\n"
       "kernel: RAX: ffff8d5ec9169ec0 RBX: ffff8d5ec397b000 RCX: 0\n"
-      "kernel: CR2: 000079fac44400d0 CR3: 0000000253e3c000 CR4: 0\n");
+      "kernel: CR2: 000079fac44400d0 CR3: 0000000053e3c000 CR4: 0\n");
   run_capture();
   TH_CHECK(strstr(cap, "P ram:cr3") != NULL);
-  TH_CHECK(strstr(cap, "sample=0x253e3c000") != NULL);
+  TH_CHECK(strstr(cap, "sample=0x53e3c000") != NULL);
   TH_CHECK(strstr(cap, "kernel_bss") == NULL);
-  /* The direct-map classification depends on the host's PAGE_OFFSET window
-   * (the test binary is host-built); assert it only where the chosen value is
-   * in range, so the test is not x86_64-host-specific. */
-  if (in_directmap_range(0xffff8d5ec397b000UL)) {
-    TH_CHECK(strstr(cap, "V directmap") != NULL);
-    TH_CHECK(strstr(cap, "sample=0xffff8d5ec397b000") != NULL);
-    /* A register value is only a heuristic direct-map witness (it may be a
-     * non-pointer below the randomized page_offset_base); it must stay
-     * sub-floor so it cannot forge a guaranteed page_offset ceiling. */
-    TH_CHECK(strstr(cap, "directmap pos=interior conf=heuristic") != NULL);
-  }
+#if defined(__x86_64__)
+  /* The registers are x86_64's, and so is the window their values lie in. */
+  TH_CHECK(strstr(cap, "V directmap") != NULL);
+  TH_CHECK(strstr(cap, "sample=0xffff8d5ec397b000") != NULL);
+  /* A register value is only a heuristic direct-map witness (it may be a
+   * non-pointer below the randomized page_offset_base); it must stay
+   * sub-floor so it cannot forge a guaranteed page_offset ceiling. */
+  TH_CHECK(strstr(cap, "directmap pos=interior conf=heuristic") != NULL);
+#else
+  TH_CHECK(strstr(cap, "directmap") == NULL);
+#endif
+}
+
+/* A page table above 4 GiB, as a 64-bit kernel prints it. A 32-bit build cannot
+ * hold the address and states nothing, not its low half. */
+static void test_cr3_wider_than_the_word_is_not_stated(void) {
+  stage_dmesg("kernel: CPU: 3 PID: 633 Comm: plymouthd Tainted: G OE\n"
+              "kernel: CR2: 0 CR3: 0000000253e3c000 CR4: 0\n");
+  run_capture();
+#if __SIZEOF_LONG__ >= 8
+  TH_CHECK(strstr(cap, "P ram:cr3") != NULL);
+  TH_CHECK(strstr(cap, "sample=0x253e3c000") != NULL);
+#else
+  TH_CHECK(strstr(cap, "cr3") == NULL);
+#endif
 }
 
 /* Idle task (PID 0 / swapper): CR3 == swapper_pg_dir, in .bss. */
@@ -106,10 +120,10 @@ static void test_swapper_cr3_is_bss(void) {
 /* v6.11+ header inserts a UID field before PID; token match must still work. */
 static void test_uid_field_format_user(void) {
   stage_dmesg("kernel: CPU: 1 UID: 1000 PID: 990 Comm: firefox Tainted: G\n"
-              "kernel: CR2: 0 CR3: 0000000288a14000 CR4: 0\n");
+              "kernel: CR2: 0 CR3: 0000000088a14000 CR4: 0\n");
   run_capture();
   TH_CHECK(strstr(cap, "P ram:cr3") != NULL);
-  TH_CHECK(strstr(cap, "sample=0x288a14000") != NULL);
+  TH_CHECK(strstr(cap, "sample=0x88a14000") != NULL);
 }
 
 /* Pre-~v3.9 lowercase "Pid: N, comm: name" header; idle task. */
@@ -146,9 +160,11 @@ static void test_evicted_header_is_conservative(void) {
   TH_CHECK(strstr(cap, "kernel_bss") == NULL);
 }
 
+#if __SIZEOF_LONG__ >= 8
 /* LoongArch prints raw pc/ra kernel-text registers; parse_loongarch_pc_ra reads
  * them positionally from the "pc <hex> ra <hex> tp <hex> sp <hex>" line. The
- * emit path is arch-gated to LoongArch, but the parser is host-independent. */
+ * emit path is arch-gated to LoongArch, but the parser runs on any 64-bit
+ * build. */
 static void test_loongarch_pc_ra_parse(void) {
   unsigned long pc = 1, ra = 1;
   parse_loongarch_pc_ra("[ 1.234] kernel: pc 9000000012345678 "
@@ -163,6 +179,7 @@ static void test_loongarch_pc_ra_parse(void) {
   parse_loongarch_pc_ra("not a register dump line", &pc, &ra);
   TH_CHECK(pc == 0 && ra == 0);
 }
+#endif
 
 int main(void) {
   th_sysroot_init("dmesg_backtrace");
@@ -170,11 +187,14 @@ int main(void) {
   TEST_SUITE("test_dmesg_backtrace");
   BEGIN_CATEGORY("oops block parser + CR3 context tag");
   RUN(test_user_cr3_is_ram_plus_directmap);
+  RUN(test_cr3_wider_than_the_word_is_not_stated);
   RUN(test_swapper_cr3_is_bss);
   RUN(test_uid_field_format_user);
   RUN(test_ancient_lowercase_header_swapper);
   RUN(test_multi_dump_association);
   RUN(test_evicted_header_is_conservative);
+#if __SIZEOF_LONG__ >= 8
   RUN(test_loongarch_pc_ra_parse);
+#endif
   return TEST_DONE();
 }
