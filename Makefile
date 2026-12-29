@@ -696,6 +696,9 @@ $(BUILTIN_SET): FORCE | $(BUILTIN_OBJ_DIR)
 $(BUILTIN_TABLE): $(BUILTIN_OBJS) $(BUILTIN_SET) Makefile | $(BUILTIN_OBJ_DIR)
 	$(Q)$(SCRIPT_DIR)/gen-components.sh table $@ $(BUILTIN_OBJS)
 
+# The script writes part of what each of these is compiled from.
+$(BUILTIN_OBJS) $(BUILTIN_TABLE): $(SCRIPT_DIR)/gen-components.sh
+
 BUILTIN_TABLE_OBJ := $(BUILTIN_OBJ_DIR)/component_table.o
 
 $(BUILTIN_TABLE_OBJ): $(BUILTIN_TABLE) | $(BUILTIN_OBJ_DIR)

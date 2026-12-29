@@ -10,6 +10,7 @@
 // <bcoles@gmail.com>
 
 #include "include/kasld/report_hardening.h"
+#include "include/kasld/capture.h"
 #include "include/kasld/report_components.h"
 #include "include/kasld/report_environment.h"
 

@@ -14,7 +14,7 @@
 #ifndef KASLD_REPORT_HARDENING_H
 #define KASLD_REPORT_HARDENING_H
 
-#include "internal.h"
+#include "environment.h"
 #include "report.h"
 
 /* An axis whose candidate set the engine could not count. A window with no

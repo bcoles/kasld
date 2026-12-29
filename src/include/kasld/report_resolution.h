@@ -12,7 +12,7 @@
 #ifndef KASLD_REPORT_RESOLUTION_H
 #define KASLD_REPORT_RESOLUTION_H
 
-#include "internal.h"
+#include "regions.h"
 #include "report.h"
 #include "resolve.h"
 

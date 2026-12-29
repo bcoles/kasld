@@ -11,7 +11,7 @@
 #ifndef KASLD_RUNNER_H
 #define KASLD_RUNNER_H
 
-#include "internal.h"
+#include "component_log.h"
 
 /* Told of each component while it runs, for a run that is shown as it goes. */
 struct run_narrator {

@@ -23,74 +23,19 @@
 // of the record SET and not of the order components happened to finish. Nothing
 // is inferred here.
 //
-// Included from kasld/internal.h, whose set-mask bits say which fields of a
-// result are filled in. Not for components -- they emit through the
-// scalar-argument helpers in api.h and the wire is the only thing that crosses.
+// Not for components: they emit through the scalar-argument helpers in api.h,
+// and the wire is the only thing that crosses.
 // ---
 // <bcoles@gmail.com>
 
 #ifndef KASLD_CAPTURE_H
 #define KASLD_CAPTURE_H
 
-/* Which fields of a result are filled in is told by the set-mask bits, so this
- * header cannot stand on its own. Say so here rather than let a direct include
- * fail on an undeclared bit, which names a macro instead of the fix. */
-#ifndef KASLD_INTERNAL_H
-#error "include kasld/internal.h instead; capture.h needs the set-mask bits"
-#endif
-
 #include "discard.h"
-#include "origin_set.h"
-#include "vocabulary.h"
+#include "record.h"
 
-#include <stdint.h>
-#include <string.h>
-
-#define MAX_RESULTS 4096
-
-struct result {
-  enum kasld_addr_type type;
-  enum kasld_region region;
-  char name[NAME_LEN]; /* "" if no specific instance */
-
-  kasld_addr_t lo, hi;
-  kasld_addr_t sample;
-  uint32_t set_mask;
-
-  enum kasld_position pos;
-  enum kasld_confidence conf;
-
-  /* The components that corroborate this record, and method_set, the union of
-   * their methods. */
-  struct origin_set origins;
-  uint16_t method_set; /* bitmask over enum kasld_method */
-};
-
-#define HAS_LO(r) ((r)->set_mask & LO_SET)
-#define HAS_HI(r) ((r)->set_mask & HI_SET)
-#define HAS_SAMPLE(r) ((r)->set_mask & SAMPLE_SET)
-
-/* Zero-initialise a result. set_mask=0, no contributors, all enums to their
- * _UNKNOWN values, empty strings — all the correct unset state. */
-static inline void result_init(struct result *r) { memset(r, 0, sizeof(*r)); }
-
-/* Pick the most representative address from a result. Prefers a known
- * base (when pos=BASE and lo is set), else any interior sample, else
- * any set bound, else 0. Used by the engine bridge and the renderer
- * when they need a single representative address. */
-static inline unsigned long anchor_addr(const struct result *r) {
-  if (!r)
-    return 0;
-  if (r->pos == POS_BASE && HAS_LO(r))
-    return r->lo;
-  if (HAS_SAMPLE(r))
-    return r->sample;
-  if (HAS_LO(r))
-    return r->lo;
-  if (HAS_HI(r))
-    return r->hi;
-  return 0;
-}
+/* The longest piece of a component's output that is held at once. */
+#define MAX_LINE_LEN 512
 
 /* Each address as the one component that found it stated it. */
 extern struct result filed_results[MAX_RESULTS];
@@ -105,16 +50,8 @@ extern int num_results;
 
 /* Scalar system facts collected from components' `S` wire records, parallel to
  * results[]. The engine bridge copies these to OBS_SCALAR observations; the
- * orchestrator, the report's builders and the renderer also read them directly
- * (e.g. SF_VIRT_KASLR_DISABLED drives s->kaslr.disabled). */
-struct scalar_fact_record {
-  enum kasld_scalar_fact fact;
-  unsigned long value;
-  enum kasld_confidence conf;
-  int origin; /* discovery slot of the producing component; -1 if unattributed
-               */
-};
-#define MAX_SCALAR_FACTS 64
+ * orchestrator and the report's builders also read them directly (e.g.
+ * SF_VIRT_KASLR_DISABLED drives s->kaslr.disabled). */
 extern struct scalar_fact_record scalar_facts[MAX_SCALAR_FACTS];
 extern int num_scalar_facts;
 
@@ -123,15 +60,6 @@ extern int num_scalar_facts;
  * observations, which a passthrough rule folds into the meet as the named C_*
  * constraint. A component uses this channel for a bound on a known quantity it
  * cannot state as a located address (see kasld_emit_constraint). */
-struct constraint_fact_record {
-  enum kasld_quantity q;
-  enum constraint_op op;
-  unsigned long value;
-  enum kasld_confidence conf;
-  int origin; /* discovery slot of the producing component; -1 if unattributed
-               */
-};
-#define MAX_CONSTRAINT_FACTS 32
 extern struct constraint_fact_record constraint_facts[MAX_CONSTRAINT_FACTS];
 extern int num_constraint_facts;
 
@@ -143,20 +71,6 @@ struct capture_source {
   int slot;
   const char *name;
   const char *method;
-};
-
-/* A component's self-reported disposition, parsed from an `R` wire line (see
- * kasld_disposition in api.h): why it produced no tagged result, as a closed
- * category plus, for a mitigation, the specific control that fired and an
- * optional human string. Short by design — a triage hint, not prose. `gate`
- * and `message` are empty unless the wire line carried them; `category` is
- * DISP_NONE when no `R` line was emitted. */
-#define DISP_GATE_LEN 64
-#define DISP_MSG_LEN 192
-struct component_disposition {
-  enum kasld_disp category;
-  char gate[DISP_GATE_LEN];
-  char message[DISP_MSG_LEN];
 };
 
 /* What to say about a refused line, for a caller that reports refusals as they

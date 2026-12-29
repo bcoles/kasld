@@ -12,7 +12,7 @@
 #ifndef KASLD_MEMMAP_H
 #define KASLD_MEMMAP_H
 
-#include "internal.h"
+#include "record.h"
 #include "report.h"
 
 /* Region identity, stable across ordering. Used to express containment: a

@@ -35,8 +35,9 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
-#include "include/kasld/internal.h"
+#include "include/kasld/environment.h"
 #include "include/kasld/sysroot.h"
+#include "include/kasld/vocabulary.h"
 
 #include <errno.h>
 #include <stdio.h>

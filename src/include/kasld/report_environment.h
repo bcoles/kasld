@@ -8,7 +8,9 @@
 #ifndef KASLD_REPORT_ENVIRONMENT_H
 #define KASLD_REPORT_ENVIRONMENT_H
 
-#include "internal.h"
+#include "environment.h"
+
+#include <stddef.h>
 
 /* Confined = the confinement detail is meaningful (else the values are the
  * unprivileged defaults). Renderers use this to suppress a misleading block. */

@@ -40,6 +40,21 @@
  * reason to track each other. --workers above this clamps. */
 #define KASLD_MAX_WORKERS 256
 
+/* What a component prints is kept only for --verbose and --json output. The
+ * table of lines grows geometrically from this capacity, and the bytes it holds
+ * are bounded below; any other run never allocates. */
+#define COMPONENT_LINES_INITIAL_CAP 16
+
+/* Ceiling on the stdout one component's captured lines may retain under
+   --verbose. Bytes rather than a line count: the two are only the same thing if
+   every line is the same length, and the resource being bounded is memory. The
+   busiest component in the tree emits about 80 lines averaging 40 characters,
+   so a megabyte is four orders of magnitude of headroom; what it bounds is a
+   component that loops, or one written to make the orchestrator grow. Reaching
+   it stops the capture and records a DISCARD_CAPACITY entry, so a truncated log
+   says so rather than being silently short. */
+#define COMPONENT_LINES_MAX_BYTES (1024UL * 1024UL)
+
 /* Protects the worker pool's cursor, and the one mention a full store gets. The
  * evidence store and the progress bar guard themselves. No-ops when pthread is
  * unavailable (sequential-only mode).

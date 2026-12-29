@@ -30,7 +30,8 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
-#include "include/kasld/internal.h"
+#include "include/kasld/capture.h"
+#include "include/kasld/region_info.h"
 
 #include <ctype.h>
 #include <stdio.h>

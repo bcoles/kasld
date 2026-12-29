@@ -11,7 +11,9 @@
 #ifndef KASLD_REPORT_COMPONENTS_H
 #define KASLD_REPORT_COMPONENTS_H
 
-#include "internal.h"
+#include "component_log.h"
+#include "origin_set.h"
+#include "record.h"
 #include "report.h"
 
 /* The components that ran, by how each ended. The outcomes add up to `total`.

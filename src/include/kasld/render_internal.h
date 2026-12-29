@@ -2,15 +2,15 @@
 //
 // Render-layer cross-file glue. Used to share helpers between the
 // per-output-mode files (src/render/*.c) and the dispatcher (src/render.c).
-// Public consumers of the render layer use only `render_summary()` from
-// kasld/internal.h — this header is internal to the renderer.
+// What the rest of the program calls is in kasld/render.h; this header is
+// internal to the renderer.
 // ---
 // <bcoles@gmail.com>
 
 #ifndef KASLD_RENDER_INTERNAL_H
 #define KASLD_RENDER_INTERNAL_H
 
-#include "internal.h"
+#include "render.h"
 #include "section_query.h"
 
 #include <stddef.h>
@@ -19,6 +19,11 @@
  * Shared formatting helpers — defined in src/render.c.
  * -------------------------------------------------------------------------
  */
+/* The readout's line budget, matched to the width the render guard enforces
+ * (tests/check-render-width). Wrapping keeps a long list inside it rather than
+ * dropping entries. */
+#define KASLD_READOUT_COLS 108
+
 const char *human_size(unsigned long bytes, char *buf, size_t bufsz);
 
 /* Phys/virt text-base coupling, in one phrase shared by every renderer so the
@@ -217,50 +222,6 @@ int layout_has_resolved(void);
  * own style, and markdown embeds it, color-free, in a code block. */
 void print_memory_map(const struct kasld_report *rep,
                       const struct kasld_style *style);
-
-/* The -v flow's opening blocks, rendered from the environment snapshot: the
- * tool banner, then the hardening settings, confinement and source
- * readability of the vantage the analysis ran from. */
-void render_banner(const struct kasld_environment *env,
-                   const struct kasld_style *st);
-void render_system_config(const struct kasld_environment *env, int replay,
-                          const struct kasld_style *st);
-
-/* What the text output says of the run itself. Defined in
- * src/render/narration.c.
- *
- * The short form's opening: the tool, the target, and what is about to run.
- * `count` is how many components each exclusion holds back, those going to run
- * being under CEX_NONE. */
-void render_run_header(const struct kasld_environment *env, int replay,
-                       const int count[CEX__COUNT],
-                       const struct kasld_style *st);
-/* The -v flow's line for one component that will not run. */
-void render_held_back(const char *name, enum component_exclusion why);
-/* The -v flow's block for one component as it runs: its heading, with the
- * explanation where there is one, then each line it prints, then the gap after
- * it. */
-void render_component_begin(const char *name, const char *method,
-                            const char *explain, const struct kasld_style *st);
-void render_component_line(const char *text);
-void render_component_end(void);
-/* The short form's close, once every component has ended: how many were killed
- * after `timeout_secs`, died, or never started, from the execution log. */
-void render_run_endings(const struct component_log *logs, int n_logs,
-                        int timeout_secs, const struct kasld_style *st);
-
-/* The -v flow's account of the evidence, on stderr: the constraints each
- * resolution refused, how many sources stand behind each quantity in the
- * guaranteed one, and what the run discarded. Defined in
- * src/render/diagnostics.c. */
-struct kasld_resolution_view;
-struct kasld_report_discards;
-void render_diagnostics(const struct kasld_resolution_view *guaranteed,
-                        const struct kasld_resolution_view *likely,
-                        const struct kasld_report_discards *discards);
-/* Every constraint of one resolution, on stderr: what each source bounds, and
- * whether it was refused. The way to see which rule pins a quantity's edge. */
-void render_constraints(const struct kasld_resolution_view *v);
 
 /* The hardening assessment, one per format that carries it: text and markdown
  * append it under -H, JSON always embeds it. Defined in

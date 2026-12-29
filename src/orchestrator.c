@@ -22,13 +22,14 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 
+#include "include/kasld/capture.h"
 #include "include/kasld/component_table.h"
 #include "include/kasld/discover.h"
-#include "include/kasld/internal.h"
+#include "include/kasld/environment.h"
 #include "include/kasld/memmap.h"
 #include "include/kasld/outcome.h"
 #include "include/kasld/progress.h"
-#include "include/kasld/render_internal.h"
+#include "include/kasld/render.h"
 #include "include/kasld/report.h"
 #include "include/kasld/report_components.h"
 #include "include/kasld/report_discards.h"
@@ -49,10 +50,6 @@
 #include <sys/personality.h>
 #include <sys/utsname.h>
 #include <unistd.h>
-
-#ifndef VERSION
-#define VERSION "unknown"
-#endif
 
 static int verbose;
 static int quiet;

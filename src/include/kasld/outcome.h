@@ -11,7 +11,8 @@
 #ifndef KASLD_OUTCOME_H
 #define KASLD_OUTCOME_H
 
-#include "internal.h" /* enum component_outcome; KASLD_EXIT_* via api.h */
+#include "component_log.h" /* enum component_outcome */
+#include "vocabulary.h"    /* KASLD_EXIT_* */
 
 #include <signal.h>   /* SIGSYS */
 #include <sys/wait.h> /* WIFEXITED / WEXITSTATUS / WIFSIGNALED / WTERMSIG */

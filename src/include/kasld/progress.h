@@ -13,7 +13,7 @@
 #ifndef KASLD_PROGRESS_H
 #define KASLD_PROGRESS_H
 
-#include "internal.h"
+#include "style.h"
 
 /* How long a worker waits on its child before calling progress_tick(). The bar
  * is redrawn only when a component finishes, so during a stall its elapsed

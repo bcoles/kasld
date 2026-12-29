@@ -13,7 +13,7 @@
 // ---
 // <bcoles@gmail.com>
 
-#include "include/kasld/internal.h"
+#include "include/kasld/region_info.h"
 
 /* What this build of the architecture fixes; see struct kasld_layout. */
 const struct kasld_layout layout = {

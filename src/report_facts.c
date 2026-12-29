@@ -9,6 +9,8 @@
 // ---
 // <bcoles@gmail.com>
 
+#include "include/kasld/capture.h"
+#include "include/kasld/region_info.h"
 #include "include/kasld/report.h"
 #include "include/kasld/section_query.h"
 

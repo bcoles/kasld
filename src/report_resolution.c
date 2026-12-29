@@ -10,9 +10,9 @@
 // <bcoles@gmail.com>
 
 #include "include/kasld/report_resolution.h"
+#include "include/kasld/capture.h"
 #include "include/kasld/engine_rules.h"
 #include "include/kasld/evidence.h"
-#include "include/kasld/internal.h"
 #include "include/kasld/randomize_memory.h"
 #include "include/kasld/regions.h"
 #include "include/kasld/report_components.h"

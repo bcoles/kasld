@@ -25,6 +25,14 @@
 #include "quantity.h"
 #include "regions.h"
 
+/* Sound floor for the guaranteed window: inputs below this are out of scope, so
+ * the window is derived purely from >= floor signals. CONF_INFERRED admits
+ * parsed/derived/inferred (proven); heuristic/timing/brute reach the likely
+ * window only. The two-window POLICY (which floors, what they mean) is stated
+ * by resolve.c, which runs the engine at this one; the engine is
+ * floor-agnostic. What the report states as fact takes the same floor. */
+#define KASLD_SOUND_FLOOR CONF_INFERRED
+
 /* How many excluded sub-ranges an item retains for display. `n_excluded` counts
  * every hole, so a format can always say how many exist even when it cannot
  * list them. Sized for the realistic case, which is the count of HOLES rather

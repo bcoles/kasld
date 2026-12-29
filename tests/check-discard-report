@@ -62,10 +62,10 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 # shellcheck source=tests/lib/host-build.sh
 . "$ROOT/tests/lib/host-build.sh"
 # The caps live wherever the tree declares them, and that moves: MAX_SCALAR_FACTS
-# sits with the store it bounds, the others with the orchestrator's own limits.
-# Searching the set rather than one path keeps a relocation from silently
+# and MAX_RESULTS sit with the record each one bounds, the others with what they
+# limit. Searching the set rather than one path keeps a relocation from silently
 # turning this guard into one that reads nothing.
-HDRS="$ROOT/src/include/kasld/origin_set.h $ROOT/src/include/kasld/capture.h \
+HDRS="$ROOT/src/include/kasld/origin_set.h $ROOT/src/include/kasld/record.h \
       $ROOT/src/include/kasld/discard.h"
 
 if [ -t 1 ] || [ -n "${KASLD_COLOR:-}" ]; then

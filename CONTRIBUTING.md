@@ -1026,8 +1026,8 @@ guaranteed. Roughly two fifths of the document's key paths are
 absent from at least one architecture, so `required` is the intersection across
 all of them, never what this host emits.
 
-**Bump `KASLD_JSON_SCHEMA_VERSION`** in `src/include/kasld/internal.h`, and the
-matching `const` in the schema. Adding a key is additive: bump the MINOR. Bump
+**Bump `KASLD_JSON_SCHEMA_VERSION`** in `src/render/json.c`, and the matching
+`const` in the schema. Adding a key is additive: bump the MINOR. Bump
 the MAJOR only when a key is removed or renamed, a value's type or meaning
 changes, or a key that was unconditional becomes conditional — and then the
 three shipped consumers in `extra/` need their `SCHEMA_MAJOR` raised with it,
@@ -1045,9 +1045,8 @@ The complete component API comes from one include,
 helpers and brings in
 [`src/include/kasld/vocabulary.h`](src/include/kasld/vocabulary.h), which holds
 the enums, address-layout constants and exit codes shared with the rest of the
-program.
-[`src/include/kasld/internal.h`](src/include/kasld/internal.h) is
-orchestrator-internal; components don't include it.
+program. The other headers beside it belong to the program; components don't
+include them.
 
 **Emitter helpers** — pick the one matching what is known:
 

@@ -36,7 +36,7 @@
 set -u
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 ENVSRC="$ROOT/src/environment.c"
-ENVHDR="$ROOT/src/include/kasld/internal.h"
+ENVHDR="$ROOT/src/include/kasld/environment.h"
 TESTS="$ROOT/tests/test_kasld.c"
 
 if [ -t 1 ] || [ -n "${KASLD_COLOR:-}" ]; then

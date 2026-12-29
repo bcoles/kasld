@@ -11,6 +11,7 @@
 #define KASLD_MEMINFO_H
 
 #include "sysroot.h"
+#include "vocabulary.h"
 
 #include <limits.h>
 #include <stdio.h>

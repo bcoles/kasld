@@ -20,6 +20,8 @@
 
 #include "vocabulary.h"
 
+#include <stdint.h>
+
 /* The unknowns the engine resolves. Closed enum; Q__COUNT sizes the tables. */
 enum kasld_quantity {
   Q_VIRT_IMAGE_BASE =
@@ -85,7 +87,50 @@ enum lattice_kind {
   LK_FINSET,
 };
 
-struct estimate; /* defined in estimate.h */
+/* One resolved quantity value. Representation per lattice:
+ *  - LK_INTERVAL: [lo, hi]; lo_binding/hi_binding name the edge-setting
+ *    constraints (0 = the top / no constraint bound this edge). Where a residue
+ *    is known, a resolved estimate's edges are themselves candidates, and an
+ *    edge moved to reach one names the least trusted constraint it rests on.
+ *  - LK_MAXALIGN: lo holds the alignment proven from below and hi, when
+ *    non-zero, the alignment proven from above -- so lo == hi is a granularity
+ *    known exactly and hi == 0 is the ordinary "at least lo". Each binding
+ *    names the constraint that set its edge, as on an interval. The two edges
+ *    answer different questions: a rule reasoning about what the base must
+ *    satisfy raises the floor, while one that read the kernel's own placement
+ *    constant states the granularity and closes both.
+ *  - LK_FINSET:   lo holds the live-candidate bitmask; hi unused;
+ *    lo_binding names the last constraint that narrowed it. */
+struct estimate {
+  enum lattice_kind kind;
+  unsigned long lo, hi;
+  uint32_t lo_binding, hi_binding;
+  /* Confidence of the constraint bound to each edge. The binding id makes this
+   * recoverable for code that holds the constraint array (the engine), but a
+   * RULE sees only `est` — so the per-edge confidence is materialized here too,
+   * letting a cross-quantity rule cap a derived constraint at the trust of the
+   * edge it rests on (confidence propagation). Set to CONF_PARSED at the honest
+   * top (an arch axiom is certain) and to the binding constraint's conf by
+   * estimate_meet. CONF_UNKNOWN only on a zero-initialized estimate; readers
+   * treat that as the axiom default. */
+  enum kasld_confidence lo_conf, hi_conf;
+  /* Optional stride annotation for LK_INTERVAL: when stride != 0, the live
+   * value satisfies (q % stride) == stride_offset in addition to lying in
+   * [lo, hi]. Multiple C_STRIDE constraints fold via CRT in estimate_meet;
+   * unsolvable systems push the estimate to bottom. Always 0 on
+   * LK_MAXALIGN / LK_FINSET, whose `hi` (where they use it at all) carries an
+   * alignment rather than an address. On a finite set a C_STRIDE still narrows
+   * — it drops every candidate outside the residue class — but it does so
+   * directly, leaving no annotation to carry afterwards. */
+  unsigned long stride;
+  unsigned long stride_offset;
+  /* The least trusted C_STRIDE folded into the pair above, and its confidence.
+   * An edge moved onto the residue class rests on the congruence as well as on
+   * the bound, so it can be trusted no further than either. Meaningful only
+   * while stride != 0. */
+  uint32_t stride_binding;
+  enum kasld_confidence stride_conf;
+};
 
 /* Per-quantity definition. The table `quantities[Q__COUNT]` lives in
  * quantities.c and is compiled per-arch (init_top reads arch constants). */

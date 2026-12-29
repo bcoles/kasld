@@ -10,7 +10,7 @@
 // ---
 // <bcoles@gmail.com>
 
-#include "include/kasld/internal.h"
+#include "include/kasld/region_info.h"
 #include "include/kasld/render_internal.h"
 #include "include/kasld/report.h"
 #include "include/kasld/report_environment.h"

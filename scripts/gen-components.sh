@@ -142,7 +142,7 @@ table)
     echo '#include <stddef.h>'
     echo
     echo '#include "include/kasld/component_table.h"'
-    echo '#include "include/kasld/internal.h" /* MAX_COMPONENTS */'
+    echo '#include "include/kasld/origin_set.h" /* MAX_COMPONENTS */'
     echo
 
     # A zero-byte object is an arch-gate stamp, not a component.

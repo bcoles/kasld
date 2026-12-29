@@ -5,7 +5,9 @@
 // <bcoles@gmail.com>
 
 #include "include/kasld/memmap.h"
+#include "include/kasld/capture.h"
 #include "include/kasld/evidence.h"
+#include "include/kasld/region_info.h"
 #include "include/kasld/regions.h"
 #include "include/kasld/section_query.h"
 

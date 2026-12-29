@@ -1,8 +1,7 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
 // Region-class predicates shared by the rules, and the band modules lie in.
-// Depends only on the region enum in vocabulary.h. #ifndef-guarded against
-// redefinition by internal.h.
+// Depends only on the region enum in vocabulary.h.
 // ---
 // <bcoles@gmail.com>
 
@@ -18,9 +17,6 @@ struct kasld_module_band {
   unsigned long lo;
   unsigned long hi;
 };
-
-#ifndef KASLD_REGION_PREDICATES
-#define KASLD_REGION_PREDICATES 1
 
 /* Part of the kernel image: text, data, bss, or the image as a whole.
  *
@@ -242,5 +238,4 @@ static inline int is_machine_describing_region(enum kasld_region r) {
   }
 }
 
-#endif /* KASLD_REGION_PREDICATES */
 #endif /* KASLD_REGIONS_H */

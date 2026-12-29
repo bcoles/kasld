@@ -8,12 +8,13 @@
 #ifndef KASLD_SECTION_QUERY_H
 #define KASLD_SECTION_QUERY_H
 
-#include "internal.h"
+#include "record.h"
+#include "regions.h"
 #include "report.h"
 
-/* Result-model helpers (mirror anchor_addr(). result_method returns the
- * strongest method in the record's method_set; contributors are walked with
- * origin_set_next() over r->origins at the consuming renderer). */
+/* What a record says about itself. result_method() returns the strongest method
+ * in the record's method_set; contributors are walked with origin_set_next()
+ * over r->origins at the consuming renderer. */
 const char *result_method(const struct result *r);
 const char *result_section(const struct result *r);
 

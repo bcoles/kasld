@@ -12,8 +12,8 @@
 #ifndef KASLD_DISCOVER_H
 #define KASLD_DISCOVER_H
 
+#include "component_log.h"
 #include "component_table.h"
-#include "internal.h"
 
 #include <stddef.h>
 

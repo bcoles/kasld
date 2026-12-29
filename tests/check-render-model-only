@@ -80,7 +80,7 @@ for f in src/render.c src/render/*.c; do
   fi
 done
 
-LAYOUT_H=src/include/kasld/internal.h
+LAYOUT_H=src/include/kasld/region_info.h
 if ! grep -q '^extern const struct kasld_layout layout;' "$LAYOUT_H"; then
   printf '  FAIL: %s does not declare the layout as\n' "$LAYOUT_H"
   printf '        extern const struct kasld_layout layout;\n'

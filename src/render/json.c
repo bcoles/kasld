@@ -8,8 +8,8 @@
 // ---
 // <bcoles@gmail.com>
 
-#include "include/kasld/internal.h"
 #include "include/kasld/memmap.h"
+#include "include/kasld/region_info.h"
 #include "include/kasld/render_internal.h"
 #include "include/kasld/report.h"
 #include "include/kasld/report_components.h"
@@ -20,6 +20,26 @@
 #include <string.h>
 #include <sys/utsname.h>
 #include <time.h>
+
+/* Format version of the `-j` document, as MAJOR.MINOR. Independent of VERSION:
+ * the tool's version changes for reasons that leave the document shape alone,
+ * so a consumer keying compatibility off it has to re-test against releases
+ * that changed nothing it reads.
+ *
+ * MINOR increments are additive only -- a new key, a new member of an open
+ * vocabulary, a conditional key becoming unconditional, or a value's type
+ * widening to admit `null` where null states that no answer was reached. MAJOR
+ * increments where a key is removed or renamed, a value's type narrows or its
+ * meaning changes, or an unconditional key becomes conditional. A consumer
+ * dispatches on MAJOR, ignores keys it does not know, and must not reject a
+ * higher MINOR -- so a consumer that rejects an unexpected `null` validates
+ * against the schema of the release that wrote the document, not an earlier
+ * one.
+ *
+ * docs/kasld.schema.json describes exactly this version and pins it as a
+ * `const`, so the two cannot disagree; tests/check-json-schema compares them.
+ */
+#define KASLD_JSON_SCHEMA_VERSION "1.8"
 
 /* The length of the UTF-8 sequence `s` opens with, or 0 where its bytes are not
  * one: a stray or missing continuation byte, an overlong form, a surrogate, or

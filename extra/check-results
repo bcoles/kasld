@@ -861,8 +861,8 @@ printf '%s\n' "$tagged_lines" | while IFS= read -r line; do
   [ -n "$hi" ] && hi=$(hex16 "$hi")
   [ -n "$sample" ] && sample=$(hex16 "$sample")
 
-  # Pick a representative anchor address. Mirrors anchor_addr() in
-  # src/include/kasld/internal.h: prefer lo when pos=base, else sample,
+  # Pick a representative anchor address. Mirrors
+  # kasld_extent_addr() in src/include/kasld/extent.h: prefer lo when pos=base, else sample,
   # else any set bound.
   addr=""
   if [ "$pos" = "base" ] && [ -n "$lo" ]; then

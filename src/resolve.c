@@ -10,10 +10,10 @@
 // <bcoles@gmail.com>
 
 #include "include/kasld/resolve.h"
+#include "include/kasld/capture.h"
 #include "include/kasld/discover.h"
 #include "include/kasld/engine.h"
 #include "include/kasld/engine_rules.h"
-#include "include/kasld/internal.h"
 #include "include/kasld/regions.h"
 
 #include <stdio.h>

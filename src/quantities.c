@@ -15,7 +15,6 @@
 // ---
 // <bcoles@gmail.com>
 
-#include "include/kasld/estimate.h"
 #include "include/kasld/quantity.h"
 
 #include <limits.h>

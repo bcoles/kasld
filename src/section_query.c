@@ -10,6 +10,7 @@
 // <bcoles@gmail.com>
 
 #include "include/kasld/section_query.h"
+#include "include/kasld/region_info.h"
 
 #include <string.h>
 

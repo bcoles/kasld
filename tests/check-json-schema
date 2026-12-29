@@ -86,7 +86,7 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 . "$ROOT/tests/lib/qemu-target.sh"
 
 SCHEMA=$ROOT/docs/kasld.schema.json
-HDR=$ROOT/src/include/kasld/internal.h
+EMITTER=$ROOT/src/render/json.c
 
 [ -r "$SCHEMA" ] || { guard_fail "no docs/kasld.schema.json"; exit 1; }
 
@@ -103,10 +103,10 @@ note() {
 # version as a `const`, which means a document of any other version fails to
 # validate against it — so the two disagreeing is not a cosmetic mismatch, it is
 # the published schema rejecting every document the tool produces.
-c_ver=$(sed -n 's/^#define KASLD_JSON_SCHEMA_VERSION "\([^"]*\)".*/\1/p' "$HDR")
+c_ver=$(sed -n 's/^#define KASLD_JSON_SCHEMA_VERSION "\([^"]*\)".*/\1/p' "$EMITTER")
 s_ver=$(sed -n '/"schema_version"/,/}/s/.*"const": "\([^"]*\)".*/\1/p' "$SCHEMA" |
   head -1)
-[ -n "$c_ver" ] || note "no KASLD_JSON_SCHEMA_VERSION in src/include/kasld/internal.h"
+[ -n "$c_ver" ] || note "no KASLD_JSON_SCHEMA_VERSION in src/render/json.c"
 [ -n "$s_ver" ] || note "schema declares no const for schema_version"
 if [ -n "$c_ver" ] && [ -n "$s_ver" ] && [ "$c_ver" != "$s_ver" ]; then
   note "emitter states schema_version $c_ver, schema describes $s_ver"

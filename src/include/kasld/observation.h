@@ -11,9 +11,8 @@
 // what an address implies follows from the address, its region and its
 // confidence, never from who reported it.
 //
-// Depends only on vocabulary.h and origin_set.h, so the evidence layer builds
-// standalone. The set-mask bits and NAME_LEN are #ifndef-guarded against
-// redefinition by internal.h.
+// Depends on the shared vocabulary alone, so the evidence layer builds without
+// the capture store.
 // ---
 // <bcoles@gmail.com>
 
@@ -21,27 +20,11 @@
 #define KASLD_OBSERVATION_H
 
 #include "constraint.h" /* enum kasld_quantity, enum constraint_op (OBS_CONSTRAINT) */
+#include "extent.h"
 #include "origin_set.h"
 #include "vocabulary.h" /* NAME_LEN wire-field width */
 
 #include <stdint.h>
-
-/* Which extent fields carry meaning (optionality via flags, never sentinel
- * values — lo=0 and hi=ULONG_MAX are both legitimate addresses). */
-#ifndef KASLD_SET_BITS_DEFINED
-#define KASLD_SET_BITS_DEFINED 1
-enum kasld_set_bits {
-  LO_SET = 1u << 0,
-  HI_SET = 1u << 1,
-  SAMPLE_SET = 1u << 2,
-};
-#endif
-
-#ifndef HAS_LO
-#define HAS_LO(r) ((r)->set_mask & LO_SET)
-#define HAS_HI(r) ((r)->set_mask & HI_SET)
-#define HAS_SAMPLE(r) ((r)->set_mask & SAMPLE_SET)
-#endif
 
 /* An observation carries one of three input kinds. Components are the sole
  * inference I/O boundary, so each is something a component must be able to
@@ -99,20 +82,9 @@ struct observation {
   int valid;
 };
 
-/* The single address an address-observation anchors to, preferring a known
- * base, then a sample, then either extent. The observation-shaped twin of
- * internal.h's anchor_addr(struct result *); rules consume observations. */
-__attribute__((unused)) static unsigned long
-obs_anchor(const struct observation *o) {
-  if (o->pos == POS_BASE && HAS_LO(o))
-    return o->lo;
-  if (HAS_SAMPLE(o))
-    return o->sample;
-  if (HAS_LO(o))
-    return o->lo;
-  if (HAS_HI(o))
-    return o->hi;
-  return 0;
+/* The address that stands for an address-observation (kasld_extent_addr()). */
+static inline unsigned long obs_anchor(const struct observation *o) {
+  return kasld_extent_addr(o->pos, o->set_mask, o->lo, o->hi, o->sample);
 }
 
 #endif /* KASLD_OBSERVATION_H */
