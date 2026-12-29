@@ -1,12 +1,13 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Tests for proc_cpuinfo's x86_64 path. The component declares
+// Tests for proc_cpuinfo's x86_64 and riscv64 paths. The component declares
 // method:detection, so check-component-tests never asked for this file — but it
 // reads /proc/cpuinfo, parses it, and emits at CONF_PARSED like any parser, and
 // what it emits decides the paging level and therefore the floor under the
 // direct map.
 //
-// The decision worth guarding is the ASYMMETRY between the two widths:
+// On x86_64 the decision worth guarding is the ASYMMETRY between the two
+// widths:
 //
 //   48 bits virtual is published as the active level, because a CPU that can
 //   only address 48 bits cannot be running 5-level paging. The level follows
@@ -23,6 +24,9 @@
 // on a machine running 4-level gives a sound-but-loose floor rather than a
 // wrong one. That is why the floor is emitted on the constraint channel for
 // both, while the level scalar is emitted for only one.
+//
+// On riscv64 it is the width of the SV39 range. The mode does not say which
+// kernel is running, and SV39 kernels have used four direct-map bases.
 // ---
 // <bcoles@gmail.com>
 #define _GNU_SOURCE
@@ -39,14 +43,16 @@ int proc_cpuinfo_main(void);
 #include <stdio.h>
 #include <string.h>
 
-static void with_widths(const char *line) {
+__attribute__((unused)) static void with_widths(const char *line) {
   th_sysroot_clear();
   char buf[256];
   snprintf(buf, sizeof(buf), "processor\t: 0\n%s", line);
   th_sysroot_write("/proc/cpuinfo", buf);
 }
 
-static void run(int *rc) { TH_RUN_COMPONENT(*rc, proc_cpuinfo_main()); }
+__attribute__((unused)) static void run(int *rc) {
+  TH_RUN_COMPONENT(*rc, proc_cpuinfo_main());
+}
 
 #if defined(__x86_64__) || defined(__amd64__)
 /* 48 bits virtual proves the level: the scalar is published. */
@@ -98,6 +104,40 @@ static void test_unparsable_widths_claim_nothing(void) {
 }
 #endif
 
+#if defined(__riscv) && __riscv_xlen == 64
+/* Every base an SV39 kernel has used is inside the range stated for the mode.
+ */
+static void test_sv39_range_holds_every_base(void) {
+  static const unsigned long bases[] = {
+      0xffffffd600000000ul, 0xffffffd800000000ul, 0xffffffe000000000ul,
+      0xffffffff80000000ul};
+  with_widths("mmu\t\t: sv39\n");
+  int rc;
+  run(&rc);
+  TH_CHECK(th_cap_field_is("value", 39));
+  const char *rec = strstr(th_cap, "V virt_page_offset pos=base conf=inferred");
+  TH_CHECK(rec != NULL);
+  unsigned long lo = 0, hi = 0;
+  TH_CHECK(rec && sscanf(rec,
+                         "V virt_page_offset pos=base conf=inferred "
+                         "lo=%lx hi=%lx",
+                         &lo, &hi) == 2);
+  for (size_t i = 0; i < sizeof(bases) / sizeof(bases[0]); i++)
+    TH_CHECK(lo <= bases[i] && bases[i] <= hi);
+}
+
+/* A mode the component does not know, or none, states nothing. */
+static void test_unknown_mode_claims_nothing(void) {
+  int rc;
+  with_widths("mmu\t\t: none\n");
+  run(&rc);
+  TH_CHECK(strstr(th_cap, "virt_") == NULL);
+  with_widths("");
+  run(&rc);
+  TH_CHECK(strstr(th_cap, "virt_") == NULL);
+}
+#endif
+
 int main(void) {
   th_sysroot_init("proc_cpuinfo");
   TEST_SUITE("proc_cpuinfo");
@@ -111,6 +151,11 @@ int main(void) {
 
   BEGIN_CATEGORY("Absence");
   RUN(test_unparsable_widths_claim_nothing);
+#endif
+#if defined(__riscv) && __riscv_xlen == 64
+  BEGIN_CATEGORY("Direct-map base from the paging mode");
+  RUN(test_sv39_range_holds_every_base);
+  RUN(test_unknown_mode_claims_nothing);
 #endif
   return TEST_DONE();
 }

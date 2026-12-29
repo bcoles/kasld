@@ -1561,9 +1561,8 @@ static void test_full_engine_initrd_above_kernel_upper_bound(void) {
 
 /* riscv64 legacy (pre-v5.13) no-KASLR: text in the linear map at PAGE_OFFSET
  * (MAXPHYSMEM_128GB = 0xffffffe000000000). Replicates MilkV board behavior:
- * CONFIG_PAGE_OFFSET landmark, modern sv39 cpuinfo PAGE_OFFSET range (which the
- * resolver must reject in favour of the higher CONFIG landmark), module leak,
- * DRAM extents, disabled markers. Real _stext = 0xffffffe000229000. */
+ * CONFIG_PAGE_OFFSET, the range every sv39 kernel's PAGE_OFFSET is in, module
+ * leak, DRAM extents, disabled markers. Real _stext = 0xffffffe000229000. */
 static void test_full_engine_riscv64_legacy_no_kaslr(void) {
 #if (defined(__riscv) || defined(__riscv__)) && __riscv_xlen == 64
   struct engine e;
@@ -1575,18 +1574,12 @@ static void test_full_engine_riscv64_legacy_no_kaslr(void) {
   add_scalar(&e, SF_VIRT_ADDR_BITS, 39ul);
   add_scalar(&e, SF_VIRT_KASLR_DISABLED, 0x1);
   add_scalar(&e, SF_PHYS_KASLR_DISABLED, 0x1);
-  /* PAGE_OFFSET evidence, in the order parallel execution produces on the
-   * board: proc_cpuinfo (fast) lands its DERIVED modern-sv39 range FIRST
-   * (CONF_INFERRED), then proc_config (slow gzip) lands the authoritative
-   * CONFIG_PAGE_OFFSET (CONF_PARSED). The two contradict; confidence — not
-   * capture order — must decide, so the legacy parsed value has to win despite
-   * being added second. Reverting proc_cpuinfo's confidence to parsed would
-   * make this resolve to the wrong (modern) value, failing the po_lo(po)
-   * assertion below. */
-  add_addr_conf(&e, KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, 0xffffffd600000000ul,
-                0xffffffd800000000ul, CONF_INFERRED, NULL);
-  add_addr(&e, KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, 0xffffffe000000000ul, 0,
-           NULL);
+  /* What proc_cpuinfo, proc_config and meminfo_facts state on the board. */
+  add_addr_conf(&e, KASLD_TYPE_VIRT, REGION_PAGE_OFFSET,
+                RISCV_SV39_PAGE_OFFSET_MIN, RISCV_SV39_PAGE_OFFSET_MAX,
+                CONF_INFERRED, NULL);
+  add_scalar(&e, SF_VIRT_CONFIG_PAGE_OFFSET, 0xffffffe000000000ul);
+  add_scalar(&e, SF_VMALLOC_TOTAL, 67108863ul * 1024ul);
   /* Module leaks (~2 GiB below text), REGION_MODULE as proc_modules and
    * sysfs_module_sections emit them: module_text_bound requires structural
    * provenance, since on this arch the module band contains the whole text
@@ -1607,9 +1600,9 @@ static void test_full_engine_riscv64_legacy_no_kaslr(void) {
   unsigned long t_virt = 0xffffffe000229000ul; /* real _stext on the board */
 
   TH_CHECK(!estimate_is_bottom(vt, &quantities[Q_VIRT_IMAGE_BASE]));
-  /* PAGE_OFFSET resolves to the legacy value (the higher CONFIG landmark beats
-   * the modern cpuinfo range). */
+  /* PAGE_OFFSET resolves to the configured value. */
   TH_CHECK(po_lo(po) == 0xffffffe000000000ul);
+  TH_CHECK(po_hi(po) == 0xffffffe000000000ul);
   /* The window contains the real _stext, is in the legacy linear-map region
    * (NOT the 128 GiB-high modern KERNEL_LINK default), and module_text_bound
    * makes it tight. */
@@ -1638,14 +1631,10 @@ static void test_full_engine_riscv64_legacy_2gb(void) {
   add_scalar(&e, SF_PAGE_SIZE, 0x1000ul);
   add_scalar(&e, SF_VIRT_ADDR_BITS, 39ul);
   add_scalar(&e, SF_VIRT_KASLR_DISABLED, 0x1);
-  /* cpuinfo's DERIVED modern sv39 range (CONF_INFERRED) captured first, then
-   * the authoritative CONFIG_PAGE_OFFSET (CONF_PARSED): the resolver must
-   * reject the modern range in favour of the higher parsed CONFIG landmark by
-   * confidence, not capture order. */
-  add_addr_conf(&e, KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, 0xffffffd600000000ul,
-                0xffffffd800000000ul, CONF_INFERRED, NULL);
-  add_addr(&e, KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, 0xffffffff80000000ul, 0,
-           NULL);
+  add_addr_conf(&e, KASLD_TYPE_VIRT, REGION_PAGE_OFFSET,
+                RISCV_SV39_PAGE_OFFSET_MIN, RISCV_SV39_PAGE_OFFSET_MAX,
+                CONF_INFERRED, NULL);
+  add_scalar(&e, SF_VIRT_CONFIG_PAGE_OFFSET, 0xffffffff80000000ul);
   add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, 0x80000000ul, 0, NULL);
 
   int nr = 0, nv = 0;
@@ -1661,6 +1650,88 @@ static void test_full_engine_riscv64_legacy_2gb(void) {
    * useless window). */
   TH_CHECK(vt->lo == 0xffffffff80000000ul + (unsigned long)IMAGE_BASE_OFFSET);
   TH_CHECK(vt->lo <= t_virt && t_virt <= vt->hi);
+#endif
+}
+
+/* Every kind of sv39 kernel there has been, with KASLR reported off, against
+ * every combination of the evidence that tells them apart. The mode alone gives
+ * the same range on all of them, so a kernel nothing identifies must keep its
+ * real addresses in both windows, and one that is identified must not be taken
+ * for the other kind. */
+static void test_full_engine_riscv64_sv39_kernels_sound(void) {
+#if (defined(__riscv) || defined(__riscv__)) && __riscv_xlen == 64
+  const unsigned long link = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
+  static const struct {
+    const char *kernels;
+    unsigned long po, text;
+    unsigned long config_po; /* CONFIG_PAGE_OFFSET, 0 where there is none */
+    int kaslr;               /* CONFIG_RANDOMIZE_BASE=y */
+    unsigned long vmalloc_kb;
+  } k[] = {
+      {"v5.12, 128 GiB", 0xffffffe000000000ul, 0xffffffe000229000ul,
+       0xffffffe000000000ul, 0, 67108863ul},
+      {"v5.12, 2 GiB", 0xffffffff80000000ul, 0xffffffff80229000ul,
+       0xffffffff80000000ul, 0, 1048575ul},
+      {"v5.13", 0xffffffe000000000ul, (unsigned long)KERNEL_VIRT_TEXT_DEFAULT,
+       0xffffffe000000000ul, 0, 67108863ul},
+      {"v5.17", 0xffffffd800000000ul, (unsigned long)KERNEL_VIRT_TEXT_DEFAULT,
+       0xffffaf8000000000ul, 0, 67108864ul},
+      {"v5.18", 0xffffffd800000000ul, (unsigned long)KERNEL_VIRT_TEXT_DEFAULT,
+       0xff60000000000000ul, 0, 67108864ul},
+      {"v6.6", 0xffffffd800000000ul, (unsigned long)KERNEL_VIRT_TEXT_DEFAULT,
+       0xff60000000000000ul, 1, 67108864ul},
+      {"v6.11", 0xffffffd600000000ul, (unsigned long)KERNEL_VIRT_TEXT_DEFAULT,
+       0xff60000000000000ul, 1, 67108864ul},
+      {"v6.15", 0xffffffd600000000ul, (unsigned long)KERNEL_VIRT_TEXT_DEFAULT,
+       0, 1, 67108864ul},
+      {"v6.15, no KASLR", 0xffffffd600000000ul,
+       (unsigned long)KERNEL_VIRT_TEXT_DEFAULT, 0, 0, 67108864ul},
+  };
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+
+  for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++)
+    for (int seen = 0; seen < 4; seen++)
+      for (int likely = 0; likely < 2; likely++) {
+        const int config = seen & 1, meminfo = seen & 2;
+        struct engine e;
+        engine_init(&e);
+        add_scalar(&e, SF_VIRT_ADDR_BITS, 39ul);
+        add_scalar(&e, SF_VIRT_KASLR_DISABLED, 1ul);
+        add_addr_conf(&e, KASLD_TYPE_VIRT, REGION_PAGE_OFFSET,
+                      RISCV_SV39_PAGE_OFFSET_MIN, RISCV_SV39_PAGE_OFFSET_MAX,
+                      CONF_INFERRED, NULL);
+        if (config && k[i].config_po)
+          add_scalar(&e, SF_VIRT_CONFIG_PAGE_OFFSET, k[i].config_po);
+        if (config && k[i].kaslr)
+          add_scalar(&e, SF_KASLR_COMPILED_IN, 1ul);
+        if (meminfo)
+          add_scalar(&e, SF_VMALLOC_TOTAL, k[i].vmalloc_kb * 1024ul);
+        engine_run_full_floored(&e, likely ? CONF_BRUTE : CONF_INFERRED, rules,
+                                nr, vrules, nv);
+
+        const struct estimate *po = &e.est[Q_PAGE_OFFSET];
+        const struct estimate *vt = &e.est[Q_VIRT_IMAGE_BASE];
+        const int sound = quantity_admits(Q_PAGE_OFFSET, po, k[i].po) &&
+                          quantity_admits(Q_VIRT_IMAGE_BASE, vt, k[i].text);
+        if (!sound)
+          printf("  %s: config %d meminfo %d likely %d: page offset "
+                 "[%#lx, %#lx], text [%#lx, %#lx]\n",
+                 k[i].kernels, config, !!meminfo, likely, po_lo(po), po_hi(po),
+                 vt->lo, vt->hi);
+        TH_CHECK(sound);
+
+        /* What identifies a kernel. A config proves it. meminfo, which a
+         * container can substitute, is enough for the likely window only. */
+        const int newer = k[i].po < (unsigned long)RISCV_LEGACY_PAGE_OFFSET;
+        const int proven = config && (k[i].config_po || k[i].kaslr);
+        const int known = proven || (meminfo && likely);
+        if (newer)
+          TH_CHECK((vt->lo == link && vt->hi == link) == known);
+        else
+          TH_CHECK((po_lo(po) == k[i].po && po_hi(po) == k[i].po) == known);
+      }
 #endif
 }
 
@@ -4749,6 +4820,7 @@ int main(void) {
   RUN(test_full_engine_arm32_no_kaslr_shape);
   RUN(test_full_engine_riscv64_legacy_no_kaslr);
   RUN(test_full_engine_riscv64_legacy_2gb);
+  RUN(test_full_engine_riscv64_sv39_kernels_sound);
   RUN(test_full_engine_arm64_va39_sub48);
   RUN(test_full_engine_arm64_va39_no_kaslr);
   RUN(test_full_engine_arm64_va48_no_kaslr);

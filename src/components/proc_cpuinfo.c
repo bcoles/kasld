@@ -34,8 +34,8 @@ KASLD_EXPLAIN(
     "Reads /proc/cpuinfo (world-readable 0444) for architecture info: "
     "on x86_64, the virtual address width determines 4-level vs 5-level "
     "paging; on RISC-V, the MMU mode (sv39/sv48/sv57) constrains "
-    "PAGE_OFFSET (a single value for sv48/sv57, a two-candidate range for "
-    "sv39). This constrains the kernel virtual address layout.");
+    "PAGE_OFFSET (a single value for sv48/sv57, a range for sv39). This "
+    "constrains the kernel virtual address layout.");
 
 KASLD_META("method:detection\n"
            "phase:inference\n"
@@ -79,17 +79,14 @@ __attribute__((unused)) static char *cpuinfo_get(const char *key, char *buf,
 #if defined(__riscv) && __riscv_xlen == 64
 /* riscv64: /proc/cpuinfo contains "mmu : sv39" (or sv48, sv57). The MMU
  * mode determines PAGE_OFFSET and the VA width:
- *   sv39 -> PAGE_OFFSET ∈ { 0xffffffd600000000,    // 168 GiB linear (v6.12+)
- *                           0xffffffd800000000 },  // 160 GiB linear
- * (v5.10–v6.10) va_bits = 39 sv48 -> PAGE_OFFSET = 0xffffaf8000000000, va_bits
- * = 48 sv57 -> PAGE_OFFSET = 0xff60000000000000, va_bits = 57
+ *   sv39 -> va_bits = 39, PAGE_OFFSET in [RISCV_SV39_PAGE_OFFSET_MIN,
+ *                                         RISCV_SV39_PAGE_OFFSET_MAX]
+ *   sv48 -> va_bits = 48, PAGE_OFFSET = 0xffffaf8000000000
+ *   sv57 -> va_bits = 57, PAGE_OFFSET = 0xff60000000000000
  *
- * The SV39 linear-mapping region was expanded from 160 GiB to 168 GiB
- * between v6.10 and v6.12, shifting PAGE_OFFSET. The two candidates
- * differ by 8 GiB and the project does not gate on kernel version, so
- * SV39 is emitted as a range spanning both candidates instead of a
- * single pin (which would be wrong on the older window). SV48 and SV57
- * each have a single value. */
+ * SV39 has had four bases across releases (listed in arch/riscv64.h) and this
+ * file does not say which kernel is running, so the range spans all four. SV48
+ * and SV57 each have a single value. */
 static int detect_riscv_mmu(void) {
   char buf[256];
   char *mmu = cpuinfo_get("mmu", buf, sizeof(buf));
@@ -106,8 +103,8 @@ static int detect_riscv_mmu(void) {
 
   if (strcmp(mmu, "sv39") == 0) {
     va_bits = 39;
-    po_lo = 0xffffffd600000000ul; /* v6.12+ */
-    po_hi = 0xffffffd800000000ul; /* v5.10–v6.10 */
+    po_lo = RISCV_SV39_PAGE_OFFSET_MIN;
+    po_hi = RISCV_SV39_PAGE_OFFSET_MAX;
   } else if (strcmp(mmu, "sv48") == 0) {
     va_bits = 48;
     po_lo = po_hi = 0xffffaf8000000000ul;

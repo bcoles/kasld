@@ -287,6 +287,7 @@ run_target() {
   # An MSR fault inside a module prints an address the text window holds on
   # x86_32 and not on x86_64.
   compile_obj "$ROOT/tests/test_dmesg_ex_handler_msr.c" "$obj/test_dmesg_ex_handler_msr.o" || { echo fail >"$st"; return; }
+  compile_obj "$ROOT/tests/test_proc_cpuinfo.c" "$obj/test_proc_cpuinfo.o" || { echo fail >"$st"; return; }
   # Which small number is no kernel address, and which kernel address belongs to
   # no region, is answered by each architecture's windows.
   for t in test_proc_net_sock_ptr test_proc_timer_list \
@@ -321,7 +322,8 @@ run_target() {
            test_keyring_index_order test_sysfs_parsers test_boot_params_e820 \
            test_dmesg_free_reserved_area test_perf_code_address test_zfs_dbgmsg \
            test_proc_stat_wchan test_proc_net_sock_ptr test_proc_timer_list \
-           test_tracefs_available_filter_addrs test_dmesg_ex_handler_msr; do
+           test_tracefs_available_filter_addrs test_dmesg_ex_handler_msr \
+           test_proc_cpuinfo; do
     link_bin "$d/$t" "$obj/$t.o" || { echo fail >"$st"; return; }
   done
   ok=1
@@ -336,13 +338,14 @@ run_target() {
            test_keyring_index_order test_sysfs_parsers test_boot_params_e820 \
            test_dmesg_free_reserved_area test_perf_code_address test_zfs_dbgmsg \
            test_proc_stat_wchan test_proc_net_sock_ptr test_proc_timer_list \
-           test_tracefs_available_filter_addrs test_dmesg_ex_handler_msr; do
+           test_tracefs_available_filter_addrs test_dmesg_ex_handler_msr \
+           test_proc_cpuinfo; do
     if ! "$qemu" "$d/$t" >/dev/null 2>"$d/$t.run"; then
       printf 'FAIL  %-30s (%s under qemu)\n' "$triple" "$t"; tail -3 "$d/$t.run" | sed 's/^/      /'; ok=0
     fi
   done
   if [ "$ok" = 1 ]; then
-    printf 'PASS  %-30s engine + integration + resolve + estimate + report + kasld + render + addr_parse + target_model + proc_kallsyms + sysfs_devicetree_memory + sysfs_memory_blocks + proc_zoneinfo + arm64_no_seed + riscv64_no_seed + kcore + alsa_seq_ext_ptr + proc_iomem_kernel + kernel_image + dmesg_mem_sizes + dmesg_efi_memmap + align + evidence + meminfo_facts + dmesg_backtrace + dmesg_layout + firmware_memmap + keyring_index_order + sysfs_parsers + boot_params_e820 + dmesg_free_reserved_area + perf_code_address + zfs_dbgmsg + proc_stat_wchan + proc_net_sock_ptr + proc_timer_list + tracefs_available_filter_addrs + dmesg_ex_handler_msr\n' "$triple"; echo pass >"$st"
+    printf 'PASS  %-30s engine + integration + resolve + estimate + report + kasld + render + addr_parse + target_model + proc_kallsyms + sysfs_devicetree_memory + sysfs_memory_blocks + proc_zoneinfo + arm64_no_seed + riscv64_no_seed + kcore + alsa_seq_ext_ptr + proc_iomem_kernel + kernel_image + dmesg_mem_sizes + dmesg_efi_memmap + align + evidence + meminfo_facts + dmesg_backtrace + dmesg_layout + firmware_memmap + keyring_index_order + sysfs_parsers + boot_params_e820 + dmesg_free_reserved_area + perf_code_address + zfs_dbgmsg + proc_stat_wchan + proc_net_sock_ptr + proc_timer_list + tracefs_available_filter_addrs + dmesg_ex_handler_msr + proc_cpuinfo\n' "$triple"; echo pass >"$st"
   else
     echo fail >"$st"
   fi

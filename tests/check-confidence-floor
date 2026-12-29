@@ -245,7 +245,13 @@ HEADERS=$ROOT/src/include/kasld
 #   riscv64_non_efi_phys_base     computed, but capped at CONF_HEURISTIC: the
 #                                 OpenSBI load offset is a firmware convention.
 #                                 Likely window only
-#   riscv64_text_base             gated on a KASLR-disabled signal, conf-capped
+#   riscv64_page_offset_layout    read: CONFIG_PAGE_OFFSET where the kernel uses it
+#                                 as is, at the config's own confidence. The same
+#                                 value computed from VmallocTotal is capped below
+#                                 the sound floor: meminfo is container-fakeable
+#   riscv64_text_base             gated on a KASLR-disabled signal, and capped at
+#                                 the PAGE_OFFSET edge that shows which layout the
+#                                 kernel has
 #   riscv64_va_bits_from_vmalloc  computed: the width whose reserved vmalloc
 #                                 span reproduces the observed VmallocTotal.
 #                                 riscv64's span is 2^(VA_BITS-3) -- the mode
@@ -308,6 +314,7 @@ HEADERS=$ROOT/src/include/kasld
 ALLOW="arm32_text_residue
 arm64_va_bits_from_user_width
 arm64_va_bits_from_vmalloc
+riscv64_page_offset_layout
 riscv64_va_bits_from_vmalloc
 x86_64_va_bits_from_vmalloc
 arm64_page_offset_from_va_bits

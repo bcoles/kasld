@@ -8,10 +8,9 @@
 // three supported SATP modes:
 //
 //   probe 1 at 1<<38 (SV39 boundary):
-//     ENOMEM  -> SV39: PAGE_OFFSET is kernel-version dependent, one of
-//                 0xffffffd600000000 (v6.12+) or 0xffffffd800000000
-//                 (pre-v6.12). Emit the [LO, HI] window (a range, not a pin) —
-//                 the exact value can't be resolved from the probe alone.
+//     ENOMEM  -> SV39: PAGE_OFFSET depends on the kernel, which the probe does
+//                 not identify, so the range of every base an SV39 kernel has
+//                 used is emitted (listed in arch/riscv64.h).
 //     success -> SV48 or SV57; continue to probe 2.
 //   probe 2 at 1<<47 (SV48 boundary):
 //     ENOMEM  -> SV48: PAGE_OFFSET = 0xffffaf8000000000 exactly.
@@ -46,7 +45,7 @@
 KASLD_EXPLAIN(
     "Probes mmap(MAP_FIXED) at 1<<38 then 1<<47 on riscv64 to detect "
     "the SATP mode: ENOMEM at 1<<38 means SV39 (PAGE_OFFSET window "
-    "[0xffffffd600000000, 0xffffffd800000000]); ENOMEM at 1<<47 means "
+    "[0xffffffd600000000, 0xffffffff80000000]); ENOMEM at 1<<47 means "
     "SV48 (PAGE_OFFSET 0xffffaf8000000000); success at both means SV57 "
     "(PAGE_OFFSET 0xff60000000000000). PAGE_OFFSET is not randomized "
     "on riscv64, so SV48/SV57 are exact. riscv64 only; unprivileged.");
@@ -61,10 +60,6 @@ KASLD_META("method:inferred\n"
   0xff60000000000000ul                              /* SV57 (compile default)  \
                                                      */
 #define RISCV_PAGE_OFFSET_SV48 0xffffaf8000000000ul /* SV48 */
-/* SV39 changed in v6.12 (linear map 160 GiB -> 168 GiB): _LO is v6.12+, _HI is
- * pre-v6.12. Without a version check, report the [_LO, _HI] window. */
-#define RISCV_PAGE_OFFSET_SV39_LO 0xffffffd600000000ul /* v6.12+ */
-#define RISCV_PAGE_OFFSET_SV39_HI 0xffffffd800000000ul /* pre-v6.12 */
 #define RISCV_TASK_SIZE_SV39 ((void *)(1UL << 38))
 #define RISCV_TASK_SIZE_SV48 ((void *)(1UL << 47))
 #define RISCV_PROBE_LEN 0x1000ul
@@ -116,10 +111,10 @@ int main(void) {
   switch (probe_boundary(RISCV_TASK_SIZE_SV39)) {
   case PROBE_BEYOND:
     kasld_info("mmap(1<<38) rejected: SV39");
-    kasld_found("PAGE_OFFSET: [%#lx, %#lx]", RISCV_PAGE_OFFSET_SV39_LO,
-                RISCV_PAGE_OFFSET_SV39_HI);
+    kasld_found("PAGE_OFFSET: [%#lx, %#lx]", RISCV_SV39_PAGE_OFFSET_MIN,
+                RISCV_SV39_PAGE_OFFSET_MAX);
     kasld_result_range(KASLD_TYPE_VIRT, REGION_PAGE_OFFSET,
-                       RISCV_PAGE_OFFSET_SV39_LO, RISCV_PAGE_OFFSET_SV39_HI,
+                       RISCV_SV39_PAGE_OFFSET_MIN, RISCV_SV39_PAGE_OFFSET_MAX,
                        NULL, CONF_INFERRED);
     return 0;
   case PROBE_UNUSABLE:

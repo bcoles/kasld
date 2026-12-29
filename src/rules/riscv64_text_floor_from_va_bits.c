@@ -17,13 +17,9 @@
 // inside the linear map. A resolved width of 48 or 57 is therefore proof of the
 // modern layout, in a way no address is.
 //
-// Sv39 proves nothing -- it spans both eras -- so the rule stays inert there.
-// That is the whole difference from the earlier attempt this replaces, which
-// keyed on a resolved Q_PAGE_OFFSET and died on a live 5.10 Sv39 board: the
-// engine's resolved direct-map estimate is not the kernel's CONFIG_PAGE_OFFSET,
-// and on that board it landed in the modern Sv39 band while the text sat in the
-// linear map. Keying on the WIDTH avoids the question entirely, because the
-// width is measured rather than inferred from a layout-dependent address.
+// Sv39 proves nothing -- it spans both eras -- so the rule stays inert there. A
+// 5.10 Sv39 board has its text in the linear map at 0xffffffe000229000, 126 GiB
+// below the floor.
 //
 // The width can only be UNDER-reported, never over-. It comes from an mmap
 // boundary probe, and riscv64 derives the user ceiling from the kernel's own

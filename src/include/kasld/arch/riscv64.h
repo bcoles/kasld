@@ -2,24 +2,27 @@
 //
 // Definitions for RISC-V 64-bit (riscv64)
 //
-// The riscv64 virtual address layout changed significantly in ~v5.10-v5.13:
+// The riscv64 virtual address layout changed in two steps:
 //
-// Legacy layout (pre-v5.10):
-//   - SV39 only, PAGE_OFFSET is compile-time (Kconfig)
-//   - KERNEL_LINK_ADDR = PAGE_OFFSET (text in linear mapping)
-//   - PAGE_OFFSET = 0xffffffe000000000 (MAXPHYSMEM_128GB)
-//   - phys_to_directmap_virt yields kernel text address (coupled)
+// Up to v5.12:
+//   - SV39 only, PAGE_OFFSET is compile-time (Kconfig):
+//       0xffffffe000000000 (MAXPHYSMEM_128GB)
+//       0xffffffff80000000 (MAXPHYSMEM_2GB)
+//   - Kernel text is in the linear map, a load offset above PAGE_OFFSET
 //   - No KASLR
 //
-// Modern layout (v5.10+):
-//   - SV39/SV48/SV57 with runtime detection (set_satp_mode)
-//   - KERNEL_LINK_ADDR = ADDRESS_SPACE_END - SZ_2G + 1 = 0xffffffff80000000
+// v5.13 - v5.16:
+//   - Kernel text has its own mapping, based at KERNEL_LINK_ADDR =
+//     ADDRESS_SPACE_END - SZ_2G + 1 = 0xffffffff80000000
+//   - SV39 and the two PAGE_OFFSET values as before
+//
+// v5.17 onwards:
+//   - SV39/SV48/SV57 with runtime detection (set_satp_mode); SV57 from v5.18
 //   - PAGE_OFFSET varies by mode (runtime):
 //       SV39: 0xffffffd600000000 (PAGE_OFFSET_L3, v6.11+)
 //             0xffffffd800000000 (PAGE_OFFSET_L3, v5.17 - v6.10)
 //       SV48: 0xffffaf8000000000 (PAGE_OFFSET_L4)
 //       SV57: 0xff60000000000000 (PAGE_OFFSET_L5)
-//   - Kernel text and linear map have separate VA-PA mappings (decoupled)
 //   - KASLR added in v6.6 (within 1 PUD / 1 GiB, at 2 MiB granularity)
 //
 // KASLR support added in commit f57805555834494e8cad729d01d86ba326d64959 in
@@ -43,9 +46,10 @@
 #define PAGE_OFFSET 0xff60000000000000ul
 
 // Derived from the paging mode AND the kernel version, with no enumerable
-// set: SV57/SV48/SV39 each have a base, SV39 has had two across releases, the
-// pre-v5.10 layout adds another, and legacy MAXPHYSMEM_2GB puts PAGE_OFFSET at
-// 0xffffffff80000000 — above every other value. The bracket is therefore the
+// set: SV57/SV48/SV39 each have a base, SV39 has had two since the base became
+// a runtime value, and kernels up to v5.16 add two more, of which
+// MAXPHYSMEM_2GB puts PAGE_OFFSET at 0xffffffff80000000 — above every other
+// value. The bracket is therefore the
 // whole kernel VAS. Narrowing it to the values enumerated in the comment above
 // excludes that 2 GiB build, which is a guaranteed-window soundness bug, not a
 // precision gain. What the paging mode does prove is carried by Q_VA_BITS and
@@ -246,16 +250,29 @@
 // aligned image base (IMAGE_ALIGN = 2 MiB) is KERNEL_LINK_ADDR; _stext is
 // 0x2000 above.
 #define KERNEL_LINK_ADDR 0xffffffff80000000ul
-// Legacy/modern PAGE_OFFSET boundary, and the lowest legacy PAGE_OFFSET value.
-// Before v5.13 ("riscv: Move kernel mapping outside of linear mapping") kernel
-// text lived in the linear map at PAGE_OFFSET; arch/riscv/Kconfig set
-// CONFIG_PAGE_OFFSET to 0xffffffe000000000 (MAXPHYSMEM_128GB) or
-// 0xffffffff80000000 (MAXPHYSMEM_2GB). From v5.13 PAGE_OFFSET became a runtime
-// value strictly below this (PAGE_OFFSET_L3/L4/L5: 0xffffffd6.../0xffffaf8.../
-// 0xff60...) and text moved to KERNEL_LINK_ADDR. So a resolved Q_PAGE_OFFSET
-// >= this value is the version-free signal that text is in the linear map
-// (legacy); below it means modern. Consumed by rule_riscv64_text_base.
+// The bases an SV39 kernel has used for its linear map, lowest first:
+//
+//   0xffffffd600000000  v6.11 onwards
+//   0xffffffd800000000  v5.17 - v6.10
+//   0xffffffe000000000  up to v5.16, MAXPHYSMEM_128GB
+//   0xffffffff80000000  up to v5.16, MAXPHYSMEM_2GB
+//
+// The first two are chosen at boot along with the paging mode, and every base
+// chosen that way, in any mode, is at or below RISCV_RUNTIME_PAGE_OFFSET_MAX.
+// The last two are CONFIG_PAGE_OFFSET, and RISCV_LEGACY_PAGE_OFFSET is the
+// lower. SV39 alone does not say which kind of kernel is running, so the mode
+// proves no more than the range from RISCV_SV39_PAGE_OFFSET_MIN to
+// RISCV_SV39_PAGE_OFFSET_MAX. riscv64_page_offset_layout tells the two kinds
+// apart.
+//
+// A base below RISCV_LEGACY_PAGE_OFFSET means a kernel whose text is at
+// KERNEL_LINK_ADDR. One at or above it means a kernel whose text may still be
+// in the linear map. rule_riscv64_text_base reads it both ways.
+// arch/riscv/Kconfig; arch/riscv/include/asm/page.h
+#define RISCV_SV39_PAGE_OFFSET_MIN 0xffffffd600000000ul
+#define RISCV_RUNTIME_PAGE_OFFSET_MAX 0xffffffd800000000ul
 #define RISCV_LEGACY_PAGE_OFFSET 0xffffffe000000000ul
+#define RISCV_SV39_PAGE_OFFSET_MAX 0xffffffff80000000ul
 // IMAGE_BASE_OFFSET: the offset from the image base (_start) to _stext — the
 // arch's .head.text section length. This is the ONE offset that is the SAME in
 // virtual and physical space (it is an image-internal layout fact), so generic
@@ -305,9 +322,10 @@ __extension__ _Static_assert(
 /* KASLR-off text base is LAYOUT-DEPENDENT on riscv64, so the generic
  * virt_kaslr_disabled_pin (which pins to a single compile-time default) is the
  * wrong tool here and is opted OUT. rule_riscv64_text_base owns it instead:
- *   - modern (v5.13+): text at KERNEL_LINK_ADDR (top 2 GiB, SATP-mode
- *     independent) — pinned to KERNEL_VIRT_TEXT_DEFAULT.
- *   - legacy (pre-v5.13, PAGE_OFFSET >= RISCV_LEGACY_PAGE_OFFSET): text in the
+ *   - PAGE_OFFSET < RISCV_LEGACY_PAGE_OFFSET (v5.17+): text at
+ *     KERNEL_LINK_ADDR (top 2 GiB, SATP-mode independent) — pinned to
+ *     KERNEL_VIRT_TEXT_DEFAULT.
+ *   - PAGE_OFFSET >= RISCV_LEGACY_PAGE_OFFSET (up to v5.16): text may be in the
  *     linear map at PAGE_OFFSET + load_offset — bounded, not pinned.
  * The generic pin's window-containment backstop does NOT catch the legacy case:
  * VIRT_TEXT_PLAUSIBLE_MIN/MAX intentionally spans both layouts, so the modern

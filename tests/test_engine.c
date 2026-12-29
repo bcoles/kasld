@@ -7264,10 +7264,9 @@ static void test_arm64_text_band_union_admits_both_layouts(void) {
 
 /* riscv64_text_floor_from_va_bits: an active Sv48/Sv57 width proves the kernel
  * mapping was moved out of the linear map, so the image cannot sit below
- * KERNEL_LINK_ADDR. Sv39 spans both eras and must leave the rule inert -- that
- * is the case the earlier PAGE_OFFSET-keyed attempt got wrong, on a live 5.10
- * Sv39 board whose text was in the linear map at 0xffffffe000229000, far below
- * the floor that attempt emitted. */
+ * KERNEL_LINK_ADDR. Sv39 spans both eras and must leave the rule inert: a 5.10
+ * Sv39 board has its text in the linear map at 0xffffffe000229000, far below
+ * that floor. */
 static void test_riscv64_text_floor_from_va_bits(void) {
   struct engine e;
   struct constraint out[4];
@@ -7293,8 +7292,7 @@ static void test_riscv64_text_floor_from_va_bits(void) {
   n = rule_riscv64_text_floor_from_va_bits(&e.ev, e.est, out, 4);
   TH_CHECK(n == 1 && out[0].value == link);
 
-  /* Sv39 -> INERT. The recurrence guard: a floor here would have excluded the
-   * legacy board's text, which lies below KERNEL_LINK_ADDR. */
+  /* Sv39 -> INERT. A floor here would exclude that board's text. */
   engine_init(&e);
   resolve_finset(&e.est[Q_VA_BITS], 39);
   TH_CHECK(rule_riscv64_text_floor_from_va_bits(&e.ev, e.est, out, 4) == 0);
@@ -11446,6 +11444,111 @@ __attribute__((unused)) static void test_riscv64_text_base_modern(void) {
 #endif
 }
 
+/* riscv64_text_base says no more than the PAGE_OFFSET edge that selected its
+ * branch: evidence below the sound floor cannot come out of it above one. */
+__attribute__((unused)) static void test_riscv64_text_base_confidence(void) {
+#if defined(__riscv) && __riscv_xlen == 64
+  static const struct {
+    unsigned long po;
+    enum constraint_op op;
+  } cases[] = {{0xffffffd800000000ul, C_EQUALS},
+               {0xffffffe000000000ul, C_LOWER_BOUND}};
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    struct engine e;
+    engine_init(&e);
+    struct observation sig =
+        mk_scalar(SF_VIRT_KASLR_DISABLED, 1ul, CONF_PARSED);
+    evidence_add(&e.ev, &sig);
+    struct observation po =
+        mk_obs(KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, cases[i].po, LO_SET,
+               POS_BASE, CONF_HEURISTIC);
+    evidence_add(&e.ev, &po);
+    const rule_fn rules[] = {rule_page_offset_from_landmark};
+    engine_run(&e, rules, 1);
+    struct constraint out[2];
+    TH_CHECK(rule_riscv64_text_base(&e.ev, e.est, out, 2) == 1);
+    TH_CHECK(out[0].op == cases[i].op);
+    TH_CHECK(out[0].conf == CONF_HEURISTIC);
+  }
+#endif
+}
+
+/* riscv64_page_offset_layout: what each piece of evidence says about the
+ * direct-map base, and with what confidence. */
+static void test_riscv64_page_offset_layout(void) {
+  struct engine e;
+  struct constraint out[8];
+#if defined(__riscv) && __riscv_xlen == 64
+  const unsigned long top = 0xffffffd800000000ul;
+  const struct {
+    enum kasld_scalar_fact fact;
+    unsigned long value;
+    enum kasld_confidence conf;
+    int n; /* constraints expected */
+    enum constraint_op op;
+    unsigned long bound; /* the last constraint's value */
+    enum kasld_confidence said;
+  } cases[] = {
+      /* The kernel's own base, from the config, as trusted as the config is. */
+      {SF_VIRT_CONFIG_PAGE_OFFSET, 0xffffffe000000000ul, CONF_PARSED, 1,
+       C_EQUALS, 0xffffffe000000000ul, CONF_PARSED},
+      {SF_VIRT_CONFIG_PAGE_OFFSET, 0xffffffff80000000ul, CONF_PARSED, 1,
+       C_EQUALS, 0xffffffff80000000ul, CONF_PARSED},
+      {SF_VIRT_CONFIG_PAGE_OFFSET, 0xffffffe000000000ul, CONF_HEURISTIC, 1,
+       C_EQUALS, 0xffffffe000000000ul, CONF_HEURISTIC},
+      /* The widest mode's base: the running one is above it. */
+      {SF_VIRT_CONFIG_PAGE_OFFSET, 0xff60000000000000ul, CONF_PARSED, 2,
+       C_UPPER_BOUND, top, CONF_PARSED},
+      {SF_VIRT_CONFIG_PAGE_OFFSET, 0xffffaf8000000000ul, CONF_PARSED, 2,
+       C_UPPER_BOUND, top, CONF_PARSED},
+      /* A no-MMU kernel's physical address. */
+      {SF_VIRT_CONFIG_PAGE_OFFSET, 0x80000000ul, CONF_PARSED, 0, C_EQUALS, 0,
+       CONF_UNKNOWN},
+      /* The slide needs the layout that chooses its base at boot. */
+      {SF_KASLR_COMPILED_IN, 1ul, CONF_PARSED, 1, C_UPPER_BOUND, top,
+       CONF_INFERRED},
+      {SF_KASLR_COMPILED_IN, 1ul, CONF_HEURISTIC, 1, C_UPPER_BOUND, top,
+       CONF_HEURISTIC},
+      /* meminfo, as real systems print it, never above the sound floor. */
+      {SF_VMALLOC_TOTAL, 67108863ul * 1024ul, CONF_PARSED, 1, C_EQUALS,
+       0xffffffe000000000ul, CONF_HEURISTIC},
+      {SF_VMALLOC_TOTAL, 1048575ul * 1024ul, CONF_PARSED, 1, C_EQUALS,
+       0xffffffff80000000ul, CONF_HEURISTIC},
+      {SF_VMALLOC_TOTAL, 67108864ul * 1024ul, CONF_PARSED, 1, C_UPPER_BOUND,
+       top, CONF_HEURISTIC},
+      {SF_VMALLOC_TOTAL, 34359738368ul * 1024ul, CONF_PARSED, 1, C_UPPER_BOUND,
+       top, CONF_HEURISTIC},
+      /* A total no layout produces. */
+      {SF_VMALLOC_TOTAL, 67108862ul * 1024ul, CONF_PARSED, 0, C_EQUALS, 0,
+       CONF_UNKNOWN},
+  };
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    engine_init(&e);
+    struct observation o =
+        mk_scalar(cases[i].fact, cases[i].value, cases[i].conf);
+    evidence_add(&e.ev, &o);
+    int n = rule_riscv64_page_offset_layout(&e.ev, e.est, out, 8);
+    TH_CHECK(n == cases[i].n);
+    if (n < 1)
+      continue;
+    TH_CHECK(out[n - 1].q == Q_PAGE_OFFSET);
+    TH_CHECK(out[n - 1].op == cases[i].op);
+    TH_CHECK(out[n - 1].value == cases[i].bound);
+    TH_CHECK(out[n - 1].conf == cases[i].said);
+    TH_CHECK(out[n - 1].lineage_count == 1);
+    if (n == 2) {
+      TH_CHECK(out[0].op == C_LOWER_BOUND && out[0].value == cases[i].value);
+      /* One slot takes the lower bound, never an exact value. */
+      TH_CHECK(rule_riscv64_page_offset_layout(&e.ev, e.est, out, 1) == 1);
+      TH_CHECK(out[0].op == C_LOWER_BOUND);
+    }
+    TH_CHECK(rule_riscv64_page_offset_layout(&e.ev, e.est, out, 0) == 0);
+  }
+#endif
+  engine_init(&e);
+  TH_CHECK(rule_riscv64_page_offset_layout(&e.ev, e.est, out, 8) == 0);
+}
+
 /* rule_page_offset_from_landmark: cover the two branches the pin tests miss.
  * (1) A bounded landmark (lo != hi) is a WINDOW — emitted as LOWER + UPPER, so
  *     the resolved interval keeps [lo, hi] rather than pinning to the low edge
@@ -11823,6 +11926,8 @@ int main(void) {
   RUN(test_riscv64_non_efi_phys_base);
   RUN(test_riscv64_text_base_legacy);
   RUN(test_riscv64_text_base_modern);
+  RUN(test_riscv64_text_base_confidence);
+  RUN(test_riscv64_page_offset_layout);
   RUN(test_riscv64_po_from_vmalloc);
   RUN(test_riscv64_po_from_vmemmap_default_window_uses_sv39);
   RUN(test_riscv64_po_from_vmemmap_pinned_sv48);
