@@ -6,11 +6,13 @@
 // dump can be associated with the process context of its own dump. Three kinds
 // of value are recovered:
 //
-// 1. Kernel text addresses from [<addr>] call-trace tokens (pre-symbolised,
-//    i.e. older, kernels; modern call traces print "func+off/size" with no raw
-//    address). On LoongArch the register dump additionally prints the raw pc/ra
-//    kernel-text registers — other arches symbolise PC/LR with %pS — so they
-//    are read directly there.
+// 1. Kernel text addresses from "[<addr>] func+off/size" call-trace frames,
+//    which arm32, loongarch, mips, riscv and s390 print, as do older x86 and
+//    arm64 kernels; elsewhere a frame is "func+off/size" with no raw address.
+//    The name decides what the address is: only a frame the kernel resolved to
+//    one of its own symbols is an address in the image. On LoongArch the
+//    register dump additionally prints the raw pc/ra kernel-text registers —
+//    other arches symbolise PC/LR with %pS — so they are read directly there.
 // 2. The physical page-table base from the x86 CR3 register. CR3 is the only
 //    page-table base any architecture prints in a register dump (arm64/riscv
 //    dump PC/LR/SP + GPRs but no TTBR/SATP), so this is x86-only. Its meaning
@@ -65,7 +67,8 @@
 
 KASLD_EXPLAIN(
     "Extracts kernel addresses from oops/WARNING register dumps in dmesg. "
-    "Bracketed [<ffffffff...>] tokens are kernel text pointers; register "
+    "A call-trace frame that names one of the kernel's own functions, such as "
+    "[<ffffffff...>] schedule+0x2a/0x90, is a kernel text pointer; register "
     "values in the direct-map range bound the direct-map base; the x86 CR3 "
     "register exposes the physical page-table base. CR3 is classified by the "
     "dump's process context - the idle task's CR3 is swapper_pg_dir (kernel "
@@ -83,6 +86,8 @@ KASLD_META("method:parsed\n"
 /* Extraction state, accumulated across the whole log in one ordered pass. */
 struct btctx {
   unsigned long text;      /* lowest kernel-text address seen (0 = none)      */
+  unsigned long unnamed;   /* lowest frame printed without a name (0 = none)  */
+  int symbols;             /* some frame has a name: the kernel can name them */
   unsigned long directmap; /* lowest directmap-range register value (0 = none)*/
   unsigned long cr3; /* lowest CR3 page-table base, phys (0 = none)      */
   int cr3_swapper;   /* chosen CR3's dump was idle-task (swapper) context*/
@@ -221,8 +226,8 @@ static int is_hex_digit(int c) {
  * *out, advances *pp past the run, and returns 1; returns 0 when the line is
  * exhausted. Bounds-safe: never reads past the terminating NUL, and always
  * advances, so callers cannot loop forever. The single hex extractor shared by
- * the text, direct-map, and CR3 scanners; incidental short runs (register-name
- * letters, symbol offsets) are filtered by each caller's range predicate. */
+ * the register scanners; incidental short runs (register-name letters) are
+ * filtered by each caller's range predicate. */
 static int next_addr_token(const char **pp, unsigned long *out) {
   const char *p = *pp;
   for (;;) {
@@ -245,13 +250,103 @@ static int next_addr_token(const char **pp, unsigned long *out) {
   }
 }
 
-/* Scan a call-trace line for kernel-text addresses, keeping the lowest. */
-static void scan_text(const char *line, struct btctx *c) {
-  const char *p = line;
-  unsigned long a;
-  while (next_addr_token(&p, &a))
-    if (a && kasld_addr_is_kernel_text(a) && (!c->text || a < c->text))
+/* What a call-trace frame says about the address it prints. */
+enum frame_owner {
+  FRAME_NONE,    /* not a frame, or nothing that identifies the address */
+  FRAME_IMAGE,   /* resolved to a symbol of the kernel image            */
+  FRAME_OTHER,   /* resolved to a symbol outside it                     */
+  FRAME_UNNAMED, /* the address repeated in place of a name             */
+};
+
+/* True if the text ending at `end` ends with `word`. */
+static int ends_with(const char *line, const char *end, const char *word) {
+  size_t n = strlen(word);
+  return (size_t)(end - line) >= n && strncmp(end - n, word, n) == 0;
+}
+
+/* True if the "[<" at `open` is where a call trace puts one: first in the
+ * message, after an "[<addr>]" or a stack marker such as "<IRQ>", or after the
+ * "from" of an arm32 frame.
+ *
+ * Other reports use the same brackets with a pointer the kernel hashes before
+ * printing ("state=1 set at [<%p>] %pS"), or with a hypervisor's address
+ * ("kvm [12]:  [<%016lx>] %pB"). A hash can fall in the text window of a 32-bit
+ * or s390 kernel, and the symbol beside it is a real one, so neither the value
+ * nor the name tells them apart from a frame. */
+static int starts_frame(const char *line, const char *open) {
+  const char *end = open;
+  while (end > line && (end[-1] == ' ' || end[-1] == '\t' || end[-1] == '('))
+    end--;
+  if (end == line || end[-1] == ']' || end[-1] == '>')
+    return 1;
+  return ends_with(line, end, "kernel:") || ends_with(line, end, "from");
+}
+
+/* Read what follows a frame's "[<addr>]". The kernel prints "func+off/size",
+ * with "? " before it for an entry the unwinder doubts; arm32 prints "(func)"
+ * and "(func+off/size)". A module's symbol is followed by " [module]".
+ *
+ * An interrupt handler listed as "[<%p>] func" is not a frame: its address is
+ * hashed, and it has neither an offset nor parentheses. A BPF program carries
+ * no tag, but its symbols start with "bpf_"; the kernel's own bpf_ functions
+ * are passed over with them. */
+static enum frame_owner frame_owner(const char *p, unsigned long addr) {
+  int paren = 0;
+
+  p += strspn(p, " \t");
+  if (*p == '(') {
+    paren = 1;
+    p++;
+  }
+  if (p[0] == '?' && p[1] == ' ')
+    p += 2;
+
+  const char *name = p;
+  size_t len = strcspn(name, " \t)");
+  if (len == 0)
+    return FRAME_NONE;
+
+  if (name[0] == '0' && name[1] == 'x') {
+    unsigned long v;
+    return kasld_addr_parse(name, 16, &v, NULL) && v == addr ? FRAME_UNNAMED
+                                                             : FRAME_NONE;
+  }
+
+  const char *off = strstr(name, "+0x");
+  if (!paren && (!off || off >= name + len))
+    return FRAME_NONE;
+  if (strncmp(name, "bpf_", 4) == 0)
+    return FRAME_OTHER;
+
+  p = name + len;
+  p += strspn(p, " \t");
+  return *p == '[' ? FRAME_OTHER : FRAME_IMAGE;
+}
+
+/* Scan a line for call-trace frames, keeping the lowest address of each kind.
+ *
+ * The text window alone does not make an address the image's: on most
+ * architectures it also admits modules, and on s390, where it starts at zero,
+ * any small number and any user address. Stated as text, such an address
+ * would cap the image base at a value below the true one. */
+static void scan_frames(const char *line, struct btctx *c) {
+  for (const char *p = line; (p = strstr(p, "[<")) != NULL; p += 2) {
+    unsigned long a;
+    const char *end;
+    if (!starts_frame(line, p) || !kasld_addr_parse(p + 2, 16, &a, &end) ||
+        strncmp(end, ">]", 2) != 0)
+      continue;
+
+    enum frame_owner owner = frame_owner(end + 2, a);
+    if (owner == FRAME_IMAGE || owner == FRAME_OTHER)
+      c->symbols = 1;
+    if (!kasld_addr_is_kernel_text(a))
+      continue;
+    if (owner == FRAME_IMAGE && (!c->text || a < c->text))
       c->text = a;
+    if (owner == FRAME_UNNAMED && (!c->unnamed || a < c->unnamed))
+      c->unnamed = a;
+  }
 }
 
 /* Scan a register-dump line for direct-map-range values, keep the lowest.
@@ -335,9 +430,9 @@ static void on_line(char *line, void *vctx) {
     return;
   }
 
-  /* Legacy bracketed call-trace text tokens (pre-symbolised kernels). */
+  /* Call-trace frames that print the raw address. */
   if (strstr(line, "[<")) {
-    scan_text(line, c);
+    scan_frames(line, c);
     return;
   }
 
@@ -414,7 +509,14 @@ int main(void) {
     return KASLD_EXIT_NOPERM;
   }
 
-  if (!ctx.text && !ctx.directmap && !ctx.cr3) {
+  /* A kernel with a symbol table names every frame in its own image, so one it
+   * leaves unnamed is something else. Without a table no frame has a name, and
+   * the address is all there is; it says nothing where the text window starts
+   * at zero (s390). */
+  if (ctx.symbols || !VIRT_TEXT_PLAUSIBLE_MIN)
+    ctx.unnamed = 0;
+
+  if (!ctx.text && !ctx.unnamed && !ctx.directmap && !ctx.cr3) {
     kasld_err("no kernel oops information found in dmesg");
     return 0;
   }
@@ -423,9 +525,17 @@ int main(void) {
     kasld_found("lowest leaked text address: %lx", ctx.text);
     kasld_info("possible kernel base: %lx", kasld_floor_text_base(ctx.text));
     /* Call-trace addresses point at specific kernel text symbols; the symbol
-     * name is not resolved, so the result is unnamed. */
+     * name is not carried, so the result is unnamed. */
     kasld_result_sample(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, ctx.text, NULL,
                         CONF_PARSED);
+  }
+
+  if (ctx.unnamed) {
+    /* Kernel or module text; the classifier claims the image only where the
+     * window holds nothing else. */
+    kasld_found("lowest unnamed call-trace address: %lx", ctx.unnamed);
+    kasld_result_sample(KASLD_TYPE_VIRT, kasld_addr_classify(ctx.unnamed),
+                        ctx.unnamed, NULL, CONF_PARSED);
   }
 
   if (ctx.cr3) {
