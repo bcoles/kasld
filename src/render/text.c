@@ -401,14 +401,12 @@ static void render_derived_text(const struct kasld_report *rep) {
     else
       snprintf(label, sizeof(label), "%s", kasld_region_wire(r->region));
 
-    /* Range-form when both bounds present; otherwise single-address. */
+    /* Range-form when both bounds present; otherwise single-address. The range
+     * is what one component stated and not a window the kernel drew a base
+     * from, so it has no count of positions. */
     if (HAS_LO(r) && HAS_HI(r)) {
-      unsigned long slots =
-          layout.image_align ? (r->hi - r->lo) / layout.image_align : 0;
-      char nb[KASLD_DECIMAL_MAX];
-      printf("  %-24s0x%016lx - 0x%016lx  (~%s slots, %s)%s\n", label, r->lo,
-             r->hi, kasld_decimal(slots, nb, sizeof(nb)), result_method(r),
-             in_bounds(&rep->facts, r) ? "" : " [stale]");
+      printf("  %-24s0x%016lx - 0x%016lx  (%s)%s\n", label, r->lo, r->hi,
+             result_method(r), in_bounds(&rep->facts, r) ? "" : " [stale]");
     } else {
       unsigned long a = anchor_addr(r);
       printf("  %-24s0x%016lx%s  (%s)%s\n", label, a, pos_note(r),

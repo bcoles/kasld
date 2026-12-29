@@ -6816,9 +6816,13 @@ static void test_render_derived_text_range_form(void) {
   verbose = 1; /* Derived addresses are surfaced in the verbose render path */
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
-  /* The range branch prints " - " between two hex addresses on the
-   * derived line. */
-  TH_CHECK(strstr(render_cap, "Derived addresses") != NULL);
+  /* Both ends and the method, and no count of positions: a component's own
+   * range is not a window the kernel drew a base from. */
+  char line[160];
+  snprintf(line, sizeof(line),
+           "Derived addresses:\n  %-24s0x%016lx - 0x%016lx  (%s)",
+           kasld_region_wire(REGION_VMALLOC), r->lo, r->hi, result_method(r));
+  TH_CHECK(strstr(render_cap, line) != NULL);
 }
 
 /* A KASLR-disabled kernel whose text base resolves to a *range* rather than a
