@@ -103,8 +103,4 @@ const char *component_path(const struct component *c, char *buf, size_t bufsz);
 enum component_text { CTEXT_META, CTEXT_EXPLAIN };
 char *component_text(const struct component *c, enum component_text which);
 
-/* Display name of a discovered component or of an origin sentinel; "" for an
- * index outside both. */
-const char *kasld_origin_name(int idx);
-
 #endif /* KASLD_DISCOVER_H */

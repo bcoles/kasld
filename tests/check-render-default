@@ -21,16 +21,16 @@
 #   - to present the default AS a default, read the layout field the
 #     orchestrator publishes (json's `virt_image_base_default`). It is labelled
 #     for what it is, so nothing is claimed.
-#   - to use the linear-map base as an ANSWER, call
-#     kasld_page_offset_if_known(), which yields the constant only where a
-#     single base is admissible and 0 everywhere else. The licence lives in
-#     that name rather than being re-derived per site from whichever axes
-#     looked relevant — DIRECTMAP_STATIC in particular is NOT the licence, since
+#   - to use the linear-map base as an ANSWER, read it from the report
+#     (Q_PAGE_OFFSET). The engine gives it one value where the architecture
+#     admits a single base or the evidence settles it, and a window everywhere
+#     else, so no renderer decides from an architecture axis whether the
+#     constant holds — DIRECTMAP_STATIC in particular does not say so, since
 #     "KASLR does not move the base" is a different claim from knowing where
 #     the base is.
 #
-# There are no exceptions. A new one means the accessor above needs extending,
-# not that the guard needs an allowlist.
+# There are no exceptions. A new one means the report lacks something, not that
+# the guard needs an allowlist.
 #
 # Names with a suffix (PAGE_OFFSET_MIN, PAGE_OFFSET_BASE_L4, ...) are other
 # quantities and are not matched; comments and string literals are stripped
@@ -80,8 +80,8 @@ if [ "$bad" -ne 0 ]; then
   echo
   echo "A renderer printing an address asserts it, and these constants describe"
   echo "the analysing build rather than the target. Read the published layout"
-  echo "field to show a default as a default, or call"
-  echo "kasld_page_offset_if_known() to use the linear-map base as an answer."
+  echo "field to show a default as a default, or the report's Q_PAGE_OFFSET to"
+  echo "use the linear-map base as an answer."
   exit 1
 fi
 

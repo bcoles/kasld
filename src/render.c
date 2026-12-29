@@ -212,9 +212,17 @@ int window_names_one(const struct kasld_report_window *w) {
   return w && w->present && w->has_lo && w->has_hi && w->lo == w->hi;
 }
 
+/* The report model for the run being rendered.
+ *
+ * Held here for the duration of a render rather than threaded through every
+ * format, because layout_build() is called from five places inside the format
+ * modules and none of them should have to carry it. One pointer to the
+ * finished model, rather than four separate globals each read on its own. */
+static const struct kasld_report *g_render_report;
+
 enum base_verdict render_base_verdict(unsigned long *out) {
   const struct kasld_report_quantity *q =
-      kasld_report_find(render_report(), Q_VIRT_IMAGE_BASE);
+      kasld_report_find(g_render_report, Q_VIRT_IMAGE_BASE);
   unsigned long v;
 
   if (!kasld_report_value(q, &v))
@@ -276,7 +284,7 @@ const char *kasld_entropy_phrase(int bits, int bits_top,
  * trailing note on the address rather than a column: it is the same value in
  * another coordinate system, and only a concrete base has one. `likely` marks a
  * slide that is weaker than the row it sits on. */
-const char *readout_slide(long slide, int likely, char *buf, size_t sz) {
+static const char *readout_slide(long slide, int likely, char *buf, size_t sz) {
   unsigned long mag = (unsigned long)(slide < 0 ? -slide : slide);
   snprintf(buf, sz, "slide %s0x%lx%s", slide < 0 ? "-" : "+", mag,
            likely ? " (" GRADE_LIKELY ")" : "");
@@ -643,7 +651,7 @@ static void layout_add_set(const char *quantity, const char *basis,
  * grades, and which of them becomes a row is decided here rather than stored.
  */
 void layout_build(void) {
-  const struct kasld_report *rep = render_report();
+  const struct kasld_report *rep = g_render_report;
   char note[48];
 
   n_layout_rows = 0;
@@ -818,16 +826,6 @@ void render_likely_off_by(const struct kasld_report_components *ran) {
  * it resolved, BEFORE this is called, so rendering never drives inference.
  * -------------------------------------------------------------------------
  */
-/* The report model for the run being rendered.
- *
- * Held here for the duration of a render rather than threaded through every
- * format, because layout_build() is called from five places inside the format
- * modules and none of them should have to carry it. One pointer to the
- * finished model, rather than four separate globals each read on its own. */
-static const struct kasld_report *g_render_report;
-
-const struct kasld_report *render_report(void) { return g_render_report; }
-
 int render_summary(const struct kasld_report *rep,
                    const struct kasld_view *view) {
   g_render_report = rep;

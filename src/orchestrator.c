@@ -56,16 +56,17 @@
 
 static int verbose;
 static int quiet;
-enum out_format out_format;
-/* Unicode glyphs are on by default; main() lowers them for a non-UTF-8 locale,
+static enum out_format out_format;
+/* The style of the run's own output, settled before anything is printed.
+ * Unicode glyphs are on by default; main() lowers them for a non-UTF-8 locale,
  * and --ascii forces them off. */
-struct kasld_style out_style = {.color = 0, .unicode = 1};
+static struct kasld_style out_style = {.color = 0, .unicode = 1};
 static int explain_mode;
 static int fast_mode;
-int hardening_mode;
+static int hardening_mode;
 /* --map: draw the address-space diagram without the per-component narration
  * --verbose also turns on. Implied by --verbose, which keeps showing it. */
-int map_mode;
+static int map_mode;
 /* Which components --skip and -x ask to leave out or let in. */
 static struct component_selection selection;
 
@@ -129,7 +130,7 @@ static int parallel_workers = 0;
  * for whatever room components had left, and a full table dropped them with no
  * record, the one evidence loss that did not reach the ledger. Any overflow
  * now belongs to a component, where capture_scalar() caps and records it. */
-void seed_arch_kaslr_facts(void) {
+static void seed_arch_kaslr_facts(void) {
 #if !KASLR_SUPPORTED
   /* Surface the compile-time arch-off as SF_VIRT_KASLR_DISABLED +
    * SF_PHYS_KASLR_DISABLED so the engine sees it like any runtime detector

@@ -21,16 +21,6 @@
 struct kasld_module_band
 kasld_module_band_of(const struct kasld_resolutions *res);
 
-/* The record best matching (type, region) among those that lie where their
- * region can be, given the module band.
- *
- * Preference: no-name first (canonical region anchor), then any name — within
- * each tier the highest-confidence record wins, ties broken by earliest record
- * index. NULL when no match. Safe before and after the merge. */
-const struct result *select_anchor(enum kasld_addr_type type,
-                                   enum kasld_region region,
-                                   const struct kasld_module_band *modules);
-
 /* Build the report model from the resolutions and what the components stated:
  * every quantity's windows and counts, the bases that were located, and the
  * KASLR state. Starts from an empty report, so it comes before the sections

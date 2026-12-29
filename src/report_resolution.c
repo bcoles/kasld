@@ -161,9 +161,15 @@ kasld_module_band_of(const struct kasld_resolutions *res) {
  * -------------------------------------------------------------------------
  */
 
-const struct result *select_anchor(enum kasld_addr_type type,
-                                   enum kasld_region region,
-                                   const struct kasld_module_band *modules) {
+/* The record best matching (type, region) among those that lie where their
+ * region can be, given the module band.
+ *
+ * Preference: no-name first (canonical region anchor), then any name — within
+ * each tier the highest-confidence record wins, ties broken by earliest record
+ * index. NULL when no match. Safe before and after the merge. */
+static const struct result *
+select_anchor(enum kasld_addr_type type, enum kasld_region region,
+              const struct kasld_module_band *modules) {
   const struct result *best_no_name = NULL;
   int best_no_name_w = -1;
   const struct result *best_named = NULL;
@@ -175,7 +181,7 @@ const struct result *select_anchor(enum kasld_addr_type type,
       continue;
     if (!result_in_bounds(r, modules))
       continue;
-    int w = conf_weight(r->conf);
+    int w = (int)r->conf;
     if (r->name[0] == '\0') {
       if (w > best_no_name_w) {
         best_no_name = r;
@@ -236,7 +242,7 @@ observed_stext_base(enum kasld_addr_type type,
     if (r->type != type || r->region != REGION_KERNEL_TEXT ||
         r->pos != POS_BASE || !HAS_LO(r) || !result_in_bounds(r, modules))
       continue;
-    w = conf_weight(r->conf);
+    w = (int)r->conf;
     if (w > best_w) {
       best_w = w;
       best = r;

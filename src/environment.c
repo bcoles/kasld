@@ -698,7 +698,9 @@ static void oracle_route(const struct kasld_vantage *v, const char *path,
                  (unsigned long)st.st_gid, acl, nacl, anc, r);
 }
 
-void kasld_gather_vantage(struct kasld_vantage *v, const char *release) {
+/* `release` completes the oracle paths that are named for the kernel; "" where
+ * it is not known. */
+static void kasld_gather_vantage(struct kasld_vantage *v, const char *release) {
   memset(v, 0, sizeof(*v));
   v->container = detect_container();
 

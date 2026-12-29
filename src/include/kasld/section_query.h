@@ -65,14 +65,11 @@ int section_regions(const struct kasld_report_facts *facts,
                     enum kasld_addr_type type, const char *section,
                     enum kasld_region *out);
 
-/* Distinct contributing components, and "no edge record, only interior samples"
- * predicate, for a (type, section, optional region_filter). */
+/* The address the group's strongest edge record states. 0 when no record in the
+ * group states an edge, only interior samples. */
 int section_edge_addr(const struct kasld_report_facts *facts,
                       enum kasld_addr_type type, const char *section,
                       enum kasld_region region_filter, unsigned long *out);
-int section_source_count(const struct kasld_report_facts *facts,
-                         enum kasld_addr_type type, const char *section,
-                         enum kasld_region region_filter);
 
 /* The components behind a (type, section, optional region_filter), into `out`.
  * Returns the number of in-bounds records they stand behind: 0 for a group that

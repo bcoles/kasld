@@ -151,7 +151,7 @@ section_consensus_pick(const struct kasld_report_facts *facts,
       continue;
     if (!in_bounds(facts, r))
       continue;
-    int w = conf_weight(r->conf);
+    int w = (int)r->conf;
     int is_base = (r->pos == POS_BASE);
     unsigned long a = anchor_addr(r);
     int better = 0;
@@ -186,7 +186,7 @@ void section_evidence(const struct kasld_report_facts *facts,
       continue;
     if (!in_bounds(facts, r))
       continue;
-    const int w = conf_weight(r->conf);
+    const int w = (int)r->conf;
     if (HAS_LO(r) || HAS_HI(r)) {
       origin_set_union(&out->edge_sources, &r->origins);
       if (w > edge_w) {
@@ -253,9 +253,10 @@ int section_sources(const struct kasld_report_facts *facts,
   return n;
 }
 
-int section_source_count(const struct kasld_report_facts *facts,
-                         enum kasld_addr_type type, const char *section,
-                         enum kasld_region region_filter) {
+/* Distinct contributing components. */
+static int section_source_count(const struct kasld_report_facts *facts,
+                                enum kasld_addr_type type, const char *section,
+                                enum kasld_region region_filter) {
   struct origin_set seen;
   section_sources(facts, type, section, region_filter, &seen);
   return origin_set_count(&seen);

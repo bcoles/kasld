@@ -137,7 +137,6 @@ const char *readout_addr(unsigned long v, int digits, char *buf, size_t sz);
  * vocabulary: every format states the same word for the same claim. */
 #define GRADE_LIKELY "likely"
 #define GRADE_GUARANTEED "guaranteed"
-const char *readout_slide(long slide, int likely, char *buf, size_t sz);
 
 /* Whether a window states a single address rather than a range. */
 int window_names_one(const struct kasld_report_window *w);
@@ -208,9 +207,6 @@ extern struct layout_row layout_rows[LAYOUT_MAX_ROWS];
 extern int n_layout_rows;
 extern const char *const layout_hdr[LAYOUT_COLS];
 void layout_build(void);
-/* The report model for the run being rendered, or NULL where none was built
- * (the engine-less test build). Formats read the model through this. */
-const struct kasld_report *render_report(void);
 /* True when any row carries a bound -- the model's own answer to "is there a
  * table to draw", which every format asks instead of inferring it from the
  * summary's slot counts. */

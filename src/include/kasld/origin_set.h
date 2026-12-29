@@ -5,7 +5,7 @@
 // The identity is a number and carries no name. Whoever holds a record can ask
 // whether two records share a contributor, or how many stand behind one, and
 // cannot ask which component that is. Names are for display, and come from the
-// discovery table (kasld_origin_name() in kasld/discover.h).
+// report's list of components (kasld/report_components.h).
 // ---
 // <bcoles@gmail.com>
 

@@ -1103,11 +1103,11 @@ static inline unsigned long kasld__directmap_virt_to_phys(unsigned long v) {
 #define PAGE_SIZE_KNOWN_AT_BUILD (PAGE_SIZE_MIN == PAGE_SIZE_MAX)
 
 #if PAGE_SIZE_KNOWN_AT_BUILD
-/* pfn_to_phys(pfn): first byte of the frame. phys_to_pfn(p): the frame holding
- * `p`. Defined ONLY where the page size is single-valued, so a conversion that
- * needs the target's runtime size cannot silently reach a constant instead:
- * the call does not compile on the arches where the constant would be wrong.
- * Callers must #ifdef and take SF_PAGE_SIZE on the other path.
+/* pfn_to_phys(pfn): first byte of the frame. Defined ONLY where the page size
+ * is single-valued, so a conversion that needs the target's runtime size cannot
+ * silently reach a constant instead: the call does not compile on the arches
+ * where the constant would be wrong. Callers must #ifdef and take SF_PAGE_SIZE
+ * on the other path.
  *
  * pfn_to_phys returns 0 on overflow rather than a wrapped address, so a caller
  * bounding a window from it cannot be handed a small number for a huge frame.
@@ -1117,11 +1117,7 @@ static inline unsigned long kasld__pfn_to_phys(unsigned long pfn) {
     return 0;
   return pfn * (unsigned long)PAGE_SIZE_MIN;
 }
-static inline unsigned long kasld__phys_to_pfn(unsigned long p) {
-  return p / (unsigned long)PAGE_SIZE_MIN;
-}
 #define pfn_to_phys(pfn) kasld__pfn_to_phys((unsigned long)(pfn))
-#define phys_to_pfn(p) kasld__phys_to_pfn((unsigned long)(p))
 #endif
 
 /* Self-enforcing restatement of the gate above, in the same shape as the
@@ -1132,27 +1128,6 @@ static inline unsigned long kasld__phys_to_pfn(unsigned long p) {
 #if defined(pfn_to_phys) && !PAGE_SIZE_KNOWN_AT_BUILD
 #error "pfn_to_phys requires PAGE_SIZE_KNOWN_AT_BUILD"
 #endif
-
-/* The linear-map base where this build genuinely knows it, 0 where it does not.
- *
- * For presentation. A renderer stating an address is asserting it, so it may
- * name the compile-time PAGE_OFFSET only where exactly one base is admissible
- * and that constant is therefore the runtime one. Everywhere else the honest
- * output is "unknown", never the link-time seed dressed as a measurement — that
- * regressed twice, once printing 0xc0008000 for a _text that was really at
- * 0x80008000. Returning 0 rather than a guess lets the caller fall through to
- * its own "not established" path.
- *
- * Exists so no renderer has to name PAGE_OFFSET at all: the licence lives here
- * once, in a name that states it, instead of being re-derived at each site from
- * whichever axes looked relevant. */
-static inline unsigned long kasld_page_offset_if_known(void) {
-#if PAGE_OFFSET_KNOWN_AT_BUILD
-  return (unsigned long)PAGE_OFFSET;
-#else
-  return 0;
-#endif
-}
 
 /* Conservative lower edges of Q_VIRT_IMAGE_BASE / Q_PHYS_IMAGE_BASE windows.
  *
@@ -1950,7 +1925,8 @@ enum kasld_position {
 /* Confidence: how reliable is the source of this claim?
  * Strictly a *trust* ordering, not a precision ordering — precision lives
  * in the width of [lo, hi]. PARSED > DERIVED > INFERRED > HEURISTIC >
- * TIMING > BRUTE. CONF_UNKNOWN = 0 is the memset-default; every wire
+ * TIMING > BRUTE, and the enumerators are in that order, so two confidences
+ * compare as they stand. CONF_UNKNOWN = 0 is the memset-default; every wire
  * emission must declare a real confidence (UNKNOWN is rejected on the
  * wire and at the helper boundary). */
 enum kasld_confidence {

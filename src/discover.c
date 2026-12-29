@@ -74,14 +74,6 @@ char *component_text(const struct component *c, enum component_text which) {
                                                      : ".kasld_explain");
 }
 
-const char *kasld_origin_name(int idx) {
-  if (idx == ORIGIN_ARCH_SYNTH)
-    return "arch-no-kaslr";
-  if (idx < 0 || idx >= num_components)
-    return "";
-  return components[idx].name;
-}
-
 /* -------------------------------------------------------------------------
  * Finding them
  * -------------------------------------------------------------------------

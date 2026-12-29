@@ -66,7 +66,7 @@ note() {
 
 # --- 1. seeded before the first component runs -------------------------------
 # The definition line is excluded so only the call site counts.
-calls=$(grep -n 'seed_arch_kaslr_facts()' "$ORCH" | grep -cv '^\([0-9]*\):void ')
+calls=$(grep -n 'seed_arch_kaslr_facts()' "$ORCH" | grep -cv '^[0-9]*:static void ')
 if [ "$calls" -ne 1 ]; then
   note "seed_arch_kaslr_facts() is called $calls times; expected exactly once"
 fi
@@ -88,15 +88,21 @@ fi
 # awk tracks the enclosing top-level function so an append is attributed rather
 # than merely counted.
 bad=$(awk '
+  FNR == 1 { fn = "" }
   /^[a-z_].*\(.*\)[ ]*\{[ ]*$/ { fn = $0; sub(/\(.*/, "", fn); sub(/.* /, "", fn) }
-  /^(static )?[a-z_].*[a-z_]+\(/ && /\{[ ]*$/ { fn2 = $0 }
-  /scalar_facts\[num_scalar_facts\+\+\]/ {
-    if (fn != "capture_scalar" && fn != "seed_arch_kaslr_facts")
-      print NR ": " fn
-  }' "$ORCH")
+  /num_scalar_facts\+\+|claim_slot\(&num_scalar_facts/ {
+    file = FILENAME; sub(/.*\/src\//, "src/", file)
+    if (fn == "capture_scalar" || fn == "seed_arch_kaslr_facts") seen[fn] = 1
+    else print file ":" FNR ": " fn
+  }
+  END {
+    # A writer this no longer finds has been renamed or appends another way.
+    if (!("capture_scalar" in seen)) print "capture_scalar() is not seen to append"
+    if (!("seed_arch_kaslr_facts" in seen)) print "seed_arch_kaslr_facts() is not seen to append"
+  }' "$ROOT"/src/*.c "$ROOT"/src/render/*.c "$ROOT"/src/rules/*.c)
 
 if [ -n "$bad" ]; then
-  note "scalar_facts[] is appended outside capture_scalar() and seed_arch_kaslr_facts():"
+  note "capture_scalar() and seed_arch_kaslr_facts() are not the only two writers of scalar_facts[]:"
   printf '%s\n' "$bad" | sed 's/^/    /' >&2
 fi
 

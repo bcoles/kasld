@@ -68,7 +68,7 @@ done
 # against the function.
 span=$(awk '/^static const char \*detect_container/ { inspan = 1 }
             inspan { print }
-            /^void kasld_gather_vantage/ { tail = 1 }
+            /^static void kasld_gather_vantage/ { tail = 1 }
             tail && /^}$/ { exit }' "$ENVSRC")
 
 # The oracle table lives apart from the gatherer and is read by index, never

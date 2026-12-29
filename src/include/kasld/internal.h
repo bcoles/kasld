@@ -83,10 +83,6 @@ struct kasld_style {
   int unicode; /* emit glyphs outside ASCII */
 };
 
-/* The style of the run's own output, set from the options, the environment and
- * the locale before anything is printed. */
-extern struct kasld_style out_style;
-
 /* =========================================================================
  * ANSI color helpers
  * =========================================================================
@@ -98,30 +94,23 @@ extern struct kasld_style out_style;
 #define C_YELLOW "\033[33m"
 #define C_RED "\033[31m"
 #define C_CYAN "\033[36m"
-#define C_MAGENTA "\033[35m"
 
 static inline const char *style_color(const struct kasld_style *st,
                                       const char *code) {
   return st->color ? code : "";
-}
-static inline const char *c(const char *code) {
-  return style_color(&out_style, code);
 }
 
 /* =========================================================================
  * Output glyphs: Unicode when the terminal can render it, ASCII otherwise.
  * The style's `unicode` comes from the locale codeset (a non-UTF-8 locale
  * cannot render the box-art banner or the check/cross/arrow glyphs) and is
- * forced off by --ascii. kasld_glyph() mirrors c(): the run's own style. The
- * STYLE_* macros pair each Unicode glyph with its ASCII fallback in one place.
+ * forced off by --ascii. The STYLE_* macros pair each Unicode glyph with its
+ * ASCII fallback in one place.
  * =========================================================================
  */
 static inline const char *style_glyph(const struct kasld_style *st,
                                       const char *uni, const char *ascii) {
   return st->unicode ? uni : ascii;
-}
-static inline const char *kasld_glyph(const char *uni, const char *ascii) {
-  return style_glyph(&out_style, uni, ascii);
 }
 /* U+2713 check, U+26A0 warning, U+2717 cross, U+2192 arrow. */
 #define STYLE_OK(st) style_glyph((st), "\xe2\x9c\x93", "[ok]")
@@ -250,14 +239,6 @@ struct region_info {
 };
 
 extern const struct region_info region_info[REGION__COUNT];
-
-/* =========================================================================
- * Runtime helpers
- * ========================================================================= */
-
-/* Trust ranking for confidences. PARSED=6, DERIVED=5, INFERRED=4,
- * HEURISTIC=3, TIMING=2, BRUTE=1, UNKNOWN=0. */
-int conf_weight(enum kasld_confidence c);
 
 /* =========================================================================
  * Component metadata, logs, outcomes.
@@ -407,7 +388,6 @@ enum out_format {
   OUT_MARKDOWN,
   OUT_BASE, /* --base: the bare address, nothing else */
 };
-extern enum out_format out_format;
 
 /* How the reader asked for the report to be shown: the format, and how much of
  * the report it states. Handed to the renderer, so a format reads none of the
@@ -421,8 +401,6 @@ struct kasld_view {
   struct kasld_style style;
 };
 
-extern int hardening_mode;
-extern int map_mode; /* --map: draw the address-space diagram */
 /* A hardening value that could not be read, and one whose read was refused.
  * The refusal is kept apart because these knobs are world-readable: a refusal
  * is not ordinary file permissions, but something above DAC withholding the
@@ -658,10 +636,6 @@ struct kasld_vantage {
    * reported, which is what the kernel checks anyway. */
   char group_names[KASLD_N_GROUPS][64];
 };
-/* `release` completes the oracle paths that are named for the kernel; "" where
- * it is not known. */
-void kasld_gather_vantage(struct kasld_vantage *v, const char *release);
-
 /* Group → the kasld leak source it gates. The discretionary complement to the
  * sources a capability opens (report_environment.h): several sources answer to
  * group membership alone, and on Android the ids that matter cannot be named by
@@ -733,13 +707,6 @@ struct kasld_environment {
 void kasld_env_snapshot(struct kasld_environment *env);
 
 extern const struct kasld_layout layout;
-
-/* =========================================================================
- * Shared functions (defined in orchestrator.c)
- * ========================================================================= */
-/* File the facts the architecture settles on its own. Before any component
- * runs. */
-void seed_arch_kaslr_facts(void);
 
 /* =========================================================================
  * Rendering (defined in render.c)

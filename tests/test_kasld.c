@@ -790,15 +790,16 @@ static void test_merge_weaker_agreeing_still_merges(void) {
 }
 
 /* =========================================================================
- * conf_weight
+ * enum kasld_confidence
  * ========================================================================= */
-static void test_conf_weight_ordering(void) {
-  TH_CHECK(conf_weight(CONF_PARSED) > conf_weight(CONF_DERIVED));
-  TH_CHECK(conf_weight(CONF_DERIVED) > conf_weight(CONF_INFERRED));
-  TH_CHECK(conf_weight(CONF_INFERRED) > conf_weight(CONF_HEURISTIC));
-  TH_CHECK(conf_weight(CONF_HEURISTIC) > conf_weight(CONF_TIMING));
-  TH_CHECK(conf_weight(CONF_TIMING) > conf_weight(CONF_BRUTE));
-  TH_CHECK(conf_weight(CONF_BRUTE) > conf_weight(CONF_UNKNOWN));
+/* Two confidences are compared as they stand, so the enumerators have to be in
+ * trust order. */
+static void test_confidences_are_in_trust_order(void) {
+  static const enum kasld_confidence order[] = {
+      CONF_UNKNOWN,  CONF_BRUTE,   CONF_TIMING, CONF_HEURISTIC,
+      CONF_INFERRED, CONF_DERIVED, CONF_PARSED};
+  for (size_t i = 1; i < sizeof(order) / sizeof(order[0]); i++)
+    TH_CHECK(order[i] > order[i - 1]);
 }
 
 /* =========================================================================
@@ -4988,7 +4989,7 @@ int main(void) {
   RUN(test_components_run_and_are_logged);
 
   BEGIN_CATEGORY("Confidence");
-  RUN(test_conf_weight_ordering);
+  RUN(test_confidences_are_in_trust_order);
 
   BEGIN_CATEGORY("Region info");
   RUN(test_is_phys_dram_region_includes_ram_landmarks);

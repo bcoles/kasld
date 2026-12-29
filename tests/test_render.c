@@ -469,7 +469,7 @@ static int evidence_sources(const char *cap, const char *label,
 }
 
 /* The report outlives the call deliberately. render_summary() parks the pointer
- * in a file-scope slot that render_report() hands to the format modules, so a
+ * in a file-scope slot that layout_build() reads for the format modules, so a
  * report built on this frame would be dangling the moment the call returned --
  * harmless only for as long as nothing read it afterwards, which is not a
  * property a test should rely on. Static storage makes the lifetime match the
@@ -2840,7 +2840,7 @@ static void test_render_map_bar_rounds_holes_inward(void) {
   unsigned long lo = t_base.virt_min;
   unsigned long hi = t_base.virt_max;
   unsigned long span, cell;
-  const char *carved = kasld_glyph("\xe2\x96\x91", ".");
+  const char *carved = style_glyph(&out_style, "\xe2\x96\x91", ".");
 
   if (hi <= lo)
     return; /* architecture pins the image base; no window to draw */
@@ -2915,7 +2915,7 @@ static void test_render_map_bar_likely_is_a_span(void) {
   {
     const char *bar = strstr(render_cap, "Candidates within each resolved");
     TH_CHECK(bar != NULL);
-    TH_CHECK(strstr(bar, kasld_glyph("\xe2\x94\x94", "[")) != NULL);
+    TH_CHECK(strstr(bar, style_glyph(&out_style, "\xe2\x94\x94", "[")) != NULL);
   }
 
   /* Nothing marked and nothing carved: a full bar repeats the table, and is

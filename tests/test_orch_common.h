@@ -136,7 +136,8 @@ static const struct capture_source *test_source(const char *name,
 
 /* The name of a result's first contributor, or "" when it has none. */
 static const char *first_origin(const struct result *r) {
-  return kasld_origin_name(origin_set_next(&r->origins, 0));
+  int slot = origin_set_next(&r->origins, 0);
+  return slot >= 0 && slot < num_components ? components[slot].name : "";
 }
 
 /* Redirect stderr to a tmpfile for the duration of `fn`, then read what was

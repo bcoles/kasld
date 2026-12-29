@@ -795,25 +795,6 @@ void capture_cut_line(const char *line, const struct capture_source *src) {
  * all. Deciding what the surviving records MEAN happens later, and elsewhere.
  * ------------------------------------------------------------------------- */
 
-int conf_weight(enum kasld_confidence c) {
-  switch (c) {
-  case CONF_PARSED:
-    return 6;
-  case CONF_DERIVED:
-    return 5;
-  case CONF_INFERRED:
-    return 4;
-  case CONF_HEURISTIC:
-    return 3;
-  case CONF_TIMING:
-    return 2;
-  case CONF_BRUTE:
-    return 1;
-  default:
-    return 0;
-  }
-}
-
 /* Dedup key is origin only — same origin with a different method means
  * the second method is silently dropped. This is intentional: the method
  * field is an attribute of the contribution, not a discriminator for
@@ -832,7 +813,7 @@ static void merge_into(struct result *a, const struct result *b,
     a->set_mask |= HI_SET;
   }
   if (HAS_SAMPLE(b)) {
-    int wb = conf_weight(b->conf);
+    int wb = (int)b->conf;
     if (!HAS_SAMPLE(a) || wb > *sample_owner_w) {
       a->sample = b->sample;
       a->set_mask |= SAMPLE_SET;
@@ -851,7 +832,7 @@ static void merge_into(struct result *a, const struct result *b,
    * text_pin_from_observation) fire on the merged record. */
   if (b->pos == POS_BASE && a->pos != POS_BASE)
     a->pos = POS_BASE;
-  if (conf_weight(b->conf) > conf_weight(a->conf))
+  if (b->conf > a->conf)
     a->conf = b->conf;
   a->method_set |= b->method_set;
   /* Contributors are a set of component slots, so the union is a word-wise OR:
@@ -949,12 +930,10 @@ static int sample_bound_clamp_conflict(const struct result *a,
  * anchor. Revisit if a consumer is found that turns a sample into a bound at
  * the record's confidence. */
 static int conf_edge_conflict(const struct result *a, const struct result *b) {
-  int wa = conf_weight(a->conf);
-  int wb = conf_weight(b->conf);
-  if (wa == wb)
+  if (a->conf == b->conf)
     return 0;
-  const struct result *weak = (wa < wb) ? a : b;
-  const struct result *strong = (wa < wb) ? b : a;
+  const struct result *weak = (a->conf < b->conf) ? a : b;
+  const struct result *strong = (a->conf < b->conf) ? b : a;
   if (HAS_LO(weak) && (!HAS_LO(strong) || weak->lo > strong->lo))
     return 1;
   if (HAS_HI(weak) && (!HAS_HI(strong) || weak->hi < strong->hi))
@@ -1062,7 +1041,7 @@ int merge_records(struct result *rs, int n) {
       continue;
     int merged_any = 0;
     struct result acc = rs[i];
-    int sample_owner_w = HAS_SAMPLE(&rs[i]) ? conf_weight(rs[i].conf) : -1;
+    int sample_owner_w = HAS_SAMPLE(&rs[i]) ? (int)rs[i].conf : -1;
     int contribs[MAX_RESULTS];
     int n_contribs = 0;
     contribs[n_contribs++] = i;
