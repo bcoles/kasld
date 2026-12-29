@@ -1,0 +1,72 @@
+#!/bin/sh
+# This file is part of KASLD - https://github.com/bcoles/kasld
+#
+# check-headers-alone — every header under `src/include/` compiles with nothing
+# included before it, so each states what it needs and no file depends on the
+# order of its includes
+#
+# -- end of published summary (docs/testing.md) --
+#
+# A header that leans on another one having come first works until somebody
+# includes it from a new place, or sorts a list of includes, and then fails on a
+# name that says nothing of what is missing.
+#
+# The architecture headers are left out: kasld/vocabulary.h picks one of them
+# and supplies what it is written in terms of, and nothing else includes them.
+#
+# _GNU_SOURCE is defined here, as the files that need it define it: it has to
+# come before the first system header, so it is the including file's to state
+# and no header can. Warnings a compiler gives unasked are errors, since an
+# undeclared function or a struct first named in a parameter list is only a
+# warning to some of them.
+#
+# A header may refuse every architecture but its own, with an #error that says
+# which one it is for. A compiler for another architecture then has nothing to
+# say about it.
+#
+# Usage: tests/check-headers-alone   (also run by `make lint` / `make test`)
+# Env:   CC (default: cc)
+# ---
+# <bcoles@gmail.com>
+
+set -u
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+# shellcheck source=tests/lib/guard-output.sh
+. "$ROOT/tests/lib/guard-output.sh"
+
+CC=${CC:-cc}
+command -v "${CC%% *}" >/dev/null 2>&1 || {
+  guard_skip "no $CC"
+  exit 0
+}
+
+fail=0
+n=0
+refused=0
+for h in "$ROOT"/src/include/*.h "$ROOT"/src/include/kasld/*.h; do
+  [ -f "$h" ] || continue
+  rel=${h#"$ROOT"/src/}
+  n=$((n + 1))
+  # shellcheck disable=SC2086 # CC may carry arguments
+  out=$(printf '#include "%s"\n' "$rel" |
+    $CC -std=c99 -D_GNU_SOURCE= -Werror -I"$ROOT/src" -fsyntax-only -xc - 2>&1) &&
+    continue
+  if printf '%s\n' "$out" | grep -qE 'error:?.*"[a-z_]+\.h: [a-z0-9_]+ only"'; then
+    refused=$((refused + 1))
+    continue
+  fi
+  printf '  src/%s does not compile alone\n' "$rel" >&2
+  printf '%s\n' "$out" | grep -m1 'error' | sed 's/^/      /' >&2
+  fail=1
+done
+
+# A tree laid out differently would leave the loop with nothing to compile.
+if [ "$n" -eq "$refused" ]; then
+  guard_fail "no header under src/include/ was compiled"
+  exit 1
+fi
+if [ "$fail" -ne 0 ]; then
+  guard_fail "a header needs something included before it"
+  exit 1
+fi
+guard_ok "$((n - refused)) headers; $refused refuse this architecture"

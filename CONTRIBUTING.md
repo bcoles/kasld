@@ -1045,8 +1045,10 @@ The complete component API comes from one include,
 helpers and brings in
 [`src/include/kasld/vocabulary.h`](src/include/kasld/vocabulary.h), which holds
 the enums, address-layout constants and exit codes shared with the rest of the
-program. The other headers beside it belong to the program; components don't
-include them.
+program. Helpers that several components share have headers of their own beside
+it. The rest belong to the program, and a component does not include them: every
+header is in one layer, listed in `tests/check-layers`, and a new one is added
+there.
 
 **Emitter helpers** — pick the one matching what is known:
 

@@ -12,6 +12,7 @@
 #include "include/kasld/report_resolution.h"
 #include "include/kasld/capture.h"
 #include "include/kasld/engine_rules.h"
+#include "include/kasld/estimate.h"
 #include "include/kasld/evidence.h"
 #include "include/kasld/randomize_memory.h"
 #include "include/kasld/regions.h"

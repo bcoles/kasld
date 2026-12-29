@@ -10,6 +10,7 @@
 // <bcoles@gmail.com>
 
 #include "include/kasld/report.h"
+#include "include/kasld/estimate.h"
 
 #include "include/kasld/vocabulary.h"
 

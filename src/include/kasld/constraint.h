@@ -146,4 +146,9 @@ struct constraint {
                 * KASLD_CONSTRAINT_ID_BIT */
 };
 
+/* How many refused constraints are kept, by id, for one quantity. */
+#ifndef ESTIMATE_MAX_CONFLICTS
+#define ESTIMATE_MAX_CONFLICTS 32
+#endif
+
 #endif /* KASLD_CONSTRAINT_H */

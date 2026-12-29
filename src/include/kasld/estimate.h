@@ -28,9 +28,13 @@
  * constraints it overrules as contradictory. Those are the ones skipped because
  * an already-accepted constraint leaves them no room, and, where the exclusions
  * on an interval remove its last candidate, those exclusions. */
-#ifndef ESTIMATE_MAX_CONFLICTS
-#define ESTIMATE_MAX_CONFLICTS 32
-#endif
+struct resolve_result {
+  struct estimate est;
+  uint32_t conflicts[ESTIMATE_MAX_CONFLICTS];
+  int n_conflicts;
+  uint32_t saturation; /* enum estimate_saturation bits */
+};
+
 /* Resolver per-quantity work cap. Bounds the gather buffer in
  * estimate_resolve and the hole / range buffers in quantity_ranges. None
  * of these bind on realistic deduped workloads (per-quantity constraint
@@ -44,13 +48,6 @@
 enum estimate_saturation {
   ESTIMATE_SAT_WORK_FULL = 1u << 0, /* ESTIMATE_MAX_WORK gather truncated */
   ESTIMATE_SAT_CONFLICTS_FULL = 1u << 1, /* ESTIMATE_MAX_CONFLICTS overflowed */
-};
-
-struct resolve_result {
-  struct estimate est;
-  uint32_t conflicts[ESTIMATE_MAX_CONFLICTS];
-  int n_conflicts;
-  uint32_t saturation; /* enum estimate_saturation bits */
 };
 
 /* Meet a single constraint into an estimate (monotone narrowing). Updates

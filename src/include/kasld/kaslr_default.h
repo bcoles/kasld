@@ -53,6 +53,7 @@
 #define KASLD_KASLR_DEFAULT_H
 
 #include "sysroot.h"
+#include "vocabulary.h"
 
 #include <errno.h>
 #include <stdint.h>

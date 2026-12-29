@@ -22,6 +22,7 @@
 // Run with the seed corpus:
 //   build/fuzz/fuzz_render tests/fuzz/corpus/render/ -timeout=10 -max_len=4096
 
+#include "include/kasld/estimate.h"
 #include "include/kasld/report.h"
 
 #include <limits.h>

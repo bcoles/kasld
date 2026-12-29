@@ -1,20 +1,22 @@
 #!/bin/sh
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
-# check-layers — every source file `kasld` is built from belongs to one layer,
-# and calls or reads another file's symbols only where its layer may use that
-# one's: the engine and the model never reach into orchestration, and a renderer
-# draws from the model alone. Read from the compiled objects, so a reference
-# made through a macro or an inline function counts as the reference it is.
-# There is no list of exceptions
+# check-layers — every source file and header belongs to one layer, and uses
+# another file only where its layer may use that one's: the engine and the model
+# never reach into orchestration, a renderer draws from the model alone, and a
+# component includes none of the program's own headers. Symbols are read from
+# the compiled objects, so a reference made through a macro or an inline function
+# counts as the reference it is; headers are followed through the headers that
+# include them
 #
 # -- end of published summary (docs/testing.md) --
 #
 # The layers, and what each may use besides itself:
 #
 #   vocabulary     the names and tables every other layer speaks in: nothing
-#   acquisition    the components, what they said and what the host is:
+#   component      one leak technique each, and the helpers they share:
 #                  vocabulary
+#   acquisition    what the components said and what the host is: vocabulary
 #   execution      runs the components and shows that it is: vocabulary,
 #                  acquisition
 #   engine         what the evidence implies: vocabulary
@@ -28,13 +30,19 @@
 # right until the write moves. The symbol table shows it whatever the source
 # looks like.
 #
+# Types, macros and static inline functions leave no symbol, so what a file can
+# reach of those is read from its includes instead. A header hands on whatever it
+# includes, which is why the whole chain counts: one header that pulled in every
+# layer would give every reader of it all of them, and each of those files would
+# still name nothing but a header it may use. An include is read whatever #if it
+# stands in, so one architecture's build answers for all of them.
+#
 # WHAT THIS CANNOT SEE. A struct handed across a boundary is one reference
 # however many fields are read out of it, so coupling through a shared struct is
 # not measured here. Nor is a decision made twice in two files, which references
-# nothing. A static inline function that a header puts in every file belongs to
-# the file it was compiled into.
+# nothing.
 #
-# The objects read are the ones the last build left, under the directory $(CC)
+# The includes need no build. The objects read are the ones the last build left, under the directory $(CC)
 # names; `make test` builds before it lints. An argument names another object
 # directory, which may be a cross build's: which references exist can depend on
 # the architecture, and nm reads a foreign object as readily as a native one.
@@ -65,6 +73,21 @@ render render/map render/markdown render/narration render/oneline render/text
 orchestration orchestrator
 '
 
+# The same for the headers, by their name under src/include/kasld/. A header with
+# a source file of its own name is in that file's layer and is not listed. An
+# entry ending in /* is a directory under src/, or under src/include/kasld/.
+HEADERS='
+vocabulary arch/* constraint extent origin_set quantity record regions style
+vocabulary vocabulary
+component components/* include/* api boot_params bootconfig cli cpuinfo
+component devicetree efi_boot firmware_memmap hash iomem kaslr_default
+component kernel_floor kernel_image meminfo perf_branch perf_ring task_size
+acquisition component_log component_table startup sysroot
+execution outcome
+engine arm64_vmalloc observation randomize_memory
+render render_internal
+'
+
 # "<layer> <layer it may use>...". A layer always uses itself. Where a crossing
 # turns out to be right, this is what is wrong.
 MAY_USE='
@@ -75,11 +98,141 @@ engine vocabulary
 model vocabulary acquisition engine
 render vocabulary model
 orchestration vocabulary acquisition execution engine model render
+component vocabulary
 '
 
+# "<layer> <header>...": a header the layer may include although it may not use
+# the layer the header is in. The symbols behind it stay out of reach.
+#   component   reads the host through the same wrappers as the program, and runs
+#               the same code before main()
+#   render      draws what became of each component, the environment and the
+#               discards from the types they were recorded in, which the model
+#               hands on as they are. meta comes with component_log
+MAY_INCLUDE='
+component startup sysroot
+render component_log discard environment meta
+'
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/kasld-layers.XXXXXX") || exit 2
+trap 'rm -rf "$tmp"' EXIT
+
+printf '%s\n' "$LAYERS" >"$tmp/layers"
+printf '%s\n' "$HEADERS" >"$tmp/headers"
+printf '%s\n' "$MAY_USE" >"$tmp/may"
+printf '%s\n' "$MAY_INCLUDE" >"$tmp/may_include"
+
+# --- includes ----------------------------------------------------------------
+(cd "$ROOT/src" && find . \( -name '*.c' -o -name '*.h' -o -name '*.inc' \) |
+  sed 's|^\./||' | LC_ALL=C sort) >"$tmp/files"
+(cd "$ROOT/src" && tr '\n' '\0' <"$tmp/files" |
+  xargs -0 grep -HE '^[[:space:]]*#[[:space:]]*include[[:space:]]*"') \
+  >"$tmp/includes"
+
+awk '
+  function bad(what, how) { printf "  %s\n      %s\n", what, how; nbad++ }
+  # The table entry that answers for a file: its directory where every file in
+  # it is the same kind of thing, else its own name.
+  function key(f) {
+    if (f ~ /^components\//) return "components/*"
+    if (f ~ /^rules\//) return "rules/*"
+    if (f ~ /^include\/kasld\/arch\//) return "arch/*"
+    if (f ~ /^include\/[^\/]*$/) return "include/*"
+    sub(/^include\/kasld\//, "", f)
+    sub(/\.[a-z]*$/, "", f)
+    return f
+  }
+  function allowed(from, f) {
+    return layer[key(f)] == from || (from, layer[key(f)]) in may
+  }
+  # Where an include written in file f leads: beside that file, else under src/.
+  function resolve(f, name,   d, p) {
+    d = f
+    if (!sub(/\/[^\/]*$/, "/", d)) d = ""
+    p = d name
+    while (sub(/[^\/]+\/\.\.\//, "", p)) ;
+    return p in present ? p : name in present ? name : ""
+  }
+  FILENAME ~ /\/(layers|headers)$/ {
+    for (i = 2; i <= NF; i++) {
+      if ($i in layer) bad("listed twice: " $i, "give it one layer")
+      layer[$i] = $1
+      if (FILENAME ~ /\/headers$/) listed[$i] = 1
+    }
+    next
+  }
+  FILENAME ~ /\/may$/ { for (i = 2; i <= NF; i++) may[$1, $i] = 1
+                        uses[$1] = $0; sub(/^[^ ]* */, "", uses[$1]); next }
+  FILENAME ~ /\/may_include$/ { for (i = 2; i <= NF; i++) extra[$1, $i] = 1
+                                next }
+  FILENAME ~ /\/files$/ { present[$1] = 1; file[++nfiles] = $1; next }
+  {
+    f = $0; sub(/:.*/, "", f)
+    name = $0; sub(/^[^"]*"/, "", name); sub(/".*/, "", name)
+    to = resolve(f, name)
+    if (to == "")
+      bad("src/" f " includes \"" name "\", which is not under src/",
+          "what it brings in cannot be checked")
+    else inc[f, ++ninc[f]] = to
+  }
+  END {
+    for (i = 1; i <= nfiles; i++) {
+      k = key(file[i]); found[k] = 1
+      if (!(k in layer))
+        bad("src/" file[i] " is in no layer",
+            "add it to " (file[i] ~ /\.h$/ ? "HEADERS" : "LAYERS") \
+            " in this script")
+    }
+    for (k in listed)
+      if (!(k in found)) bad("HEADERS names " k ", which is not there", "remove it")
+
+    for (i = 1; i <= nfiles; i++) {
+      f = file[i]; from = layer[key(f)]
+      if (from == "") continue
+      split("", via); split("", queue)
+      queue[1] = f; via[f] = ""; n = 1
+      for (q = 1; q <= n; q++)
+        for (j = 1; j <= ninc[queue[q]]; j++) {
+          to = inc[queue[q], j]
+          if (to in via) continue
+          via[to] = queue[q] == f ? "" : via[queue[q]] " > " queue[q]
+          queue[++n] = to; nreach++
+          if (layer[key(to)] == "" || allowed(from, to)) continue
+          if ((from, key(to)) in extra) { needed[from, key(to)] = 1; continue }
+          if (from SUBSEP to in first) { more[from, to]++; continue }
+          first[from, to] = f; path[from, to] = via[to]
+        }
+    }
+    for (e in first) {
+      split(e, a, SUBSEP); from = a[1]; to = a[2]; p = path[e]
+      gsub(/include\/kasld\//, "", p); sub(/^ > /, "", p)
+      lt = layer[key(to)]; sub(/^include\//, "", to)
+      bad("src/" first[e] " (" from ") includes " to " (" lt ")" \
+          (p == "" ? "" : ", through " p) \
+          (more[e] ? ", and so do " more[e] " more" : ""),
+          from " may use: " (uses[from] == "" ? "nothing" : uses[from]))
+    }
+    for (e in extra)
+      if (!(e in needed)) {
+        split(e, a, SUBSEP)
+        bad("MAY_INCLUDE lets " a[1] " include " a[2] ", which it need not",
+            "remove it")
+      }
+    printf "%d %d\n", nfiles, nreach > counts
+    exit (nbad > 0)
+  }
+' counts="$tmp/include-counts" "$tmp/layers" "$tmp/headers" "$tmp/may" \
+  "$tmp/may_include" "$tmp/files" "$tmp/includes" >"$tmp/out" || {
+  cat "$tmp/out" >&2
+  guard_fail "a file includes a layer it may not use, or the lists here are out of step"
+  exit 1
+}
+read -r nfiles nreach <"$tmp/include-counts"
+includes="$nfiles files reach only headers they may, over $nreach pairs"
+
+# --- symbols -----------------------------------------------------------------
 NM=${NM:-nm}
 command -v "$NM" >/dev/null 2>&1 || {
-  guard_skip "no $NM"
+  guard_skip "no $NM; $includes"
   exit 0
 }
 
@@ -91,12 +244,9 @@ else
   OBJ=$ROOT/build/$triple/obj
 fi
 [ -f "$OBJ/orchestrator.o" ] || {
-  guard_skip "no build under ${OBJ#"$ROOT"/} — run make first"
+  guard_skip "no build under ${OBJ#"$ROOT"/} — run make first; $includes"
   exit 0
 }
-
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/kasld-layers.XXXXXX") || exit 2
-trap 'rm -rf "$tmp"' EXIT
 
 # The object each source compiles to, spelled as the Makefile spells it. Walking
 # the sources rather than the objects keeps an object whose source is gone out of
@@ -133,12 +283,9 @@ fi
 if [ ! -s "$tmp/syms" ]; then
   # A build whose objects hold no machine code — link-time optimisation without
   # the matching nm plugin — has no symbols to read.
-  guard_skip "$NM reads no symbols from these objects"
+  guard_skip "$NM reads no symbols from these objects; $includes"
   exit 0
 fi
-
-printf '%s\n' "$LAYERS" >"$tmp/layers"
-printf '%s\n' "$MAY_USE" >"$tmp/may"
 
 awk '
   FILENAME ~ /\/layers$/ {
@@ -195,4 +342,4 @@ if [ "$rc" -ne 0 ]; then
   exit 1
 fi
 read -r nunits nref <"$tmp/counts"
-guard_ok "$nunits units, every rule counted as one; $nref references between them"
+guard_ok "$nunits units, every rule counted as one; $nref references between them; $includes"
