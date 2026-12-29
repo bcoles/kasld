@@ -108,7 +108,7 @@ collapse to a standard concept (`REGION_RESERVED_MEM`, `REGION_PMEM`,
 
 Adding a new component should normally require zero new region constants.
 The complete vocabulary is defined in
-[`src/include/kasld/api.h`](src/include/kasld/api.h):
+[`src/include/kasld/vocabulary.h`](src/include/kasld/vocabulary.h):
 
 <!-- generated: scripts/gen-region-table.sh -->
 | Group | Constants |
@@ -237,14 +237,12 @@ a leak sent as a fact would be counted as known beforehand.
 
 A bound a component *computes* but cannot state as a located address goes on a
 third channel: `kasld_emit_constraint(quantity, op, value, conf)` emits a `C`
-line naming a quantity from the engine's own vocabulary. It lives in
-`kasld/constraint.h`, which `api.h` does not pull in — a component using it
-includes that header too. `perf`'s lowest sampled instruction pointer is the
-worked case — it sits below `_text`, so it bounds the image base from below
-while being no address in the text region. The channel carries the two
-inequality ops only, `C_LOWER_BOUND` and `C_UPPER_BOUND`; an exact value belongs
-on an address record, and any other op is rejected at the call rather than
-emitted. Because a constraint is not an address, the anchor rules never read
+line naming a quantity from the engine's own vocabulary. `perf`'s lowest sampled
+instruction pointer is the worked case — it sits below `_text`, so it bounds the
+image base from below while being no address in the text region. The channel
+carries the two inequality ops only, `C_LOWER_BOUND` and `C_UPPER_BOUND`; an
+exact value belongs on an address record, and any other op is rejected at the
+call rather than emitted. Because a constraint is not an address, the anchor rules never read
 one, so a sub-`_text` bound cannot be mistaken for a text anchor.
 
 A leak or probe that ends without a tagged result can report *why* with a
@@ -370,7 +368,7 @@ The orchestrator already knows whether results were found from the
 tagged output.
 
 The constants are defined in
-[`src/include/kasld/api.h`](src/include/kasld/api.h) and
+[`src/include/kasld/vocabulary.h`](src/include/kasld/vocabulary.h) and
 follow the `<sysexits.h>` convention (`EX_UNAVAILABLE` = 69,
 `EX_NOPERM` = 77).
 
@@ -865,11 +863,11 @@ and [Cross-region derivation](docs/architecture.md#cross-region-derivation).
 ## Adding an architecture
 
 A new architecture is one header under `src/include/kasld/arch/`. It answers a
-fixed set of questions about how that architecture lays memory out, and `api.h`
-refuses to compile a header that leaves any of the mandatory ones unanswered —
-the eight listed under [Mandatory axes](#api-reference) below. Nothing here is
-inferred from a neighbouring header: an answer copied from the closest-looking
-architecture is the failure this section exists to prevent.
+fixed set of questions about how that architecture lays memory out, and
+`vocabulary.h` refuses to compile a header that leaves any of the mandatory ones
+unanswered — the eight listed under [Mandatory axes](#api-reference) below.
+Nothing here is inferred from a neighbouring header: an answer copied from the
+closest-looking architecture is the failure this section exists to prevent.
 
 ### Why the axes are separate questions
 
@@ -977,17 +975,18 @@ catches it. The optional `UNSLID_RUNS_AT_LINK_BASE` goes with it: 1 where a kern
 that was not randomized always runs at its virtual link address, which proves a
 slide of zero without the address being known.
 
-Every other axis an architecture header may define is **optional**, and `api.h`
-supplies a default when it is omitted. Each default is the conservative answer
-— the weakest module-band level, "the projection is not exact", a zero head gap
-— so leaving one out costs precision and never soundness. Read the `#ifndef`
-block for the contract each answers before overriding it.
+Every other axis an architecture header may define is **optional**, and
+`vocabulary.h` supplies a default when it is omitted. Each default is the
+conservative answer — the weakest module-band level, "the projection is not
+exact", a zero head gap — so leaving one out costs precision and never
+soundness. Read the `#ifndef` block for the contract each answers before
+overriding it.
 
 ### Wiring it up, and proving it
 
-Add the header to the `#if defined(...)` dispatcher in `api.h`, which selects
-one arch header per build. Cite the kernel source each answer comes from in a
-comment beside it: an axis whose justification is not traceable to
+Add the header to the `#if defined(...)` dispatcher in `vocabulary.h`, which
+selects one arch header per build. Cite the kernel source each answer comes from
+in a comment beside it: an axis whose justification is not traceable to
 `arch/<arch>/` in the kernel tree cannot be re-checked when the kernel moves.
 
 Then, by exit status rather than by reading output:
@@ -1041,8 +1040,12 @@ the corpus ever starts producing it.
 
 ## API reference
 
-The complete component API is in [`src/include/kasld/api.h`](src/include/kasld/api.h)
-— emitter helpers, enums, address-layout constants, and the exit codes.
+The complete component API comes from one include,
+[`src/include/kasld/api.h`](src/include/kasld/api.h). It defines the emitter
+helpers and brings in
+[`src/include/kasld/vocabulary.h`](src/include/kasld/vocabulary.h), which holds
+the enums, address-layout constants and exit codes shared with the rest of the
+program.
 [`src/include/kasld/internal.h`](src/include/kasld/internal.h) is
 orchestrator-internal; components don't include it.
 
@@ -1063,7 +1066,7 @@ All return `1` on emit, `0` on rejection (stderr warning is written).
 | Symbol | Values |
 |---|---|
 | `enum kasld_addr_type` | `KASLD_TYPE_UNKNOWN`, `KASLD_TYPE_PHYS`, `KASLD_TYPE_VIRT` |
-| `enum kasld_region` | `REGION_KERNEL_TEXT`, `REGION_RAM`, `REGION_INITRD`, `REGION_PCI_MMIO`, … (see [kasld/api.h](src/include/kasld/api.h) for the full list) |
+| `enum kasld_region` | `REGION_KERNEL_TEXT`, `REGION_RAM`, `REGION_INITRD`, `REGION_PCI_MMIO`, … (see [kasld/vocabulary.h](src/include/kasld/vocabulary.h) for the full list) |
 | `enum kasld_confidence` | `CONF_PARSED` > `CONF_DERIVED` > `CONF_INFERRED` > `CONF_HEURISTIC` > `CONF_TIMING` > `CONF_BRUTE` |
 
 **ELF metadata**:
@@ -1073,7 +1076,7 @@ All return `1` on emit, `0` on rejection (stderr warning is written).
 | `KASLD_EXPLAIN(text)` | Embed a technique explanation (`.kasld_explain` section in a standalone binary) |
 | `KASLD_META(text)` | Embed machine-readable metadata (`.kasld_meta` section in a standalone binary) |
 
-**Exit codes** (defined in `kasld/api.h`):
+**Exit codes** (defined in `kasld/vocabulary.h`):
 
 | Symbol | Purpose |
 |---|---|
@@ -1097,8 +1100,8 @@ All return `1` on emit, `0` on rejection (stderr warning is written).
 | `phys_to_directmap_virt(p)` | Convert phys → directmap virt (defined only on sound arches) |
 | `directmap_virt_to_phys(v)` | Inverse — same gate as above |
 
-**Mandatory axes** — `api.h` refuses to compile an `arch/<arch>.h` that omits
-any of these, and the enum-valued ones are `_Static_assert`ed to their listed
+**Mandatory axes** — `vocabulary.h` refuses to compile an `arch/<arch>.h` that
+omits any of these, and the enum-valued ones are `_Static_assert`ed to their listed
 values, so a typo fails the build rather than expanding to `0`. Each names a
 separate question: a permissive answer to one does not license the others.
 
@@ -1113,9 +1116,9 @@ separate question: a permissive answer to one does not license the others.
 | `IMAGE_BASE_RESIDUE_FIXED` | 0 / 1 | Whether `_text`'s residue modulo `KASLR_VIRT_ALIGN` is an architectural constant rather than config-dependent |
 | `IMAGE_LINK_BASE` | `LINK_BASE_CONSTANT` / `LINK_BASE_LOAD_PHYSICAL_ADDR` / `LINK_BASE_VMALLOC_START` / `LINK_BASE_VARIES` | Where the address the image was linked at, which a slide is measured from, comes from |
 
-A larger set of arch axes is *optional*: `api.h` supplies a default when the
-header omits one, and every default is the conservative answer — the weakest
+A larger set of arch axes is *optional*: `vocabulary.h` supplies a default when
+the header omits one, and every default is the conservative answer — the weakest
 module-band level, "the projection is not exact", a zero head gap. Omitting one
 therefore costs precision, never soundness. They are defined alongside the
-mandatory set in [`api.h`](src/include/kasld/api.h), each with the contract it
-answers.
+mandatory set in [`vocabulary.h`](src/include/kasld/vocabulary.h), each with the
+contract it answers.

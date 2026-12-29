@@ -2,7 +2,7 @@
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
 # check-text-floor — no component rolls its own text-base floor — they must use
-# the `api.h` helper
+# the `vocabulary.h` helper
 #
 # -- end of published summary (docs/testing.md) --
 #
@@ -12,7 +12,7 @@
 # (+1 MiB), loongarch64, ... The floored value drops *below* the real base — an
 # upper bound that wrongly rejects the truth (this caused riscv64 / armv7 virt
 # text to exclude `_text`). The single sanctioned way to turn a leaked text
-# pointer into a base estimate is kasld_floor_text_base() in api.h, which
+# pointer into a base estimate is kasld_floor_text_base() in vocabulary.h, which
 # preserves the base's sub-alignment offset (== the plain floor when it is 0).
 #
 # This check fails if any component aligns a text pointer to KASLR_VIRT_ALIGN by
@@ -45,16 +45,16 @@ hits=$(grep -rnE '&[[:space:]]*[-~].*KASLR_VIRT_ALIGN' "$COMP" 2>/dev/null \
 
 if [ -n "$hits" ]; then
   printf '%scheck-text-floor: FAIL%s — component(s) align a text pointer to\n' "$RED" "$RESET" >&2
-  echo "KASLR_VIRT_ALIGN by hand. Use kasld_floor_text_base() (api.h) instead;" >&2
+  echo "KASLR_VIRT_ALIGN by hand. Use kasld_floor_text_base() (vocabulary.h) instead;" >&2
   echo "a plain floor is unsound on sub-offset arches (riscv64/arm32/s390/...):" >&2
   echo "$hits" >&2
   exit 1
 fi
 
 # Rules: the same idiom on the RESOLVED virt-align variable (`valign`) or the
-# macro. The sanctioned floor is kasld_floor_virt_text_bound() (api.h), which
-# preserves the sub-alignment head offset. A bare `& ~(valign - 1)` floor of a
-# virt text-base UPPER bound drops below _stext on sub-offset arches (this
+# macro. The sanctioned floor is kasld_floor_virt_text_bound() (vocabulary.h),
+# which preserves the sub-alignment head offset. A bare `& ~(valign - 1)` floor
+# of a virt text-base UPPER bound drops below _stext on sub-offset arches (this
 # caused the riscv64 unsoundness). Lines that floor a C_LOWER_BOUND or a
 # non-text quantity carry a `virt-floor-ok` marker and are exempt, as are
 # comment lines.
@@ -64,7 +64,7 @@ rhits=$(grep -rnE '&=?[[:space:]]*~\([^)]*(valign|KASLR_VIRT_ALIGN)[^)]*-[[:spac
 
 if [ -n "$rhits" ]; then
   printf '%scheck-text-floor: FAIL%s — rule(s) floor a virt text-base bound to\n' "$RED" "$RESET" >&2
-  echo "alignment by hand. Use kasld_floor_virt_text_bound() (api.h); a plain" >&2
+  echo "alignment by hand. Use kasld_floor_virt_text_bound() (vocabulary.h); a plain" >&2
   echo "floor drops below _stext on sub-offset arches. If the floor is genuinely" >&2
   echo "sound (a C_LOWER_BOUND, or a non-text quantity), append a /* virt-floor-ok */" >&2
   echo "marker explaining why:" >&2
@@ -82,7 +82,7 @@ ahits=$(grep -rnE '&=?[[:space:]]*~\([^)]*(palign|KASLR_PHYS_ALIGN)[^)]*-[[:spac
 if [ -n "$ahits" ]; then
   printf '%scheck-text-floor: FAIL%s — rule(s) round a phys image-base bound to\n' "$RED" "$RESET" >&2
   echo "alignment by hand. Use kasld_floor_phys_text_bound() or" >&2
-  echo "kasld_ceil_phys_text_bound() (api.h). If the rounding is genuinely sound," >&2
+  echo "kasld_ceil_phys_text_bound() (vocabulary.h). If the rounding is genuinely sound," >&2
   echo "append a /* phys-floor-ok */ marker explaining why:" >&2
   echo "$ahits" >&2
   exit 1
@@ -94,7 +94,7 @@ fi
 # IMAGE_BASE_OFFSET) is what made generic virt rules pick up riscv64's 2 MiB. Allowed
 # only in riscv64 / opensbi files.
 phits=$(grep -rln 'RISCV_PHYS_LOAD_OFFSET' "$ROOT/src" 2>/dev/null \
-        | grep -vE 'riscv64|opensbi|api\.h')
+        | grep -vE 'riscv64|opensbi|vocabulary\.h')
 if [ -n "$phits" ]; then
   printf '%scheck-text-floor: FAIL%s — RISCV_PHYS_LOAD_OFFSET (a riscv64 firmware\n' "$RED" "$RESET" >&2
   echo "placement constant) is referenced in generic code. Keep it in riscv64 /" >&2

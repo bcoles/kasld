@@ -51,10 +51,10 @@
 // precision gain. What the paging mode does prove is carried by Q_VA_BITS and
 // applied by the coupling rule.
 // Admissible kernel page sizes on this architecture. PAGE_SIZE_KNOWN_AT_BUILD
-// is derived from the pair in api.h and gates pfn_to_phys(); a page-frame
-// number may only be converted with a compile-time constant where the two
-// edges coincide. Where they differ the runtime SF_PAGE_SIZE observation is
-// the only sound multiplier.
+// is derived from the pair in vocabulary.h and gates pfn_to_phys(); a
+// page-frame number may only be converted with a compile-time constant where
+// the two edges coincide. Where they differ the runtime SF_PAGE_SIZE
+// observation is the only sound multiplier.
 // riscv fixes the base page at 4 KiB under every Sv mode;
 // arch/riscv selects HAVE_PAGE_SIZE_4KB and offers no alternative.
 #define PAGE_SIZE_MIN 0x1000ul
@@ -151,9 +151,9 @@
 //
 // On sv39 the linear map begins 40 GiB below VIRT_TEXT_PLAUSIBLE_MIN and grows
 // upward with installed memory, so a machine with more than that much RAM maps
-// RAM inside the text window. The api.h assertion cannot catch it: it compares
-// against the sv57 constant this header carries, which clears the window by a
-// wide margin while sv39 does not.
+// RAM inside the text window. The vocabulary.h assertion cannot catch it: it
+// compares against the sv57 constant this header carries, which clears the
+// window by a wide margin while sv39 does not.
 
 // Modern (v5.10+): KERNEL_LINK_ADDR = 0xffffffff80000000;
 // module region = [PFN_ALIGN(&_end) - 2G, PFN_ALIGN(&_start)], always below
@@ -189,9 +189,9 @@
 // Explicit 0 rather than implicit-zero so -Wundef does not fire at the
 // `#if MODULES_BELOW_TEXT_START` sites in orchestrator.c +
 // rules/module_text_bound.c (those sites are gated on MODULES_MAY_TRACK_TEXT
-// so they're only reachable on riscv64 + s390). api.h also requires the macro
-// of every arch that predicate admits, so the explicit 0 is now the answer to
-// an #error as well as the thing that keeps -Wundef quiet.
+// so they're only reachable on riscv64 + s390). vocabulary.h also requires the
+// macro of every arch that predicate admits, so the explicit 0 is now the
+// answer to an #error as well as the thing that keeps -Wundef quiet.
 #define MODULES_BELOW_TEXT_START 0
 #define MODULES_END_TO_TEXT_OFFSET 0x80000000ul /* 2 GiB */
 
@@ -270,7 +270,7 @@
 // arch/riscv/include/asm/pgtable.h
 //
 // KERNEL_VIRT_TEXT_DEFAULT names the default _stext virtual address (per the
-// api.h convention "Default _stext virtual address (no KASLR)"). On
+// vocabulary.h convention "Default _stext virtual address (no KASLR)"). On
 // riscv64 that is KERNEL_LINK_ADDR + the head-text offset — NOT
 // KERNEL_LINK_ADDR itself, which is _start (image base). Pinning to
 // KERNEL_LINK_ADDR alone is unsound: the engine's virt_/phys_kaslr_disabled_pin
@@ -279,7 +279,7 @@
 #define KERNEL_VIRT_TEXT_DEFAULT (KERNEL_LINK_ADDR + IMAGE_BASE_OFFSET)
 
 // Phys default. riscv64 is decoupled, and OpenSBI places the image at
-// DRAM + RISCV_PHYS_LOAD_OFFSET. Defined explicitly because api.h would
+// DRAM + RISCV_PHYS_LOAD_OFFSET. Defined explicitly because vocabulary.h would
 // otherwise auto-define KERNEL_PHYS_DEFAULT = PHYS_PLAUSIBLE_MIN +
 // IMAGE_BASE_OFFSET, which (post-rename) would use the head, not the firmware
 // placement. This preserves the prior value exactly (PHYS_PLAUSIBLE_MIN + 2
@@ -290,7 +290,7 @@
 #define KERNEL_PHYS_DEFAULT (PHYS_PLAUSIBLE_MIN + RISCV_PHYS_LOAD_OFFSET)
 
 /* Build-time check: KERNEL_VIRT_TEXT_DEFAULT must include the .head.text
- * offset so it names _stext (per the api.h convention "Default _stext
+ * offset so it names _stext (per the vocabulary.h convention "Default _stext
  * virtual address"), not _start. Defining KERNEL_VIRT_TEXT_DEFAULT as
  * KERNEL_LINK_ADDR alone would pin Q_VIRT_IMAGE_BASE 0x2000 below the
  * actual _stext via the engine's virt_/phys_kaslr_disabled_pin rule, excluding
@@ -369,7 +369,8 @@ static inline unsigned long arch_default_text_base(void) {
 // The /boot artefact is a flat image that starts at _start, and _text follows
 // the head section -- and, on kernels that link them there, the init sections,
 // which run to megabytes. A size measured on the file counts all of that, so it
-// can exceed _end - _text and bounds nothing. See the axis contract in api.h.
+// can exceed _end - _text and bounds nothing. See the axis contract in
+// vocabulary.h.
 // arch/riscv/kernel/vmlinux.lds.S
 #define BOOT_IMAGE_SIZE_FLOORS_FOOTPRINT 0
 

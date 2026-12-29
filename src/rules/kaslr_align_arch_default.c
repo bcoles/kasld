@@ -12,11 +12,11 @@
 // raise it further.
 //
 // Which OP that baseline takes is the architecture's own answer, declared as
-// KASLR_ALIGN_FIXED (see api.h). Where the placement code steps by a constant
-// with no config in it, the arch value is the granularity itself and is stated
-// as one; where a build can choose a coarser step, it is a floor and nothing
-// more. The floor is the default, so an architecture that has not been read
-// says the weaker thing.
+// KASLR_ALIGN_FIXED (see vocabulary.h). Where the placement code steps by a
+// constant with no config in it, the arch value is the granularity itself and
+// is stated as one; where a build can choose a coarser step, it is a floor and
+// nothing more. The floor is the default, so an architecture that has not been
+// read says the weaker thing.
 //
 // Physical alignment is emitted only where physical KASLR exists
 // (KERNEL_PHYS_DEFAULT defined) — matching the orchestrator's _PHYS_KASLR_ALIGN

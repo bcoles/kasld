@@ -49,10 +49,10 @@
 // Spelled as the literal because VIRT_TEXT_PLAUSIBLE_MIN is defined below; the
 // assertion beneath that definition keeps the two from drifting apart.
 // Admissible kernel page sizes on this architecture. PAGE_SIZE_KNOWN_AT_BUILD
-// is derived from the pair in api.h and gates pfn_to_phys(); a page-frame
-// number may only be converted with a compile-time constant where the two
-// edges coincide. Where they differ the runtime SF_PAGE_SIZE observation is
-// the only sound multiplier.
+// is derived from the pair in vocabulary.h and gates pfn_to_phys(); a
+// page-frame number may only be converted with a compile-time constant where
+// the two edges coincide. Where they differ the runtime SF_PAGE_SIZE
+// observation is the only sound multiplier.
 // x86 fixes the base page at 4 KiB; arch/x86 selects
 // HAVE_PAGE_SIZE_4KB and offers no alternative.
 #define PAGE_SIZE_MIN 0x1000ul
@@ -166,7 +166,7 @@ __extension__ _Static_assert(PAGE_OFFSET_MAX == VIRT_TEXT_PLAUSIBLE_MIN,
 // The text window holds the kernel image and the module region and nothing
 // else: the linear map is 64 TiB lower, and vmalloc/vmemmap lower still.
 // Ruling out the module band therefore leaves the image, so a bare address
-// here can be attributed by value. See TEXT_WINDOW_EXCLUSIVE in api.h.
+// here can be attributed by value. See TEXT_WINDOW_EXCLUSIVE in vocabulary.h.
 #define TEXT_WINDOW_EXCLUSIVE 1
 
 // MODULES_VADDR = __START_KERNEL_map + KERNEL_IMAGE_SIZE, and KERNEL_IMAGE_SIZE
@@ -378,7 +378,7 @@ static inline unsigned long arch_default_phys_text_base(void) {
 
 // The /boot artefact is a boot blob, not an ELF, so its on-disk size never
 // exceeds the in-memory footprint and can be read with stat() where the file
-// content is unreadable. See the axis contract in api.h.
+// content is unreadable. See the axis contract in vocabulary.h.
 #define BOOT_IMAGE_SIZE_FLOORS_FOOTPRINT 1
 
 #endif /* KASLD_X86_64_H */

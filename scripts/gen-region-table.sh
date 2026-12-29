@@ -2,7 +2,7 @@
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
 # gen-region-table.sh — render the region vocabulary table in CONTRIBUTING.md
-# from the region list in api.h.
+# from the region list in vocabulary.h.
 #
 #   gen-region-table.sh check   # exit 3, with a diff, if the doc disagrees
 #   gen-region-table.sh write   # rewrite the block in CONTRIBUTING.md
@@ -17,7 +17,8 @@
 # Both the GROUPS and their members come from KASLD_REGION_LIST, so nothing is
 # restated here. The list is written in three banner-delimited families and the
 # table has one row per family, in list order; adding a region means adding a
-# row to the macro, which is where api.h already tells an author to add it.
+# row to the macro, which is where vocabulary.h already tells an author to add
+# it.
 #
 # The only transformation is the banner's parenthetical: the macro says
 # "Physical landmarks (DRAM-resident and MMIO)" and the row says "Physical
@@ -34,7 +35,7 @@
 set -u
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 DOC=$ROOT/CONTRIBUTING.md
-API=$ROOT/src/include/kasld/api.h
+API=$ROOT/src/include/kasld/vocabulary.h
 CMD=scripts/gen-region-table.sh
 
 # shellcheck source=scripts/lib/doc-block.sh
@@ -116,7 +117,7 @@ if [ "$mode" = check ]; then
   if cmp -s "$tmp" "$tmp.want"; then
     exit 0
   fi
-  echo "gen-region-table.sh: the region table in $DOC is not what api.h lists." >&2
+  echo "gen-region-table.sh: the region table in $DOC is not what vocabulary.h lists." >&2
   echo "  Run \`make docs\` to bring it back in step." >&2
   diff -u "$tmp" "$tmp.want" >&2 || :
   exit 3

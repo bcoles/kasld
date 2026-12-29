@@ -113,7 +113,7 @@ int main(void) {
    * module's own base, read from a per-module record — the region is known
    * structurally, not inferred from the address falling in a band. That is
    * what lets module_text_bracket consume it on arches whose band is a wide
-   * multi-layout union (see the provenance note in api.h). */
+   * multi-layout union (see the provenance note in vocabulary.h). */
   kasld_found("lowest leaked module address:  %lx", range.lo);
   kasld_result_sample(KASLD_TYPE_VIRT, REGION_MODULE, range.lo, NULL,
                       CONF_PARSED);

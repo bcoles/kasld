@@ -53,10 +53,10 @@
 // list would then have to be complete for every kernel in scope — which is the
 // obligation that broke riscv64's equivalent.
 // Admissible kernel page sizes on this architecture. PAGE_SIZE_KNOWN_AT_BUILD
-// is derived from the pair in api.h and gates pfn_to_phys(); a page-frame
-// number may only be converted with a compile-time constant where the two
-// edges coincide. Where they differ the runtime SF_PAGE_SIZE observation is
-// the only sound multiplier.
+// is derived from the pair in vocabulary.h and gates pfn_to_phys(); a
+// page-frame number may only be converted with a compile-time constant where
+// the two edges coincide. Where they differ the runtime SF_PAGE_SIZE
+// observation is the only sound multiplier.
 // arm64 admits 4, 16 and 64 KiB pages
 // (ARM64_4K_PAGES / ARM64_16K_PAGES / ARM64_64K_PAGES in arch/arm64/Kconfig).
 #define PAGE_SIZE_MIN 0x1000ul
@@ -270,8 +270,8 @@ static inline int arm64_modern_layout_proven(unsigned long witness,
 // https://elixir.bootlin.com/linux/v6.6/source/arch/arm64/kernel/kaslr.c#L128
 //
 // Only REGION_MODULE (structurally-known module addresses) may feed this — see
-// the module-region provenance note in api.h. The MODULES_START/END union
-// below overlaps the VA_BITS=48 direct map, so a range-classified pointer
+// the module-region provenance note in vocabulary.h. The MODULES_START/END
+// union below overlaps the VA_BITS=48 direct map, so a range-classified pointer
 // would bracket _text around the wrong region entirely.
 #define MODULES_BRACKET_TEXT 0x80000000ul // SZ_2G
 
@@ -441,7 +441,7 @@ static inline int arm64_modern_layout_proven(unsigned long witness,
  * There is deliberately no arch_default_text_base() here. That hook returns a
  * single compile-time constant, which on arm64 can only be the VA_BITS_MIN=48
  * KIMAGE_VADDR — the very answer this arch opted out of, wrong for VA_BITS
- * 39/42/47. api.h's stub stands in and nothing calls it. */
+ * 39/42/47. vocabulary.h's stub stands in and nothing calls it. */
 #define KASLR_DISABLED_PINS_VIRT_TEXT 0
 
 // KASLR randomization window (v4.6+):
@@ -550,7 +550,7 @@ static inline int arm64_modern_layout_proven(unsigned long witness,
 
 // The /boot artefact is a boot blob, not an ELF, so its on-disk size never
 // exceeds the in-memory footprint and can be read with stat() where the file
-// content is unreadable. See the axis contract in api.h.
+// content is unreadable. See the axis contract in vocabulary.h.
 #define BOOT_IMAGE_SIZE_FLOORS_FOOTPRINT 1
 
 #endif /* KASLD_ARM64_H */

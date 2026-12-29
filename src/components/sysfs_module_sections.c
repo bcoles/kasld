@@ -178,7 +178,7 @@ int main(void) {
   /* REGION_MODULE, not REGION_MODULE_BAND: these are section addresses read
    * from a named module's own sysfs directory, so the region is known
    * structurally rather than inferred from the address falling in a band —
-   * the provenance module_text_bracket requires (see api.h). */
+   * the provenance module_text_bracket requires (see vocabulary.h). */
   kasld_found("lowest leaked module text address:  %lx", scan.lo);
   if (scan.hi != scan.lo) {
     kasld_found("highest leaked module text address: %lx", scan.hi);

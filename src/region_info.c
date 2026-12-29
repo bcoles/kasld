@@ -2,12 +2,12 @@
 //
 // region_info[] — per-region wire name, render section, and VAS-bound
 // resolver. Generated from the KASLD_REGION_LIST X-macro in
-// kasld/api.h so the enum, wire table, and this descriptor table all stay
-// in sync from a single source row. Also `layout`, the address-space constants
-// of the architecture this binary was built for.
+// kasld/vocabulary.h so the enum, wire table, and this descriptor table all
+// stay in sync from a single source row. Also `layout`, the address-space
+// constants of the architecture this binary was built for.
 //
-// Adding a region: edit the X-list in kasld/api.h. Don't add entries here.
-// Per-region VAS rules live in the VAS_*_STATIC / VAS_*_DERIVE pairs
+// Adding a region: edit the X-list in kasld/vocabulary.h. Don't add entries
+// here. Per-region VAS rules live in the VAS_*_STATIC / VAS_*_DERIVE pairs
 // below; if a region needs a brand-new VAS shape, add a new pair and a
 // matching `kind` token to its X-list row.
 // ---
@@ -74,7 +74,7 @@ derive_vas_module_region_coupled(const struct kasld_module_band *mods,
 /* K_PAGEOFFSET: PAGE_OFFSET itself, validated against the compile-time
  * KERNEL_VAS window to avoid the circular dependency with runtime
  * inference. (Bare `PAGE_OFFSET` as the kind token would collide with
- * the arch-header macro — see api.h note on the K_ prefix.) */
+ * the arch-header macro — see vocabulary.h note on the K_ prefix.) */
 #define VAS_K_PAGEOFFSET_STATIC {0, 0}
 #define VAS_K_PAGEOFFSET_DERIVE derive_vas_page_offset
 

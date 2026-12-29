@@ -2,26 +2,27 @@
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
 # check-arch-axes — every axis an `arch/<arch>.h` must define is documented,
-# and every axis documented as mandatory is really one `api.h` refuses to
+# and every axis documented as mandatory is really one `vocabulary.h` refuses to
 # compile without
 #
 # -- end of published summary (docs/testing.md) --
 #
-# api.h refuses to compile an arch/<arch>.h that omits any of these, so the
-# contract is already enforced against the seventeen headers in the tree. What
-# nothing enforced is that a porter can find out what the axes MEAN: the set had
-# grown to ten while the published documentation described two of them, and the
-# eleventh would have arrived just as invisibly. A compile error naming a macro
-# tells an author that it is required, not what answering 0 rather than 1
-# licenses the engine to do.
+# vocabulary.h refuses to compile an arch/<arch>.h that omits any of these, so
+# the contract is already enforced against the seventeen headers in the tree.
+# What nothing enforced is that a porter can find out what the axes MEAN: the
+# set had grown to ten while the published documentation described two of them,
+# and the eleventh would have arrived just as invisibly. A compile error naming
+# a macro tells an author that it is required, not what answering 0 rather than
+# 1 licenses the engine to do.
 #
 # Parity runs both ways, as in check-env-docs. An undocumented axis is a porter
 # guessing; a documented one that is no longer mandatory is a table describing a
 # contract that has moved.
 #
-# The mandatory set is read from api.h as the macros guarded by an #ifndef whose
-# body is an #error -- the encoding of "the arch header must define this". The
-# include guard matches that shape too and is excluded by name.
+# The mandatory set is read from vocabulary.h as the macros guarded by an
+# #ifndef whose body is an #error -- the encoding of "the arch header must
+# define this". The include guard matches that shape too and is excluded by
+# name.
 #
 # Pure text, so it needs no build.
 # ---
@@ -29,7 +30,7 @@
 
 set -u
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-API="$ROOT/src/include/kasld/api.h"
+API="$ROOT/src/include/kasld/vocabulary.h"
 DOC="$ROOT/CONTRIBUTING.md"
 
 if [ -t 1 ] || [ -n "${KASLD_COLOR:-}" ]; then
@@ -46,16 +47,16 @@ fail=0
 [ -f "$API" ] || { printf '%scheck-arch-axes: FAIL%s (missing %s)\n' "$RED" "$RESET" "$API"; exit 1; }
 [ -f "$DOC" ] || { printf '%scheck-arch-axes: FAIL%s (missing %s)\n' "$RED" "$RESET" "$DOC"; exit 1; }
 
-# Mandatory: `#ifndef X` whose block contains an `#error`. KASLD_API_H is the
-# file's own include guard, which has the same shape and is not an axis.
+# Mandatory: `#ifndef X` whose block contains an `#error`. KASLD_VOCABULARY_H is
+# the file's own include guard, which has the same shape and is not an axis.
 required=$(awk '
   /^#ifndef [A-Za-z_][A-Za-z0-9_]*/ { m = $2; next }
-  /^#error/ { if (m != "" && m != "KASLD_API_H") print m; m = "" }
+  /^#error/ { if (m != "" && m != "KASLD_VOCABULARY_H") print m; m = "" }
   /^#endif/ { m = "" }
 ' "$API" | sort -u)
 
 [ -n "$required" ] || {
-  printf '%scheck-arch-axes: FAIL%s (no mandatory axes found in api.h -- has the #ifndef/#error idiom changed?)\n' \
+  printf '%scheck-arch-axes: FAIL%s (no mandatory axes found in vocabulary.h -- has the #ifndef/#error idiom changed?)\n' \
     "$RED" "$RESET"
   exit 1
 }
@@ -82,13 +83,13 @@ done
 
 for a in $documented; do
   printf '%s\n' "$required" | grep -qx "$a" || {
-    printf '%s  documented as a mandatory axis but api.h does not require it%s: %s\n' "$RED" "$RESET" "$a"
+    printf '%s  documented as a mandatory axis but vocabulary.h does not require it%s: %s\n' "$RED" "$RESET" "$a"
     fail=1
   }
 done
 
 if [ "$fail" -eq 0 ]; then
-  printf '%scheck-arch-axes: OK%s (%d mandatory axes, api.h and CONTRIBUTING agree)\n' \
+  printf '%scheck-arch-axes: OK%s (%d mandatory axes, vocabulary.h and CONTRIBUTING agree)\n' \
     "$GREEN" "$RESET" "$n_req"
 else
   printf '%scheck-arch-axes: FAIL%s\n' "$RED" "$RESET"

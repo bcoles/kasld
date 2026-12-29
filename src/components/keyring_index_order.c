@@ -138,8 +138,8 @@ typedef int32_t key_serial_t;
  * kernfs_ns_hash.c. Both offsets are needed: the gap between the two symbols is
  * not constant across builds, so one offset plus a delta will not do. A zero
  * key_type_off marks an absent row. Rows are split into per-arch #if blocks
- * (the api.h arch dispatch), so each cross-compiled binary carries only its own
- * arch's table. */
+ * (the vocabulary.h arch dispatch), so each cross-compiled binary carries only
+ * its own arch's table. */
 struct kernel_info {
   uint64_t uname_hash;
   uint32_t key_type_off;       /* &key_type_user - _text; 0 = absent */

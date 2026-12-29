@@ -29,10 +29,10 @@
 // `if PPC64` as a hex with no prompt, so it cannot be configured.
 #define PAGE_OFFSET_CANDIDATES {0xc000000000000000ul}
 // Admissible kernel page sizes on this architecture. PAGE_SIZE_KNOWN_AT_BUILD
-// is derived from the pair in api.h and gates pfn_to_phys(); a page-frame
-// number may only be converted with a compile-time constant where the two
-// edges coincide. Where they differ the runtime SF_PAGE_SIZE observation is
-// the only sound multiplier.
+// is derived from the pair in vocabulary.h and gates pfn_to_phys(); a
+// page-frame number may only be converted with a compile-time constant where
+// the two edges coincide. Where they differ the runtime SF_PAGE_SIZE
+// observation is the only sound multiplier.
 // 64-bit powerpc (Book3S) admits 4 and 64 KiB pages
 // (PPC_4K_PAGES / PPC_64K_PAGES gated on PPC_BOOK3S_64, arch/powerpc/Kconfig).
 #define PAGE_SIZE_MIN 0x1000ul
@@ -48,7 +48,7 @@
 // offset within the linear map.
 // (The bitwise OR form of phys_to_virt used in kernel headers — equivalent to
 // addition when the bit ranges don't overlap — is subsumed by the canonical
-// (p - PHYS_OFFSET + PAGE_OFFSET) form in api.h.)
+// (p - PHYS_OFFSET + PAGE_OFFSET) form in vocabulary.h.)
 // LINEAR_MAP_ANCHOR: MEMORY_START is 0UL unconditionally on PPC64, so
 // physical 0 maps to the linear-map base and the compile-time PHYS_OFFSET
 // is the anchor.

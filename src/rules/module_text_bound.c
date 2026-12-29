@@ -99,7 +99,7 @@ int rule_module_text_bound(const struct evidence_set *ev,
      * address raises the C_LOWER_BOUND above the true _text and carves truth
      * out of the guaranteed window. Requiring structural provenance removes
      * the whole class, rather than relying on every emitter to filter -- see
-     * the region note in api.h. */
+     * the region note in vocabulary.h. */
     if (o->region != REGION_MODULE)
       continue;
     unsigned long a = obs_anchor(o);

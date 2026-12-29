@@ -13,10 +13,10 @@
 #ifndef KASLD_INTERNAL_H
 #define KASLD_INTERNAL_H
 
-#include "api.h"
 #include "constraint.h" /* struct constraint_fact_record enums */
 #include "origin_set.h" /* MAX_COMPONENTS, which components stated a record */
 #include "regions.h" /* canonical is_phys_dram_region / is_kernel_image_region */
+#include "vocabulary.h"
 
 #include <limits.h>
 #include <stddef.h>
@@ -51,7 +51,8 @@
  * Constants
  * =========================================================================
  */
-/* NAME_LEN / ORIGIN_LEN are the wire-field widths, defined once in api.h. */
+/* NAME_LEN / ORIGIN_LEN are the wire-field widths, defined once in
+ * vocabulary.h. */
 /* Captured-stdout lines are kept only for --verbose / --json output. The log
  * is grown geometrically on demand from this initial capacity; there is no
  * hard cap (the previous fixed cap of 64 silently truncated noisy components).
@@ -261,9 +262,8 @@ int conf_weight(enum kasld_confidence c);
 /* =========================================================================
  * Component metadata, logs, outcomes.
  *
- * KASLD_EXIT_UNAVAILABLE / KASLD_EXIT_NOPERM are defined in api.h (the
- * component-side ABI surface) and reach this header via the api.h include
- * above.
+ * KASLD_EXIT_UNAVAILABLE / KASLD_EXIT_NOPERM are defined in vocabulary.h, which
+ * both sides of the component boundary include.
  * ========================================================================= */
 
 enum component_outcome {

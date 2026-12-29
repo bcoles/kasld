@@ -275,8 +275,8 @@ static inline int evidence_lowest_dram_base(const struct evidence_set *ev,
 
 /* evidence_linear_map_anchor — the physical address the linear map sends to
  * PAGE_OFFSET, from wherever this architecture keeps it (LINEAR_MAP_ANCHOR in
- * api.h). Returns 1 and sets *out when it is available, 0 when the caller must
- * decline.
+ * vocabulary.h). Returns 1 and sets *out when it is available, 0 when the
+ * caller must decline.
  *
  * The one sanctioned way for a rule to convert between a direct-map virtual
  * address and a physical one. Where RAM begins is not a substitute. x86_32 maps

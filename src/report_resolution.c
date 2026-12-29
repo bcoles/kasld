@@ -17,6 +17,7 @@
 #include "include/kasld/regions.h"
 #include "include/kasld/report_components.h"
 #include "include/kasld/section_query.h"
+#include "include/kasld/sysroot.h"
 
 #include <string.h>
 

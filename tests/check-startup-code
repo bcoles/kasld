@@ -1,0 +1,91 @@
+#!/bin/sh
+# This file is part of KASLD - https://github.com/bcoles/kasld
+#
+# check-startup-code — `kasld` and every standalone component hold exactly one
+# copy of the code that runs before `main()`, which drops the caller's `KASLD_*`
+# settings where the exec gained privilege
+#
+# -- end of published summary (docs/testing.md) --
+#
+# kasld/startup.h defines two constructors. One puts stdout in line order. The
+# other removes the KASLD_* variables from the environment of a set-uid, set-gid
+# or file-capability binary, because they name programs that kasld runs and
+# files that it reads.
+#
+# A program without them works the same in every test, since no test runs a
+# binary that gains privilege: the protection can be lost with nothing to show
+# for it. More than one copy means that the header has reached files that are
+# not programs, where the calls it makes hide the same calls made by the file
+# itself.
+#
+# Counted in the built binaries rather than in the sources, because what matters
+# is what each program carries. Both functions are static and nothing calls
+# them, so the compiler keeps one only while it is a constructor.
+#
+# Usage: tests/check-startup-code [builddir]   (also run by `make lint`)
+# Env:   CC (names the build directory)
+# ---
+# <bcoles@gmail.com>
+
+set -u
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+# shellcheck source=tests/lib/guard-output.sh
+. "$ROOT/tests/lib/guard-output.sh"
+# shellcheck source=tests/lib/host-build.sh
+. "$ROOT/tests/lib/host-build.sh"
+
+command -v readelf >/dev/null 2>&1 || {
+  guard_skip "no readelf"
+  exit 0
+}
+
+if [ "$#" -gt 0 ]; then
+  BUILD=$1
+else
+  triple=$(build_triple) || triple=
+  [ -n "$triple" ] || triple=$(host_triple) || triple=
+  BUILD=$ROOT/build/$triple
+fi
+[ -f "$BUILD/kasld" ] || {
+  guard_skip "no build under ${BUILD#"$ROOT"/} — run make first"
+  exit 0
+}
+
+# An empty file under components/ stands for a component that this architecture
+# does not build.
+set -- "$BUILD/kasld"
+for f in "$BUILD"/components/*; do
+  if [ -f "$f" ] && [ -s "$f" ]; then
+    set -- "$@" "$f"
+  fi
+done
+
+checked=0; stripped=0; bad=0
+for f in "$@"; do
+  # A count of each, or "-" for a binary whose symbols were removed.
+  counts=$(readelf -s -W "$f" 2>/dev/null | awk '
+    $4 == "FUNC" && $7 != "UND" { any = 1; n[$8]++ }
+    END {
+      if (!any) { print "-"; exit }
+      print n["kasld_init_buffering"] + 0, n["kasld_drop_inherited_env"] + 0
+    }')
+  case $counts in
+  "1 1") checked=$((checked + 1)) ;;
+  -) stripped=$((stripped + 1)) ;;
+  *)
+    printf '  %s has %s of kasld_init_buffering and %s of kasld_drop_inherited_env\n' \
+      "${f#"$ROOT"/}" "${counts% *}" "${counts#* }" >&2
+    bad=$((bad + 1))
+    ;;
+  esac
+done
+
+if [ "$bad" -gt 0 ]; then
+  guard_fail "each program has one copy of both: src/orchestrator.c includes kasld/startup.h for kasld, and kasld/api.h does for a component built on its own"
+  exit 1
+fi
+if [ "$checked" -eq 0 ]; then
+  guard_skip "all $stripped binaries are stripped"
+  exit 0
+fi
+guard_ok "$checked programs run the start-up code once each"

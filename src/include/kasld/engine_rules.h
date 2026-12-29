@@ -382,8 +382,8 @@ kasld_link_base_from_vmalloc(const struct evidence_set *ev, unsigned long base,
 
 /* The address the running kernel's _text was linked at, on the axis `q` names
  * (Q_VIRT_IMAGE_BASE or Q_PHYS_IMAGE_BASE), from wherever this architecture
- * keeps it (IMAGE_LINK_BASE in api.h). Returns 1 and sets *out, and *conf to
- * how well it is known; returns 0 where a caller must decline.
+ * keeps it (IMAGE_LINK_BASE in vocabulary.h). Returns 1 and sets *out, and
+ * *conf to how well it is known; returns 0 where a caller must decline.
  *
  * `base` is the image base this run settled on for the same axis, or 0 where it
  * has none. It is evidence about which build the target is, on an architecture

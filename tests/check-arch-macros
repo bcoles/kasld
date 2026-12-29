@@ -20,12 +20,12 @@
 # and nothing catches it, because the tests read the same declaration the code
 # does and assert whatever it says.
 #
-# COMPLEMENTS the retired-spelling #errors in api.h rather than duplicating
-# them. Those name one known-old macro and fail the BUILD of an arch still
-# declaring it, with a message saying what to write instead. This catches the
-# names no such #error lists -- above all misspellings, which by definition are
-# on no list. A name already covered by one of those #errors is referenced by
-# its own #ifdef, so it reads as used here; that is correct, since the build
+# COMPLEMENTS the retired-spelling #errors in vocabulary.h rather than
+# duplicating them. Those name one known-old macro and fail the BUILD of an arch
+# still declaring it, with a message saying what to write instead. This catches
+# the names no such #error lists -- above all misspellings, which by definition
+# are on no list. A name already covered by one of those #errors is referenced
+# by its own #ifdef, so it reads as used here; that is correct, since the build
 # already stops it.
 #
 # A reference is any mention outside the defining `#define NAME` text, on a line

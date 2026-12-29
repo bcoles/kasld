@@ -37,7 +37,7 @@
 // IMPORTANT: the KERNEL_TEXT / KERNEL_IMAGE check uses
 // VIRT_TEXT_PLAUSIBLE_MIN/MAX (the validation range across all in-scope
 // kernel-version layouts), NOT a per-formula KASLR-window subset — same role
-// distinction as the parallel x86_64 / arm64 rules; see api.h MODULES_*
+// distinction as the parallel x86_64 / arm64 rules; see vocabulary.h MODULES_*
 // validation-union contract for the underlying pattern.
 //
 // riscv64 only; inert elsewhere. Defensive insurance against a mistagged

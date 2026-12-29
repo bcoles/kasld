@@ -10,7 +10,7 @@
 // iff top contains the true value (validated per-arch; see tests).
 //
 // This header has no dependency on the orchestrator internals — only the
-// public confidence/region enums in api.h — so the estimate core can be
+// public confidence/region enums in vocabulary.h — so the estimate core can be
 // built and tested standalone.
 // ---
 // <bcoles@gmail.com>
@@ -18,7 +18,7 @@
 #ifndef KASLD_QUANTITY_H
 #define KASLD_QUANTITY_H
 
-#include "api.h"
+#include "vocabulary.h"
 
 /* The unknowns the engine resolves. Closed enum; Q__COUNT sizes the tables. */
 enum kasld_quantity {
@@ -37,9 +37,9 @@ enum kasld_quantity {
 };
 
 /* Q_* <-> wire token, single source of truth for both directions. Header-only
- * (like kasld_scalar_fact_wire_table in api.h) so a component's emit side and
- * the orchestrator's parse side share one mapping without linking quantities.c
- * — the tokens match the human `name` field in that table. */
+ * (like kasld_scalar_fact_wire_table in vocabulary.h) so a component's emit
+ * side and the orchestrator's parse side share one mapping without linking
+ * quantities.c — the tokens match the human `name` field in that table. */
 static const char *const kasld_quantity_wire_table[Q__COUNT] = {
     [Q_VIRT_IMAGE_BASE] = "virt_image_base",
     [Q_PHYS_IMAGE_BASE] = "phys_image_base",

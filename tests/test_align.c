@@ -1,6 +1,6 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Unit tests for the text-base floor helper (api.h):
+// Unit tests for the text-base floor helper (vocabulary.h):
 //   kasld_floor_aligned_suboffset() / kasld_floor_text_base()
 //
 // The helper turns a leaked *interior* virtual text pointer (text_base <= addr)
@@ -19,7 +19,7 @@
 // ---
 // <bcoles@gmail.com>
 
-#include "include/kasld/api.h"
+#include "include/kasld/vocabulary.h"
 #include "test_harness.h"
 
 #include <assert.h>

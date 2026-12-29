@@ -4,7 +4,7 @@
 # check-doc-identifiers — documentation names things that exist, and names all
 # of them: project identifiers cited in backticks resolve somewhere in the tree,
 # every documented `KASLD_META` key is read by the code, and the region
-# vocabulary is the one `api.h` defines
+# vocabulary is the one `vocabulary.h` defines
 #
 # -- end of published summary (docs/testing.md) --
 #

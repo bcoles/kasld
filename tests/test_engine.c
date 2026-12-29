@@ -254,7 +254,7 @@ static void test_image_base_grid_align_sound(void) {
 /* SOUNDNESS: the snap must not exclude a base the ARCHITECTURE admits, as
  * distinct from one the default config produces.
  *
- * The grid the rule snaps to is IMAGE_ALIGN, which api.h defines as the
+ * The grid the rule snaps to is IMAGE_ALIGN, which vocabulary.h defines as the
  * alignment _text is guaranteed to have. Guaranteed means over every config the
  * architecture admits, not the one it defaults to: where a kernel may be built
  * with a finer placement granularity, _text sits off the assumed grid and
@@ -3057,7 +3057,7 @@ static void test_wire_tables_complete(void) {
     TH_CHECK(kasld_constraint_op_from_wire(w, &back) &&
              back == (enum constraint_op)op);
   }
-  /* The scalar-fact table in api.h, on the same terms. */
+  /* The scalar-fact table in vocabulary.h, on the same terms. */
   for (int f = SF_NONE + 1; f < SF__COUNT; f++) {
     const char *w = kasld_scalar_fact_wire((enum kasld_scalar_fact)f);
     TH_CHECK(w != NULL);

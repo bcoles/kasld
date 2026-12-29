@@ -64,6 +64,10 @@
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "../src/render/text.c"
 #pragma GCC diagnostic pop
+/* A component's side of the wire: the records these tests parse are printed by
+ * the functions a component calls. */
+#include "include/kasld/api.h"
+
 #include "test_harness.h"
 #include "test_orch_common.h"
 #include "test_po_access.h"
@@ -2115,7 +2119,8 @@ static void test_region_info_table_completeness(void) {
     TH_CHECK(region_info[i].wire_name != NULL);
     TH_CHECK(region_info[i].wire_name[0] != '\0');
     TH_CHECK(region_info[i].section_name != NULL);
-    /* wire_name in region_info must match the wire-token table in api.h. */
+    /* wire_name in region_info must match the wire-token table in vocabulary.h.
+     * */
     TH_CHECK(strcmp(region_info[i].wire_name, kasld_region_wire_table[i]) == 0);
   }
 }

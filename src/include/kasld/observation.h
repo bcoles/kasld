@@ -11,7 +11,7 @@
 // what an address implies follows from the address, its region and its
 // confidence, never from who reported it.
 //
-// Depends only on api.h and origin_set.h, so the evidence layer builds
+// Depends only on vocabulary.h and origin_set.h, so the evidence layer builds
 // standalone. The set-mask bits and NAME_LEN are #ifndef-guarded against
 // redefinition by internal.h.
 // ---
@@ -20,9 +20,9 @@
 #ifndef KASLD_OBSERVATION_H
 #define KASLD_OBSERVATION_H
 
-#include "api.h"        /* NAME_LEN wire-field width */
 #include "constraint.h" /* enum kasld_quantity, enum constraint_op (OBS_CONSTRAINT) */
 #include "origin_set.h"
+#include "vocabulary.h" /* NAME_LEN wire-field width */
 
 #include <stdint.h>
 
@@ -65,8 +65,9 @@ enum obs_value_kind {
   OBS_CONSTRAINT,  /* c_quantity + c_op + scalar_value (reused as the value) */
 };
 
-/* enum kasld_scalar_fact + its wire table live in api.h (the component-facing
- * contract; api.h is included above), so a component can emit scalar facts. */
+/* enum kasld_scalar_fact + its wire table live in vocabulary.h (the
+ * component-facing contract; vocabulary.h is included above), so a component
+ * can emit scalar facts. */
 
 struct observation {
   uint32_t id; /* monotonic, assigned by evidence_add() */

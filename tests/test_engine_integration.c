@@ -2934,8 +2934,8 @@ static void test_full_engine_property_s390(void) {
 
 /* The coupled projection the x86_32 property fixtures need.
  *
- * api.h exposes phys_to_directmap_virt() only where the linear-map base is
- * known at build time, and x86_32's is a VMSPLIT choice, so the macro is
+ * vocabulary.h exposes phys_to_directmap_virt() only where the linear-map base
+ * is known at build time, and x86_32's is a VMSPLIT choice, so the macro is
  * deliberately absent there. These fixtures are not analysing a target: they
  * CONSTRUCT a synthetic kernel and pin its page offset themselves (see the
  * REGION_PAGE_OFFSET landmark each adds). Projecting through that same chosen

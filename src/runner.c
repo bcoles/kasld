@@ -17,6 +17,7 @@
 #include "include/kasld/outcome.h"
 #include "include/kasld/progress.h"
 #include "include/kasld/self_exec.h"
+#include "include/kasld/sysroot.h"
 
 #include <errno.h>
 #include <fcntl.h>

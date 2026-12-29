@@ -12,7 +12,7 @@
 # separation is the point -- nothing here elevates the analysis, so the
 # KASLD_* environment (see kasld(1) ENVIRONMENT) is never read at root.
 #
-# Wire format (see src/include/kasld/api.h):
+# Wire format (see src/include/kasld/vocabulary.h):
 #   <type> <region>[:<name>] pos=<pos> conf=<conf> \
 #       [lo=<hex>] [hi=<hex>|sz=<hex>] [sample=<hex>]
 #
@@ -831,7 +831,7 @@ printf '%s\n' "$tagged_lines" | while IFS= read -r line; do
 
   # Split region[:name] on the FIRST colon only — names can contain `:`
   # (e.g. PCI BDF "0000:00:14.0"). The parser convention is documented in
-  # src/include/kasld/api.h.
+  # src/include/kasld/vocabulary.h.
   region=${region_name%%:*}
   case "$region_name" in
     *:*) name=${region_name#*:} ;;

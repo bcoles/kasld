@@ -1,7 +1,7 @@
 // libFuzzer harness for capture_result() — the tagged-line
 // parser that consumes attacker-influenced bytes from component stdout.
 //
-// Wire format reference (see src/include/kasld/api.h):
+// Wire format reference (see src/include/kasld/vocabulary.h):
 //   <P|V> <region>[:<name>] pos=<pos> conf=<conf> [lo=<hex>]
 //   [hi=<hex>|sz=<hex>]
 //     [sample=<hex>]

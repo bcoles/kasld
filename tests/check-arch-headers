@@ -2,22 +2,22 @@
 # This file is part of KASLD - https://github.com/bcoles/kasld
 #
 # check-arch-headers — every contract `arch/<arch>.h` defines every mandatory
-# axis, on any host. `api.h` enforces this at build time, so it only reaches
-# architectures whose toolchain is installed — an incomplete header for an
-# absent target leaves `make`, `make test` and `make lint` green. Each header
+# axis, on any host. `vocabulary.h` enforces this at build time, so it only
+# reaches architectures whose toolchain is installed — an incomplete header for
+# an absent target leaves `make`, `make test` and `make lint` green. Each header
 # is instead put through the preprocessor here, standalone and with no cross
-# toolchain, and asked the same question `api.h` asks. Refusal stubs are told
-# apart by the nesting depth of their `#error`: a stub's is unconditional,
+# toolchain, and asked the same question `vocabulary.h` asks. Refusal stubs are
+# told apart by the nesting depth of their `#error`: a stub's is unconditional,
 # while `arm64.h`'s module-band relation assertions sit a level deeper and must
 # still be checked
 #
 # -- end of published summary (docs/testing.md) --
 #
-# api.h already refuses to compile an arch header that omits one. But it refuses
-# at BUILD time, and a header is only built when its toolchain is present:
-# `make cross` skips absent targets deliberately, so the axes are enforced
-# against however many architectures the host can build, not against the
-# seventeen headers in the tree. Deleting TEXT_TRACKS_DIRECTMAP from s390.h
+# vocabulary.h already refuses to compile an arch header that omits one. But it
+# refuses at BUILD time, and a header is only built when its toolchain is
+# present: `make cross` skips absent targets deliberately, so the axes are
+# enforced against however many architectures the host can build, not against
+# the seventeen headers in the tree. Deleting TEXT_TRACKS_DIRECTMAP from s390.h
 # leaves `make`, `make test` and `make lint` all green on an x86_64 host; only a
 # cross build for s390x objects. A porter's header can therefore be incomplete
 # in a way every check reports as fine.
@@ -25,17 +25,17 @@
 # So each header is put through the preprocessor here, on this host, with no
 # cross toolchain: the arch headers are essentially #define blocks and compile
 # standalone. A throwaway translation unit includes one and then asserts each
-# mandatory axis with #ifndef/#error, which is the same question api.h asks —
-# asked seventeen times instead of once per built target.
+# mandatory axis with #ifndef/#error, which is the same question vocabulary.h
+# asks — asked seventeen times instead of once per built target.
 #
 # The preprocessor answers it rather than a text scan because an axis may be
 # defined inside an #if/#else, or through another macro. grep approximates that;
 # cpp decides it.
 #
-# The mandatory set is derived from api.h exactly as check-arch-axes derives it
-# — an `#ifndef X` whose block holds an `#error` — so the two guards cannot
-# disagree about what "mandatory" means, and a tenth axis is picked up by both
-# without editing either.
+# The mandatory set is derived from vocabulary.h exactly as check-arch-axes
+# derives it — an `#ifndef X` whose block holds an `#error` — so the two guards
+# cannot disagree about what "mandatory" means, and a tenth axis is picked up by
+# both without editing either.
 #
 # Contract headers are told from refusal stubs by the NESTING DEPTH of their
 # #error. A stub's fires unconditionally, directly inside the include guard; the
@@ -58,7 +58,7 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 . "$ROOT/tests/lib/arch-classify.sh"
 
 CC=${CC:-cc}
-API=$ROOT/src/include/kasld/api.h
+API=$ROOT/src/include/kasld/vocabulary.h
 ARCH=$ROOT/src/include/kasld/arch
 
 if [ -t 1 ] || [ -n "${KASLD_COLOR:-}" ]; then
@@ -86,18 +86,19 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
 fail=0
 note() { printf '  %s\n' "$1" >&2; fail=1; }
 
-# The mandatory axes: `#ifndef X` whose block holds an `#error`. KASLD_API_H is
-# the file's own include guard and has the same shape. Clearing at #endif is
-# what separates mandatory from optional: an axis api.h supplies a default for
-# is `#ifndef X / #define X <default> / #endif`, and without the reset its name
-# would still be current when a later, unrelated #error is read.
+# The mandatory axes: `#ifndef X` whose block holds an `#error`.
+# KASLD_VOCABULARY_H is the file's own include guard and has the same shape.
+# Clearing at #endif is what separates mandatory from optional: an axis
+# vocabulary.h supplies a default for is `#ifndef X / #define X <default> /
+# #endif`, and without the reset its name would still be current when a later,
+# unrelated #error is read.
 axes=$(awk '
   /^#ifndef [A-Za-z_][A-Za-z0-9_]*/ { m = $2; next }
-  /^#error/ { if (m != "" && m != "KASLD_API_H") print m; m = "" }
+  /^#error/ { if (m != "" && m != "KASLD_VOCABULARY_H") print m; m = "" }
   /^#endif/ { m = "" }
 ' "$API" | sort -u)
 [ -n "$axes" ] || {
-  printf '%scheck-arch-headers: FAIL%s (no mandatory axes found in api.h — has the #ifndef/#error shape changed?)\n' \
+  printf '%scheck-arch-headers: FAIL%s (no mandatory axes found in vocabulary.h — has the #ifndef/#error shape changed?)\n' \
     "$RED" "$RESET" >&2
   exit 1
 }

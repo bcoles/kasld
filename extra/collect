@@ -96,7 +96,7 @@ done
 
 # ---------------------------------------------------------------------------
 # Arch normalization: map `uname -m` onto kasld's arch identifiers (mirrors
-# the dispatch in src/include/kasld/api.h).
+# the dispatch in src/include/kasld/vocabulary.h).
 # ---------------------------------------------------------------------------
 canonical_arch() {
   m=$1

@@ -92,7 +92,7 @@
  * so 101 sweeps costs ~300 ms — negligible against the 30 s timeout. */
 #define DATABOUNCE_SWEEPS 101
 
-/* Scan window: uses api.h defines (VIRT_TEXT_PLAUSIBLE_MIN,
+/* Scan window: uses vocabulary.h defines (VIRT_TEXT_PLAUSIBLE_MIN,
  * VIRT_TEXT_PLAUSIBLE_MAX). */
 #define SCAN_STEP (KASLR_VIRT_ALIGN)
 #define SCAN_SLOTS                                                             \

@@ -6,7 +6,7 @@
 // Components are the ones linked into this binary. KASLD_COMPONENT_DIR names a
 // directory of component executables to run instead of them.
 //
-// Tagged line format (full spec: src/include/kasld/api.h):
+// Tagged line format (full spec: src/include/kasld/vocabulary.h):
 //   <type> <region>[:<name>] pos=<pos> conf=<conf>
 //       [lo=<hex>] [hi=<hex>|sz=<hex>] [sample=<hex>]
 //
@@ -36,6 +36,8 @@
 #include "include/kasld/report_resolution.h"
 #include "include/kasld/resolve.h"
 #include "include/kasld/runner.h"
+#include "include/kasld/startup.h"
+#include "include/kasld/sysroot.h"
 
 #include <errno.h>
 #include <langinfo.h>
@@ -135,11 +137,11 @@ void seed_arch_kaslr_facts(void) {
    *
    * Emitting the facts is not pinning. Whether a KASLR-off fact fixes the text
    * base is KASLR_DISABLED_PINS_VIRT_TEXT / KASLR_DISABLED_PINS_PHYS, which
-   * default to 0 and are raised per arch with the rationale beside them; api.h
-   * states the contract and what obliges an arch to stay at the default. An
-   * arch at the default gets the renderer's "KASLR not supported" banner and
-   * default-addr line while the engine refuses to pin; an arch that raises one
-   * pins through the same rule path a runtime detector uses.
+   * default to 0 and are raised per arch with the rationale beside them;
+   * vocabulary.h states the contract and what obliges an arch to stay at the
+   * default. An arch at the default gets the renderer's "KASLR not supported"
+   * banner and default-addr line while the engine refuses to pin; an arch that
+   * raises one pins through the same rule path a runtime detector uses.
    *
    * The pair is a single claim -- a virt disable without its phys partner says
    * something else -- so both slots are taken together or neither is.

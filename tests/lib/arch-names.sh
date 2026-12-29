@@ -5,8 +5,8 @@
 #
 # KASLD names an architecture one way: the arch header's basename, which is also
 # the fixture directory, also the arch column of the cross matrix, and also
-# KASLD_ARCH_NAME, which api.h defines beside the #if arm that selects the
-# header and owns as the single source of truth. x86_32 rather than i686,
+# KASLD_ARCH_NAME, which vocabulary.h defines beside the #if arm that selects
+# the header and owns as the single source of truth. x86_32 rather than i686,
 # arm64 rather than aarch64, ppc64 rather than powerpc64le.
 #
 # Everything else spells architectures differently. `uname -m` says ppc64le and

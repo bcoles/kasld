@@ -17,10 +17,6 @@
 # function counts. Which of kasld's own symbols a rule may use is
 # check-layers's question and is not asked again here.
 #
-# WHAT THIS CANNOT SEE. The shared headers put a constructor in every object, so
-# the libc symbols that all rule objects refer to are taken to be the headers'
-# and ignored. A rule that called one of those would not be noticed.
-#
 # Usage: tests/check-rule-purity [objdir]   (also run by `make lint`)
 # Env:   CC (names the build directory), NM (default: nm), SIZE (default: size)
 # ---
@@ -77,14 +73,14 @@ state=$("$SIZE" -A -d "$@" 2>/dev/null | awk '
 calls=$({
   "$NM" -A -P -g "$OBJ"/*.o 2>/dev/null | awk '$3 !~ /^[Uvw]$/ { print "own", $2 }'
   "$NM" -A -P -g "$@" 2>/dev/null | awk '$3 == "U" { print "use", $1, $2 }'
-} | awk -v objects="$#" '
+} | awk '
   $1 == "own" { own[$2] = 1; next }
-  { users[$3]++; use[$2 " " $3] = 1 }
+  { use[$2 " " $3] = 1 }
   END {
     for (u in use) {
       split(u, part, " ")
       sym = part[2]
-      if ((sym in own) || users[sym] == objects) continue
+      if (sym in own) continue
       # A fortified build calls __memcpy_chk where the source says memcpy.
       base = sym
       if (base ~ /_chk$/) { sub(/^__/, "", base); sub(/_chk$/, "", base) }

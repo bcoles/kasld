@@ -1,6 +1,6 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Unit tests for KASLD_UNAME_IS_OURS (api.h).
+// Unit tests for KASLD_UNAME_IS_OURS (vocabulary.h).
 //
 // The check that uses it warns when uname's machine field names a kernel this
 // build does not model, which covers both a foreign architecture and a foreign
@@ -21,7 +21,7 @@
 // <bcoles@gmail.com>
 #define _GNU_SOURCE
 
-#include "include/kasld/api.h"
+#include "include/kasld/vocabulary.h"
 #include "test_harness.h"
 
 #include <string.h>

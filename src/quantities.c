@@ -1,7 +1,7 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
 // Per-quantity definitions: lattice kind + honest top, compiled per-arch
-// (init_top reads the arch constants via api.h).
+// (init_top reads the arch constants via vocabulary.h).
 //
 // Honest tops are constant and maximally wide — they must contain every
 // value the quantity can take on this arch. All narrowing, including from

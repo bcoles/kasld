@@ -85,10 +85,10 @@
 #define VA_BITS_CANDIDATES {42ul, 53ul}
 
 // Admissible kernel page sizes on this architecture. PAGE_SIZE_KNOWN_AT_BUILD
-// is derived from the pair in api.h and gates pfn_to_phys(); a page-frame
-// number may only be converted with a compile-time constant where the two
-// edges coincide. Where they differ the runtime SF_PAGE_SIZE observation is
-// the only sound multiplier.
+// is derived from the pair in vocabulary.h and gates pfn_to_phys(); a
+// page-frame number may only be converted with a compile-time constant where
+// the two edges coincide. Where they differ the runtime SF_PAGE_SIZE
+// observation is the only sound multiplier.
 // s390 fixes the base page at 4 KiB; arch/s390 selects
 // HAVE_PAGE_SIZE_4KB and offers no alternative.
 #define PAGE_SIZE_MIN 0x1000ul
@@ -522,12 +522,12 @@ s390_layout_proven(enum s390_layout_generation from_config,
  *
  * There is deliberately no arch_default_text_base() here. That hook returns a
  * single compile-time constant, which is exactly the assumed default this arch
- * declines to pin to. api.h's stub stands in and nothing calls it. */
+ * declines to pin to. vocabulary.h's stub stands in and nothing calls it. */
 #define KASLR_DISABLED_PINS_VIRT_TEXT 0
 
 // The /boot artefact is a boot blob, not an ELF, so its on-disk size never
 // exceeds the in-memory footprint and can be read with stat() where the file
-// content is unreadable. See the axis contract in api.h.
+// content is unreadable. See the axis contract in vocabulary.h.
 #define BOOT_IMAGE_SIZE_FLOORS_FOOTPRINT 1
 
 /* The ASCE limits are stated twice above -- once as addresses for the rules

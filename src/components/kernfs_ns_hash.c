@@ -148,9 +148,9 @@
  * running kernel's full uname fingerprint ("<release> <version>") — the same
  * keying and hash as bpf_verifier_ksym.c / qemu_tcg_iret.c. off == 0 marks an
  * absent row. The offset is _text-relative on every arch, so the recovered
- * base is _text directly. Rows are split into per-arch #if blocks (the api.h
- * arch dispatch), so each cross-compiled binary carries only its own arch's
- * table. */
+ * base is _text directly. Rows are split into per-arch #if blocks (the
+ * vocabulary.h arch dispatch), so each cross-compiled binary carries only its
+ * own arch's table. */
 struct kernel_info {
   uint64_t uname_hash;
   uint32_t off; /* init_net - _text; 0 = absent */

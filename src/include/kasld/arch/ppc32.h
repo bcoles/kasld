@@ -72,10 +72,10 @@
 // reads 0x80000000 there and its likely guess is off by the split (the
 // guaranteed bracket still contains the truth).
 // Admissible kernel page sizes on this architecture. PAGE_SIZE_KNOWN_AT_BUILD
-// is derived from the pair in api.h and gates pfn_to_phys(); a page-frame
-// number may only be converted with a compile-time constant where the two
-// edges coincide. Where they differ the runtime SF_PAGE_SIZE observation is
-// the only sound multiplier.
+// is derived from the pair in vocabulary.h and gates pfn_to_phys(); a
+// page-frame number may only be converted with a compile-time constant where
+// the two edges coincide. Where they differ the runtime SF_PAGE_SIZE
+// observation is the only sound multiplier.
 // 32-bit powerpc admits 4 KiB, 16 KiB on 44x/8xx, 64 KiB
 // on 44x, and 256 KiB on 44x without 47x (PPC_{4,16,64,256}K_PAGES,
 // arch/powerpc/Kconfig).
@@ -122,12 +122,13 @@
 // https://elixir.bootlin.com/linux/v7.2/source/arch/powerpc/mm/mem.c
 #define MODULES_START_FOR(po) ((po) - 0x10000000ul)
 #define MODULES_END_FOR(po) (KERNEL_VIRT_VAS_END)
-// Instantiated at the lowest admissible split, per the union rule in api.h: the
-// widest (lowest) floor any admissible base produces, MODULES_START_FOR of the
-// bracket's low edge = 0x30000000. That sits BELOW KERNEL_VIRT_VAS_START, which
-// is correct, not a mis-derivation: on 8xx/book3s32 the module window is carved
-// immediately below the linear-map base, so the lowest module address is
-// genuinely lower than the lowest linear-map base the bracket admits.
+// Instantiated at the lowest admissible split, per the union rule in
+// vocabulary.h: the widest (lowest) floor any admissible base produces,
+// MODULES_START_FOR of the bracket's low edge = 0x30000000. That sits BELOW
+// KERNEL_VIRT_VAS_START, which is correct, not a mis-derivation: on
+// 8xx/book3s32 the module window is carved immediately below the linear-map
+// base, so the lowest module address is genuinely lower than the lowest
+// linear-map base the bracket admits.
 // Where the module band is anchored: a fixed delta from PAGE_OFFSET, so a
 // runtime VMSPLIT moves the band with it.
 #define MODULES_ANCHOR MOD_ANCHOR_PAGE_OFFSET

@@ -57,10 +57,10 @@
 // KERNEL_VIRT_VAS_START (0x8000000000000000), as on mips64.
 #define PAGE_OFFSET_CANDIDATES {0x9000000000000000ul}
 // Admissible kernel page sizes on this architecture. PAGE_SIZE_KNOWN_AT_BUILD
-// is derived from the pair in api.h and gates pfn_to_phys(); a page-frame
-// number may only be converted with a compile-time constant where the two
-// edges coincide. Where they differ the runtime SF_PAGE_SIZE observation is
-// the only sound multiplier.
+// is derived from the pair in vocabulary.h and gates pfn_to_phys(); a
+// page-frame number may only be converted with a compile-time constant where
+// the two edges coincide. Where they differ the runtime SF_PAGE_SIZE
+// observation is the only sound multiplier.
 // loongarch admits 4, 16 and 64 KiB pages (the
 // {4,16,64}KB_*LEVEL page-table choices in arch/loongarch/Kconfig).
 #define PAGE_SIZE_MIN 0x1000ul
@@ -232,7 +232,7 @@ static inline unsigned long arch_default_phys_text_base(void) {
 
 // The /boot artefact is a boot blob, not an ELF, so its on-disk size never
 // exceeds the in-memory footprint and can be read with stat() where the file
-// content is unreadable. See the axis contract in api.h.
+// content is unreadable. See the axis contract in vocabulary.h.
 #define BOOT_IMAGE_SIZE_FLOORS_FOOTPRINT 1
 
 #endif /* KASLD_LOONGARCH64_H */

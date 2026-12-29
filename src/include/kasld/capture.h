@@ -39,9 +39,9 @@
 #error "include kasld/internal.h instead; capture.h needs the set-mask bits"
 #endif
 
-#include "api.h"
 #include "discard.h"
 #include "origin_set.h"
+#include "vocabulary.h"
 
 #include <stdint.h>
 #include <string.h>

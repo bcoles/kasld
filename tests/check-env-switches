@@ -11,9 +11,9 @@
 #
 # The tree reads its environment two ways, and the difference is not cosmetic:
 #
-#   a SWITCH  turns something on. kasld_env_enabled() (api.h) answers it, and
-#             answers "=0" as off, which is what someone writing 0 to disable a
-#             thing means.
+#   a SWITCH  turns something on. kasld_env_enabled() (vocabulary.h) answers
+#             it, and answers "=0" as off, which is what someone writing 0 to
+#             disable a thing means.
 #   a VALUE   is a path or a release string. getenv() answers it, and the caller
 #             checks it for emptiness itself, because "0" is a legitimate value
 #             there.

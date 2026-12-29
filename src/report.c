@@ -11,7 +11,7 @@
 
 #include "include/kasld/report.h"
 
-#include "include/kasld/api.h"
+#include "include/kasld/vocabulary.h"
 
 #include <string.h>
 

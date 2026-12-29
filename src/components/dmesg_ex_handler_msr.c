@@ -136,10 +136,10 @@ KASLD_META("method:parsed\n"
  * kasld_fnv1a64 in include/kasld/hash.h). off[0] = native_read_msr, off[1] =
  * native_write_msr; a 0 marks a symbol absent from that build. The leak is x86
  * only, so the rows are split into an x86_64 and an i386 #if block (same arch
- * dispatch as api.h); the component itself is #error-gated to x86, so the build
- * skips it on other arches. The offset is per-build (native_read_msr sits
- * anywhere from ~0.01 to ~4 MiB past _text across releases), so a match pins
- * the base exactly where a floor cannot. */
+ * dispatch as vocabulary.h); the component itself is #error-gated to x86, so
+ * the build skips it on other arches. The offset is per-build (native_read_msr
+ * sits anywhere from ~0.01 to ~4 MiB past _text across releases), so a match
+ * pins the base exactly where a floor cannot. */
 struct kernel_info {
   uint64_t uname_hash;
   uint32_t off[2];

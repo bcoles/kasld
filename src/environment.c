@@ -36,6 +36,7 @@
 #endif
 
 #include "include/kasld/internal.h"
+#include "include/kasld/sysroot.h"
 
 #include <errno.h>
 #include <stdio.h>

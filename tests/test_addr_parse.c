@@ -1,6 +1,6 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Unit tests for the checked address parser (api.h): kasld_addr_parse().
+// Unit tests for the checked address parser (vocabulary.h): kasld_addr_parse().
 //
 // The property under test is refusal, not conversion. Kernel-supplied text can
 // name an address this build has no room for — a 32-bit binary reading a PAE
@@ -18,7 +18,7 @@
 // ---
 // <bcoles@gmail.com>
 
-#include "include/kasld/api.h"
+#include "include/kasld/vocabulary.h"
 #include "test_harness.h"
 
 #include <assert.h>

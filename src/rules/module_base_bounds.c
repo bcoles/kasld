@@ -18,10 +18,10 @@
 //   [MODULES_START, MODULES_END], so its base does too. The band is only usable
 //   as a BOUND where its edges hold under every configuration the arch models —
 //   a stronger claim than admission needs, which is why it is gated on
-//   MODULES_BAND_STRENGTH (see api.h). Where the band follows PAGE_OFFSET it is
-//   derived from the RESOLVED value instead: the compile-time macros describe
-//   the compile-time split only, and on a moved VMSPLIT they name a place the
-//   modules are not.
+//   MODULES_BAND_STRENGTH (see vocabulary.h). Where the band follows
+//   PAGE_OFFSET it is derived from the RESOLVED value instead: the compile-time
+//   macros describe the compile-time split only, and on a moved VMSPLIT they
+//   name a place the modules are not.
 //
 // PROVENANCE: module ADDRESSES are read as REGION_MODULE only, never
 // REGION_MODULE_BAND. A range-classified address is inside the band by
@@ -32,7 +32,7 @@
 //
 // The one exception is a POS_BASE observation OF THE REGION, which is not an
 // address that might be a module but the region's own start — see the pin
-// below. See the region note in api.h.
+// below. See the region note in vocabulary.h.
 // ---
 // <bcoles@gmail.com>
 

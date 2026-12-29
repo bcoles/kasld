@@ -44,10 +44,10 @@
 // has no CONFIG_PAGE_OFFSET for rv32, so there is nothing to vary.
 #define PAGE_OFFSET_CANDIDATES {0xc0000000ul}
 // Admissible kernel page sizes on this architecture. PAGE_SIZE_KNOWN_AT_BUILD
-// is derived from the pair in api.h and gates pfn_to_phys(); a page-frame
-// number may only be converted with a compile-time constant where the two
-// edges coincide. Where they differ the runtime SF_PAGE_SIZE observation is
-// the only sound multiplier.
+// is derived from the pair in vocabulary.h and gates pfn_to_phys(); a
+// page-frame number may only be converted with a compile-time constant where
+// the two edges coincide. Where they differ the runtime SF_PAGE_SIZE
+// observation is the only sound multiplier.
 // riscv fixes the base page at 4 KiB under every Sv mode;
 // arch/riscv selects HAVE_PAGE_SIZE_4KB and offers no alternative.
 #define PAGE_SIZE_MIN 0x1000ul
@@ -82,10 +82,11 @@
 // https://elixir.bootlin.com/linux/v7.2/source/arch/riscv/include/asm/pgtable.h
 #define MODULES_START_FOR(po) ((po) - 0x20000000ul)
 #define MODULES_END_FOR(po) (po)
-// Instantiated at the lowest admissible split, per the union rule in api.h;
-// riscv32 has only one, so this is PAGE_OFFSET spelled as the rule requires.
-// Where the module band is anchored: a fixed delta from PAGE_OFFSET, so a
-// runtime VMSPLIT moves the band with it.
+// Instantiated at the lowest admissible split, per the union rule in
+// vocabulary.h; riscv32 has only one, so this is PAGE_OFFSET spelled as the
+// rule requires.
+// Where the module band is anchored: a fixed delta from
+// PAGE_OFFSET, so a runtime VMSPLIT moves the band with it.
 #define MODULES_ANCHOR MOD_ANCHOR_PAGE_OFFSET
 #define MODULES_START MODULES_START_FOR(KERNEL_VIRT_VAS_START)
 #define MODULES_END MODULES_END_FOR(PAGE_OFFSET)
@@ -133,7 +134,8 @@
 // The /boot artefact is a flat image that starts at _start, and _text follows
 // the head section -- and, on kernels that link them there, the init sections,
 // which run to megabytes. A size measured on the file counts all of that, so it
-// can exceed _end - _text and bounds nothing. See the axis contract in api.h.
+// can exceed _end - _text and bounds nothing. See the axis contract in
+// vocabulary.h.
 // arch/riscv/kernel/vmlinux.lds.S
 #define BOOT_IMAGE_SIZE_FLOORS_FOOTPRINT 0
 

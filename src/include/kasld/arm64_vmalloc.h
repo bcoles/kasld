@@ -19,7 +19,7 @@
 #ifndef KASLD_ARM64_VMALLOC_H
 #define KASLD_ARM64_VMALLOC_H
 
-#include "api.h"
+#include "vocabulary.h"
 
 #include <stddef.h>
 

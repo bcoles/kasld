@@ -115,7 +115,7 @@
  * all verification sweeps exactly (entrybleed-style unanimity check). */
 #define ECHOLOAD_VERIFY 3
 
-/* Scan window: uses api.h defines (VIRT_TEXT_PLAUSIBLE_MIN,
+/* Scan window: uses vocabulary.h defines (VIRT_TEXT_PLAUSIBLE_MIN,
  * VIRT_TEXT_PLAUSIBLE_MAX). */
 #define SCAN_STEP (KASLR_VIRT_ALIGN)
 #define SCAN_SLOTS                                                             \

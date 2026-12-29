@@ -64,11 +64,12 @@
 // is no second list to keep in step; the rule is inert where that set has a
 // single entry, since there is then no split to determine.
 //
-// NOT the same as api.h's kasld_floor_text_base(), and deliberately not built
-// on it: this snaps to the 1 GiB VMSPLIT boundary to *determine PAGE_OFFSET*,
-// whereas the helper floors to KASLR_VIRT_ALIGN (2 MiB on arm32). The coarser
-// boundary is essential here (a 2 MiB floor cannot tell which VMSPLIT is in
-// use, and undershoots the boundary for a leak >2 MiB above the base).
+// NOT the same as vocabulary.h's kasld_floor_text_base(), and deliberately not
+// built on it: this snaps to the 1 GiB VMSPLIT boundary to *determine
+// PAGE_OFFSET*, whereas the helper floors to KASLR_VIRT_ALIGN (2 MiB on arm32).
+// The coarser boundary is essential here (a 2 MiB floor cannot tell which
+// VMSPLIT is in use, and undershoots the boundary for a leak >2 MiB above the
+// base).
 // ---
 // <bcoles@gmail.com>
 

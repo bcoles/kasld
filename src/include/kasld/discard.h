@@ -10,7 +10,7 @@
 #ifndef KASLD_DISCARD_H
 #define KASLD_DISCARD_H
 
-#include "api.h"
+#include "vocabulary.h"
 
 /* =========================================================================
  * Discard ledger — what this run threw away, and why.

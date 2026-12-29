@@ -13,6 +13,7 @@
 #include "include/kasld/discard.h"
 #include "include/kasld/meta.h"
 #include "include/kasld/self_exec.h"
+#include "include/kasld/sysroot.h"
 
 #include <dirent.h>
 #include <errno.h>

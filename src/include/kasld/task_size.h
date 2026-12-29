@@ -30,7 +30,7 @@
 #ifndef KASLD_TASK_SIZE_H
 #define KASLD_TASK_SIZE_H
 
-#include "include/kasld/api.h"
+#include "include/kasld/vocabulary.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -143,10 +143,10 @@ static inline int kasld__ts_nothing_above(kasld_ts_step_fn step,
 #if !defined(__LP64__) && !defined(_LP64)
 
 /* The page size the KERNEL is enforcing, which is what decides whether a probe
- * address is aligned. The api.h constant is 4 KiB; arm32, mips and ppc32 build
- * kernels with 16 or 64 KiB pages, and a probe misaligned against the real page
- * size is refused with EINVAL — indistinguishable from being past the boundary,
- * and so an answer far below the truth. */
+ * address is aligned. The vocabulary.h constant is 4 KiB; arm32, mips and ppc32
+ * build kernels with 16 or 64 KiB pages, and a probe misaligned against the
+ * real page size is refused with EINVAL — indistinguishable from being past the
+ * boundary, and so an answer far below the truth. */
 static inline unsigned long kasld__ts_probe_len(void) {
   long v = sysconf(_SC_PAGESIZE);
   return (v > 0) ? (unsigned long)v : KASLD_LAYOUT_GRANULE;

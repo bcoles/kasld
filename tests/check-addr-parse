@@ -20,8 +20,8 @@
 #
 # Either way a wrong address enters the evidence set at CONF_PARSED, where
 # nothing downstream can tell it from a correct one. kasld_addr_parse()
-# (api.h) converts at 64-bit width and refuses a value the word cannot hold,
-# so the caller can skip the line instead.
+# (vocabulary.h) converts at 64-bit width and refuses a value the word cannot
+# hold, so the caller can skip the line instead.
 #
 # This check fails if a component or fact-reading header parses with strtoul /
 # strtoull, or any scanf-family %lx, outside the reviewed ALLOW list below.
@@ -63,18 +63,18 @@ dmesg_last_pfn
 proc_pid_syscall
 sysfs_iommu_reserved_regions"
 
-# Headers exempt from the rule. api is where kasld_addr_parse itself lives, so
-# it holds the one deliberate strtoull.
+# Headers exempt from the rule. vocabulary is where kasld_addr_parse itself
+# lives, so it holds the one deliberate strtoull.
 # Of the fact-reading headers, firmware_memmap and kernel_image hold their
 # values in unsigned long long and range-check before narrowing (see the
 # comment in firmware_memmap.h); bootconfig, cmdline and kconfig parse config
 # scalars and sizes rather than addresses.
-ALLOW_HDR="api
-bootconfig
+ALLOW_HDR="bootconfig
 cmdline
 firmware_memmap
 kconfig
-kernel_image"
+kernel_image
+vocabulary"
 
 if [ -t 2 ] || [ -n "${KASLD_COLOR:-}" ]; then
   RED=$(printf '\033[31m'); GREEN=$(printf '\033[32m'); RESET=$(printf '\033[0m')
@@ -142,7 +142,7 @@ done
 
 if [ "$fail" = 1 ]; then
   printf 'Parse kernel addresses with kasld_addr_parse(s, base, &out, &end) from\n' >&2
-  printf 'api.h: it converts at 64-bit width and refuses a value this build cannot\n' >&2
+  printf 'vocabulary.h: it converts at 64-bit width and refuses a value this build cannot\n' >&2
   printf 'represent, so a PAE physical address is skipped rather than truncated\n' >&2
   printf 'into a plausible wrong one. If the value is not an address, add the file\n' >&2
   printf 'to ALLOW in tests/check-addr-parse with the reason.\n' >&2

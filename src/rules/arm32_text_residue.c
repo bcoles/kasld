@@ -4,8 +4,9 @@
 //
 // arm32 links _text at PAGE_OFFSET + TEXT_OFFSET, and computes PHYS_OFFSET at
 // boot as __pa(_text) - TEXT_OFFSET. PHYS_OFFSET follows where the image was
-// loaded and no observation names it (LINEAR_MAP_ANCHOR in api.h), so neither
-// base gives the other outright. Both offsets are 2 MiB-aligned, though, so
+// loaded and no observation names it (LINEAR_MAP_ANCHOR in vocabulary.h), so
+// neither base gives the other outright. Both offsets are 2 MiB-aligned,
+// though, so
 //
 //     virt_text ≡ phys_text    (mod 2 MiB)
 //

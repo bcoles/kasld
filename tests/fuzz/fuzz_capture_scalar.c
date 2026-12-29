@@ -2,7 +2,7 @@
 // wire parser. Sibling of fuzz_capture_result; same input-conditioning and
 // reset discipline.
 //
-// Wire format reference (see src/include/kasld/api.h):
+// Wire format reference (see src/include/kasld/vocabulary.h):
 //   S <fact> conf=<c> value=0x<hex>
 //
 // Run with the seed corpus:

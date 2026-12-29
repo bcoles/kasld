@@ -551,6 +551,8 @@ $(TEST_OBJ_DIR):
 .PHONY: check-headers
 check-headers: | $(COMP_DIR)
 	$(Q)$(CC) $(ALL_CFLAGS) -Wno-unused-function -xc -fsyntax-only \
+	    $(SRC_DIR)/include/kasld/vocabulary.h
+	$(Q)$(CC) $(ALL_CFLAGS) -Wno-unused-function -xc -fsyntax-only \
 	    $(SRC_DIR)/include/kasld/api.h
 
 # A component compiles and links in one step, so the compiler names its
@@ -1458,6 +1460,7 @@ lint :
 	    $(TEST_DIR)/check-component-cap \
 	    $(TEST_DIR)/check-components-built \
 	    $(TEST_DIR)/check-component-sections \
+	    $(TEST_DIR)/check-startup-code \
 	    $(TEST_DIR)/check-component-ascii \
 	    $(TEST_DIR)/check-log-prefixes \
 	    $(TEST_DIR)/check-live-probes \

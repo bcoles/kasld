@@ -21,19 +21,20 @@
 // so the proven [min_cand, max_cand] window is reported instead.
 //
 // Anchor: phys_base is the physical address the kernel maps at page_offset, and
-// where to read it is the architecture's LINEAR_MAP_ANCHOR answer (api.h).
-// LM_ANCHOR_PHYS_OFFSET arches supply it as the compile-time constant; on
-// LM_ANCHOR_DRAM_BASE arches the kernel sets it from the base of DRAM at boot,
-// so it is read from evidence as the lowest phys RAM POS_BASE and the rule
-// declines when none was observed. Where older kernels anchored elsewhere
-// (riscv64), a candidate must also be one of DRAM_ANCHORED_PAGE_OFFSETS: the
-// wrong anchor displaces it by the image's load offset, which is large-page
-// aligned and so passes the alignment check. The other two answers get no
-// derivation at all. On LM_ANCHOR_LOAD_ADDR arches (arm32, riscv32) the anchor
-// follows the image's own physical load address, which RAM does not name. On
-// LM_ANCHOR_UNKNOWABLE arches (arm64) it is displaced from DRAM by an amount
-// nothing unprivileged recovers, so a candidate built from the DRAM base is not
-// merely imprecise but wrong by up to gigabytes, in either direction.
+// where to read it is the architecture's LINEAR_MAP_ANCHOR answer
+// (vocabulary.h). LM_ANCHOR_PHYS_OFFSET arches supply it as the compile-time
+// constant; on LM_ANCHOR_DRAM_BASE arches the kernel sets it from the base of
+// DRAM at boot, so it is read from evidence as the lowest phys RAM POS_BASE and
+// the rule declines when none was observed. Where older kernels anchored
+// elsewhere (riscv64), a candidate must also be one of
+// DRAM_ANCHORED_PAGE_OFFSETS: the wrong anchor displaces it by the image's load
+// offset, which is large-page aligned and so passes the alignment check. The
+// other two answers get no derivation at all. On LM_ANCHOR_LOAD_ADDR arches
+// (arm32, riscv32) the anchor follows the image's own physical load address,
+// which RAM does not name. On LM_ANCHOR_UNKNOWABLE arches (arm64) it is
+// displaced from DRAM by an amount nothing unprivileged recovers, so a
+// candidate built from the DRAM base is not merely imprecise but wrong by up to
+// gigabytes, in either direction.
 //
 // This is the mechanism that reconstructs the EXACT randomized virt_page_offset
 // on a live x86_64 (RANDOMIZE_MEMORY) host from a directmap leak — far tighter
@@ -50,13 +51,13 @@
 #include <limits.h>
 #include <string.h>
 
-/* PAGE_OFFSET_FIXED (from api.h, defined as DIRECTMAP_STATIC): 1 on every arch
- * whose direct-map base is a compile-time constant, 0 where it is runtime-
- * variable (x86_64 RANDOMIZE_MEMORY; arm64/riscv64/s390 RAM-/firmware-shifted).
- * On a fixed arch a within-align spread across candidates is pairing
- * noise, not uncertainty about a single true value, so the cleanest candidate
- * is the base; on a variable arch a mispaired candidate can be cleaner than the
- * true base, so only the spanning window is sound. */
+/* PAGE_OFFSET_FIXED (from vocabulary.h, defined as DIRECTMAP_STATIC): 1 on
+ * every arch whose direct-map base is a compile-time constant, 0 where it is
+ * runtime-variable (x86_64 RANDOMIZE_MEMORY; arm64/riscv64/s390
+ * RAM-/firmware-shifted). On a fixed arch a within-align spread across
+ * candidates is pairing noise, not uncertainty about a single true value, so
+ * the cleanest candidate is the base; on a variable arch a mispaired candidate
+ * can be cleaner than the true base, so only the spanning window is sound. */
 
 /* Count of trailing zero bits = log2 of the largest power of two dividing v;
  * the cleanest (most large-page-aligned) candidate is the true direct-map base,

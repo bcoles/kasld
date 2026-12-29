@@ -7,8 +7,8 @@
 # -- end of published summary (docs/testing.md) --
 #
 # kasld's value domain is the target kernel word (kasld_addr_t == unsigned
-# long; see the CONTRACT in include/kasld/api.h). A value that is WIDER than
-# the word — an `unsigned long long`: an arch-independent bound such as 1<<50,
+# long; see the CONTRACT in include/kasld/vocabulary.h). A value that is WIDER
+# than the word — an `unsigned long long`: an arch-independent bound such as 1<<50,
 # or a uint64_t — assigned to or passed as that word-sized domain is silently
 # truncated on 32-bit builds. That is the class that produced the
 # MAX_PLAUSIBLE_KERNEL_PHYS (1<<50) bug: correct on 64-bit, zero on 32-bit.

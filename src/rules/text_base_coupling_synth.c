@@ -8,7 +8,7 @@
 //   virt_image_base ≈ virt_page_offset + (phys_image_base - anchor)
 //
 // where the anchor is the physical address the linear map sends to
-// virt_page_offset (LINEAR_MAP_ANCHOR in api.h).
+// virt_page_offset (LINEAR_MAP_ANCHOR in vocabulary.h).
 //
 // Reads the post-narrowing estimates and propagates each side's interval
 // onto the other:

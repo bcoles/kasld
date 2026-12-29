@@ -28,9 +28,9 @@
 # The physical axis has a floor constant and no ceiling one, which is not an
 # omission: the physical base is set by where the board puts DRAM rather than by
 # the VA layout, so no header can state a default-build ceiling. The invariant
-# ceiling an arch DOES owe is PHYS_ADDR_TOP, which api.h requires of every arch
-# whose physical base moves independently, so a rule bounding that axis always
-# has one to reach for and never needs the plausibility heuristic.
+# ceiling an arch DOES owe is PHYS_ADDR_TOP, which vocabulary.h requires of
+# every arch whose physical base moves independently, so a rule bounding that
+# axis always has one to reach for and never needs the plausibility heuristic.
 #
 # The plausibility family is in scope anyway. It is the constant a rule reaches
 # for when it wants a ceiling and does not find one, and it looks authoritative

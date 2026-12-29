@@ -15,10 +15,10 @@
 # -- end of published summary (docs/testing.md) --
 #
 # KASLD names an architecture one way: the arch header's basename, which is also
-# the fixture directory and KASLD_ARCH_NAME, which api.h defines beside the arm
-# that selects the header and owns as the single source of truth. Everything
-# that reaches a build, a fixture or a header from a machine string or a
-# compiler triple has to convert into that name, and three things hold the
+# the fixture directory and KASLD_ARCH_NAME, which vocabulary.h defines beside
+# the arm that selects the header and owns as the single source of truth.
+# Everything that reaches a build, a fixture or a header from a machine string
+# or a compiler triple has to convert into that name, and three things hold the
 # conversion: tests/lib/arch-names.sh, which does it; extra/collect, which
 # cannot use the shared table and carries its own copy; and the cross matrix,
 # whose triples are the spellings the table has to resolve.
@@ -51,7 +51,7 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 # shellcheck source=tests/lib/arch-names.sh
 . "$ROOT/tests/lib/arch-names.sh"
 
-API=$ROOT/src/include/kasld/api.h
+API=$ROOT/src/include/kasld/vocabulary.h
 ARCH=$ROOT/src/include/kasld/arch
 COLLECT=$ROOT/extra/collect
 TABLE=$ROOT/tests/lib/arch-names.sh
@@ -78,7 +78,8 @@ trap 'rm -rf "$TMP"' EXIT INT TERM
 
 fail=0
 
-# The names api.h dispatches to a contract header, and every header basename.
+# The names vocabulary.h dispatches to a contract header, and every header
+# basename.
 # A cross target must resolve to the first set; the table must answer every
 # member of the second with itself.
 sed -n 's/^#define KASLD_ARCH_NAME "\(.*\)"$/\1/p' "$API" | sort -u >"$TMP/named"
@@ -90,7 +91,7 @@ done | sort -u >"$TMP/headers"
 nnamed=$(wc -l <"$TMP/named")
 nheaders=$(wc -l <"$TMP/headers")
 if [ "$nnamed" -eq 0 ] || [ "$nheaders" -eq 0 ]; then
-  printf '%scheck-arch-names: FAIL%s (no names in api.h or no headers in arch/ — has either changed shape?)\n' \
+  printf '%scheck-arch-names: FAIL%s (no names in vocabulary.h or no headers in arch/ — has either changed shape?)\n' \
     "$RED" "$RESET" >&2
   exit 1
 fi
@@ -141,18 +142,18 @@ while IFS= read -r m; do
       "$RED" "$RESET" "$m" "${c:-<none>}" "${l:-<none>}" >&2
     fail=1
   }
-  # And whatever collect does answer has to be a name api.h dispatches, or the
-  # analysis reads a capture recorded under a name it cannot resolve.
+  # And whatever collect does answer has to be a name vocabulary.h dispatches,
+  # or the analysis reads a capture recorded under a name it cannot resolve.
   if [ -n "$c" ] && ! grep -q "^$c\$" "$TMP/headers"; then
-    printf '%scheck-arch-names: FAIL%s (extra/collect names "%s", which api.h does not dispatch)\n' \
+    printf '%scheck-arch-names: FAIL%s (extra/collect names "%s", which vocabulary.h does not dispatch)\n' \
       "$RED" "$RESET" "$c" >&2
     fail=1
   fi
 done <"$TMP/spellings"
 
-# Every cross target's leading component resolves to an architecture api.h
-# dispatches to a contract header, or a harness resolving a build directory
-# finds no fixture for it.
+# Every cross target's leading component resolves to an architecture
+# vocabulary.h dispatches to a contract header, or a harness resolving a build
+# directory finds no fixture for it.
 sed -n '/^CROSS_TARGETS *:*=/,/[^\\]$/p' "$ROOT/Makefile" |
   sed 's/[\\]$//' | tr -s ' \t' '\n' |
   sed -n 's/^\([a-z0-9_]*\)-.*/\1/p' | sort -u >"$TMP/triples"
@@ -170,7 +171,7 @@ while IFS= read -r t; do
       "$RED" "$RESET" "$t" >&2
     fail=1
   elif ! grep -q "^$l\$" "$TMP/named"; then
-    printf '%scheck-arch-names: FAIL%s (cross target "%s" resolves to "%s", which api.h does not name)\n' \
+    printf '%scheck-arch-names: FAIL%s (cross target "%s" resolves to "%s", which vocabulary.h does not name)\n' \
       "$RED" "$RESET" "$t" "$l" >&2
     fail=1
   fi

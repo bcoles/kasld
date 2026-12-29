@@ -31,10 +31,10 @@
 #define PAGE_OFFSET_CANDIDATES                                                 \
   {0xc0000000ul, 0xb0000000ul, 0x80000000ul, 0x40000000ul}
 // Admissible kernel page sizes on this architecture. PAGE_SIZE_KNOWN_AT_BUILD
-// is derived from the pair in api.h and gates pfn_to_phys(); a page-frame
-// number may only be converted with a compile-time constant where the two
-// edges coincide. Where they differ the runtime SF_PAGE_SIZE observation is
-// the only sound multiplier.
+// is derived from the pair in vocabulary.h and gates pfn_to_phys(); a
+// page-frame number may only be converted with a compile-time constant where
+// the two edges coincide. Where they differ the runtime SF_PAGE_SIZE
+// observation is the only sound multiplier.
 // arm32 fixes the base page at 4 KiB; arch/arm selects
 // HAVE_PAGE_SIZE_4KB and offers no alternative.
 #define PAGE_SIZE_MIN 0x1000ul
@@ -212,7 +212,7 @@
 
 // The /boot artefact is a boot blob, not an ELF, so its on-disk size never
 // exceeds the in-memory footprint and can be read with stat() where the file
-// content is unreadable. See the axis contract in api.h.
+// content is unreadable. See the axis contract in vocabulary.h.
 #define BOOT_IMAGE_SIZE_FLOORS_FOOTPRINT 1
 
 #endif /* KASLD_ARM32_H */

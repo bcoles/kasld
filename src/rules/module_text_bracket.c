@@ -44,8 +44,8 @@
 // so a range-classified kmalloc pointer would bracket the text base around the
 // wrong region entirely — placing the ceiling far below the true _text and
 // carving truth out of the guaranteed window. See the module-region note in
-// api.h. That is also why this rule cannot simply re-check the band itself:
-// the band is exactly what is untrustworthy here.
+// vocabulary.h. That is also why this rule cannot simply re-check the band
+// itself: the band is exactly what is untrustworthy here.
 //
 // Distinct from module_text_bound, which handles the tighter fixed-OFFSET
 // geometry (MODULES_RELATIVE_TO_TEXT); the two axes are mutually exclusive.

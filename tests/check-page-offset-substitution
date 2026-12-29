@@ -38,7 +38,8 @@
 # Preprocessor conditionals are exempt by construction, not by review. `#if` needs
 # a constant expression, so the band assertions (`#if MODULES_START >= PAGE_OFFSET`)
 # cannot call an accessor and cannot be written any other way — which is exactly
-# why api.h keeps PAGE_OFFSET a plain scalar. Only the C code below them counts.
+# why vocabulary.h keeps PAGE_OFFSET a plain scalar. Only the C code below them
+# counts.
 #
 # Pure text, so it needs no build.
 # ---
