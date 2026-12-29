@@ -33,6 +33,15 @@ int tracefs_available_filter_addrs_main(int argc, char **argv);
 
 static char cap[8192];
 
+/* An address that cannot be kernel text. 4 MiB is below the text window
+ * everywhere but on s390, whose window starts at zero, so an address past its
+ * end is used there. */
+#ifdef __s390x__
+#define NOT_TEXT_ADDR ((unsigned long)VIRT_TEXT_PLAUSIBLE_MAX + 0x1000ul)
+#else
+#define NOT_TEXT_ADDR 0x400000ul
+#endif
+
 static void stage(const char *text) {
   th_sysroot_write("/sys/kernel/tracing/available_filter_functions_addrs",
                    text);
@@ -107,12 +116,16 @@ static void test_invalid_address_skipped(void) {
   TH_CHECK(strstr(cap, want) == NULL); /* invalid record skipped, not the max */
 }
 
-/* A bare hex with no name, a non-hex line, and a user-space address are all
- * ignored: none is a kernel-text or module witness. */
+/* A bare hex with no name, a non-hex line, and an address outside the kernel's
+ * text are all ignored: none is a kernel-text or module witness. */
 static void test_non_text_and_malformed_ignored(void) {
-  stage("deadbeef\n"
-        "garbage line here\n"
-        "0000000000400000 user_func\n");
+  char fx[512];
+  snprintf(fx, sizeof(fx),
+           "deadbeef\n"
+           "garbage line here\n"
+           "%016lx other_func\n",
+           NOT_TEXT_ADDR);
+  stage(fx);
   run_capture();
   TH_CHECK(strstr(cap, "sample=") == NULL);
 }

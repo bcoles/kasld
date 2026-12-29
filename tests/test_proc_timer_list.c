@@ -28,6 +28,27 @@ int proc_timer_list_main(void);
 
 static char cap[8192];
 
+/* A timer base's address, as the direct map of this build would hold one. */
+#define TIMER_ADDR ((unsigned long)PAGE_OFFSET + 0x1000040ul)
+
+/* An aligned address inside the kernel's address space that lies in no window a
+ * region is defined by. The other architectures have no such address. */
+#if defined(__loongarch__) || defined(__mips64) ||                             \
+    (defined(__riscv) && __riscv_xlen == 64)
+#define UNPLACED_ADDR ((unsigned long)KERNEL_VIRT_VAS_START + 0x40ul)
+#elif defined(__x86_64__) || defined(__powerpc64__) || defined(__riscv)
+#define UNPLACED_ADDR ((unsigned long)KERNEL_VIRT_VAS_END - 0x3ful)
+#endif
+
+/* What a small aligned number is taken for. It lies below the kernel everywhere
+ * but on s390, whose kernel addresses start at zero. Written out by
+ * architecture, so that it is not the answer under test. */
+#ifdef __s390x__
+#define SMALL_NUMBER TB_CANDIDATE
+#else
+#define SMALL_NUMBER TB_SKIP
+#endif
+
 static void stage_timer_list(const char *text) {
   th_sysroot_write("/proc/timer_list", text);
 }
@@ -64,26 +85,23 @@ static void run_capture(void) {
 
 /* classify_timer_base: alignment decided BEFORE the kernel-VAS floor. */
 static void test_classify_alignment_beats_vas(void) {
-  unsigned long base = (unsigned long)KERNEL_VIRT_VAS_START;
   TH_CHECK(classify_timer_base(0) == TB_SKIP);
-  TH_CHECK(classify_timer_base(sizeof(void *)) ==
-           TB_SKIP); /* aligned, below VAS */
-  TH_CHECK(classify_timer_base(base + 0x40) == TB_CANDIDATE);
+  TH_CHECK(classify_timer_base(sizeof(void *)) == SMALL_NUMBER);
+  TH_CHECK(classify_timer_base(TIMER_ADDR) == TB_CANDIDATE);
   /* Misaligned -> hashed, even INSIDE the kernel VAS (the 32-bit failure mode).
    */
-  TH_CHECK(classify_timer_base(base + 0x45) == TB_HASHED);
+  TH_CHECK(classify_timer_base(TIMER_ADDR + 5) == TB_HASHED);
 }
 
 /* End-to-end: an in-VAS MISALIGNED '.base:' condemns the read despite an
  * aligned sibling — no direct-map address emitted. */
 static void test_hashed_batch_declines(void) {
-  unsigned long base = (unsigned long)KERNEL_VIRT_VAS_START;
   char fx[512];
   snprintf(fx, sizeof(fx),
            "cpu: 0\n clock 0:\n  .base:       %016lx\n"
            " clock 1:\n  .base:       %016lx\n",
-           base + 0x45,  /* misaligned -> hashed */
-           base + 0x40); /* aligned sibling, but the read is condemned */
+           TIMER_ADDR + 5, /* misaligned -> hashed */
+           TIMER_ADDR);    /* aligned sibling, but the read is condemned */
   stage_timer_list(fx);
   run_capture();
   TH_CHECK(strstr(cap, "directmap") == NULL);
@@ -100,8 +118,7 @@ static void test_hashed_batch_declines(void) {
  * satisfied by "directmap_band" — which is how this assertion kept passing
  * after the region it was written to pin had changed underneath it. */
 static void test_real_emits(void) {
-  unsigned long base = (unsigned long)KERNEL_VIRT_VAS_START;
-  unsigned long v = base + 0x40;
+  unsigned long v = TIMER_ADDR;
   char fx[512];
   snprintf(fx, sizeof(fx), "cpu: 0\n clock 0:\n  .base:       %016lx\n", v);
   stage_timer_list(fx);
@@ -116,6 +133,21 @@ static void test_real_emits(void) {
   TH_CHECK(strstr(cap, "V kernel_text ") == NULL);
 }
 
+#ifdef UNPLACED_ADDR
+/* End-to-end: an address no region admits is reported as a read that settled
+ * nothing, and is not stated. */
+static void test_unplaced_states_nothing(void) {
+  char fx[512];
+  TH_CHECK(classify_timer_base(UNPLACED_ADDR) == TB_CANDIDATE);
+  snprintf(fx, sizeof(fx), "cpu: 0\n clock 0:\n  .base:       %016lx\n",
+           UNPLACED_ADDR);
+  stage_timer_list(fx);
+  run_capture();
+  TH_CHECK(strstr(cap, "sample=") == NULL);
+  TH_CHECK(strstr(cap, "inconclusive") != NULL);
+}
+#endif
+
 int main(void) {
   th_sysroot_init("proc_timer_list");
 
@@ -124,5 +156,8 @@ int main(void) {
   RUN(test_classify_alignment_beats_vas);
   RUN(test_hashed_batch_declines);
   RUN(test_real_emits);
+#ifdef UNPLACED_ADDR
+  RUN(test_unplaced_states_nothing);
+#endif
   return TEST_DONE();
 }

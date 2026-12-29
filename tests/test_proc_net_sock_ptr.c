@@ -30,6 +30,18 @@ int proc_net_sock_ptr_main(int argc, char **argv);
 
 static char cap[8192];
 
+/* A socket's address, as the direct map of this build would hold one. */
+#define SOCK_ADDR ((unsigned long)PAGE_OFFSET + 0x1000040ul)
+
+/* What a small aligned number is taken for. It lies below the kernel everywhere
+ * but on s390, whose kernel addresses start at zero. Written out by
+ * architecture, so that it is not the answer under test. */
+#ifdef __s390x__
+#define SMALL_NUMBER SOCK_PTR_CANDIDATE
+#else
+#define SMALL_NUMBER SOCK_PTR_SKIP
+#endif
+
 /* Write `text` as the sysroot's /proc/net/unix (the source the component reads
  * under KASLD_SYSROOT). /proc/net/netlink is left absent — the component scans
  * whichever source is present. */
@@ -73,15 +85,14 @@ static void run_capture(void) {
 
 /* classify_sock_ptr: alignment is decided BEFORE the kernel-VAS floor. */
 static void test_classify_alignment_beats_vas(void) {
-  unsigned long base = (unsigned long)KERNEL_VIRT_VAS_START;
   /* Zero and aligned-but-non-kernel are skipped. */
   TH_CHECK(classify_sock_ptr(0) == SOCK_PTR_SKIP);
-  TH_CHECK(classify_sock_ptr(8) == SOCK_PTR_SKIP); /* aligned, below the VAS */
+  TH_CHECK(classify_sock_ptr(8) == SMALL_NUMBER);
   /* Aligned + in the kernel VAS -> a plausible sock pointer. */
-  TH_CHECK(classify_sock_ptr(base + 0x40) == SOCK_PTR_CANDIDATE);
+  TH_CHECK(classify_sock_ptr(SOCK_ADDR) == SOCK_PTR_CANDIDATE);
   /* Misaligned -> hashed, even when the value sits INSIDE the kernel VAS (the
    * 32-bit failure mode, where a hashed id passes the wide VAS floor). */
-  TH_CHECK(classify_sock_ptr(base + 0x45) == SOCK_PTR_HASHED);
+  TH_CHECK(classify_sock_ptr(SOCK_ADDR + 5) == SOCK_PTR_HASHED);
   TH_CHECK(classify_sock_ptr(0x7a5476c5UL) == SOCK_PTR_HASHED); /* misaligned */
 }
 
@@ -89,14 +100,13 @@ static void test_classify_alignment_beats_vas(void) {
  * though an aligned in-VAS sibling is present — no direct-map address emitted.
  */
 static void test_hashed_batch_declines(void) {
-  unsigned long base = (unsigned long)KERNEL_VIRT_VAS_START;
   char fx[512];
   snprintf(fx, sizeof(fx),
            "Num       RefCount Protocol Flags    Type St Inode Path\n"
            "%016lx: 00000002 00000000 00010000 0001 01  1234 /run/a\n"
            "%016lx: 00000002 00000000 00010000 0001 01  1235 /run/b\n",
-           base + 0x45,  /* misaligned -> hashed */
-           base + 0x40); /* aligned sibling, but the read is condemned */
+           SOCK_ADDR + 5, /* misaligned -> hashed */
+           SOCK_ADDR);    /* aligned sibling, but the read is condemned */
   stage_unix(fx);
   run_capture();
   TH_CHECK(strstr(cap, "directmap") == NULL); /* nothing forged */
@@ -105,8 +115,7 @@ static void test_hashed_batch_declines(void) {
 /* End-to-end: real (aligned, in-VAS) pointers emit the lowest as a direct-map
  * interior sample. */
 static void test_real_pointers_emit_lowest(void) {
-  unsigned long base = (unsigned long)KERNEL_VIRT_VAS_START;
-  unsigned long lo = base + 0x40, hi = base + 0x2000;
+  unsigned long lo = SOCK_ADDR, hi = SOCK_ADDR + 0x2000;
   char fx[512];
   snprintf(fx, sizeof(fx),
            "Num       RefCount Protocol Flags    Type St Inode Path\n"
