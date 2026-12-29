@@ -1,8 +1,9 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Recover native_read_msr / native_write_msr pointers from x86 MSR-fault error
-// messages, confirmed by the message's own %pS symbol (an unrecognised symbol
-// is still emitted as a bare kernel-text interior sample).
+// Recover the faulting instruction pointer from x86 MSR-fault error messages.
+// The message prints the kernel's own %pS resolution of that address beside it,
+// which is what places it: a symbol of the image, or, tagged " [<module>]", one
+// of a loaded module.
 //
 // The `ex_handler_msr` exception handler function prints registers
 // (including RIP) to the kernel log:
@@ -25,7 +26,11 @@
 // the kernel image.
 //
 // Prior to kernel v5.2-rc1~168^2^2 on 2019-03-25, the "%pF" printk format
-// was used instead of "%pS". This printed raw function pointers.
+// was used instead of "%pS". Both print the symbol name.
+//
+// An unchecked MSR access may fault in a module, and the symbol field is then
+// what says so: the text window holds modules as well on x86_32, and on x86_64
+// without KASLR, so an address in it is not the image's by that alone.
 //
 // clang-format off
 // $ dmesg | grep "unchecked MSR access error"
@@ -41,9 +46,11 @@
 //
 // Leak primitive:
 //   Data leaked:      kernel function virtual address (native_read/write_msr
-//   RIP) Kernel subsystem: arch/x86/mm/extable — ex_handler_msr() Data
-//   structure:   struct pt_regs → ip (instruction pointer at MSR fault) Address
-//   type:     virtual (kernel text) Method:           parsed (dmesg string)
+//                     RIP)
+//   Kernel subsystem: arch/x86/mm/extable — ex_handler_msr()
+//   Data structure:   struct pt_regs → ip (instruction pointer at MSR fault)
+//   Address type:     virtual (kernel text, or a module's)
+//   Method:           parsed (dmesg string)
 //   Status:           unfixed — raw %lx RIP still printed at v7.2-rc5 (2026);
 //                     only change ever was the cosmetic %pF -> %pS (v5.2)
 //   Access check:     do_syslog() → check_syslog_permissions(); gated by
@@ -74,9 +81,12 @@
 // Base recovery:
 // - The faulting symbol is confirmed from the message's own %pS field, e.g.
 //   "(native_read_msr+0x7/0x40)": reported as native_read/write_msr only when
-//   the kernel's kallsyms named it so; an inline rdmsr in another function, or
-//   CONFIG_KALLSYMS=n (a raw pointer), is emitted as an unnamed interior sample
-//   instead. native_read_msr is not a fixed distance from _text (its offset
+//   the kernel's kallsyms named it so in its own image; an inline rdmsr in
+//   another function of the image is emitted as an unnamed interior sample
+//   instead. A module's copy of the helper carries the same name with a
+//   " [<module>]" tag and is stated as a module address. With
+//   CONFIG_KALLSYMS=n (a raw pointer) only the address itself says which of the
+//   two it is. native_read_msr is not a fixed distance from _text (its offset
 //   drifts ~0.01 MiB to ~4 MiB across distro kernels 2020-2026), so a floor is
 //   unsound but the %pS "+off" gives the symbol's address (RIP - off), and the
 //   uname-keyed offset table below gives that symbol's distance from _text for
@@ -113,12 +123,13 @@
 KASLD_EXPLAIN(
     "Searches dmesg for x86 unchecked-MSR-access error messages, which print "
     "the faulting instruction pointer as a raw hex address (unchecked MSR "
-    "access error: ... at rIP: 0x...) unaffected by kptr_restrict. Reports it "
-    "as native_read_msr / native_write_msr only when the message's own %%pS "
-    "field names that symbol, so the identity is certain and not an inline "
-    "rdmsr elsewhere; on a build in the offset table the symbol's distance "
-    "from "
-    "_text then pins the image base. Access is gated by dmesg_restrict.");
+    "access error: ... at rIP: 0x...) unaffected by kptr_restrict. The "
+    "message's own %pS field is what places that address: a symbol of the "
+    "kernel image, or one carrying a loaded module's name, which a module's "
+    "own copy of the MSR helper has too. Reported as native_read_msr / "
+    "native_write_msr only where the image named that symbol; on a build in "
+    "the offset table its distance from _text then pins the image base. "
+    "Access is gated by dmesg_restrict.");
 
 KASLD_META("method:parsed\n"
            "phase:inference\n"
@@ -156,71 +167,116 @@ struct kernel_info {
 #endif
 #undef KASLD_OFFSETS_PRESENT
 
-static const char *needle = " at rIP: 0x";
+/* The text that marks the address in every form of the message. */
+static const char *rip_needle = " at rIP: 0x";
 
 /* Symbol names by index; matches the off[] columns in struct kernel_info. */
 static const char *const msr_names[2] = {"native_read_msr", "native_write_msr"};
 
-/* Lowest matching RIP, split by whether the kernel's own %pS confirmed it. */
+/* Lowest matching RIP of each kind the message's symbol field distinguishes. */
 struct msr_leak {
-  unsigned long verified; /* lowest RIP whose %pS names native_read/write_msr */
-  int verified_idx;       /* 0 = native_read_msr, 1 = native_write_msr */
-  unsigned long verified_woff; /* within-symbol offset from the %pS "+0xNN" */
-  unsigned long any;           /* lowest kernel-text RIP, symbol unconfirmed */
+  unsigned long image;       /* named as a symbol of the kernel image */
+  unsigned long helper;      /* lowest of those named native_read/write_msr */
+  int helper_idx;            /* 0 = native_read_msr, 1 = native_write_msr */
+  unsigned long helper_woff; /* within-symbol offset from the %pS "+0xNN" */
+  unsigned long module;      /* named as a symbol of a loaded module */
+  unsigned long unnamed;     /* not named at all */
 };
 
-/* The message prints the kernel's own kallsyms resolution of the RIP right
- * after the raw hex: "... at rIP: 0x<hex> (native_read_msr+0x7/0x40)". Trust
- * that name: return the helper's index (0 = read, 1 = write) only on an exact
- * match — the trailing '+' or ')' rules out native_read_msr_safe and every
- * other symbol — and set *woff to the within-symbol offset (the "+0xNN", or 0
- * when the name stands alone). Returns -1 when %pS named a different function
- * (an inline rdmsr) or printed a raw pointer (CONFIG_KALLSYMS=n). `after_rip`
- * is the text immediately after the hex: a space, then the parenthesised
- * symbol. */
-static int msr_symbol(const char *after_rip, unsigned long *woff) {
+/* What the message's own %pS field says about the faulting instruction. */
+enum rip_owner {
+  RIP_IMAGE,   /* a symbol of the kernel image */
+  RIP_MODULE,  /* a symbol of a loaded module */
+  RIP_UNNAMED, /* no symbol: the raw pointer again (CONFIG_KALLSYMS=n) */
+};
+
+/* Read the kernel's own account of the faulting instruction, printed right
+ * after the raw hex: "... at rIP: 0x<hex> (native_read_msr+0x7/0x40)".
+ *
+ * kallsyms appends " [<module>]" to a symbol it resolved inside a loaded
+ * module, so the tag is the kernel's own statement that the instruction is not
+ * the image's. The name does not settle it on its own: a module may carry an
+ * out-of-line copy of the MSR helper, printed as
+ * "(native_read_msr+0x7/0x40 [some_module])".
+ *
+ * Sets *idx to the MSR helper the image's own symbol names (0 = read, 1 =
+ * write) and *woff to its within-symbol offset (the "+0xNN", or 0 when the
+ * name stands alone); -1 for any other function. The trailing '+' or ')' rules
+ * out native_read_msr_safe and every other symbol. */
+static enum rip_owner rip_owner(const char *after_rip, int *idx,
+                                unsigned long *woff) {
+  *idx = -1;
+  *woff = 0;
+
+  /* A field cut short may have lost its tag, so it names nothing either. */
   if (after_rip[0] != ' ' || after_rip[1] != '(')
-    return -1;
+    return RIP_UNNAMED;
   const char *q = after_rip + 2;
+  const char *close = strchr(q, ')');
+  if (!close || strncmp(q, "0x", 2) == 0)
+    return RIP_UNNAMED;
+  for (const char *p = q; p + 1 < close; p++)
+    if (p[0] == ' ' && p[1] == '[')
+      return RIP_MODULE;
+
   size_t n;
-  int idx;
   if (strncmp(q, "native_read_msr", 15) == 0 &&
       (q[15] == '+' || q[15] == ')')) {
-    idx = 0;
+    *idx = 0;
     n = 15;
   } else if (strncmp(q, "native_write_msr", 16) == 0 &&
              (q[16] == '+' || q[16] == ')')) {
-    idx = 1;
+    *idx = 1;
     n = 16;
   } else {
-    return -1;
+    return RIP_IMAGE;
   }
-  *woff = (q[n] == '+') ? strtoul(q + n + 1, NULL, 16) : 0;
-  return idx;
+  if (q[n] == '+')
+    *woff = strtoul(q + n + 1, NULL, 16);
+  return RIP_IMAGE;
+}
+
+/* Keep the lower of *slot (0 = none yet) and addr. Returns 1 if addr is kept.
+ */
+static int keep_lowest(unsigned long *slot, unsigned long addr) {
+  if (*slot && addr >= *slot)
+    return 0;
+  *slot = addr;
+  return 1;
 }
 
 static int on_match(const char *line, void *ctx) {
   struct msr_leak *m = ctx;
 
-  const char *p = strstr(line, needle);
+  const char *p = strstr(line, rip_needle);
   if (!p)
     return 1;
 
   unsigned long addr;
   const char *endptr;
-  if (!kasld_addr_parse(p + strlen(needle), 16, &addr, &endptr) || !addr ||
-      !kasld_addr_is_kernel_text(addr))
+  if (!kasld_addr_parse(p + strlen(rip_needle), 16, &addr, &endptr) || !addr)
     return 1;
 
-  if (!m->any || addr < m->any)
-    m->any = addr;
-
+  int idx;
   unsigned long woff;
-  int idx = msr_symbol(endptr, &woff);
-  if (idx >= 0 && (!m->verified || addr < m->verified)) {
-    m->verified = addr;
-    m->verified_idx = idx;
-    m->verified_woff = woff;
+  switch (rip_owner(endptr, &idx, &woff)) {
+  case RIP_IMAGE:
+    if (!kasld_addr_is_kernel_text(addr))
+      break;
+    keep_lowest(&m->image, addr);
+    if (idx >= 0 && keep_lowest(&m->helper, addr)) {
+      m->helper_idx = idx;
+      m->helper_woff = woff;
+    }
+    break;
+  case RIP_MODULE:
+    if (kasld_addr_is_module_band(addr))
+      keep_lowest(&m->module, addr);
+    break;
+  case RIP_UNNAMED:
+    if (kasld_addr_is_kernel_text(addr) || kasld_addr_is_module_band(addr))
+      keep_lowest(&m->unnamed, addr);
+    break;
   }
   return 1; /* keep scanning for the lowest of each */
 }
@@ -256,41 +312,55 @@ int main(void) {
 
   kasld_info(
       "searching dmesg for native_[read|write]_msr function pointer ...");
-  int ds = dmesg_search(" at rIP: 0x", on_match, &m);
+  int ds = dmesg_search(rip_needle, on_match, &m);
 
-  if (!m.any) {
+  if (!m.image && !m.module && !m.unnamed) {
     if (ds < 0)
       return KASLD_EXIT_NOPERM;
     kasld_err("ex_handler_msr function pointer not found in dmesg");
     return 0;
   }
 
-  if (!m.verified) {
-    /* An MSR-fault RIP whose %pS named a different function, or was a raw
-     * pointer (CONFIG_KALLSYMS=n): still a sound kernel-text interior sample,
-     * but not attributable to the native helper, so emit it unnamed. */
-    kasld_found("leaked MSR-fault RIP (symbol unconfirmed): %lx", m.any);
-    kasld_result_sample(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, m.any, NULL,
+  /* The kernel resolved this RIP to a symbol of its own image, so it is image
+   * text whatever else the text window holds. */
+  if (m.helper) {
+    const char *sym = msr_names[m.helper_idx];
+    kasld_found("leaked %s: %lx", sym, m.helper);
+    kasld_result_sample(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, m.helper, sym,
                         CONF_PARSED);
-    return 0;
+
+    /* If the offset table knows this build, the symbol's distance from _text
+     * pins the image base (LIKELY window). A no-op on an unknown build; the
+     * interior sample above still bounds it. */
+    unsigned long base =
+        base_from_offset(m.helper, m.helper_idx, m.helper_woff);
+    if (base && kasld_addr_is_kernel_text(base)) {
+      kasld_found("image base pinned via offset table: %lx", base);
+      kasld_result_base(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, base, "_text",
+                        CONF_HEURISTIC);
+    }
+  } else if (m.image) {
+    kasld_found("leaked MSR-fault RIP: %lx", m.image);
+    kasld_result_sample(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, m.image, NULL,
+                        CONF_PARSED);
   }
 
-  /* Certain: the kernel resolved this RIP to the named helper via its own
-   * kallsyms, so it is that symbol and not an inline rdmsr elsewhere. */
-  const char *sym = msr_names[m.verified_idx];
-  kasld_found("leaked %s: %lx", sym, m.verified);
-  kasld_result_sample(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, m.verified, sym,
-                      CONF_PARSED);
+  if (m.module) {
+    /* REGION_MODULE, not REGION_MODULE_BAND: the tag is the kernel resolving
+     * the address inside a module it has loaded, which is the same kind of
+     * statement /proc/modules makes, not a guess from the address's range. */
+    kasld_found("leaked MSR-fault RIP in a module: %lx", m.module);
+    kasld_result_sample(KASLD_TYPE_VIRT, REGION_MODULE, m.module, NULL,
+                        CONF_PARSED);
+  }
 
-  /* If the offset table knows this build, the confirmed symbol's distance from
-   * _text pins the image base (LIKELY window). A no-op on an unknown build; the
-   * interior sample above still bounds it. */
-  unsigned long base =
-      base_from_offset(m.verified, m.verified_idx, m.verified_woff);
-  if (base && kasld_addr_is_kernel_text(base)) {
-    kasld_found("image base pinned via offset table: %lx", base);
-    kasld_result_base(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, base, "_text",
-                      CONF_HEURISTIC);
+  if (m.unnamed) {
+    /* The image's instruction or a module's; the classifier claims the image
+     * only below the module region. */
+    enum kasld_region region = kasld_addr_classify(m.unnamed);
+    kasld_found("leaked MSR-fault RIP (no symbol): %lx (%s)", m.unnamed,
+                kasld_region_wire(region));
+    kasld_result_sample(KASLD_TYPE_VIRT, region, m.unnamed, NULL, CONF_PARSED);
   }
 
   return 0;

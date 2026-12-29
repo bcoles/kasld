@@ -72,7 +72,6 @@ dmesg_android_ion_snapshot
 dmesg_check_for_initrd
 dmesg_driver_component_ops
 dmesg_early_init_dt_add_memory_arch
-dmesg_ex_handler_msr
 dmesg_fake_numa_init
 dmesg_free_area_init_node
 dmesg_last_pfn

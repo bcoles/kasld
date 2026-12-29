@@ -1157,6 +1157,14 @@ $(TEST_ZFSDBG_BIN): $(TEST_DIR)/test_zfs_dbgmsg.c $(SRC_DIR)/components/zfs_dbgm
 	$(call ccv,CCLD,$@)
 	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_zfs_dbgmsg.c -o $@
 
+# dmesg_ex_handler_msr: the component is #included (main renamed) so rip_owner()
+# is unit-tested, and it is driven over a staged KASLD_SYSROOT /var/log/dmesg,
+# which is what decides whether the faulting address is the image's own.
+TEST_EXMSR_BIN := $(TEST_OBJ_DIR)/test_dmesg_ex_handler_msr
+$(TEST_EXMSR_BIN): $(TEST_DIR)/test_dmesg_ex_handler_msr.c $(SRC_DIR)/components/dmesg_ex_handler_msr.c $(SRC_DIR)/components/offsets/dmesg_ex_handler_msr.inc $(HDRS) | $(TEST_OBJ_DIR)
+	$(call ccv,CCLD,$@)
+	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_dmesg_ex_handler_msr.c -o $@
+
 TEST_WCHAN_BIN := $(TEST_OBJ_DIR)/test_proc_stat_wchan
 $(TEST_WCHAN_BIN): $(TEST_DIR)/test_proc_stat_wchan.c $(SRC_DIR)/components/proc_stat_wchan.c $(HDRS) | $(TEST_OBJ_DIR)
 	$(call ccv,CCLD,$@)
@@ -1412,6 +1420,7 @@ TEST_ALL_BINS := $(TEST_BIN) \
   $(TEST_UIO_MAP_BIN) \
   $(TEST_ZFSDBG_BIN) \
   $(TEST_WCHAN_BIN) \
+  $(TEST_EXMSR_BIN) \
   $(TEST_FWMEMMAP_BIN) \
   $(TEST_ZONEINFO_BIN) \
   $(TEST_META_ELF_BIN) \
