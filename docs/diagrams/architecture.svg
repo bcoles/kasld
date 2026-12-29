@@ -1,89 +1,139 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="800" viewBox="0 0 960 800" font-family="sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="1008" height="960" viewBox="0 0 1008 960" font-family="sans-serif">
   <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+    <marker id="data" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0 0 L10 5 L0 10 z" fill="#37474f"/>
     </marker>
+    <marker id="ask" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 z" fill="#ef6c00"/>
+    </marker>
     <style>
-      .title  { font-size: 22px; font-weight: 700; fill: #263238; }
-      .sub    { font-size: 13px; fill: #546e7a; }
-      .lbl    { font-size: 15px; font-weight: 600; }
-      .mono   { font-family: monospace; font-size: 12px; fill: #37474f; }
-      .monos  { font-family: monospace; font-size: 11px; fill: #607d8b; }
-      .flow   { stroke: #37474f; stroke-width: 2; fill: none; marker-end: url(#arrow); }
-      .side   { stroke: #b0bec5; stroke-width: 1.5; fill: none; stroke-dasharray: 5 4; }
+      .title { font-size: 22px; font-weight: 700; fill: #263238; }
+      .sub   { font-size: 13px; fill: #546e7a; }
+      .lbl   { font-size: 15px; font-weight: 700; }
+      .txt   { font-size: 13px; fill: #37474f; }
+      .data  { stroke: #37474f; stroke-width: 2; fill: none; marker-end: url(#data); }
+      .join  { stroke: #37474f; stroke-width: 2; fill: none; }
+      .what  { font-size: 13px; font-weight: 600; fill: #37474f; }
+      .ask   { stroke: #ef6c00; stroke-width: 1.5; fill: none; marker-end: url(#ask); }
+      .step  { font-size: 13px; fill: #bf360c; }
     </style>
   </defs>
   <rect x="0" y="0" width="100%" height="100%" fill="#ffffff"/>
 
   <text x="32" y="40" class="title">KASLD — System Architecture</text>
-  <text x="32" y="62" class="sub">Unprivileged collection -&gt; evidential resolution -&gt; provenance-tagged report. Components and rules fully decoupled.</text>
+  <text x="32" y="63" class="sub">Dark arrows carry data, from a leak to the output. Orange arrows start work, numbered in the order of a run.</text>
+
+  <!-- Orchestration -->
+  <rect x="32" y="96" width="172" height="750" rx="8" fill="#fff3e0" stroke="#ef6c00" stroke-width="1.5"/>
+  <text x="48" y="122" class="lbl" fill="#e65100">Orchestration</text>
+  <text x="48" y="146" class="txt">Reads the options,</text>
+  <text x="48" y="164" class="txt">then asks for each</text>
+  <text x="48" y="182" class="txt">step in turn. Draws</text>
+  <text x="48" y="200" class="txt">no conclusions.</text>
+
+  <!-- Acquisition: before the run -->
+  <rect x="320" y="96" width="520" height="78" rx="8" fill="#e0f2f1" stroke="#00796b" stroke-width="1.5"/>
+  <text x="338" y="122" class="lbl" fill="#004d40">Acquisition: before the run</text>
+  <text x="338" y="144" class="txt">Reads the environment once: the hardening settings, and</text>
+  <text x="338" y="162" class="txt">what this account may read. Then finds the components.</text>
+
+  <path d="M445 174 L445 217" class="data"/>
+  <text x="457" y="201" class="what">the components to run</text>
+
+  <!-- Execution -->
+  <rect x="320" y="220" width="256" height="98" rx="8" fill="#fffde7" stroke="#f9a825" stroke-width="1.5"/>
+  <text x="338" y="246" class="lbl" fill="#7a4f01">Execution</text>
+  <text x="338" y="268" class="txt">Runs each one under a time</text>
+  <text x="338" y="286" class="txt">limit, reads what it prints,</text>
+  <text x="338" y="304" class="txt">and logs how it ended.</text>
+
+  <path d="M576 258 L655 258" class="ask"/>
+  <text x="614" y="248" class="step" text-anchor="middle">starts</text>
+  <path d="M658 288 L579 288" class="data"/>
+  <text x="618" y="306" class="what" text-anchor="middle">text lines</text>
 
   <!-- Components -->
-  <rect x="120" y="92" width="720" height="92" rx="8" fill="#e3f2fd" stroke="#1976d2" stroke-width="1.5"/>
-  <text x="140" y="118" class="lbl" fill="#0d47a1">Leak Components &#160;&#183;&#160; src/components/*.c</text>
-  <text x="140" y="140" class="mono">One technique per file &#8594; linked into kasld, and standalone in build/&lt;arch&gt;/components/</text>
-  <text x="140" y="158" class="mono">parsed leaks | dmesg/syslog | side-channel timing | brute-force | scalar system facts</text>
-  <text x="140" y="176" class="monos">emit via typed emitters in kasld/api.h: kasld_result_base/_top/_range/_sample/_sized, kasld_emit_scalar</text>
+  <rect x="658" y="220" width="182" height="98" rx="8" fill="#e3f2fd" stroke="#1976d2" stroke-width="1.5"/>
+  <text x="674" y="246" class="lbl" fill="#0d47a1">Components</text>
+  <text x="674" y="268" class="txt">One leak technique</text>
+  <text x="674" y="286" class="txt">each, in a process</text>
+  <text x="674" y="304" class="txt">of its own.</text>
 
-  <!-- gap 1: caption above, arrow below -->
-  <text x="140" y="204" class="monos">stdout protocol &#8212; V/P &lt;region&gt; pos=.. conf=.. lo=0x.. | S &lt;fact&gt; value=0x.. | C &lt;quantity&gt; &lt;op&gt; value=0x..</text>
-  <path d="M480 214 L480 230" class="flow"/>
+  <path d="M445 318 L445 371" class="data"/>
+  <text x="457" y="352" class="what">each line</text>
 
-  <!-- Orchestrator -->
-  <rect x="120" y="232" width="720" height="150" rx="8" fill="#fff3e0" stroke="#ef6c00" stroke-width="1.5"/>
-  <text x="140" y="258" class="lbl" fill="#e65100">Orchestrator &#160;&#183;&#160; src/orchestrator.c</text>
-  <text x="140" y="278" class="mono">Runs components, reads their stdout; fills r-&gt;origin from the subprocess (not on the wire).</text>
+  <!-- Acquisition: capture -->
+  <rect x="320" y="374" width="520" height="78" rx="8" fill="#e0f2f1" stroke="#00796b" stroke-width="1.5"/>
+  <text x="338" y="400" class="lbl" fill="#004d40">Acquisition: capture</text>
+  <text x="338" y="422" class="txt">Parses each line into a record, merges those that agree,</text>
+  <text x="338" y="440" class="txt">and counts what it discards.</text>
 
-  <rect x="150" y="294" width="300" height="72" rx="6" fill="#ffe0b2" stroke="#fb8c00"/>
-  <text x="166" y="314" class="mono" font-weight="700">phase table &#8212; phases[]</text>
-  <text x="166" y="334" class="monos">inference&#160;&#160;(parallel: pthread worker pool)</text>
-  <text x="166" y="352" class="monos">probing&#160;&#160;&#160;&#160;(sequential)</text>
+  <path d="M445 452 L445 489" class="data"/>
+  <text x="457" y="476" class="what">records</text>
 
-  <rect x="510" y="294" width="300" height="72" rx="6" fill="#ffe0b2" stroke="#fb8c00"/>
-  <text x="526" y="314" class="mono" font-weight="700">merge_results()</text>
-  <text x="526" y="334" class="monos">collapse same-(type,region,name) groups;</text>
-  <text x="526" y="352" class="monos">strongest-conf wins. Once per phase.</text>
+  <!-- Model: resolution -->
+  <rect x="320" y="492" width="256" height="98" rx="8" fill="#ede7f6" stroke="#5e35b1" stroke-width="1.5"/>
+  <text x="338" y="518" class="lbl" fill="#311b92">Model: resolution</text>
+  <text x="338" y="540" class="txt">Turns records into evidence.</text>
+  <text x="338" y="558" class="txt">Asks the engine what it</text>
+  <text x="338" y="576" class="txt">proves, and what is likely.</text>
 
-  <!-- gap 2 -->
-  <text x="140" y="402" class="monos">engine_build_evidence() &#8594; struct evidence_set&#160; (merged results + in-process scalar facts)</text>
-  <path d="M480 412 L480 428" class="flow"/>
+  <path d="M576 530 L655 530" class="data"/>
+  <text x="614" y="517" class="what" text-anchor="middle">evidence</text>
+  <path d="M658 560 L579 560" class="data"/>
+  <text x="618" y="578" class="what" text-anchor="middle">estimates</text>
 
   <!-- Engine -->
-  <rect x="120" y="430" width="720" height="178" rx="8" fill="#e8f5e9" stroke="#2e7d32" stroke-width="1.5"/>
-  <text x="140" y="456" class="lbl" fill="#1b5e20">Inference Engine &#160;&#183;&#160; src/engine*.c, src/rules/*.c</text>
-  <text x="140" y="476" class="mono">Single layered resolver. Runs once, after all phases.</text>
+  <rect x="658" y="492" width="182" height="98" rx="8" fill="#e8f5e9" stroke="#2e7d32" stroke-width="1.5"/>
+  <text x="674" y="518" class="lbl" fill="#1b5e20">Engine</text>
+  <text x="674" y="540" class="txt">Rules narrow each</text>
+  <text x="674" y="558" class="txt">quantity until nothing</text>
+  <text x="674" y="576" class="txt">changes.</text>
 
-  <rect x="150" y="490" width="200" height="48" rx="6" fill="#c8e6c9" stroke="#43a047"/>
-  <text x="166" y="510" class="monos" font-weight="700">L1 &#183; observations</text>
-  <text x="166" y="528" class="monos">evidence.c</text>
+  <path d="M445 590 L445 627" class="data"/>
+  <text x="457" y="614" class="what">resolutions</text>
 
-  <rect x="380" y="490" width="200" height="48" rx="6" fill="#c8e6c9" stroke="#43a047"/>
-  <text x="396" y="510" class="monos" font-weight="700">L2 &#183; rules &#8594; constraints</text>
-  <text x="396" y="528" class="monos">rules/*.c &#183; engine_rules.c</text>
+  <!-- Model: report -->
+  <rect x="320" y="630" width="520" height="98" rx="8" fill="#ede7f6" stroke="#5e35b1" stroke-width="1.5"/>
+  <text x="338" y="656" class="lbl" fill="#311b92">Model: report</text>
+  <text x="338" y="678" class="txt">One description of the run: the window left for each</text>
+  <text x="338" y="696" class="txt">quantity, the addresses found, how the components</text>
+  <text x="338" y="714" class="txt">fared, what was discarded, and the hardening advice.</text>
 
-  <rect x="610" y="490" width="200" height="48" rx="6" fill="#c8e6c9" stroke="#43a047"/>
-  <text x="626" y="510" class="monos" font-weight="700">L3 &#183; estimates</text>
-  <text x="626" y="528" class="monos">estimate.c &#183; quantities.c</text>
+  <!-- What the report takes besides the resolutions -->
+  <path d="M840 135 L894 135 L894 679 L843 679" class="data"/>
+  <path d="M548 318 L548 346 L894 346" class="join"/>
+  <path d="M840 413 L894 413" class="join"/>
+  <text x="904" y="140" class="what">environment</text>
+  <text x="904" y="351" class="what">outcomes</text>
+  <text x="904" y="409" class="what">records,</text>
+  <text x="904" y="427" class="what">discards</text>
 
-  <path d="M350 514 L378 514" class="flow"/>
-  <path d="M580 514 L608 514" class="flow"/>
-  <path d="M710 540 L710 556 L260 556 L260 540" class="flow"/>
-  <text x="140" y="578" class="monos">engine_run_full() &#8212; fixpoint over the append-only constraint set; estimates narrow until stable</text>
-  <text x="140" y="596" class="monos">kasld_resolve_evidence() drives the run; rule order is irrelevant</text>
-
-  <!-- gap 3 -->
-  <text x="140" y="628" class="monos">kasld_report_build() &#8594; struct kasld_report, the report model</text>
-  <path d="M480 638 L480 654" class="flow"/>
+  <path d="M445 728 L445 765" class="data"/>
+  <text x="457" y="752" class="what">the report</text>
 
   <!-- Render -->
-  <rect x="120" y="656" width="720" height="96" rx="8" fill="#f3e5f5" stroke="#7b1fa2" stroke-width="1.5"/>
-  <text x="140" y="682" class="lbl" fill="#4a148c">Render &#160;&#183;&#160; src/render.c &#160;(called by emit_summary())</text>
-  <text x="140" y="704" class="mono">Reads the report model; never re-infers. Unresolved quantity &#8594; reports its honest arch window.</text>
-  <text x="140" y="726" class="mono">output: text | json | oneline | markdown &#8212; every value carries provenance (confidence + origin)</text>
+  <rect x="320" y="768" width="520" height="78" rx="8" fill="#fce4ec" stroke="#c2185b" stroke-width="1.5"/>
+  <text x="338" y="794" class="lbl" fill="#880e4f">Render</text>
+  <text x="338" y="816" class="txt">Draws that one description as text, JSON, markdown or a</text>
+  <text x="338" y="834" class="txt">single line, and works nothing out for itself.</text>
 
-  <!-- side rail -->
-  <rect x="860" y="92" width="78" height="516" rx="8" fill="#eceff1" stroke="#90a4ae"/>
-  <text x="899" y="350" class="monos" text-anchor="middle" transform="rotate(90 899 350)" font-weight="700">SYSROOT I/O wrappers (kasld_*) &#183; arch headers</text>
-  <path d="M840 138 C 856 138 856 230 860 230" class="side"/>
-  <path d="M840 490 C 856 490 856 400 860 400" class="side"/>
+  <!-- What the orchestrator asks for -->
+  <path d="M204 122 L317 122" class="ask"/>
+  <text x="214" y="115" class="step">1 environment</text>
+  <path d="M204 156 L317 156" class="ask"/>
+  <text x="214" y="149" class="step">2 find</text>
+  <path d="M204 269 L317 269" class="ask"/>
+  <text x="214" y="262" class="step">3 run</text>
+  <path d="M204 541 L317 541" class="ask"/>
+  <text x="214" y="534" class="step">4 resolve</text>
+  <path d="M204 679 L317 679" class="ask"/>
+  <text x="214" y="672" class="step">5 build</text>
+  <path d="M204 807 L317 807" class="ask"/>
+  <text x="214" y="800" class="step">6 draw</text>
+
+  <!-- Vocabulary -->
+  <rect x="32" y="874" width="944" height="62" rx="8" fill="#eceff1" stroke="#607d8b" stroke-width="1.5"/>
+  <text x="48" y="900" class="lbl" fill="#37474f">Vocabulary</text>
+  <text x="48" y="922" class="txt">The names and types every layer shares: regions, quantities, records, and what each architecture fixes at build time.</text>
 </svg>

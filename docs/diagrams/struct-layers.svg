@@ -24,9 +24,9 @@
   <text class="note" x="726" y="134">the emitters fix the shape</text>
   <path d="M210 166 L210 190" class="flow"/>
   <text class="alab" x="224" y="184">parse</text>
-  <text class="band" x="32" y="216">Orchestrator</text>
-  <rect x="150" y="194" width="560" height="64" rx="7" fill="#fff3e0" stroke="#ef6c00" stroke-width="1.4"/>
-  <text class="hdr" x="164" y="214" fill="#e65100">struct result &#8212; one parsed address record</text>
+  <text class="band" x="32" y="216">Acquisition</text>
+  <rect x="150" y="194" width="560" height="64" rx="7" fill="#e0f2f1" stroke="#00796b" stroke-width="1.4"/>
+  <text class="hdr" x="164" y="214" fill="#004d40">struct result &#8212; one parsed address record</text>
   <text class="fld" x="164" y="232">type &#183; region &#183; name &#183; lo &#183; hi &#183; sample &#183; set_mask</text>
   <text class="fld" x="164" y="249">pos &#183; conf &#183; origins &#183; method_set</text>
   <text class="note" x="726" y="214">siblings carry the other</text>
@@ -67,10 +67,10 @@
   <text class="note" x="726" y="558">build the guaranteed window</text>
   <path d="M210 576 L210 600" class="flow"/>
   <text class="alab" x="224" y="594">kasld_report_build()</text>
-  <text class="band" x="32" y="626">Render</text>
-  <rect x="150" y="604" width="560" height="64" rx="7" fill="#f3e5f5" stroke="#8e24aa" stroke-width="1.4"/>
-  <text class="hdr" x="164" y="624" fill="#4a148c">struct kasld_report &#8212; the resolved answer</text>
-  <text class="fld" x="164" y="642">quantities &#183; posture &#183; replay &#183; map</text>
+  <text class="band" x="32" y="626">Report</text>
+  <rect x="150" y="604" width="560" height="64" rx="7" fill="#ede7f6" stroke="#5e35b1" stroke-width="1.4"/>
+  <text class="hdr" x="164" y="624" fill="#311b92">struct kasld_report &#8212; the resolved answer</text>
+  <text class="fld" x="164" y="642">quantities &#183; posture &#183; facts &#183; components &#183; discards &#183; map</text>
   <text class="fld" x="164" y="659">per quantity: guaranteed &#183; likely &#183; align_min &#183; link</text>
   <text class="note" x="726" y="624">built from the estimates in</text>
   <text class="note" x="726" y="638">one place; every output</text>

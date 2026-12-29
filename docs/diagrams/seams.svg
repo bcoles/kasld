@@ -25,27 +25,27 @@
 
   <!-- Stage: Components -->
   <rect x="60" y="92" width="270" height="46" rx="7" fill="#e3f2fd" stroke="#1976d2" stroke-width="1.5"/>
-  <text x="76" y="113" class="stage">Components (in-process structs)</text>
+  <text x="76" y="113" class="stage">Components</text>
   <text x="76" y="130" class="mono">src/components/*.c</text>
 
   <!-- Seam 1 -->
   <line x1="40" y1="156" x2="392" y2="156" class="seam"/>
   <circle cx="40" cy="156" r="13" fill="#d32f2f"/><text x="40" y="161" class="snum" text-anchor="middle">1</text>
   <text x="408" y="146" class="ctitle">Wire / process seam</text>
-  <text x="408" y="163" class="cwhat">struct &#8594; tagged text (V/P/S lines) &#8594; reparse, across a fork+exec boundary</text>
-  <text x="408" y="179" class="cinv">Invariant: origin is NOT on the wire &#8212; orchestrator fills r-&gt;origin from subprocess identity.</text>
+  <text x="408" y="163" class="cwhat">values &#8594; tagged text (V/P/S/C/R lines) &#8594; records, across a fork+exec boundary</text>
+  <text x="408" y="179" class="cinv">Invariant: origin is NOT on the wire &#8212; it is filled in from the process that printed the line.</text>
   <path d="M195 138 L195 174" class="flow"/>
 
   <!-- Stage: Orchestrator merge -->
-  <rect x="60" y="176" width="270" height="46" rx="7" fill="#fff3e0" stroke="#ef6c00" stroke-width="1.5"/>
-  <text x="76" y="197" class="stage">Merged results + scalar facts</text>
+  <rect x="60" y="176" width="270" height="46" rx="7" fill="#e0f2f1" stroke="#00796b" stroke-width="1.5"/>
+  <text x="76" y="197" class="stage">Captured records, merged</text>
   <text x="76" y="214" class="mono">capture.c :: merge_results()</text>
 
   <!-- Seam 2 -->
   <line x1="40" y1="240" x2="392" y2="240" class="seam"/>
   <circle cx="40" cy="240" r="13" fill="#d32f2f"/><text x="40" y="245" class="snum" text-anchor="middle">2</text>
   <text x="408" y="230" class="ctitle">Bridge seam (collector -&gt; engine)</text>
-  <text x="408" y="247" class="cwhat">results + in-process probes &#8594; struct evidence_set (Layer 1 vocabulary)</text>
+  <text x="408" y="247" class="cwhat">captured records &#8594; struct evidence_set (Layer 1)</text>
   <text x="408" y="263" class="cinv">Invariant: engine_build_evidence() is the sole crossing; the engine never sees raw I/O.</text>
   <path d="M195 222 L195 258" class="flow"/>
 
@@ -105,7 +105,7 @@
   <path d="M195 624 L195 660" class="flow"/>
 
   <!-- Stage: render -->
-  <rect x="60" y="662" width="270" height="46" rx="7" fill="#f3e5f5" stroke="#7b1fa2" stroke-width="1.5"/>
+  <rect x="60" y="662" width="270" height="46" rx="7" fill="#fce4ec" stroke="#c2185b" stroke-width="1.5"/>
   <text x="76" y="683" class="stage">Render (text/json/oneline/md)</text>
   <text x="76" y="700" class="mono">render.c</text>
 
@@ -113,9 +113,9 @@
   <line x1="40" y1="744" x2="988" y2="744" class="seam"/>
   <circle cx="40" cy="744" r="13" fill="#d32f2f"/><text x="40" y="749" class="snum" text-anchor="middle">7</text>
   <text x="60" y="734" class="ctitle">Cross-cutting seam &#8212; SYSROOT I/O</text>
-  <text x="60" y="765" class="cwhat">Every fact-read (components + in-process probes) goes through kasld_* libc wrappers, never bare fopen/access/open.</text>
+  <text x="60" y="765" class="cwhat">Every fact read from a file (components, environment snapshot) goes through kasld_* wrappers, never bare fopen/open.</text>
   <text x="60" y="783" class="cinv">Invariant: KASLD_SYSROOT redirects all reads to a fixture tree, so the whole pipeline above is replayable offline against captured systems.</text>
-  <text x="60" y="801" class="cinv">This seam sits under stages 1&#8211;3: it is where the toolkit touches the live (or replayed) kernel surface.</text>
+  <text x="60" y="801" class="cinv">This seam sits under the components and the environment snapshot: it is where kasld touches the live (or replayed) kernel surface.</text>
 
   <!-- legend -->
   <rect x="60" y="826" width="900" height="52" rx="7" fill="#fafafa" stroke="#cfd8dc"/>

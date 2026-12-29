@@ -8,13 +8,20 @@ registration, no Makefile changes. The **inference engine** runs after
 collection, narrowing kernel-layout quantities from the merged observations and
 reporting each value with its provenance.
 
-![KASLD system architecture: components emit tagged lines, the orchestrator merges them, the engine resolves the layout, the renderer reports it](diagrams/architecture.svg)
+![KASLD system architecture as eight parts and the data that passes between them, in the order of a run. Orchestration, down the left side, starts each numbered step. First acquisition reads the environment, then finds the components. Execution runs the components, one leak technique each in a process of its own, reads the lines they print and logs how each ended. It hands each line to acquisition's other half, capture, which parses it into a record, merges the records that agree and counts what it discards. The model turns the records into evidence, passes that to the engine and takes estimates back, then builds one report from the resolutions, the outcomes, the records, the discards and the environment. Render draws that report. Vocabulary, along the bottom, is the names and types every layer shares](diagrams/architecture.svg)
 
-Where that diagram shows the stages, this one shows what travels between them —
+Every source file and header belongs to one of these parts, and may use only
+the ones its own is allowed to: the engine never reaches outward, and a renderer
+reads the report and nothing behind it. `tests/check-layers` states which file is
+in which and what each may use, and `make lint` fails where one reaches further.
+Elsewhere in this document, *orchestrator* means the whole of the parent process
+around the engine, wherever the difference between its parts does not matter.
+
+Where that diagram shows the parts, this one shows what travels between them —
 the struct each layer owns, its fields, and the call that converts one into the
 next:
 
-![Data structures by layer: six structs cross a layer boundary. A component emits text on stdout, so no struct crosses the process boundary; the orchestrator parses each address record into struct result (type, region, name, lo, hi, sample, set_mask, pos, conf, origins, method_set); engine_build_evidence() gathers those into struct evidence_set (obs, verdicts, coverings), whose struct observation carries value_kind, type, region, name, pos, conf and origin, with value_kind selecting whether lo/hi/sample, scalar_fact, or c_quantity and c_op are live; rules read evidence and estimates and emit struct constraint (q, op, value, value2, conf, origin) or a verdict invalidating an observation; meet and narrow apply those to struct estimate (kind, lo, hi, stride, stride_offset, lo_binding, hi_binding, lo_conf, hi_conf), one per quantity, which only ever narrows; and kasld_report_build() turns the resolved estimates into the report model, a struct kasld_report (quantities, posture, replay, map) whose struct kasld_report_quantity entries each carry a guaranteed and a likely window, for the renderer. Confidence travels the whole way, and estimate's lo_conf and hi_conf record which trust level set each edge](diagrams/struct-layers.svg)
+![Data structures by layer: six structs cross a layer boundary. A component emits text on stdout, so no struct crosses the process boundary; acquisition parses each address record into struct result (type, region, name, lo, hi, sample, set_mask, pos, conf, origins, method_set); engine_build_evidence() gathers those into struct evidence_set (obs, verdicts, coverings), whose struct observation carries value_kind, type, region, name, pos, conf and origins, with value_kind selecting whether lo/hi/sample, scalar_fact, or c_quantity and c_op are live; rules read evidence and estimates and emit struct constraint (q, op, value, value2, conf, origin) or a verdict invalidating an observation; meet and narrow apply those to struct estimate (kind, lo, hi, stride, stride_offset, lo_binding, hi_binding, lo_conf, hi_conf), one per quantity, which only ever narrows; and kasld_report_build() turns the resolved estimates into the report model, a struct kasld_report (quantities, posture, facts, components, discards, map) whose struct kasld_report_quantity entries each carry a guaranteed and a likely window, for the renderer. Confidence travels the whole way, and estimate's lo_conf and hi_conf record which trust level set each edge](diagrams/struct-layers.svg)
 
 This document is the conceptual reference for how KASLD works. For the actionable
 mechanics of adding a component or rule, see
@@ -179,8 +186,8 @@ Components run in two phases:
 
 Inference-phase components run in a fixed-width worker pool (default: nproc
 threads). These components only *collect* — the results are merged once both
-phases have finished, and all inference happens afterward in a single pass of
-the engine, so worker scheduling and component order have no effect on the
+phases have finished, and all inference happens afterward, over the merged
+records, so worker scheduling and component order have no effect on the
 result. The probing phase runs after all inference components, unconditionally.
 Components that cannot run on the current system (KASLR disabled, lockdown,
 access denied) return `KASLD_EXIT_NOPERM` or `KASLD_EXIT_UNAVAILABLE` and are
