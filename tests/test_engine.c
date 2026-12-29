@@ -11480,6 +11480,12 @@ static void test_page_offset_from_landmark_window(void) {
   TH_CHECK(out[1].q == Q_PAGE_OFFSET && out[1].op == C_UPPER_BOUND &&
            out[1].value == hi);
 
+  /* With one slot left the window keeps its lower bound. It never becomes a pin
+   * on that edge. */
+  n = rule_page_offset_from_landmark(&e.ev, e.est, out, 1);
+  TH_CHECK(n == 1);
+  TH_CHECK(out[0].op == C_LOWER_BOUND && out[0].value == lo);
+
 #if defined(__x86_64__)
   /* (2) On x86_64 a landmark on the 4-level canonical floor is a LOWER bound,
    * not a pin: the real base is above it. */

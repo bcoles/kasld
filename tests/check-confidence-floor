@@ -51,8 +51,11 @@
 set -u
 ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 RULES=$ROOT/src/rules
+HEADERS=$ROOT/src/include/kasld
 # shellcheck source=tests/lib/guard-scope.sh
 . "$ROOT/tests/lib/guard-scope.sh"
+# shellcheck source=tests/lib/c-code-grep.sh
+. "$ROOT/tests/lib/c-code-grep.sh"
 
 # Reviewed constraints. Each line records what the review established: what the
 # value rests on, and -- where the rule computes rather than reads it -- why the
@@ -211,6 +214,16 @@ RULES=$ROOT/src/rules
 #                                 and page size bound rather than pin. Book3E and
 #                                 unmodelled modes decline rather than guess
 #   page_offset_from_config       read: parsed CONFIG_PAGE_OFFSET
+#   page_offset_from_landmark     read: the direct-map base as a component states
+#                                 it, at the component's own confidence, with no
+#                                 arithmetic in between. A window becomes its two
+#                                 bounds. The pin is as exact as the statement, so
+#                                 what makes it exact is for each component that
+#                                 sends one to establish: that CONFIG_PAGE_OFFSET
+#                                 is the base on that architecture, that the
+#                                 paging mode fixes it, that it is where mmap
+#                                 stops, or that one distance separates virtual
+#                                 from physical addresses throughout the map
 #   page_offset_invariant_pin     arch-fixed PAGE_OFFSET (MIPS CKSEG0, ppc linear
 #                                 base, etc.); ISA constant, not a guess -- gated
 #                                 on PAGE_OFFSET_INVARIANT, inert on configurable
@@ -317,6 +330,7 @@ s390_thread_size_align
 module_base_bounds
 module_base_ppc64_vmalloc
 page_offset_from_config
+page_offset_from_landmark
 page_offset_invariant_pin
 phys_kaslr_disabled_pin
 phys_reservation_exclude
@@ -352,33 +366,63 @@ fi
 # only while it stays small enough to be read.
 COLLAPSE_OPS='C_EQUALS|C_STRIDE|C_AT_LEAST_ALIGN|C_EXCLUDE'
 
-# Helpers in the shared rule header that emit a collapsing constraint on their
-# caller's behalf. A rule that calls one emits that constraint, though its own
-# file names no op -- which is why scanning rule files alone leaves a rule
-# emitting through a helper unreviewed. Discovered rather than listed, so a new
-# shared emitter brings its callers into scope without touching this guard.
-EMIT_HELPERS=$(awk -v ops="$COLLAPSE_OPS" '
-  /^static inline int kasld_emit_[A-Za-z0-9_]+\(/ {
-    n = $0; sub(/^static inline int /, "", n); sub(/\(.*/, "", n)
-    cur = n; hit = 0; next
-  }
-  cur != "" && $0 ~ ("(\\.|->)op[ \t]*=[ \t]*(" ops ")") { hit = 1 }
-  cur != "" && /^}/ { if (hit) print cur; cur = ""; hit = 0 }
-' "$ROOT/src/include/kasld/engine_rules.h")
+# "Emits" is read as "names the operation anywhere in its code". A rule has no
+# other use for one: it is handed evidence and estimates, never constraints, so
+# it has none to compare. Reading only assignments to an `op` field would miss
+# the operation held in a variable, passed to a function, or set by an
+# initialiser.
+word() { printf '(^|[^A-Za-z0-9_])(%s)([^A-Za-z0-9_]|$)' "$1"; }
+
+# Functions and macros in the shared headers that name one of $1, one per line.
+# constraint.h is left out: it defines the operations. One named outside any
+# function or macro prints as FILE:LINE, which is refused below.
+naming() {
+  for _h in "$HEADERS"/*.h "$HEADERS"/arch/*.h; do
+    [ "$_h" = "$HEADERS/constraint.h" ] && continue
+    _lines=$(c_code_grep "$_h" "$(word "$1")" | cut -d: -f1 | tr '\n' ' ')
+    [ -n "$_lines" ] || continue
+    awk -v lines="$_lines" -v file="$(basename "$_h")" '
+      BEGIN { n = split(lines, a, " "); for (i = 1; i <= n; i++) want[a[i]] = 1 }
+      !macro && /^#[ \t]*define[ \t]/ {
+        cur = $0; sub(/^#[ \t]*define[ \t]+/, "", cur)
+        sub(/[^A-Za-z0-9_].*/, "", cur); macro = 1
+      }
+      !macro && /^[A-Za-z_].*\(/ {
+        cur = $0; sub(/\(.*/, "", cur); sub(/.*[^A-Za-z0-9_]/, "", cur)
+      }
+      cur != "" && /\{[ \t]*$/ { body = 1 }
+      (FNR in want) { print (cur != "" ? cur : file ":" FNR) }
+      macro && !/\\$/ { macro = 0; cur = "" }
+      !macro && (/^}/ || (!body && /;[ \t]*$/)) { cur = ""; body = 0 }
+    ' "$_h"
+  done | sort -u
+}
+
+# A rule that calls a shared emitter emits its constraint, though its own file
+# names no operation. The emitters are discovered rather than listed, so a new
+# one brings its callers into scope without touching this guard, and so does one
+# that emits through another.
+NAMES=$COLLAPSE_OPS
+while :; do
+  _next=$(printf '%s\n%s\n' "$NAMES" "$(naming "$NAMES")" | tr '|' '\n' |
+    sort -u | grep -v '^$' | paste -sd '|' -)
+  [ "$_next" = "$NAMES" ] && break
+  NAMES=$_next
+done
+
+case $NAMES in *:*)
+  printf '%scheck-confidence-floor: a shared header names a collapsing operation outside any function or macro:%s\n' "$RED" "$RESET" >&2
+  printf '%s\n' "$NAMES" | tr '|' '\n' | grep ':' | sed 's/^/  /' >&2
+  printf 'A rule that uses it cannot be told from one that does not. Move it into the\n' >&2
+  printf 'function that needs it.\n' >&2
+  exit 1 ;;
+esac
 
 # 0 if the file emits a collapsing constraint, directly or through a shared
-# helper. Comments are stripped first so one described in prose does not count;
-# nothing else about the constraint is inspected, by design (see the header).
-# Spacing around the assignment is not fixed by the match: detection must not
-# depend on how the line happens to be formatted.
-is_guaranteed_pin() {
-  _stripped=$(grep -vE '^[[:space:]]*(//|\*)' "$1" 2>/dev/null)
-  printf '%s\n' "$_stripped" |
-    grep -qE "(\.|->)op[[:space:]]*=[[:space:]]*($COLLAPSE_OPS)" && return 0
-  for _h in $EMIT_HELPERS; do
-    printf '%s\n' "$_stripped" | grep -q "\<$_h\>" && return 0
-  done
-  return 1
+# emitter. An operation named in a comment or a string does not count; nothing
+# else about the constraint is inspected, by design (see the header).
+is_collapsing() {
+  [ -n "$(c_code_grep "$1" "$(word "$NAMES")")" ]
 }
 
 contains() { # $1=needle $2=list
@@ -388,7 +432,7 @@ contains() { # $1=needle $2=list
 
 detected=
 for f in "$RULES"/*.c; do
-  is_guaranteed_pin "$f" && detected="$detected $(basename "$f" .c)"
+  is_collapsing "$f" && detected="$detected $(basename "$f" .c)"
 done
 
 fail=0

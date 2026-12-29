@@ -452,18 +452,20 @@ value rests on. Such a constraint can exclude the truth from the *guaranteed*
 window, the one thing it must never do; a value resting on a default or
 convention belongs at `CONF_HEURISTIC`, shaping `likely` only.
 
-The check reads nothing but the presence of the constraint, and not how the
-line is spaced. Two earlier forms failed open. The first matched confidence
-literals in the source text. The commonest spelling of all carries no literal
-to match — inheriting an observation's confidence into a value the rule
-*computed* from that observation — so it passed unexamined. Where a rule
-computes rather than reads, the arithmetic between the fact and the constraint
-is what needs review, and no pattern-matching on confidence can see it. The second
-scanned only rule files, so a rule emitting through a shared helper in
-`engine_rules.h` named no op of its own and went unreviewed — which is how an
-unsound `C_STRIDE` reached the guaranteed window on arm64. Helpers are now
-discovered from the header, so a new shared emitter brings its callers into
-scope on its own.
+The check reads nothing but whether a rule names one of these operations in its
+code: assigned, held in a variable, passed to a function or set by an
+initialiser. Earlier forms failed open. One matched confidence literals in the
+source text. The commonest spelling of all carries no literal to match —
+inheriting an observation's confidence into a value the rule *computed* from
+that observation — so it passed unexamined. Where a rule computes rather than
+reads, the arithmetic between the fact and the constraint is what needs review,
+and no pattern-matching on confidence can see it. Another scanned only rule
+files, so a rule emitting through a shared helper named no operation of its own
+and went unreviewed — which is how an unsound `C_STRIDE` reached the guaranteed
+window on arm64. A third read only assignments to an `op` field, and missed a
+rule that put the operation in a variable first. Shared emitters are discovered
+from the headers, functions and macros alike, so a new one brings its callers
+into scope on its own.
 
 Bounds are deliberately out of scope, not because a bound placed past the truth
 is harmless — it excludes it exactly as a wrong pin does — but because the

@@ -30,6 +30,19 @@
 
 #include <string.h>
 
+/* What a landmark states about the base, at the landmark's own confidence. */
+static void pol_claim(struct constraint *c, const struct observation *o,
+                      enum constraint_op op, unsigned long value) {
+  memset(c, 0, sizeof(*c));
+  c->q = Q_PAGE_OFFSET;
+  c->op = op;
+  c->value = value;
+  c->conf = o->conf;
+  c->derived_from[0] = o->id;
+  c->lineage_count = 1;
+  snprintf(c->origin, ORIGIN_LEN, "page_offset_from_landmark");
+}
+
 int rule_page_offset_from_landmark(const struct evidence_set *ev,
                                    const struct estimate *est,
                                    struct constraint *out, int out_max) {
@@ -45,34 +58,17 @@ int rule_page_offset_from_landmark(const struct evidence_set *ev,
     if (val == 0)
       continue;
 
-    /* A bounded range observation (both extents set and distinct) is a window,
-     * not a pin — e.g. the riscv64 SV39 probe knows PAGE_OFFSET lies in
-     * [LO, HI] but not which kernel-version value. Emit both bounds rather than
-     * pinning C_EQUALS to the lower edge. */
-    if (HAS_LO(o) && HAS_HI(o) && o->lo != o->hi && n + 1 < out_max) {
-      struct constraint *lo_c = &out[n++];
-      memset(lo_c, 0, sizeof(*lo_c));
-      lo_c->q = Q_PAGE_OFFSET;
-      lo_c->op = C_LOWER_BOUND;
-      lo_c->value = o->lo;
-      lo_c->conf = o->conf;
-      lo_c->derived_from[0] = o->id;
-      lo_c->lineage_count = 1;
-      snprintf(lo_c->origin, ORIGIN_LEN, "page_offset_from_landmark");
-
-      struct constraint *hi_c = &out[n++];
-      memset(hi_c, 0, sizeof(*hi_c));
-      hi_c->q = Q_PAGE_OFFSET;
-      hi_c->op = C_UPPER_BOUND;
-      hi_c->value = o->hi;
-      hi_c->conf = o->conf;
-      hi_c->derived_from[0] = o->id;
-      hi_c->lineage_count = 1;
-      snprintf(hi_c->origin, ORIGIN_LEN, "page_offset_from_landmark");
+    /* Two distinct edges are a window, not a base: the component knows which
+     * values are possible, not which one the kernel uses. Each edge is a bound
+     * of its own, so where only one slot is left the lower one alone is still
+     * true. */
+    if (HAS_LO(o) && HAS_HI(o) && o->lo != o->hi) {
+      pol_claim(&out[n++], o, C_LOWER_BOUND, o->lo);
+      if (n < out_max)
+        pol_claim(&out[n++], o, C_UPPER_BOUND, o->hi);
       continue;
     }
 
-    enum constraint_op op = C_EQUALS;
 #if defined(__x86_64__)
     /* Backstop, not the primary defence. The 4-level canonical floor is never a
      * directmap base on x86_64 -- RANDOMIZE_MEMORY places the base at or above
@@ -80,19 +76,13 @@ int rule_page_offset_from_landmark(const struct evidence_set *ev,
      * carrying it would exclude the truth however it arrived. The 5-level value
      * 0xff11000000000000 is no such floor: it is __PAGE_OFFSET_BASE_L5, where a
      * kernel that does not randomize its memory layout has the base. */
-    if (val == 0xffff800000000000ul)
-      op = C_LOWER_BOUND;
+    if (val == 0xffff800000000000ul) {
+      pol_claim(&out[n++], o, C_LOWER_BOUND, val);
+      continue;
+    }
 #endif
 
-    struct constraint *c = &out[n++];
-    memset(c, 0, sizeof(*c));
-    c->q = Q_PAGE_OFFSET;
-    c->op = op;
-    c->value = val;
-    c->conf = o->conf;
-    c->derived_from[0] = o->id;
-    c->lineage_count = 1;
-    snprintf(c->origin, ORIGIN_LEN, "page_offset_from_landmark");
+    pol_claim(&out[n++], o, C_EQUALS, val);
   }
   return n;
 }
