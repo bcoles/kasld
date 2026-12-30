@@ -17,16 +17,23 @@
 // KASAN overrides it at runtime — common on syzkaller / CTF / debug kernels.
 //
 // On a positive disable signal, pin all three bases to the paging-level default
-// (L4 = VA 48, L5 = VA 57). The level comes from SF_VIRT_ADDR_BITS
-// (proc_cpuinfo's "bits virtual", which tracks the active level — leak-free, so
-// the pin can fire without any direct-map leak), falling back to a resolved
-// Q_VA_BITS (e.g. x86_64_la57_from_directmap, from a directmap leak's top bits)
-// when cpuinfo is unavailable. CONFIG_RANDOMIZE_BASE is independent of the
-// memory randomization, so kernel TEXT stays randomized; this pins only the
-// direct-map side.
+// (L4 = VA 48, L5 = VA 57). The level comes from SF_VIRT_ADDR_BITS, whose
+// contract is the ACTIVE width and not the CPU's advertised one. Two components
+// publish it on x86_64 and neither can overstate the level: proc_cpuinfo emits
+// only the width 48, where a 48-bit-virtual CPU cannot run 5-level paging and
+// L4 is certain, and withholds 57 because that is capability alone;
+// mmap_x86_64_va_bits probes a VA above the 4-level ceiling, which maps only
+// where 5-level paging is live, and so states 48 or 57 from the running
+// kernel. Both are leak-free, so the pin can fire without any direct-map leak.
+// A resolved Q_VA_BITS is the fallback when neither spoke — e.g.
+// x86_64_la57_from_directmap, from a directmap leak's top bits.
+// CONFIG_RANDOMIZE_BASE is independent of the memory randomization, so kernel
+// TEXT stays randomized; this pins only the direct-map side.
 //
 // Soundness:
 //   * Fires only on a positive disable signal AND a resolved VA width.
+//   * The width taken is the lowest published, so a component that stated the
+//     CPU's advertised width could not raise the level to L5.
 //   * The pinned values are exact, non-config-tunable kernel constants for the
 //     resolved level — no window-containment read is needed, and an
 //     out-of-window C_EQUALS is dropped by the engine's meet as a conflict.
@@ -61,20 +68,30 @@ int rule_directmap_kaslr_disabled_pin(const struct evidence_set *ev,
         sig_conf = o->conf;
       }
     } else if (o->scalar_fact == SF_VIRT_ADDR_BITS && o->scalar_value != 0) {
-      va_bits = o->scalar_value;
-      va_id = o->id;
-      va_conf = o->conf;
+      /* The lowest published width, not whichever record comes last. Every
+       * producer of this fact states the active width, so the published values
+       * agree and the choice decides nothing today. A producer that published
+       * the CPU's advertised width instead could only overstate the level, and
+       * taking the minimum refuses to be raised by one: pinning the L5
+       * constants on a 4-level kernel would place all three bases wrongly,
+       * while the converse cannot arise from an advertised width. Equal values
+       * keep the first, which is the most trusted. */
+      if (va_bits == 0 || o->scalar_value < va_bits) {
+        va_bits = o->scalar_value;
+        va_id = o->id;
+        va_conf = o->conf;
+      }
     }
   }
   if (sig_id == 0)
     return 0;
 
-  /* Paging level (L4 = VA 48 / L5 = VA 57): prefer the leak-free cpuinfo scalar
-   * (SF_VIRT_ADDR_BITS); fall back to a resolved Q_VA_BITS — e.g.
-   * x86_64_la57_from_directmap pins it from a directmap leak's top bits when
-   * cpuinfo is unavailable. Reading est[Q_VA_BITS] is cross-quantity (not a
-   * self-edge on the bases this rule writes) and acyclic — Q_VA_BITS derives
-   * from the directmap observation, never from est[Q_PAGE_OFFSET]. */
+  /* Paging level (L4 = VA 48 / L5 = VA 57): SF_VIRT_ADDR_BITS above, else a
+   * resolved Q_VA_BITS — e.g. x86_64_la57_from_directmap pins it from a
+   * directmap leak's top bits when no component published the width. Reading
+   * est[Q_VA_BITS] is cross-quantity (not a self-edge on the bases this rule
+   * writes) and acyclic — Q_VA_BITS derives from the directmap observation,
+   * never from est[Q_PAGE_OFFSET]. */
   if (va_bits == 0)
     estimate_finset_value(&quantities[Q_VA_BITS], &est[Q_VA_BITS], &va_bits);
   if (va_bits == 0)

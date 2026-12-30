@@ -8736,6 +8736,40 @@ static void test_directmap_kaslr_disabled_pin(void) {
   engine_run(&e5, rules_la57, 2);
   TH_CHECK(po_lo(&e5.est[Q_PAGE_OFFSET]) == PAGE_OFFSET_BASE_L5 &&
            po_hi(&e5.est[Q_PAGE_OFFSET]) == PAGE_OFFSET_BASE_L5);
+
+  /* Two widths disagreeing: the lowest wins, whichever order they arrive in
+   * and whatever confidence carries them. No shipped component states the
+   * CPU's advertised width -- proc_cpuinfo publishes only the certain 48 --
+   * so this guards the selection rather than a live case: one that did could
+   * only overstate the level, and pinning L5 on a 4-level kernel would place
+   * all three bases wrongly. Evidence added here is not run through
+   * order_scalar_facts(), so these orderings are the rule's own input. */
+  static struct engine e6;
+  engine_init(&e6);
+  struct observation k6 = mk_scalar(SF_KASAN_ENABLED, 1, CONF_PARSED);
+  struct observation hi6 = mk_scalar(SF_VIRT_ADDR_BITS, 57, CONF_PARSED);
+  struct observation lo6 = mk_scalar(SF_VIRT_ADDR_BITS, 48, CONF_INFERRED);
+  evidence_add(&e6.ev, &k6);
+  evidence_add(&e6.ev, &hi6);
+  evidence_add(&e6.ev, &lo6);
+  engine_run(&e6, rules, 1);
+  TH_CHECK(po_lo(&e6.est[Q_PAGE_OFFSET]) == PAGE_OFFSET_BASE_L4 &&
+           po_hi(&e6.est[Q_PAGE_OFFSET]) == PAGE_OFFSET_BASE_L4);
+
+  /* The same two, reversed: the wider width arrives last and must not win. */
+  static struct engine e7;
+  engine_init(&e7);
+  struct observation k7 = mk_scalar(SF_KASAN_ENABLED, 1, CONF_PARSED);
+  struct observation lo7 = mk_scalar(SF_VIRT_ADDR_BITS, 48, CONF_INFERRED);
+  struct observation hi7 = mk_scalar(SF_VIRT_ADDR_BITS, 57, CONF_PARSED);
+  evidence_add(&e7.ev, &k7);
+  evidence_add(&e7.ev, &lo7);
+  evidence_add(&e7.ev, &hi7);
+  engine_run(&e7, rules, 1);
+  TH_CHECK(po_lo(&e7.est[Q_PAGE_OFFSET]) == PAGE_OFFSET_BASE_L4 &&
+           po_hi(&e7.est[Q_PAGE_OFFSET]) == PAGE_OFFSET_BASE_L4);
+  TH_CHECK(e7.est[Q_VMEMMAP_BASE].lo == VMEMMAP_BASE_L4 &&
+           e7.est[Q_VMEMMAP_BASE].hi == VMEMMAP_BASE_L4);
 #endif
 }
 
