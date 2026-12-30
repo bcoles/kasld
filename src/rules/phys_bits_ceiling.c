@@ -53,8 +53,9 @@ int rule_phys_bits_ceiling(const struct evidence_set *ev,
    * 32-bit PAE reports 36). Either way, no sound bound. */
   if (phys_bits <= 0 || phys_bits >= (int)(sizeof(unsigned long) * 8))
     return 0;
-  unsigned long phys_ceiling = 1UL << phys_bits;
-  if (phys_ceiling <= min_image)
+  const unsigned long phys_ceiling =
+      kasld_image_ceiling_excl(1UL << phys_bits, min_image);
+  if (phys_ceiling == 0)
     return 0;
 
   struct constraint *c = &out[0];
@@ -67,7 +68,7 @@ int rule_phys_bits_ceiling(const struct evidence_set *ev,
 
 #if !TEXT_TRACKS_DIRECTMAP
   unsigned long ceiling = kasld_floor_phys_text_bound(
-      phys_ceiling - min_image, (unsigned long)KASLR_PHYS_ALIGN);
+      phys_ceiling, (unsigned long)KASLR_PHYS_ALIGN);
   if (ceiling <= PHYS_MIN_ANY_CONFIG)
     return 0;
   c->q = Q_PHYS_IMAGE_BASE;
@@ -85,7 +86,7 @@ int rule_phys_bits_ceiling(const struct evidence_set *ev,
    * edge rather than the resolved Q_PAGE_OFFSET also keeps the rule firing
    * before anything has pinned the base. */
   unsigned long ceiling = (unsigned long)PAGE_OFFSET_MAX + IMAGE_BASE_OFFSET +
-                          (phys_ceiling - min_image) - PHYS_OFFSET;
+                          phys_ceiling - PHYS_OFFSET;
   ceiling =
       kasld_floor_virt_text_bound(ceiling, (unsigned long)KASLR_VIRT_ALIGN);
   if (ceiling <= VIRT_TEXT_MIN_DEFAULT_CONFIG)

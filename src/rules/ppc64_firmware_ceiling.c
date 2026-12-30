@@ -49,10 +49,11 @@ int rule_ppc64_firmware_ceiling(const struct evidence_set *ev,
       break;
     }
   }
-  if (fw_base <= min_image)
+  const unsigned long span = kasld_image_ceiling_excl(fw_base, min_image);
+  if (span == 0)
     return 0;
 
-  unsigned long ceiling = VIRT_TEXT_MIN_DEFAULT_CONFIG + fw_base - min_image;
+  unsigned long ceiling = VIRT_TEXT_MIN_DEFAULT_CONFIG + span;
   ceiling =
       kasld_floor_virt_text_bound(ceiling, (unsigned long)KASLR_VIRT_ALIGN);
   if (ceiling <= VIRT_TEXT_MIN_DEFAULT_CONFIG)

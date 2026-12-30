@@ -60,10 +60,10 @@ int rule_cmdline_mem_virt_ceiling(const struct evidence_set *ev,
       msrc = o->id;
     }
   }
-  if (mem == 0 || ksize == 0 || ksize >= mem)
+  unsigned long span = kasld_image_ceiling_excl(mem, ksize);
+  if (ksize == 0 || span == 0)
     return 0;
 
-  unsigned long span = mem - ksize;
   /* A 32-bit highmem `mem=` names more RAM than the linear map covers, so
    * page_offset + span projects above the address space and wraps to a phantom
    * low ceiling that would wrongly reject the true (higher) text base -- emit

@@ -73,9 +73,10 @@ int rule_s390_text_ceiling_from_va_bits(const struct evidence_set *ev,
    * the bound holds at the hardened vantage where /boot may be unreadable. */
   unsigned long top = 1ul << va_bits;
   unsigned long min_image = evidence_image_size_min_or_floor(ev);
-  if (min_image >= top)
+  unsigned long ceiling = kasld_image_ceiling_excl(top, min_image);
+  if (ceiling == 0)
     return 0;
-  unsigned long ceiling = kasld_floor_virt_text_bound(top - min_image, align);
+  ceiling = kasld_floor_virt_text_bound(ceiling, align);
   if (ceiling == 0)
     return 0;
 

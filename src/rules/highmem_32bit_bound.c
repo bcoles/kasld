@@ -71,11 +71,11 @@ int rule_highmem_32bit_bound(const struct evidence_set *ev,
       break;
     }
   }
-  if (lowmem <= min_image || lowmem > ULONG_MAX - virt_page_offset)
+  const unsigned long span = kasld_image_ceiling_excl(lowmem, min_image);
+  if (span == 0 || lowmem > ULONG_MAX - virt_page_offset)
     return 0;
 
-  unsigned long ceiling =
-      virt_page_offset + lowmem - min_image + IMAGE_BASE_OFFSET;
+  unsigned long ceiling = virt_page_offset + span + IMAGE_BASE_OFFSET;
   ceiling =
       kasld_floor_virt_text_bound(ceiling, (unsigned long)KASLR_VIRT_ALIGN);
   if (ceiling <= VIRT_TEXT_MIN_DEFAULT_CONFIG)

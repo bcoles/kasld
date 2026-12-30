@@ -3065,6 +3065,55 @@ static void test_wire_tables_complete(void) {
   }
 }
 
+/* An image based at 0 whose last byte sits just below a forbidden region does
+ * not touch it, so no exclusion rule may forbid that base. Address 0 is where a
+ * band clamped at the bottom of memory and one that starts at 1 differ. */
+__attribute__((unused)) static void
+check_flush_base_zero(rule_fn rule, enum kasld_region region) {
+  const unsigned long ksize = 0x1000000ul;
+  static struct engine e;
+  engine_init(&e);
+  struct observation is = mk_scalar(SF_IMAGE_SIZE_MIN, ksize, CONF_PARSED);
+  evidence_add(&e.ev, &is);
+  struct observation o;
+  memset(&o, 0, sizeof(o));
+  o.value_kind = OBS_ADDRESS;
+  o.type = KASLD_TYPE_PHYS;
+  o.region = region;
+  o.lo = ksize;
+  o.hi = 2 * ksize - 1;
+  o.set_mask = LO_SET | HI_SET;
+  o.conf = CONF_PARSED;
+  evidence_add(&e.ev, &o);
+  engine_run(&e, &rule, 1);
+  const struct constraint *hole = find_phys_exclude(&e);
+  TH_CHECK(hole && hole->value == 1 && hole->value2 == 2 * ksize - 1);
+}
+
+static void test_phys_exclude_keeps_flush_base_zero(void) {
+#if !TEXT_TRACKS_DIRECTMAP
+  check_flush_base_zero(rule_initrd_phys_exclude, REGION_INITRD);
+  check_flush_base_zero(rule_cmdline_phys_exclude, REGION_CMDLINE);
+  check_flush_base_zero(rule_cmdline_memmap_phys_exclude,
+                        REGION_CMDLINE_MEMMAP);
+  check_flush_base_zero(rule_phys_reservation_exclude, REGION_CRASHKERNEL);
+#endif
+#if PHYS_IMAGE_BASE_INDEPENDENT
+  /* The same for a gap in the RAM map: the image fills the first extent. */
+  const rule_fn map_rules[] = {rule_ram_map_phys_exclude};
+  const unsigned long size = 0x1000000ul;
+  static struct engine m;
+  engine_init(&m);
+  struct observation ms = mk_scalar(SF_IMAGE_SIZE_MIN, size, CONF_PARSED);
+  evidence_add(&m.ev, &ms);
+  add_ram_covering(&m.ev, 0, size - 1, FROM_A);
+  add_ram_covering(&m.ev, 2 * size, 4 * size - 1, FROM_A);
+  engine_run(&m, map_rules, 1);
+  const struct constraint *gap = find_phys_exclude(&m);
+  TH_CHECK(gap && gap->value == 1 && gap->value2 == 2 * size - 1);
+#endif
+}
+
 /* cmdline_memmap_phys_exclude: each PHYS REGION_CMDLINE_MEMMAP extent
  * + SF_IMAGE_SIZE_MIN → C_EXCLUDE on Q_PHYS_IMAGE_BASE over the inclusive hole.
  * Iterates ALL reservations (up to engine cap). */
@@ -11951,6 +12000,7 @@ int main(void) {
   RUN(test_initrd_phys_exclude);
   RUN(test_phys_reservation_exclude);
   RUN(test_ram_map_phys_exclude);
+  RUN(test_phys_exclude_keeps_flush_base_zero);
   RUN(test_ram_map_gaps_found_in_a_fragmented_map);
   RUN(test_ram_map_covering_below_floor_is_gated);
   RUN(test_cmdline_phys_exclude);

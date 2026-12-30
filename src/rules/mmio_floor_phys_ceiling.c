@@ -86,9 +86,7 @@ int rule_mmio_floor_phys_ceiling(const struct evidence_set *ev,
   /* Floored accessor: with no size observed this still subtracts
    * KASLD_MIN_IMAGE_SIZE, which sits well under any real image. */
   unsigned long min_image = evidence_image_size_min_or_floor(ev);
-  if (min_image >= mmio_floor)
-    return 0;
-  unsigned long ceiling = mmio_floor - min_image;
+  unsigned long ceiling = kasld_image_ceiling_excl(mmio_floor, min_image);
   if (ceiling <= PHYS_MIN_ANY_CONFIG)
     return 0;
 

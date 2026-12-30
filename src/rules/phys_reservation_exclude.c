@@ -74,8 +74,7 @@ int rule_phys_reservation_exclude(const struct evidence_set *ev,
     if (!is_phys_kernel_forbidden_region(o->region))
       continue;
 
-    /* base forbidden in [lo - ksize + 1, hi]; clamp the low end. */
-    unsigned long hole_lo = (o->lo > ksize) ? (o->lo - ksize + 1) : 0;
+    unsigned long hole_lo = kasld_image_hole_lo(o->lo, ksize);
     unsigned long hole_hi = o->hi;
     if (hole_hi < hole_lo)
       continue;

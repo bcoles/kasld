@@ -118,9 +118,10 @@ int rule_virt_ceiling_from_memtotal(const struct evidence_set *ev,
     if (dram_span > ULONG_MAX - virt_page_offset)
       return 0;
     unsigned long virt_top = virt_page_offset + dram_span;
-    if (virt_top <= min_image)
+    ceiling = kasld_image_ceiling_incl(virt_top, min_image);
+    if (ceiling == 0)
       return 0;
-    ceiling = virt_top - min_image + 1 + IMAGE_BASE_OFFSET; /* hi inclusive */
+    ceiling += IMAGE_BASE_OFFSET;
     src_a = tsrc;
     cconf = tconf;
   } else {
@@ -130,7 +131,8 @@ int rule_virt_ceiling_from_memtotal(const struct evidence_set *ev,
      * Either way the ceiling can fall BELOW the true base, so it is a
      * convention, not a fact: capped at CONF_HEURISTIC to shape the LIKELY
      * window only, never the guaranteed one. */
-    if (memtotal == 0 || memtotal <= min_image)
+    const unsigned long span = kasld_image_ceiling_excl(memtotal, min_image);
+    if (span == 0)
       return 0;
     if (phys_floor == ULONG_MAX)
       phys_floor = PHYS_OFFSET;
@@ -144,7 +146,7 @@ int rule_virt_ceiling_from_memtotal(const struct evidence_set *ev,
     unsigned long lowmem_base = virt_page_offset + phys_floor_offset;
     if (memtotal > ULONG_MAX - lowmem_base)
       return 0;
-    ceiling = lowmem_base + memtotal - min_image + IMAGE_BASE_OFFSET;
+    ceiling = lowmem_base + span + IMAGE_BASE_OFFSET;
     src_a = msrc;
     src_b = fsrc;
     cconf = kasld_conf_min(CONF_HEURISTIC, (mconf < fconf) ? mconf : fconf);

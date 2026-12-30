@@ -97,8 +97,8 @@ static int carve_map_gaps(const struct evidence_set *ev, int source,
 
   /* Safety: a kernel image cannot exceed the RAM it lives in. An implausible
    * ksize (e.g. a garbage SF_IMAGE_SIZE_MIN leak) would otherwise underflow the
-   * size backoff below — gap_lo > ksize fails, hole_lo collapses to 0, and a
-   * single high gap excludes ALL of low memory. The map itself is the reliable
+   * size backoff below — the band's low edge collapses to 0, and a single
+   * high gap excludes ALL of low memory. The map itself is the reliable
    * RAM-size reference here, so cap against it (no dependence on a separate,
    * possibly-absent memtotal fact). */
   if (!end || ksize > map_ceiling)
@@ -128,13 +128,11 @@ static int carve_map_gaps(const struct evidence_set *ev, int source,
       break;
 
     /* non-RAM gap [end->hi + 1, next->lo - 1] (both inclusive). */
-    unsigned long gap_lo = end->hi + 1;
-    unsigned long hole_lo = (gap_lo > ksize) ? (gap_lo - ksize + 1) : 0;
     struct constraint *c = &out[n++];
     memset(c, 0, sizeof(*c));
     c->q = Q_PHYS_IMAGE_BASE;
     c->op = C_EXCLUDE;
-    c->value = hole_lo;
+    c->value = kasld_image_hole_lo(end->hi + 1, ksize);
     c->value2 = next->lo - 1;
     c->conf = econf;
     c->derived_from[0] = end->id;

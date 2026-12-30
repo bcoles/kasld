@@ -11,6 +11,7 @@
 #include "test_harness.h"
 
 #include <assert.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -190,6 +191,36 @@ static void test_image_size_accessors(void) {
   TH_CHECK(evidence_image_size_min_or_floor(&ev) == KASLD_MIN_IMAGE_SIZE);
 }
 
+/* The three places an image can meet an edge, on a range small enough to try
+ * every base: a base fits when its last byte is below the edge, and is in the
+ * band a region forbids when its last byte reaches the region. */
+static void test_image_edge_arithmetic(void) {
+  for (unsigned long size = 1; size <= 8; size++) {
+    for (unsigned long edge = 0; edge <= 24; edge++) {
+      unsigned long top = 0, first = 0;
+      while (top + size < edge)
+        top++;
+      TH_CHECK(kasld_image_ceiling_excl(edge, size) ==
+               (top + size == edge ? top : 0));
+      /* The same limit, named by its last usable address. Based at 0 with no
+       * room to spare is no bound under either name. */
+      if (edge > size + 1)
+        TH_CHECK(kasld_image_ceiling_incl(edge - 1, size) == top);
+      while (first + size - 1 < edge)
+        first++;
+      TH_CHECK(kasld_image_hole_lo(edge, size) == first);
+    }
+  }
+
+  /* The top of the address space is an edge like any other. */
+  TH_CHECK(kasld_image_ceiling_excl(ULONG_MAX, 1) == ULONG_MAX - 1);
+  TH_CHECK(kasld_image_ceiling_incl(ULONG_MAX, 1) == ULONG_MAX);
+  TH_CHECK(kasld_image_hole_lo(ULONG_MAX, 1) == ULONG_MAX);
+  TH_CHECK(kasld_image_ceiling_excl(1, ULONG_MAX) == 0);
+  TH_CHECK(kasld_image_ceiling_incl(1, ULONG_MAX) == 0);
+  TH_CHECK(kasld_image_hole_lo(1, ULONG_MAX) == 0);
+}
+
 int main(void) {
   TEST_SUITE("test_evidence");
 
@@ -197,6 +228,7 @@ int main(void) {
   RUN(test_add_assigns_monotonic_ids);
   RUN(test_scalar_observation);
   RUN(test_image_size_accessors);
+  RUN(test_image_edge_arithmetic);
 
   BEGIN_CATEGORY("Verdict resolution");
   RUN(test_resolve_no_verdicts_all_active);

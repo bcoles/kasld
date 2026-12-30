@@ -56,7 +56,7 @@ int rule_cmdline_memmap_phys_exclude(const struct evidence_set *ev,
         !HAS_LO(o) || !HAS_HI(o) || o->hi < o->lo)
       continue;
 
-    unsigned long hole_lo = (o->lo > ksize) ? (o->lo - ksize + 1) : 0;
+    unsigned long hole_lo = kasld_image_hole_lo(o->lo, ksize);
     unsigned long hole_hi = o->hi;
     if (hole_hi < hole_lo)
       continue;

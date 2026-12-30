@@ -181,16 +181,14 @@ int rule_s390_image_base_from_config(const struct evidence_set *ev,
     ram_top = memtotal;
     c->conf = kasld_conf_min(CONF_HEURISTIC, c->conf);
   }
-  if (ram_top == 0)
-    return 0;
   /* Floored accessor: where no size was observed this still subtracts
    * KASLD_MIN_IMAGE_SIZE, which every kernel image exceeds, so the bound holds
    * at a vantage with no readable /boot. */
   unsigned long min_image = evidence_image_size_min_or_floor(ev);
-  if (min_image >= ram_top)
-    return 0;
   c->op = C_UPPER_BOUND;
-  c->value = ram_top - min_image;
+  c->value = kasld_image_ceiling_excl(ram_top, min_image);
+  if (c->value == 0)
+    return 0;
   return 1;
 #else
   (void)ev;

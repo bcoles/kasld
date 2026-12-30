@@ -63,8 +63,7 @@ int rule_cmdline_phys_exclude(const struct evidence_set *ev,
   if (ksize == 0 || csrc == 0)
     return 0;
 
-  /* base forbidden in [cstart - ksize + 1, cend]; clamp the low end. */
-  unsigned long hole_lo = (cstart > ksize) ? (cstart - ksize + 1) : 0;
+  unsigned long hole_lo = kasld_image_hole_lo(cstart, ksize);
   unsigned long hole_hi = cend;
   if (hole_hi < hole_lo)
     return 0;

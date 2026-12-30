@@ -97,9 +97,9 @@ int rule_phys_ceiling_from_memtotal(const struct evidence_set *ev,
     /* Preferred path: spanned DRAM extent. Sound regardless of reserved
      * regions inside DRAM (kernel can be placed anywhere up to dram_top
      * minus its own size). */
-    if (dram_top <= min_image)
+    ceiling = kasld_image_ceiling_incl(dram_top, min_image);
+    if (ceiling == 0)
       return 0;
-    ceiling = dram_top - min_image + 1; /* hi is inclusive */
     src_a = tsrc;
     cconf = tconf;
   } else {
@@ -111,7 +111,8 @@ int rule_phys_ceiling_from_memtotal(const struct evidence_set *ev,
      * base. So it is a convention, not a fact: capped at CONF_HEURISTIC so it
      * shapes the LIKELY window only, never the guaranteed one (the sound
      * dram_top path above keeps observation confidence). */
-    if (memtotal == 0 || memtotal <= min_image)
+    const unsigned long span = kasld_image_ceiling_excl(memtotal, min_image);
+    if (span == 0)
       return 0;
     if (phys_floor == ULONG_MAX) {
 #if LINEAR_MAP_ANCHOR == LM_ANCHOR_LOAD_ADDR
@@ -125,7 +126,7 @@ int rule_phys_ceiling_from_memtotal(const struct evidence_set *ev,
      * yields no sound ceiling. */
     if (memtotal > ULONG_MAX - phys_floor)
       return 0;
-    ceiling = phys_floor + memtotal - min_image;
+    ceiling = phys_floor + span;
     src_a = msrc;
     src_b = fsrc;
     cconf = kasld_conf_min(CONF_HEURISTIC, (mconf < fconf) ? mconf : fconf);

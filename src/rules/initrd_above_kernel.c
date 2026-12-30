@@ -75,15 +75,15 @@ int rule_initrd_above_kernel(const struct evidence_set *ev,
     }
   }
 
-  if (isrc == 0 || istart == ULONG_MAX || istart == 0)
+  if (isrc == 0 || istart == ULONG_MAX)
     return 0;
 
   /* image_size known → tight; otherwise the conservative shared floor. */
   unsigned long subtrahend =
       ksize > 0 ? ksize : (unsigned long)KASLD_MIN_IMAGE_SIZE;
-  if (istart <= subtrahend)
+  unsigned long upper = kasld_image_ceiling_excl(istart, subtrahend);
+  if (upper == 0)
     return 0;
-  unsigned long upper = istart - subtrahend;
 
   struct constraint *c = &out[0];
   memset(c, 0, sizeof(*c));

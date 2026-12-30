@@ -64,9 +64,10 @@
  * text base. */
 static int virt_ceiling(unsigned long po_hi, unsigned long span,
                         unsigned long min_image, unsigned long *out) {
-  if (span <= min_image || span - min_image > ULONG_MAX - po_hi)
+  const unsigned long room = kasld_image_ceiling_excl(span, min_image);
+  if (room == 0 || room > ULONG_MAX - po_hi)
     return 0;
-  *out = kasld_floor_virt_text_bound(po_hi + span - min_image,
+  *out = kasld_floor_virt_text_bound(po_hi + room,
                                      (unsigned long)KASLR_VIRT_ALIGN);
   return *out > (unsigned long)VIRT_TEXT_MIN_ANY_CONFIG;
 }

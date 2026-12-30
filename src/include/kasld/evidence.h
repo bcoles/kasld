@@ -376,6 +376,35 @@ evidence_image_size_min_or_floor(const struct evidence_set *ev) {
   return v > KASLD_MIN_IMAGE_SIZE ? v : KASLD_MIN_IMAGE_SIZE;
 }
 
+/* The highest base at which an image of `size` bytes still fits below an edge.
+ * The two differ by one, and the name says which kind of edge is meant:
+ *
+ *   _excl  `end` is the first address the image may not use: an amount of
+ *          memory counted from 0, 1 << bits, the start of another region.
+ *   _incl  `last` is the last address the image may use: the `hi` of an
+ *          extent.
+ *
+ * 0 when the image does not fit above address 0, which is no bound. A caller
+ * that adds the result to a base tests for that first. */
+static inline unsigned long kasld_image_ceiling_excl(unsigned long end,
+                                                     unsigned long size) {
+  return end > size ? end - size : 0;
+}
+
+static inline unsigned long kasld_image_ceiling_incl(unsigned long last,
+                                                     unsigned long size) {
+  return last > size ? last - size + 1 : 0;
+}
+
+/* The lowest base at which an image of `size` bytes reaches `lo`, the first
+ * address of a region it cannot overlap: the bottom of the band of bases that
+ * region forbids. One lower and the image ends flush below the region. 0 when
+ * even an image based at 0 reaches it. */
+static inline unsigned long kasld_image_hole_lo(unsigned long lo,
+                                                unsigned long size) {
+  return lo >= size ? lo - size + 1 : 0;
+}
+
 /* The counterpart ceiling: no kernel image spans more than this. Two distinct
  * uses rest on it, and they fail in opposite directions, which is why it is
  * set generously.

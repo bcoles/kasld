@@ -53,10 +53,10 @@ int rule_cmdline_mem_phys_ceiling(const struct evidence_set *ev,
       msrc = o->id;
     }
   }
-  if (mem == 0 || ksize == 0 || ksize >= mem)
+  unsigned long ceiling = kasld_image_ceiling_excl(mem, ksize);
+  if (ksize == 0 || ceiling == 0)
     return 0;
 
-  unsigned long ceiling = mem - ksize;
   /* Align to the resolved physical KASLR granularity (>= compile-time). */
   unsigned long palign = est[Q_PHYS_KASLR_ALIGN].lo;
   if (palign < (unsigned long)KASLR_PHYS_ALIGN)

@@ -37,9 +37,9 @@ static int emit_ceiling(enum kasld_quantity q, unsigned long window_max,
                         unsigned long kernel_size, enum kasld_confidence conf,
                         uint32_t src, struct constraint *out, int slot,
                         int out_max) {
-  if (window_max <= window_min || kernel_size >= window_max - window_min)
+  unsigned long ceiling = kasld_image_ceiling_excl(window_max, kernel_size);
+  if (ceiling <= window_min)
     return 0;
-  unsigned long ceiling = window_max - kernel_size;
   if (q == Q_VIRT_IMAGE_BASE)
     ceiling = kasld_floor_virt_text_bound(ceiling, align);
   else

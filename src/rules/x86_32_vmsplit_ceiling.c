@@ -44,10 +44,11 @@ int rule_x86_32_vmsplit_ceiling(const struct evidence_set *ev,
    * KASLD_MIN_IMAGE_SIZE is set an order of magnitude under the smallest
    * image anyone ships rather than close to it. */
   unsigned long min_image = evidence_image_size_min_or_floor(ev);
-  if (min_image >= X86_32_KERNEL_IMAGE_SIZE)
+  const unsigned long span =
+      kasld_image_ceiling_excl(X86_32_KERNEL_IMAGE_SIZE, min_image);
+  if (span == 0)
     return 0;
-  unsigned long ceiling =
-      virt_page_offset + (X86_32_KERNEL_IMAGE_SIZE - min_image);
+  unsigned long ceiling = virt_page_offset + span;
   if (ceiling <= VIRT_TEXT_MIN_DEFAULT_CONFIG)
     return 0;
 
