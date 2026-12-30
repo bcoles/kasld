@@ -152,9 +152,11 @@ int main(void) {
    *
    * The multiply is written out rather than routed through pfn_to_phys()
    * because the two want different answers at the top of the range: this site
-   * CLAMPS an out-of-range PFN to keep a bound, where pfn_to_phys() returns 0
-   * and declines. Clamping is what keeps a 32-bit (PAE) kernel's high PFNs
-   * from wrapping unsigned long into a bogus too-low RAM bound. */
+   * CLAMPS the end of the highest zone to keep a bound, where pfn_to_phys()
+   * returns 0 and declines. Clamping is what keeps a 32-bit (PAE) kernel's high
+   * PFNs from wrapping unsigned long into a bogus too-low RAM bound. The start
+   * of the lowest zone names an address in RAM and not a bound, so it is never
+   * clamped. */
 #if PAGE_SIZE_KNOWN_AT_BUILD
   unsigned long page_size = (unsigned long)PAGE_SIZE_MIN;
 #else
@@ -177,8 +179,14 @@ int main(void) {
                              "cannot be converted to addresses");
 #endif
 
-  if (lo_pfn > ULONG_MAX / page_size)
-    lo_pfn = ULONG_MAX / page_size;
+  /* A 32-bit kernel can have all of its RAM above 4 GiB. No address this build
+   * can state is then in RAM. */
+  if (lo_pfn > ULONG_MAX / page_size) {
+    kasld_err("the lowest zone starts at PFN %lu, an address wider than this "
+              "build's word; not emitted",
+              lo_pfn);
+    return 0;
+  }
   if (hi_use > ULONG_MAX / page_size)
     hi_use = ULONG_MAX / page_size;
   unsigned long lo = lo_pfn * page_size;

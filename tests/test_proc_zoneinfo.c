@@ -162,6 +162,35 @@ static void test_top_beyond_the_word_does_not_wrap(void) {
 #endif
 }
 
+/* All of a 32-bit kernel's RAM can lie above 4 GiB, and then no address the
+ * word holds is in RAM. The last page the word does hold is still stated. */
+static void test_ram_wholly_beyond_the_word_states_nothing(void) {
+  const unsigned long last = ULONG_MAX / (unsigned long)PAGE_SIZE_MIN;
+  for (unsigned long beyond = 0; beyond < 2; beyond++) {
+    char zones[256];
+    snprintf(zones, sizeof(zones),
+             "Node 0, zone      DMA\n"
+             "        spanned  4096\n"
+             "  start_pfn:           %lu\n"
+             "Node 0, zone  HighMem\n"
+             "        spanned  4096\n"
+             "  start_pfn:           %lu\n",
+             last + beyond, last + beyond + 4096);
+    th_sysroot_write("/proc/zoneinfo", zones);
+    int rc;
+    TH_RUN_COMPONENT(rc, proc_zoneinfo_main());
+#if !PAGE_SIZE_KNOWN_AT_BUILD
+    check_page_size_declined(rc);
+#else
+    TH_CHECK(rc == 0);
+    if (beyond)
+      TH_CHECK(th_cap[0] == '\0');
+    else
+      TH_CHECK(th_cap_field_is("sample", phys_of(last)));
+#endif
+  }
+}
+
 /* A file carrying no start_pfn at all: the technique applied and found nothing,
  * so exit 0 with no result rather than a claim the source is absent. */
 static void test_no_zones_emits_nothing(void) {
@@ -194,6 +223,7 @@ int main(void) {
   RUN(test_spanned_does_not_leak_into_the_next_zone);
   RUN(test_zone_at_pfn_zero_is_the_lowest);
   RUN(test_top_beyond_the_word_does_not_wrap);
+  RUN(test_ram_wholly_beyond_the_word_states_nothing);
 
   BEGIN_CATEGORY("Absence");
   RUN(test_no_zones_emits_nothing);
