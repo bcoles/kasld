@@ -8737,39 +8737,49 @@ static void test_directmap_kaslr_disabled_pin(void) {
   TH_CHECK(po_lo(&e5.est[Q_PAGE_OFFSET]) == PAGE_OFFSET_BASE_L5 &&
            po_hi(&e5.est[Q_PAGE_OFFSET]) == PAGE_OFFSET_BASE_L5);
 
-  /* Two widths disagreeing: the lowest wins, whichever order they arrive in
-   * and whatever confidence carries them. No shipped component states the
-   * CPU's advertised width -- proc_cpuinfo publishes only the certain 48 --
-   * so this guards the selection rather than a live case: one that did could
-   * only overstate the level, and pinning L5 on a 4-level kernel would place
-   * all three bases wrongly. Evidence added here is not run through
-   * order_scalar_facts(), so these orderings are the rule's own input. */
+  /* Two sources state the same width, the more trusted first, as
+   * order_scalar_facts() leaves them: the pins carry its confidence and id. */
   static struct engine e6;
   engine_init(&e6);
   struct observation k6 = mk_scalar(SF_KASAN_ENABLED, 1, CONF_PARSED);
-  struct observation hi6 = mk_scalar(SF_VIRT_ADDR_BITS, 57, CONF_PARSED);
-  struct observation lo6 = mk_scalar(SF_VIRT_ADDR_BITS, 48, CONF_INFERRED);
+  struct observation cpu6 = mk_scalar(SF_VIRT_ADDR_BITS, 48, CONF_PARSED);
+  struct observation probe6 = mk_scalar(SF_VIRT_ADDR_BITS, 48, CONF_INFERRED);
   evidence_add(&e6.ev, &k6);
-  evidence_add(&e6.ev, &hi6);
-  evidence_add(&e6.ev, &lo6);
-  engine_run(&e6, rules, 1);
-  TH_CHECK(po_lo(&e6.est[Q_PAGE_OFFSET]) == PAGE_OFFSET_BASE_L4 &&
-           po_hi(&e6.est[Q_PAGE_OFFSET]) == PAGE_OFFSET_BASE_L4);
+  uint32_t cpu_id = evidence_add(&e6.ev, &cpu6);
+  evidence_add(&e6.ev, &probe6);
+  struct constraint pins[8];
+  int n_pins = rule_directmap_kaslr_disabled_pin(&e6.ev, e6.est, pins, 8);
+  int n_exact = 0;
+  for (int i = 0; i < n_pins; i++) {
+    TH_CHECK(pins[i].derived_from[1] == cpu_id);
+    if (pins[i].q == Q_VMALLOC_BASE || pins[i].q == Q_VMEMMAP_BASE) {
+      TH_CHECK(pins[i].op == C_EQUALS && pins[i].conf == CONF_PARSED);
+      n_exact++;
+    }
+  }
+  TH_CHECK(n_exact == 2);
 
-  /* The same two, reversed: the wider width arrives last and must not win. */
+  /* Two that differ: the more trusted one decides the level, and decides it
+   * for Q_VA_BITS as well, so the bases and the width describe one kernel. */
   static struct engine e7;
   engine_init(&e7);
   struct observation k7 = mk_scalar(SF_KASAN_ENABLED, 1, CONF_PARSED);
-  struct observation lo7 = mk_scalar(SF_VIRT_ADDR_BITS, 48, CONF_INFERRED);
   struct observation hi7 = mk_scalar(SF_VIRT_ADDR_BITS, 57, CONF_PARSED);
+  struct observation lo7 = mk_scalar(SF_VIRT_ADDR_BITS, 48, CONF_INFERRED);
   evidence_add(&e7.ev, &k7);
-  evidence_add(&e7.ev, &lo7);
   evidence_add(&e7.ev, &hi7);
-  engine_run(&e7, rules, 1);
-  TH_CHECK(po_lo(&e7.est[Q_PAGE_OFFSET]) == PAGE_OFFSET_BASE_L4 &&
-           po_hi(&e7.est[Q_PAGE_OFFSET]) == PAGE_OFFSET_BASE_L4);
-  TH_CHECK(e7.est[Q_VMEMMAP_BASE].lo == VMEMMAP_BASE_L4 &&
-           e7.est[Q_VMEMMAP_BASE].hi == VMEMMAP_BASE_L4);
+  evidence_add(&e7.ev, &lo7);
+  const rule_fn rules_width[] = {rule_va_bits_from_scalar,
+                                 rule_directmap_kaslr_disabled_pin};
+  engine_run(&e7, rules_width, 2);
+  unsigned long width = 0;
+  TH_CHECK(estimate_finset_value(&quantities[Q_VA_BITS], &e7.est[Q_VA_BITS],
+                                 &width) &&
+           width == 57);
+  TH_CHECK(po_lo(&e7.est[Q_PAGE_OFFSET]) == PAGE_OFFSET_BASE_L5 &&
+           po_hi(&e7.est[Q_PAGE_OFFSET]) == PAGE_OFFSET_BASE_L5);
+  TH_CHECK(e7.est[Q_VMEMMAP_BASE].lo == VMEMMAP_BASE_L5 &&
+           e7.est[Q_VMEMMAP_BASE].hi == VMEMMAP_BASE_L5);
 #endif
 }
 

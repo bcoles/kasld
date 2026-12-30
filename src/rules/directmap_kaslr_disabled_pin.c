@@ -17,23 +17,19 @@
 // KASAN overrides it at runtime — common on syzkaller / CTF / debug kernels.
 //
 // On a positive disable signal, pin all three bases to the paging-level default
-// (L4 = VA 48, L5 = VA 57). The level comes from SF_VIRT_ADDR_BITS, whose
-// contract is the ACTIVE width and not the CPU's advertised one. Two components
-// publish it on x86_64 and neither can overstate the level: proc_cpuinfo emits
-// only the width 48, where a 48-bit-virtual CPU cannot run 5-level paging and
-// L4 is certain, and withholds 57 because that is capability alone;
-// mmap_x86_64_va_bits probes a VA above the 4-level ceiling, which maps only
-// where 5-level paging is live, and so states 48 or 57 from the running
-// kernel. Both are leak-free, so the pin can fire without any direct-map leak.
-// A resolved Q_VA_BITS is the fallback when neither spoke — e.g.
-// x86_64_la57_from_directmap, from a directmap leak's top bits.
-// CONFIG_RANDOMIZE_BASE is independent of the memory randomization, so kernel
-// TEXT stays randomized; this pins only the direct-map side.
+// (L4 = VA 48, L5 = VA 57). The level comes from SF_VIRT_ADDR_BITS, the width
+// the kernel is running with: proc_cpuinfo states it where the CPU has only 48
+// bits and so cannot run 5 levels, and mmap_x86_64_va_bits probes for it. Both
+// are leak-free, so the pin can fire without any direct-map leak. A resolved
+// Q_VA_BITS (e.g. x86_64_la57_from_directmap, from a directmap leak's top bits)
+// is the fallback when neither spoke. CONFIG_RANDOMIZE_BASE is independent of
+// the memory randomization, so kernel TEXT stays randomized; this pins only the
+// direct-map side.
 //
 // Soundness:
 //   * Fires only on a positive disable signal AND a resolved VA width.
-//   * The width taken is the lowest published, so a component that stated the
-//     CPU's advertised width could not raise the level to L5.
+//   * Where several widths are published the most trusted is taken, the one
+//     va_bits_from_scalar pins Q_VA_BITS to.
 //   * The pinned values are exact, non-config-tunable kernel constants for the
 //     resolved level — no window-containment read is needed, and an
 //     out-of-window C_EQUALS is dropped by the engine's meet as a conflict.
@@ -55,7 +51,6 @@ int rule_directmap_kaslr_disabled_pin(const struct evidence_set *ev,
 #if defined(__x86_64__) || defined(__amd64__)
   uint32_t sig_id = 0, va_id = 0;
   enum kasld_confidence sig_conf = CONF_UNKNOWN, va_conf = CONF_UNKNOWN;
-  unsigned long va_bits = 0;
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
     if (!o->valid || o->value_kind != OBS_SCALAR)
@@ -67,31 +62,19 @@ int rule_directmap_kaslr_disabled_pin(const struct evidence_set *ev,
         sig_id = o->id;
         sig_conf = o->conf;
       }
-    } else if (o->scalar_fact == SF_VIRT_ADDR_BITS && o->scalar_value != 0) {
-      /* The lowest published width, not whichever record comes last. Every
-       * producer of this fact states the active width, so the published values
-       * agree and the choice decides nothing today. A producer that published
-       * the CPU's advertised width instead could only overstate the level, and
-       * taking the minimum refuses to be raised by one: pinning the L5
-       * constants on a 4-level kernel would place all three bases wrongly,
-       * while the converse cannot arise from an advertised width. Equal values
-       * keep the first, which is the most trusted. */
-      if (va_bits == 0 || o->scalar_value < va_bits) {
-        va_bits = o->scalar_value;
-        va_id = o->id;
-        va_conf = o->conf;
-      }
     }
   }
   if (sig_id == 0)
     return 0;
 
-  /* Paging level (L4 = VA 48 / L5 = VA 57): SF_VIRT_ADDR_BITS above, else a
-   * resolved Q_VA_BITS — e.g. x86_64_la57_from_directmap pins it from a
-   * directmap leak's top bits when no component published the width. Reading
-   * est[Q_VA_BITS] is cross-quantity (not a self-edge on the bases this rule
-   * writes) and acyclic — Q_VA_BITS derives from the directmap observation,
-   * never from est[Q_PAGE_OFFSET]. */
+  /* Paging level (L4 = VA 48 / L5 = VA 57): SF_VIRT_ADDR_BITS, else a resolved
+   * Q_VA_BITS — e.g. x86_64_la57_from_directmap pins it from a directmap leak's
+   * top bits when no component published the width. Reading est[Q_VA_BITS] is
+   * cross-quantity (not a self-edge on the bases this rule writes) and acyclic
+   * — Q_VA_BITS derives from the directmap observation, never from
+   * est[Q_PAGE_OFFSET]. */
+  unsigned long va_bits =
+      kasld_scalar_fact_value(ev, SF_VIRT_ADDR_BITS, &va_conf, &va_id);
   if (va_bits == 0)
     estimate_finset_value(&quantities[Q_VA_BITS], &est[Q_VA_BITS], &va_bits);
   if (va_bits == 0)
@@ -117,9 +100,9 @@ int rule_directmap_kaslr_disabled_pin(const struct evidence_set *ev,
       {Q_VMEMMAP_BASE, l5 ? VMEMMAP_BASE_L5 : VMEMMAP_BASE_L4},
   };
 
-  /* When the level came from the cpuinfo scalar, corroborate with its
-   * confidence + id; when it came from the already-resolved estimate there is
-   * no observation to cite, so the pin rests on the disable signal alone. */
+  /* When the level came from a published width, corroborate with its confidence
+   * and id; when it came from the already-resolved estimate there is no
+   * observation to cite, so the pin rests on the disable signal alone. */
   enum kasld_confidence conf =
       va_id ? ((sig_conf < va_conf) ? sig_conf : va_conf) : sig_conf;
   int n = 0;
