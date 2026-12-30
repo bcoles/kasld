@@ -619,7 +619,10 @@ Key rules for cross-region derivation:
   `memblock_phys_alloc_range()` even for `crashkernel=size@offset`, SWIOTLB is
   a plain memblock allocation, and CMA's `cma_fixed_reserve()` returns `-EBUSY`
   on an already-reserved range. The reporting channel does not decide it — one
-  dmesg line can carry a fixed reservation and an allocated one.
+  dmesg line can carry a fixed reservation and an allocated one. Bands that
+  overlap are joined, as those of neighbouring regions mostly do once widened by
+  the size of the image: a machine can list more device windows than one rule
+  may emit constraints.
 - **`page_offset_from_landmark`** / **`page_offset_from_config`** — pin
   `Q_PAGE_OFFSET` from a `pageoffset` landmark or `CONFIG_PAGE_OFFSET`; this is
   how a runtime vmsplit propagates on coupled architectures.

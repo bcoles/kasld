@@ -2487,6 +2487,178 @@ static void test_phys_reservation_exclude(void) {
 #endif
 }
 
+#if !TEXT_TRACKS_DIRECTMAP
+#define RESV_UNIT 0x100000ul
+#define RESV_IMAGE (16 * RESV_UNIT)
+
+/* Evidence holding an image size and no region yet. */
+static void resv_init(struct evidence_set *ev) {
+  evidence_init(ev);
+  struct observation size =
+      mk_scalar(SF_IMAGE_SIZE_MIN, RESV_IMAGE, CONF_PARSED);
+  evidence_add(ev, &size);
+}
+
+static void resv_add(struct evidence_set *ev, enum kasld_region region,
+                     unsigned long lo, unsigned long hi,
+                     enum kasld_confidence conf) {
+  struct observation o;
+  memset(&o, 0, sizeof(o));
+  o.value_kind = OBS_ADDRESS;
+  o.type = KASLD_TYPE_PHYS;
+  o.region = region;
+  o.lo = lo;
+  o.hi = hi;
+  o.set_mask = LO_SET | HI_SET;
+  o.conf = conf;
+  evidence_add(ev, &o);
+}
+
+/* Is `base` ruled out at `floor` by a region taken on its own? */
+static int resv_forbids(const struct evidence_set *ev, unsigned long base,
+                        enum kasld_confidence floor) {
+  for (int i = 0; i < ev->n_obs; i++) {
+    const struct observation *o = &ev->obs[i];
+    if (o->value_kind == OBS_ADDRESS && o->conf >= floor && base <= o->hi &&
+        (base >= o->lo || o->lo - base < RESV_IMAGE))
+      return 1;
+  }
+  return 0;
+}
+
+static int resv_excludes(const struct constraint *cs, int n, unsigned long base,
+                         enum kasld_confidence floor) {
+  for (int i = 0; i < n; i++)
+    if (cs[i].conf >= floor && base >= cs[i].value && base <= cs[i].value2)
+      return 1;
+  return 0;
+}
+#endif
+
+/* Joining the bands of neighbouring regions forbids the bases each forbids
+ * alone and no other, whatever part of them a confidence floor admits. */
+static void test_phys_reservation_joined_bands_are_exact(void) {
+#if !TEXT_TRACKS_DIRECTMAP
+  static const enum kasld_confidence confs[] = {CONF_HEURISTIC, CONF_DERIVED,
+                                                CONF_PARSED};
+  static const enum kasld_region regions[] = {
+      REGION_MMIO, REGION_PCI_MMIO, REGION_CRASHKERNEL, REGION_RESERVED_MEM};
+  enum { MAX_REGIONS = 24, SPAN = 400 };
+  static struct evidence_set ev;
+  struct constraint out[MAX_REGIONS + 1];
+  unsigned int seed = 1;
+  int fewer = 0, several = 0;
+#define DRAW(n)                                                                \
+  (((seed = seed * 1103515245u + 12345u) >> 16) % (unsigned int)(n))
+
+  for (int round = 0; round < 300; round++) {
+    const int n_regions = 1 + (int)DRAW(MAX_REGIONS);
+    resv_init(&ev);
+    for (int i = 0; i < n_regions; i++) {
+      const unsigned long lo = DRAW(SPAN) * RESV_UNIT;
+      const unsigned long len = (1 + DRAW(8)) * RESV_UNIT;
+      const enum kasld_region region = regions[DRAW(4)];
+      resv_add(&ev, region, lo, lo + len - 1, confs[DRAW(3)]);
+    }
+
+    const int n =
+        rule_phys_reservation_exclude(&ev, NULL, out, MAX_REGIONS + 1);
+    TH_CHECK(n >= 1 && n <= n_regions);
+    fewer += n < n_regions;
+    several += n > 1;
+
+    /* The answer can change only next to the end of a band. */
+    for (int i = 0; i < ev.n_obs; i++) {
+      const struct observation *o = &ev.obs[i];
+      if (o->value_kind != OBS_ADDRESS)
+        continue;
+      const unsigned long first = kasld_image_hole_lo(o->lo, RESV_IMAGE);
+      const unsigned long at[] = {first ? first - 1 : 0, first, o->hi,
+                                  o->hi + 1};
+      for (size_t a = 0; a < sizeof(at) / sizeof(at[0]); a++)
+        for (size_t f = 0; f < sizeof(confs) / sizeof(confs[0]); f++)
+          TH_CHECK(resv_excludes(out, n, at[a], confs[f]) ==
+                   resv_forbids(&ev, at[a], confs[f]));
+    }
+
+    /* Most trusted first, then lowest first, and nothing left to join. */
+    for (int i = 0; i < n; i++) {
+      TH_CHECK(out[i].q == Q_PHYS_IMAGE_BASE && out[i].op == C_EXCLUDE &&
+               out[i].value <= out[i].value2);
+      if (i > 0)
+        TH_CHECK(out[i - 1].conf > out[i].conf ||
+                 (out[i - 1].conf == out[i].conf &&
+                  out[i].value > out[i - 1].value2 + 1));
+    }
+  }
+#undef DRAW
+  TH_CHECK(fewer > 0 && several > 0);
+#endif
+}
+
+/* Every device window of a machine that lists more than one rule may emit
+ * takes effect, and one with too many far apart keeps the lowest. */
+static void test_phys_reservation_many_regions(void) {
+#if !TEXT_TRACKS_DIRECTMAP
+  const rule_fn rules[] = {rule_phys_reservation_exclude};
+  enum { MANY = 4 * ENGINE_RULE_MAX_EMIT };
+  static struct engine e;
+
+  /* Packed closer than an image: one band, up to the last window. */
+  engine_init(&e);
+  resv_init(&e.ev);
+  for (int i = MANY - 1; i >= 0; i--) {
+    const unsigned long lo = (unsigned long)(64 + 8 * i) * RESV_UNIT;
+    resv_add(&e.ev, REGION_MMIO, lo, lo + 0xffful, CONF_PARSED);
+  }
+  engine_run(&e, rules, 1);
+  TH_CHECK(e.saturation == 0);
+  TH_CHECK(e.n_constraints == 1);
+  TH_CHECK(e.constraints[0].value == 64 * RESV_UNIT - RESV_IMAGE + 1);
+  TH_CHECK(e.constraints[0].value2 ==
+           (unsigned long)(64 + 8 * (MANY - 1)) * RESV_UNIT + 0xffful);
+
+  /* An image fits between any two: no band joins, and the engine says that some
+   * were lost. Those kept are the lowest, below a weaker claim lower still. */
+  engine_init(&e);
+  resv_init(&e.ev);
+  resv_add(&e.ev, REGION_MMIO, 20 * RESV_UNIT, 21 * RESV_UNIT - 1,
+           CONF_HEURISTIC);
+  for (int i = MANY - 1; i >= 0; i--) {
+    const unsigned long lo = (unsigned long)(64 + 32 * i) * RESV_UNIT;
+    resv_add(&e.ev, REGION_MMIO, lo, lo + RESV_UNIT - 1, CONF_PARSED);
+  }
+  engine_run(&e, rules, 1);
+  TH_CHECK(e.saturation & ENGINE_SAT_RULE_EMIT_OVERFLOW);
+  TH_CHECK(e.n_constraints == ENGINE_RULE_MAX_EMIT);
+  for (int i = 0; i < e.n_constraints; i++)
+    TH_CHECK(e.constraints[i].value2 ==
+             (unsigned long)(64 + 32 * i + 1) * RESV_UNIT - 1);
+
+  static struct evidence_set ev;
+  struct constraint out[4];
+
+  /* Bands that touch are joined, and bands with an address between are not. */
+  for (unsigned long gap = 0; gap < 2; gap++) {
+    const unsigned long lo = 64 * RESV_UNIT + RESV_IMAGE + gap;
+    resv_init(&ev);
+    resv_add(&ev, REGION_MMIO, 63 * RESV_UNIT, 64 * RESV_UNIT, CONF_PARSED);
+    resv_add(&ev, REGION_MMIO, lo, lo + 0xffful, CONF_PARSED);
+    TH_CHECK(rule_phys_reservation_exclude(&ev, NULL, out, 4) == (gap ? 2 : 1));
+  }
+
+  /* A region at either end of the address space. */
+  resv_init(&ev);
+  resv_add(&ev, REGION_MMIO, 0, 0xffful, CONF_PARSED);
+  resv_add(&ev, REGION_MMIO, ULONG_MAX - 0xffful, ULONG_MAX, CONF_PARSED);
+  resv_add(&ev, REGION_MMIO, ULONG_MAX - 0x1ffful, ULONG_MAX - 1, CONF_PARSED);
+  TH_CHECK(rule_phys_reservation_exclude(&ev, NULL, out, 4) == 2);
+  TH_CHECK(out[0].value == 0 && out[0].value2 == 0xffful);
+  TH_CHECK(out[1].value == ULONG_MAX - 0x1ffful - RESV_IMAGE + 1 &&
+           out[1].value2 == ULONG_MAX);
+#endif
+}
+
 /* ram_map_phys_exclude: the non-RAM gaps in an authoritative complete System
  * RAM map are forbidden bands. Carves each whole map by itself; a partial leak,
  * or adjacent extents with no gap, emit nothing. */
@@ -12042,6 +12214,8 @@ int main(void) {
   BEGIN_CATEGORY("Cmdline rules (mem= / memmap= / initrd / nokaslr)");
   RUN(test_initrd_phys_exclude);
   RUN(test_phys_reservation_exclude);
+  RUN(test_phys_reservation_joined_bands_are_exact);
+  RUN(test_phys_reservation_many_regions);
   RUN(test_ram_map_phys_exclude);
   RUN(test_phys_exclude_keeps_flush_base_zero);
   RUN(test_ram_map_gaps_found_in_a_fragmented_map);
