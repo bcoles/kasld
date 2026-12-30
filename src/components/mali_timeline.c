@@ -267,7 +267,7 @@ static int scan_buf(const unsigned char *buf, size_t len) {
 }
 
 int main(int argc, char **argv) {
-  int budget_ms = kasld_cli_timed(argc, argv, 3000 /* DEFAULT_WINDOW_MS */);
+  int budget_ms = kasld_cli_timed(argc, argv, 3000 /* ms */);
   /* Live host probe: opens the running kernel's Mali GPU device and reads its
    * timeline stream; the leaked pointers are this machine's, not reproducible
    * from a captured tree. */

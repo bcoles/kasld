@@ -5,7 +5,7 @@
 #
 # Builds the actual orchestrator + environment + render + region_info + engine
 # + rules with --coverage and NO -DKASLD_TESTING, so main(), the engine bridge
-# (engine_build_evidence / engine_resolve / engine_sync_authoritative), and the
+# (engine_build_evidence and what runs on it), and the
 # renderers are all compiled in. Runs the binary on the live host and over the
 # x86 (x86_64 + i686) replay fixtures natively, then gcov's the tree. This is the
 # only harness that exercises render.c and the orchestrator's engine glue,

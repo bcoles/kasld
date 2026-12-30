@@ -11,7 +11,8 @@
 // tracks:
 //   Case A (riscv64): MODULES_VADDR = _end - 2 GiB, so
 //     vmod_lo + MODULES_END_TO_TEXT_OFFSET ~= _end, and
-//     image_base <= align_down(_end - MIN_KERNEL_IMAGE_SIZE, virt_kaslr_align).
+//     image_base <= align_down(_end - MTB_MIN_KERNEL_IMAGE_SIZE,
+//                              virt_kaslr_align).
 //   Case B (s390): MODULES_END = round_down(_text), low edge = that - 2 GiB, so
 //     image_base <= align_down(vmod_lo + MODULES_END_TO_TEXT_OFFSET,
 //                              virt_kaslr_align).

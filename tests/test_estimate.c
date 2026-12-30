@@ -1,9 +1,9 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
 // Unit tests for the evidential inference core: per-lattice meet,
-// bottom test, the greedy conflict-aware resolver, trust-stratified
-// estimate_at, and the honest-top soundness validation for the compiled
-// arch. Standalone — links only estimate.c + quantities.c, no orchestrator.
+// bottom test, the greedy conflict-aware resolver and its confidence floor,
+// and the honest-top soundness validation for the compiled arch. Standalone —
+// links only estimate.c + quantities.c, no orchestrator.
 // ---
 // <bcoles@gmail.com>
 
@@ -552,7 +552,7 @@ static void test_resolve_deterministic_and_no_conflict(void) {
 }
 
 /* ========================================================================
- * Trust-stratified estimate_at (higher floor → fewer constraints → looser)
+ * Confidence floor (higher floor → fewer constraints → looser)
  * ======================================================================== */
 static void test_estimate_at_trust_floor(void) {
   struct estimate top;

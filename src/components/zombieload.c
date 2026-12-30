@@ -462,9 +462,7 @@ int main(void) {
 
   /* Run multiple independent sampling passes and majority-vote.
    * Each run collects fresh histograms at all 64 cache-line offsets
-   * and produces a candidate kernel text address.
-   * `samples` (not `results`) — avoid shadowing the orchestrator `results[]`
-   * global that components inherit through kasld/api.h. */
+   * and produces a candidate kernel text address. */
   unsigned long samples[MDS_RUNS];
 
   for (int run = 0; run < MDS_RUNS; run++) {

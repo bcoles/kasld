@@ -52,8 +52,8 @@ kasld_memmap_first_line(const char *path, char *buf, size_t len) {
  * extent value that does not fit unsigned long (i386/PAE >4 GiB truncation).
  * A covering MUST be complete — a truncated or partial map fabricates false
  * gaps, which the engine's map rules take for places the kernel cannot be — so
- * callers MUST emit nothing on -1. Mirrors the all-or-nothing covering_ok guard
- * in boot_params_e820. */
+ * callers MUST emit nothing on -1. boot_params_e820 withholds its map on the
+ * same terms. */
 __attribute__((unused)) static int
 kasld_load_ram_extents(struct kasld_ram_extent *out, int max) {
   DIR *d = kasld_opendir(KASLD_MEMMAP_BASE);

@@ -2446,9 +2446,9 @@ enum kasld_scalar_fact {
   /* NOT the link-time default. An arm64 boot with no seed is            */
   /* SF_VIRT_KASLR_DISABLED instead: it runs un-slid.                    */
   /* So this signal does NOT pin a value via virt_kaslr_disabled_pin.    */
-  /* Consumed by: the orchestrator's s->kaslr.randomization_failed flag  */
-  /* + the hardening report posture section (entropy downgrade — the     */
-  /* user-visible "0 entropy" claim is about virt text).                 */
+  /* Consumed by: kasld_posture_of(), for the posture every format       */
+  /* states, + the hardening report posture section (entropy downgrade — */
+  /* the user-visible "0 entropy" claim is about virt text).             */
   SF_PHYS_KASLR_RANDOMIZATION_FAILED, /* 1 if the boot stub attempted    */
   /* physical KASLR but could not produce a random phys offset. Emitters: */
   /* those of the virt variant; an arm64 boot with no seed, beside        */

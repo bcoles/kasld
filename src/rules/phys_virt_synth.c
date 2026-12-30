@@ -18,7 +18,7 @@
 // (RANDOMIZE_MEMORY) and the decoupled arches whose base tracks RAM/firmware
 // placement (arm64 memstart_addr, riscv64 kernel_map.page_offset, s390
 // __identity_base) — the cleanest candidate is NOT guaranteed to be the base,
-// so the proven [min_cand, max_cand] window is reported instead.
+// so the window from the lowest candidate to the highest is stated instead.
 //
 // Anchor: phys_base is the physical address the kernel maps at page_offset, and
 // where to read it is the architecture's LINEAR_MAP_ANCHOR answer

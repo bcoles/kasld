@@ -202,8 +202,6 @@ int main(void) {
   /* Run multiple sweeps and take the address that appears most often.
    * An intermittent signal may cause individual sweeps to miss, so
    * majority-vote is more robust than strict unanimity. */
-  /* `samples` (not `results`) — avoid shadowing the orchestrator `results[]`
-   * global that components inherit through kasld/api.h. */
   unsigned long samples[DATABOUNCE_SWEEPS];
   for (int s = 0; s < DATABOUNCE_SWEEPS; s++)
     samples[s] = databounce_sweep();

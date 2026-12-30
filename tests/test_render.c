@@ -644,15 +644,11 @@ static void test_render_summary_markdown_mode_minimal(void) {
 }
 
 /* Build a content-rich synthetic state for the heavier render branches:
- *   - one VIRT/KERNEL_TEXT result with lo (drives section_range,
- * kernel-locating promotion in print_compact_subgroup,
- * kernel_region_display_name)
- *   - one PHYS/RAM result with lo,hi (drives the DRAM band)
- *   - one VIRT/MODULE_REGION sample (drives module band rendering)
- *   - a populated component_log with method/addr/sysctl metadata (drives
- *     classify_components and the per-mitigation hardening lists)
- *   - kaslr info with vtext/vbits/vslots set (drives render_kaslr_text /
- *     render_phys_text_range / oneline / markdown KASLR row)
+ *   - one VIRT/KERNEL_TEXT result with lo
+ *   - one PHYS/RAM result with lo and hi, for the DRAM band
+ *   - a component log with method, discloses and sysctl metadata, for the
+ *     hardening lists
+ *   - a text base, slide and slot count, for each format's KASLR section
  * Reusable across multiple render-mode tests. */
 static void set_rich_render_state(struct summary *s) {
   reset_results();
@@ -3921,10 +3917,9 @@ static void test_render_map_ceiling_covers_high_mmio(void) {
  * [phys_kaslr_text_min, phys_kaslr_text_max] and the above-DRAM band is
  * (ram_top, ULONG_MAX]; phys_kaslr_text_max is the engine's proven ceiling and
  * stays at the arch default until an observation narrows it, so it routinely
- * sits above a leaked ram_top and the two bands overlap. A kernel-image leak
- * in the overlap satisfies both (the window's `text_only` gate admits it, the
- * above-DRAM band admits every region) and was printed TWICE, once under
- * "above DRAM" and once under "phys kernel text". */
+ * sits above a leaked ram_top and the two ranges overlap. Bands drawn from them
+ * as they stand would list a kernel-image leak in the overlap twice, under
+ * "above DRAM" and under "phys kernel text". */
 static void test_render_map_phys_buckets_partition(void) {
   struct summary s;
   reset_results();
@@ -4224,10 +4219,11 @@ static void test_render_phys_ceiling_covers_bucket_footers(void) {
   struct test_bases sb = t_base;
 
   /* No RAM observation at all, so the DRAM ceiling falls back to the sysconf
-   * estimate and dram_hi stays ULONG_MAX -- the configuration that emits the
-   * `[pmax + 1, dram_hi]` bucket whose footer is pmax. A pmax of ULONG_MAX - 1
-   * is above any estimate sysconf can produce on any word size, so the ordering
-   * violation is deterministic rather than dependent on the host's RAM. */
+   * estimate and the DRAM span reaches ULONG_MAX -- the configuration that
+   * emits a band above the image window, whose footer is pmax. A pmax of
+   * ULONG_MAX - 1 is above any estimate sysconf can produce on any word size,
+   * so the ordering violation is deterministic rather than dependent on the
+   * host's RAM. */
   t_base.phys_min = ULONG_MAX / 2;
   t_base.phys_max = ULONG_MAX - 1;
 
@@ -6307,15 +6303,13 @@ static void test_render_text_leaks_count_is_groups_not_contributors(void) {
 }
 
 /* Even richer state: in addition to set_rich_render_state(), seed
- *   - a CONF_DERIVED result (drives render_derived_text)
- *   - REGION_KERNEL_DATA + REGION_KERNEL_BSS results (drives
- *     kernel_region_display_name in render_markdown's kernel-locating
- *     promotion)
- *   - t_base.phys_min/max non-zero (drives render_memory_kaslr_bound
- *     and the phys-band rendering)
- *   - t_stage.virt_page_offset_min/max + virt_vmalloc_min/max +
- * virt_vmemmap_min/max populated (drives the memory_kaslr block in render_text
- * and render_memory_kaslr_bound's pinned / one-sided / both-sided branches) */
+ *   - a CONF_DERIVED result, for render_derived_text
+ *   - a REGION_KERNEL_BSS result beside it, so two more sections of the image
+ *     have a record
+ *   - t_base.phys_min/max, for the image window in the physical map
+ *   - t_stage.virt_page_offset_min/max, virt_vmalloc_min/max and
+ *     virt_vmemmap_min/max, one pinned, one with a floor only and one with both
+ *     edges, for the direct-map, vmalloc and vmemmap rows */
 static void set_richer_render_state(struct summary *s) {
   set_rich_render_state(s);
 
@@ -6331,9 +6325,7 @@ static void set_richer_render_state(struct summary *s) {
   add_origin(r3, "synthetic_test");
   r3->method_set = 1u << KM_DERIVED;
 
-  /* REGION_KERNEL_BSS sibling — gives collect_kernel_regions multiple
-   * kernel-locating regions in the same section, triggering
-   * kernel_region_display_name's promotion path. */
+  /* CONF_PARSED record in the BSS. */
   struct result *r4 = push_result();
   r4->type = KASLD_TYPE_VIRT;
   r4->region = REGION_KERNEL_BSS;
@@ -6344,8 +6336,7 @@ static void set_richer_render_state(struct summary *s) {
   add_origin(r4, "synthetic_test");
   r4->method_set = 1u << KM_PARSED;
 
-  /* Phys-side band so render_text's phys map has something to draw and
-   * render_memory_kaslr_bound's pinned / one-sided branches fire. */
+  /* Phys-side band so render_text's phys map has something to draw. */
   t_base.phys_min = 0x1000000ul;
   t_base.phys_max = 0x10000000ul;
 
@@ -6374,9 +6365,7 @@ static void test_render_text_with_memory_kaslr_bound(void) {
   /* The default (no-verbose) readout surfaces the direct-map base as its own
    * table row. The richer-render-state setup pins virt_page_offset_min ==
    * virt_page_offset_max, and a pinned quantity needs no separate annotation:
-   * the row carries the single address and a search space of one, which is
-   * what "pinned" used to say. (Under -v render_memory_kaslr_bound runs too,
-   * producing "(pinned)" / ">= 0x" / "<= 0x" — covered below.) */
+   * the row carries the single address and a search space of one. */
   const char *row = strstr(render_cap, "Direct Map Base");
   TH_CHECK(row != NULL);
   {
@@ -6542,20 +6531,8 @@ static void test_render_text_kernel_region_promotion(void) {
   verbose = 1; /* per-region promotion lives in the verbose render path */
   capture_stdout(wrap_render_summary, &s);
   verbose = 0;
-  /* The kernel-locating regions present (KERNEL_TEXT + KERNEL_DATA +
-   * KERNEL_BSS) drive section_display_name("text"/"data"/"bss"). At least
-   * one of the kernel-labelled sections must appear in the output —
-   * exercises both the catch-all path and (when promotion fires) the
-   * kernel_region_display_name path. */
-  /* Asserting at least "Results" header appears confirms the renderer ran.
-   * The kernel_region_display_name path is gated on specific group-print
-   * conditions (collect_kernel_regions returning matching results that pass
-   * in_bounds against the test's layout state); under set_richer_render_state
-   * the records may be in-bounds-rejected because we touch layout fields the
-   * test setup didn't fully normalize. Hitting the wider "Results" /
-   * "KASLR analysis" / "Memory KASLR" / "Derived addresses" / "Virtual
-   * memory layout" branches is the test's value — pulls render_text to
-   * substantially higher coverage even when promotion is filtered. */
+  /* Checks only that the verbose report is printed from records in the text,
+   * data and BSS of the image. */
   TH_CHECK(strstr(render_cap, "Results") != NULL ||
            strstr(render_cap, "KASLR") != NULL);
 }

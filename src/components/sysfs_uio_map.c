@@ -111,8 +111,8 @@ KASLD_META("method:parsed\n"
  * address in System RAM (it is absent, or masked to 0-0 without
  * CAP_SYS_ADMIN). Misclassifying a DRAM-backed UIO map as MMIO only affects
  * the renderer's text-window filter, while misclassifying true MMIO as DRAM
- * (which is_phys_dram_region() accepts) would pollute dram_bound /
- * dram_ceiling inference. */
+ * (which is_phys_dram_region() accepts) would have the rules take a device
+ * address for one in RAM. */
 /* Can a physical address reach the kernel's virtual address space on this
  * target? Where the arch header states the widest physical address any
  * configuration can produce, the comparison decides it; where it does not, the

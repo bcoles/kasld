@@ -10,7 +10,7 @@
 // one byte matters in both directions a consumer reads it:
 // kernel_image_phys_bound takes the top as an upper bound on the base, where
 // an overstated top is merely loose, and it also derives
-// `base >= hi - MAX_KERNEL_IMAGE_SIZE + 1`, where an overstated top raises a
+// `base >= hi - KASLD_MAX_IMAGE_SIZE + 1`, where an overstated top raises a
 // FLOOR. A top one byte high lifts that floor one byte above the true base
 // once the image size reaches the cap, dropping the truth out of the
 // guaranteed window.

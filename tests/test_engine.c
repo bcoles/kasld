@@ -1895,8 +1895,7 @@ static void test_page_offset_pin(void) {
 }
 
 /* Conflicting landmarks: the stronger-confidence one wins; the contradicting
- * weaker one is skipped (would invert the interval) — reproducing
- * layout_adjust's consensus structurally. */
+ * weaker one is skipped (would invert the interval). */
 static void test_page_offset_conflict(void) {
   struct engine e;
   engine_init(&e);
@@ -4246,7 +4245,7 @@ static void test_arm64_va47_modern_floor(void) {
 #endif
 }
 
-/* s390_text_from_vmalloc: a VIRT/VMALLOC observation pushes the text
+/* s390_text_from_belows: a VIRT/VMALLOC observation pushes the text
  * base lower bound up by exactly MODULES_LEN (= SZ_2G) + 1. */
 
 static void test_s390_text_from_vmalloc_lo_bound(void) {
@@ -4282,7 +4281,7 @@ static void test_s390_text_from_vmalloc_no_obs(void) {
   TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo == top.lo);
 }
 
-/* s390_text_from_vmemmap, VMEMMAP rung of the below-text cascade):
+/* s390_text_from_belows, the VMEMMAP rung of the below-text cascade:
  * a VIRT/VMEMMAP observation pushes Q_VIRT_IMAGE_BASE.lo up by at least
  * vmemmap_size + MODULES_LEN + 1, where vmemmap_size is derived from
  * SF_PHYS_MAX_PFN × 64 (upstream default struct page bytes). */
@@ -8297,9 +8296,8 @@ static void test_kaslr_align_arch_default_matches_its_declaration(void) {
 
 /* ceiling_from_image_size aligns the ceiling to the RESOLVED
  * Q_VIRT_KASLR_ALIGN: when boot_params raises the alignment to a coarser
- * CONFIG_PHYSICAL_ALIGN, the ceiling snaps to that boundary (matching legacy
- * boot_params_align), tighter than the compile-time KASLR_VIRT_ALIGN would
- * give. Cross-quantity + multi-pass. */
+ * CONFIG_PHYSICAL_ALIGN, the ceiling snaps to that boundary, tighter than the
+ * compile-time KASLR_VIRT_ALIGN would give. Cross-quantity + multi-pass. */
 static void test_ceiling_uses_resolved_align(void) {
 #if defined(__x86_64__)
   struct engine e;
@@ -9338,7 +9336,7 @@ static void test_kernel_image_phys_bound(void) {
 }
 
 /* kernel_image_phys_bound's high-witness path: when the highest PHYS
- * kernel-image witness sits above MAX_KERNEL_IMAGE_SIZE, the rule emits
+ * kernel-image witness sits above KASLD_MAX_IMAGE_SIZE, the rule emits
  * a LOWER bound on Q_PHYS_IMAGE_BASE = hi - MAX + 1 (independent of arch
  * coupling — relies only on the image-size cap). The spread between
  * witnesses is kept well under MAX so both bounds coexist consistently. */

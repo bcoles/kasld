@@ -1721,10 +1721,9 @@ static void test_report_resolution_locates_no_base_without_a_record(void) {
 /* =========================================================================
  * is_phys_dram_region predicate
  *
- * Used by dram_bound, dram_ceiling, meminfo_phys_ceiling, phys_virt_synth,
- * directmap_page_offset_bounds, riscv64_non_efi_phys_base. Misclassifying
- * a kernel-image region as not-DRAM (the regression we hit) silently
- * excludes critical leaks from the inference chain.
+ * Used by evidence_lowest_address_in_dram(), mmio_floor_phys_ceiling and
+ * phys_virt_synth. A kernel-image region classed as not-DRAM is silently left
+ * out of what they infer.
  * ========================================================================= */
 static void test_is_phys_dram_region_includes_ram_landmarks(void) {
   TH_CHECK(is_phys_dram_region(REGION_RAM));
@@ -1850,10 +1849,7 @@ static void test_select_anchor_skips_out_of_bounds(void) {
 }
 
 /* =========================================================================
- * Post-merge sample clamp on upper bound
- *
- * test_merge_sample_clamped_to_extent covers clamping up to lo. This
- * covers the symmetric clamping down to hi.
+ * Merging a sample that lies above an extent
  * ========================================================================= */
 /* Symmetric to test_merge_keeps_sample_outside_extent_separate: a sample
  * above the extent's hi is a distinct witness, not a refinement. */

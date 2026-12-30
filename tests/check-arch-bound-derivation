@@ -68,9 +68,8 @@
 # that makes it safe and nothing in the code records it.
 #
 # Scope: engine rules only. Rules are what emit constraints; a component emits
-# observations, and the target-model fields the orchestrator fills from these
-# constants (`layout.virt_kaslr_text_min` and friends) reach the renderers
-# alone, never a rule.
+# observations, and the fields of `layout` that hold one of these constants
+# (`layout.virt_image_base_default`) reach the reports alone, never a rule.
 #
 # A rule can reach a constant without naming it, by calling a shared inline
 # helper that holds it. The token scan alone cannot see that, which is the hole

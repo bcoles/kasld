@@ -44,7 +44,7 @@
 // excluded from the file-size bound: its on-disk symbol/section data is not
 // loaded, so the file can be larger than the footprint (ppc/mips are read
 // exactly by from_elf first). Where no artefact is readable, no size fact is
-// emitted and the rules fall back to their own conservative MIN_IMAGE_SIZE.
+// emitted and the rules fall back to KASLD_MIN_IMAGE_SIZE.
 //
 // Reads route through the kasld_* wrappers, so this is KASLD_SYSROOT-aware.
 // ---

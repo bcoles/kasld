@@ -66,9 +66,9 @@ static const char *member_holds(enum kasld_vregion_id id) {
 }
 
 /* Widest hex address the block will draw, so its column is as wide as its
- * contents and no wider. Unlike readout_wmax() a zero address counts: the
- * physical column's bottom bookend is routinely PHYS_OFFSET == 0, and it is a
- * drawn address like any other. */
+ * contents and no wider. A zero address counts: the physical column's bottom
+ * bookend is routinely PHYS_OFFSET == 0, and it is a drawn address like any
+ * other. */
 static int map_addr_w(int w, unsigned long v) {
   int n = readout_hex_digits(v);
   return n > w ? n : w;

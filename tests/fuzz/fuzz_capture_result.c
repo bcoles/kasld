@@ -22,9 +22,9 @@
 #include <string.h>
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
-  /* Bound the input shape to what the orchestrator's read loop would emit:
-   * LINE_LEN-sized line, single-line (capture_result expects pre-tokenised
-   * input — the read loop splits on '\n' before calling). */
+  /* Bound the input shape to what the runner's read loop would pass on: one
+   * line that MAX_LINE_LEN holds. The loop splits on '\n' first, and
+   * capture_result expects that. */
   if (size == 0 || size >= MAX_LINE_LEN)
     return 0;
 

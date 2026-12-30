@@ -2,9 +2,9 @@
 //
 // Rule: pin Q_VA_BITS to an observed address-space width.
 //
-// A component probes the running kernel's virtual address width and publishes
-// it as SF_VIRT_ADDR_BITS -- from /proc/cpuinfo on x86 and riscv, from an mmap
-// boundary probe on arm64 and s390, from TLB fault timing on arm64. This turns
+// A component reads or measures the running kernel's virtual address width and
+// publishes it as SF_VIRT_ADDR_BITS -- on x86_64 and riscv64 from /proc/cpuinfo
+// and from an mmap boundary probe, on arm64 from TLB fault timing. This turns
 // that observation into a pin on Q_VA_BITS, which the page_offset and text-base
 // rules then read.
 //

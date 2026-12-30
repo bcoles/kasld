@@ -51,7 +51,7 @@ extern int num_results;
 /* Scalar system facts collected from components' `S` wire records, parallel to
  * results[]. The engine bridge copies these to OBS_SCALAR observations; the
  * orchestrator and the report's builders also read them directly (e.g.
- * SF_VIRT_KASLR_DISABLED drives s->kaslr.disabled). */
+ * kasld_posture_of() reads SF_VIRT_KASLR_DISABLED). */
 extern struct scalar_fact_record scalar_facts[MAX_SCALAR_FACTS];
 extern int num_scalar_facts;
 

@@ -513,9 +513,10 @@ int main(int argc, char **argv) {
    * answer belongs in front of an expensive uncertain one.
    *
    * The cost is that SF_VIRT_ADDR_BITS is not published on such a system. That
-   * is the right trade: mmap_arm64_va_bits states the same fact at a higher
-   * confidence without a side-channel, where a flapping disposition has no
-   * second source.
+   * is the right trade: mmap_arm64_va_bits measures the userspace width without
+   * a side-channel, and arm64_va_bits_from_user_width gets the kernel's from it
+   * except where 64 KiB pages leave a 52-bit reading open. A flapping
+   * disposition has no second source.
    *
    * This is a fast path, not a correctness gate. Missing a way for KASLR to be
    * off costs a scan that finds nothing and declines -- wasteful, never wrong
@@ -524,9 +525,8 @@ int main(int argc, char **argv) {
    *
    * The seed test is kasld_kaslr_disabled_text_default() rather than an
    * open-coded one, so the arch's notion of "no seed" lives in one place: it
-   * declines to assert under EFI (the stub's seed path is not confirmed visible
-   * in the FDT) and on an ACPI boot with no device tree, and it reads the RNDR
-   * hwcap through the sysroot layer instead of this process's own auxv. */
+   * declines to assert on an ACPI boot with no device tree, and it reads the
+   * RNDR hwcap through the sysroot layer instead of this process's own auxv. */
   if (cmdline_has_word("nokaslr")) {
     kasld_err("nokaslr on the kernel command line: the image is at the "
               "compile-time base, which needs no side-channel");

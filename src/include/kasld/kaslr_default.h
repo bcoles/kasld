@@ -1,12 +1,10 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// In-process KASLR-disabled detection (no privileges, KASLD_SYSROOT-aware).
+// KASLR-disabled detection for components (no privileges, KASLD_SYSROOT-aware).
 //
-// Read in-process by the engine bridge (engine_build_evidence) so the checks
-// honour KASLD_SYSROOT redirection. They run in-process rather than as a
-// component because component children fork without access to in-process
-// sysroot state. The resolved facts feed virt_kaslr_disabled_pin and
-// phys_kaslr_disabled_pin.
+// arm64_no_seed and riscv64_no_seed state the answer as a fact, which
+// arm64_text_base and riscv64_text_base read. arm64_tlb_fault_timing has
+// nothing to search for on such a kernel, and declines.
 //
 // The FDT /chosen/kaslr-seed cell answers for an EFI boot as well as a
 // device-tree one, which is why neither branch consults /sys/firmware/efi. The
@@ -22,7 +20,7 @@
 // `virt_addr = KERNEL_LINK_ADDR + virt_offset`, so a zero seed puts the kernel
 // at KERNEL_LINK_ADDR (== KERNEL_VIRT_TEXT_DEFAULT) EXACTLY. Nothing else feeds
 // the virtual offset -- the physical placement is a separate field and does not
-// reach it. Guards mirror riscv64_no_seed_default precisely:
+// reach it. The checks are:
 //   no /proc/device-tree                -> skip (FDT state unknown)
 //   /chosen/kaslr-seed present and zero -> skip (consumed, or a zero supplied)
 //   'zkr' ISA extension present         -> skip (Zkr CSR may have seeded KASLR)
