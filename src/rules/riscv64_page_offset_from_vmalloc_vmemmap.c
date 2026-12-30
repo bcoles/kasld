@@ -2,34 +2,42 @@
 //
 // Rule: riscv64 VMALLOC / VMEMMAP observation → Q_PAGE_OFFSET lower bound.
 //
-// riscv64's vmalloc area abuts PAGE_OFFSET from below with **zero gap**
-// (arch/riscv/include/asm/pgtable.h):
+// riscv64's vmalloc area ends where the linear map begins, and vmemmap ends
+// where vmalloc begins (arch/riscv/include/asm/pgtable.h):
 //
 //   VMALLOC_END   = PAGE_OFFSET
 //   VMALLOC_START = PAGE_OFFSET - VMALLOC_SIZE
 //   VMEMMAP_END   = VMALLOC_START
 //   VMEMMAP_START = VMALLOC_START - VMEMMAP_SIZE
 //
-// Two soundness-grade lower bounds on PAGE_OFFSET fall out:
+// Kernels up to v5.16 define both ends one byte lower. An address inside either
+// area is below its end in both forms, which gives two lower bounds:
 //
-//   - V_va < VMALLOC_END = PAGE_OFFSET → PAGE_OFFSET ≥ V_va + 1
-//     (no paging-mode dependency; always sound from a single VMALLOC leak).
+//   - V_va < PAGE_OFFSET                  → PAGE_OFFSET ≥ V_va + 1
 //
-//   - V_mm < VMEMMAP_END = PAGE_OFFSET − VMALLOC_SIZE
-//                       → PAGE_OFFSET ≥ V_mm + VMALLOC_SIZE + 1
-//     VMALLOC_SIZE = KERN_VIRT_SIZE >> 1 and KERN_VIRT_SIZE = −PAGE_OFFSET, so
-//     each paging mode has a fixed VMALLOC_SIZE: ~80 GiB (SV39), ~44 TiB
-//     (SV48), ~22 PiB (SV57). The VMEMMAP branch reads Q_PAGE_OFFSET's
-//     current window and picks the SMALLEST plausible VMALLOC_SIZE — sound
-//     under any remaining mode ambiguity, since undersizing only loosens the
-//     derived lower bound (oversizing would push it past the true
-//     PAGE_OFFSET). Q_VA_BITS is also pinned independently by
-//     va_bits_from_scalar when /proc/cpuinfo is available.
+//   - V_mm < PAGE_OFFSET − VMALLOC_SIZE   → PAGE_OFFSET ≥ V_mm + VMALLOC_SIZE
+//                                                         + 1
+//
+// VMALLOC_SIZE is KERN_VIRT_SIZE >> 1. Up to v5.16 KERN_VIRT_SIZE is
+// -PAGE_OFFSET. From v5.17, the release that made PAGE_OFFSET a boot-time
+// choice, it is (PTRS_PER_PGD / 2 * PGDIR_SIZE) / 2. That gives:
+//
+//   PAGE_OFFSET 0xffffffff80000000 (SV39, up to v5.16)     1 GiB
+//   PAGE_OFFSET 0xffffffe000000000 (SV39, up to v5.16)    64 GiB
+//   PAGE_OFFSET 0xffffffd800000000 (SV39, v5.17 - v6.10)  64 GiB
+//   PAGE_OFFSET 0xffffffd600000000 (SV39, v6.11 onwards)  64 GiB
+//   PAGE_OFFSET 0xffffaf8000000000 (SV48)                 32 TiB
+//   PAGE_OFFSET 0xff60000000000000 (SV57)                 16 PiB
+//
+// A size larger than the kernel's would put the bound above the true base, so
+// the vmemmap branch takes the smallest size still possible. The size never
+// grows with the base, so that is the size of the highest base the top of the
+// PAGE_OFFSET window admits. The bound rests on that top as well as on the
+// address, and carries the lower confidence of the two.
 //
 // Tightens Q_PAGE_OFFSET from a different direction than
 // directmap_page_offset_bounds (which gives PAGE_OFFSET ≤ V_directmap); the
-// two together can pin PAGE_OFFSET exactly inside the SV39 512 MiB window
-// when mixed-region leaks land.
+// two together bracket it when addresses from both sides are known.
 //
 // Inert when no riscv64 VIRT/VMALLOC or VIRT/VMEMMAP observation is
 // present. riscv64 only.
@@ -43,40 +51,22 @@
 
 #if (defined(__riscv) || defined(__riscv__)) && __riscv_xlen == 64
 
-/* VMALLOC_SIZE per paging mode, derived from PAGE_OFFSET as
- * (-PAGE_OFFSET) >> 1. Values match riscv64.h's PAGE_OFFSET_L3/4/5 set. */
-#define RISCV64_VMALLOC_SIZE_SV39                                              \
-  0x1400000000ul /* (0x2800000000) >> 1 = 80 GiB  */
-#define RISCV64_VMALLOC_SIZE_SV48                                              \
-  0x2840000000000ul /* (0x5080000000000) >> 1 = ~44 TiB */
-#define RISCV64_VMALLOC_SIZE_SV57                                              \
-  0x50000000000000ul /* (0xa0000000000000) >> 1 = ~22 PiB */
-
-/* riscv64 PAGE_OFFSET sentinels per paging mode (arch/riscv/include/asm/page.h
- * PAGE_OFFSET_L3/L4/L5). SV39 has TWO possible values (the v6.12 layout shift
- * narrowed the window from 168 GiB to 160 GiB); the window between LO and HI
- * defines the "SV39 region". */
-#define RISCV64_PAGE_OFFSET_SV39_LO 0xffffffd600000000ul /* v6.12+ */
-#define RISCV64_PAGE_OFFSET_SV39_HI 0xffffffd800000000ul /* v5.10..v6.10 */
-#define RISCV64_PAGE_OFFSET_SV48 0xffffaf8000000000ul
-#define RISCV64_PAGE_OFFSET_SV57 0xff60000000000000ul
-
-/* Pick the smallest VMALLOC_SIZE consistent with Q_PAGE_OFFSET's window
- * [po_lo, po_hi]. Soundness rule: undersizing VMALLOC_SIZE only loosens the
- * derived lower bound on PAGE_OFFSET (sound under any mode ambiguity);
- * oversizing it would push the bound above the true PAGE_OFFSET (unsound).
- * The SMALLEST VMALLOC_SIZE is therefore used among modes whose
- * PAGE_OFFSET window still overlaps Q_PAGE_OFFSET — SV39 (80 GiB) when
- * possible, else SV48, else SV57. Returns 0 when no known mode is plausible. */
-static unsigned long riscv64_vmalloc_size_from_po(unsigned long po_lo,
-                                                  unsigned long po_hi) {
-  if (po_lo <= RISCV64_PAGE_OFFSET_SV39_HI &&
-      po_hi >= RISCV64_PAGE_OFFSET_SV39_LO)
-    return RISCV64_VMALLOC_SIZE_SV39;
-  if (po_lo <= RISCV64_PAGE_OFFSET_SV48 && po_hi >= RISCV64_PAGE_OFFSET_SV48)
-    return RISCV64_VMALLOC_SIZE_SV48;
-  if (po_lo <= RISCV64_PAGE_OFFSET_SV57 && po_hi >= RISCV64_PAGE_OFFSET_SV57)
-    return RISCV64_VMALLOC_SIZE_SV57;
+/* The smallest VMALLOC_SIZE of any kernel whose PAGE_OFFSET is at or below
+ * po_hi, or 0 when there is none. */
+static unsigned long riscv64_min_vmalloc_size(unsigned long po_hi) {
+  /* Highest base first. The SV39 bases between the first two entries have the
+   * size of the second. */
+  static const struct {
+    unsigned long page_offset, vmalloc_size;
+  } layouts[] = {
+      {RISCV_SV39_PAGE_OFFSET_MAX, 1ul << 30},
+      {RISCV_SV39_PAGE_OFFSET_MIN, 1ul << 36},
+      {RISCV_SV48_PAGE_OFFSET, 1ul << 45},
+      {RISCV_SV57_PAGE_OFFSET, 1ul << 54},
+  };
+  for (size_t i = 0; i < sizeof(layouts) / sizeof(layouts[0]); i++)
+    if (po_hi >= layouts[i].page_offset)
+      return layouts[i].vmalloc_size;
   return 0;
 }
 
@@ -129,18 +119,13 @@ int rule_riscv64_page_offset_from_vmalloc_vmemmap(const struct evidence_set *ev,
     snprintf(c->origin, ORIGIN_LEN, "riscv64_page_offset_from_vmalloc_vmemmap");
   }
 
-  /* VMEMMAP branch — needs VMALLOC_SIZE, which depends on the paging mode.
-   *
-   * On riscv64 the paging mode lives in Q_PAGE_OFFSET (one discrete value per
-   * mode). Read the current Q_PAGE_OFFSET window and pick the SMALLEST
-   * VMALLOC_SIZE among still-plausible modes — sound under any remaining
-   * ambiguity (see riscv64_vmalloc_size_from_po). */
+  /* VMEMMAP branch — the size depends on the base, see the header. */
   if (mm != ULONG_MAX && n < out_max) {
     const struct estimate *po = &est[Q_PAGE_OFFSET];
     unsigned long po_lo = 0, po_hi = 0;
     unsigned long vmalloc_size =
         quantity_window(Q_PAGE_OFFSET, po, &po_lo, &po_hi)
-            ? riscv64_vmalloc_size_from_po(po_lo, po_hi)
+            ? riscv64_min_vmalloc_size(po_hi)
             : 0;
     if (vmalloc_size != 0 && mm <= ULONG_MAX - vmalloc_size - 1ul) {
       struct constraint *c = &out[n++];
@@ -148,9 +133,10 @@ int rule_riscv64_page_offset_from_vmalloc_vmemmap(const struct evidence_set *ev,
       c->q = Q_PAGE_OFFSET;
       c->op = C_LOWER_BOUND;
       c->value = mm + vmalloc_size + 1ul;
-      c->conf = mm_conf;
-      c->derived_from[0] = mm_src;
-      c->lineage_count = 1;
+      c->conf = kasld_conf_min(mm_conf, kasld_edge_conf(po->hi_conf));
+      c->derived_from[c->lineage_count++] = mm_src;
+      if (po->hi_binding)
+        c->derived_from[c->lineage_count++] = po->hi_binding;
       snprintf(c->origin, ORIGIN_LEN,
                "riscv64_page_offset_from_vmalloc_vmemmap");
     }

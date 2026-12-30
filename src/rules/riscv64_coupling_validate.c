@@ -13,10 +13,9 @@
 //   MODULE / MODULE_REGION    in [MODULES_START, MODULES_END]
 //     (relative to text; static union covers both v5.10+ and legacy)
 //   VMALLOC / VMEMMAP         in
-//   [KERNEL_VIRT_VAS_START, RISCV_LEGACY_PAGE_OFFSET)
-//     (both lie immediately below PAGE_OFFSET on every SATP mode; the highest
-//      plausible PAGE_OFFSET — the legacy SV39 linear-map base — is the strict
-//      upper bound)
+//   [KERNEL_VIRT_VAS_START, RISCV_SV39_PAGE_OFFSET_MAX)
+//     (both lie below PAGE_OFFSET on every SATP mode, so the highest base any
+//      kernel has used is the strict upper bound)
 //   DIRECTMAP / PAGE_OFFSET   in [PAGE_OFFSET_SV57, KERNEL_VIRT_VAS_END]
 //     (linear map starts at PAGE_OFFSET; the lowest plausible PAGE_OFFSET
 //      across SATP modes is SV57, giving the widest accepting floor)
@@ -69,13 +68,11 @@ static int riscv64_va_band_bad(enum kasld_region region, unsigned long a) {
            (a > (unsigned long)KERNEL_VIRT_VAS_END);
   case REGION_VMALLOC:
   case REGION_VMEMMAP:
-    /* Both regions sit immediately below PAGE_OFFSET on every SATP mode. The
-     * highest plausible PAGE_OFFSET is the strict upper bound: the legacy SV39
-     * linear-map base (RISCV_LEGACY_PAGE_OFFSET) — every modern SATP-mode
-     * PAGE_OFFSET is below it, so it is the widest accepting ceiling and never
-     * invalidates a legacy linear-map-adjacent leak. Widest accepting lower
-     * bound is the kernel VAS floor. */
-    return (a >= (unsigned long)RISCV_LEGACY_PAGE_OFFSET) ||
+    /* Both regions sit below PAGE_OFFSET on every SATP mode, so the highest
+     * base any kernel has used is the widest accepting ceiling. Kernels with
+     * that base have both regions above RISCV_LEGACY_PAGE_OFFSET. The widest
+     * accepting lower bound is the kernel VAS floor. */
+    return (a >= (unsigned long)RISCV_SV39_PAGE_OFFSET_MAX) ||
            (a < (unsigned long)KERNEL_VIRT_VAS_START);
   case REGION_KERNEL_TEXT:
   case REGION_KERNEL_IMAGE:

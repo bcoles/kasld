@@ -1719,9 +1719,10 @@ static void test_full_engine_riscv64_kernels_sound(void) {
   const verdict_fn *vrules = engine_verdict_rules(&nv);
 
   for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++)
-    for (int seen = 0; seen < 8; seen++)
+    for (int seen = 0; seen < 16; seen++)
       for (int likely = 0; likely < 2; likely++) {
-        const int config = seen & 1, meminfo = seen & 2, probe = seen & 4;
+        const int config = seen & 1, meminfo = seen & 2, probe = seen & 4,
+                  layout = seen & 8;
         const unsigned long text = k[i].text ? k[i].text : link;
         struct engine e;
         engine_init(&e);
@@ -1752,6 +1753,16 @@ static void test_full_engine_riscv64_kernels_sound(void) {
           add_scalar(&e, SF_KASLR_COMPILED_IN, 1ul);
         if (meminfo)
           add_scalar(&e, SF_VMALLOC_TOTAL, k[i].vmalloc_kb * 1024ul);
+        /* The boot log's vmemmap and vmalloc lines. */
+        const unsigned long vmalloc =
+            k[i].po - (k[i].po < (unsigned long)RISCV_LEGACY_PAGE_OFFSET
+                           ? 1ul << (k[i].bits - 3)
+                           : (0ul - k[i].po) / 2);
+        if (layout) {
+          add_addr(&e, KASLD_TYPE_VIRT, REGION_VMALLOC, vmalloc, 0, NULL);
+          add_addr(&e, KASLD_TYPE_VIRT, REGION_VMEMMAP,
+                   vmalloc - (1ul << (k[i].bits - 7)), 0, NULL);
+        }
         engine_run_full_floored(&e, likely ? CONF_BRUTE : CONF_INFERRED, rules,
                                 nr, vrules, nv);
 
@@ -1762,11 +1773,17 @@ static void test_full_engine_riscv64_kernels_sound(void) {
                           quantity_admits(Q_VIRT_IMAGE_BASE, vt, text) &&
                           quantity_admits(Q_VA_BITS, va, k[i].bits);
         if (!sound)
-          printf("  %s: config %d meminfo %d probe %d likely %d: page offset "
-                 "[%#lx, %#lx], text [%#lx, %#lx]\n",
-                 k[i].kernels, config, !!meminfo, !!probe, likely, po_lo(po),
-                 po_hi(po), vt->lo, vt->hi);
+          printf("  %s: config %d meminfo %d probe %d layout %d likely %d: "
+                 "page offset [%#lx, %#lx], text [%#lx, %#lx]\n",
+                 k[i].kernels, config, !!meminfo, !!probe, !!layout, likely,
+                 po_lo(po), po_hi(po), vt->lo, vt->hi);
         TH_CHECK(sound);
+        /* A true address is never thrown out, and always leaves its floor. */
+        if (layout) {
+          TH_CHECK(e.ev.obs[e.ev.n_obs - 1].valid);
+          TH_CHECK(e.ev.obs[e.ev.n_obs - 2].valid);
+          TH_CHECK(po_lo(po) > vmalloc);
+        }
 
         /* What identifies a kernel. A config proves it, and so does a mode only
          * the newer ones run. meminfo, which a container can substitute, is

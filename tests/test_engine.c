@@ -5687,6 +5687,35 @@ static void test_riscv64_coupling_validate_text_inside_validation(void) {
 #endif
 }
 
+/* vmalloc and vmemmap are below PAGE_OFFSET, and the highest PAGE_OFFSET is
+ * 0xffffffff80000000. Both regions of a kernel with that base are accepted, and
+ * an address at the base is not. */
+static void test_riscv64_coupling_validate_below_highest_base(void) {
+#if (defined(__riscv) || defined(__riscv__)) && __riscv_xlen == 64
+  static const struct {
+    enum kasld_region region;
+    unsigned long addr;
+    int valid;
+  } k[] = {
+      {REGION_VMEMMAP, 0xfffffffe40000000ul, 1},
+      {REGION_VMALLOC, 0xffffffff40000000ul, 1},
+      {REGION_VMALLOC, 0xffffffff7ffffffful, 1},
+      {REGION_VMALLOC, 0xffffffff80000000ul, 0},
+      {REGION_VMEMMAP, 0xffffffff80000000ul, 0},
+  };
+  const verdict_fn vrules[] = {rule_riscv64_coupling_validate};
+  for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++) {
+    struct engine e;
+    engine_init(&e);
+    struct observation o = mk_obs(KASLD_TYPE_VIRT, k[i].region, k[i].addr,
+                                  LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
+    evidence_add(&e.ev, &o);
+    engine_run_full(&e, NULL, 0, vrules, 1);
+    TH_CHECK(!!e.ev.obs[0].valid == k[i].valid);
+  }
+#endif
+}
+
 /* loongarch64_coupling_validate: per-region VA-band verdict, sibling of
  * the other coupling_validate rules. */
 
@@ -5723,8 +5752,9 @@ static void test_loongarch64_coupling_validate_directmap_in_xkvrange(void) {
 }
 
 /* riscv64_page_offset_from_vmalloc_vmemmap: VMALLOC observation
- * → virt_page_offset > V_va (no mode dependency); VMEMMAP observation →
- * virt_page_offset > V_mm + VMALLOC_SIZE, gated on Q_VA_BITS pinned. */
+ * → virt_page_offset > V_va; VMEMMAP observation →
+ * virt_page_offset > V_mm + VMALLOC_SIZE, the size being the smallest that the
+ * top of the virt_page_offset window leaves possible. */
 
 static void test_riscv64_po_from_vmalloc(void) {
   struct engine e;
@@ -5748,13 +5778,11 @@ static void test_riscv64_po_from_vmalloc(void) {
 #endif
 }
 
-/* VMEMMAP branch fires under default (un-pinned) Q_PAGE_OFFSET by choosing
- * the SMALLEST plausible VMALLOC_SIZE — SV39's 80 GiB. Sound under any mode
- * ambiguity (undersizing only loosens the derived lower bound). */
-static void test_riscv64_po_from_vmemmap_default_window_uses_sv39(void) {
+/* With nothing known about Q_PAGE_OFFSET the size is the 1 GiB of the kernels
+ * whose base is highest. A larger one could put the bound above their base. */
+static void test_riscv64_po_from_vmemmap_default_window(void) {
   struct engine e;
   engine_init(&e);
-  /* V_mm in the SV39 vmemmap band; arbitrary, picked to land in-window. */
   unsigned long v_mm = 0xffffffc000000000ul;
   struct observation o = mk_obs(KASLD_TYPE_VIRT, REGION_VMEMMAP, v_mm,
                                 LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
@@ -5764,8 +5792,7 @@ static void test_riscv64_po_from_vmemmap_default_window_uses_sv39(void) {
   engine_run(&e, rules, 1);
 
 #if (defined(__riscv) || defined(__riscv__)) && __riscv_xlen == 64
-  /* SV39 VMALLOC_SIZE = 0x1400000000 (80 GiB). */
-  TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) >= v_mm + 0x1400000000ul + 1ul);
+  TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == v_mm + (1ul << 30) + 1ul);
 #else
   (void)v_mm;
   struct estimate top;
@@ -5774,12 +5801,59 @@ static void test_riscv64_po_from_vmemmap_default_window_uses_sv39(void) {
 #endif
 }
 
+/* Every linear-map base there has been, with the vmalloc size its kernels give
+ * it, against both ends of vmemmap and every top the window can have. The bound
+ * never passes the true base. Where the top is the base itself, the last byte
+ * of vmemmap gives the base exactly. */
+static void test_riscv64_po_from_vmemmap_every_layout(void) {
+#if (defined(__riscv) || defined(__riscv__)) && __riscv_xlen == 64
+  static const struct {
+    unsigned long po, vmalloc_size, vmemmap_size;
+  } k[] = {
+      {0xffffffff80000000ul, 1ul << 30, 1ul << 32},
+      {0xffffffe000000000ul, 1ul << 36, 1ul << 32},
+      {0xffffffd800000000ul, 1ul << 36, 1ul << 32},
+      {0xffffffd600000000ul, 1ul << 36, 1ul << 32},
+      {0xffffaf8000000000ul, 1ul << 45, 1ul << 41},
+      {0xff60000000000000ul, 1ul << 54, 1ul << 50},
+  };
+  const rule_fn rules[] = {rule_riscv64_page_offset_from_vmalloc_vmemmap,
+                           rule_cap_page_offset};
+  const size_t n = sizeof(k) / sizeof(k[0]);
+  for (size_t i = 0; i < n; i++)
+    for (size_t cap = 0; cap <= i; cap++)
+      for (int last = 0; last < 2; last++) {
+        const unsigned long end = k[i].po - k[i].vmalloc_size;
+        const unsigned long v = last ? end - 1ul : end - k[i].vmemmap_size;
+        struct engine e;
+        engine_init(&e);
+        struct observation c =
+            mk_obs(KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, k[cap].po, LO_SET,
+                   POS_BASE, CONF_INFERRED);
+        evidence_add(&e.ev, &c);
+        struct observation o =
+            mk_obs(KASLD_TYPE_VIRT, REGION_VMEMMAP, v, LO_SET | SAMPLE_SET,
+                   POS_BASE, CONF_PARSED);
+        evidence_add(&e.ev, &o);
+        engine_run(&e, rules, 2);
+
+        const struct estimate *po = &e.est[Q_PAGE_OFFSET];
+        TH_CHECK(quantity_admits(Q_PAGE_OFFSET, po, k[i].po));
+        TH_CHECK(po_lo(po) == v + k[cap].vmalloc_size + 1ul);
+        /* A size chosen by the top is no more certain than the top. */
+        if (cap)
+          TH_CHECK(po->lo_conf == CONF_INFERRED);
+        if (cap == i && last)
+          TH_CHECK(po_lo(po) == k[i].po);
+      }
+#endif
+}
+
 /* VMEMMAP branch — Q_PAGE_OFFSET upper-bounded at the SV48 value rules out
  * SV39 (SV39's window is far above SV48's). The rule must therefore pick
- * SV48's VMALLOC_SIZE (~44 TiB) — not the default SV39 size that would fire
- * under the un-narrowed window. Uses the test-local cap helper to set hi
- * without pinning lo, so the derived C_LOWER_BOUND on Q_PAGE_OFFSET is
- * observable. */
+ * SV48's VMALLOC_SIZE (32 TiB), not a smaller SV39 one. Uses the test-local cap
+ * helper to set hi without pinning lo, so the derived C_LOWER_BOUND on
+ * Q_PAGE_OFFSET is observable. */
 static void test_riscv64_po_from_vmemmap_pinned_sv48(void) {
   struct engine e;
   engine_init(&e);
@@ -5794,7 +5868,7 @@ static void test_riscv64_po_from_vmemmap_pinned_sv48(void) {
    *   - V_mm + SV48_SIZE + 1 > po_lo(&top)   (visibly tightens the lower bound)
    * V_mm = sv48_po - SV48_SIZE - 0x10000000 puts V_mm just inside the SV48
    * vmemmap region. */
-  unsigned long sv48_size = 0x2840000000000ul;
+  unsigned long sv48_size = (unsigned long)(1ull << 45);
   unsigned long v_mm = sv48_po - sv48_size - 0x10000000ul;
   struct observation o = mk_obs(KASLD_TYPE_VIRT, REGION_VMEMMAP, v_mm,
                                 LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
@@ -5807,10 +5881,8 @@ static void test_riscv64_po_from_vmemmap_pinned_sv48(void) {
   engine_run(&e, rules, 2);
 
 #if (defined(__riscv) || defined(__riscv__)) && __riscv_xlen == 64
-  /* SV48 VMALLOC_SIZE = 0x2840000000000 (~44 TiB).
-   * Mistakenly using SV39 size (0x1400000000 = 80 GiB) would leave po.lo at
-   * the SV57 floor (po_lo(&top) = 0xff60000000000000) because V_mm + SV39_SIZE
-   * is far below it. Assert the EXACT SV48-derived value to prove mode pick. */
+  /* An SV39 size would leave the bound near V_mm. The exact value shows which
+   * size was picked. */
   TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == v_mm + sv48_size + 1ul);
   /* The cap upper-bounds Q_PAGE_OFFSET. */
   TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == sv48_po);
@@ -11828,6 +11900,7 @@ int main(void) {
   RUN(test_arm64_coupling_validate_text_outside_validation);
   RUN(test_riscv64_coupling_validate_module_outside_band);
   RUN(test_riscv64_coupling_validate_text_inside_validation);
+  RUN(test_riscv64_coupling_validate_below_highest_base);
   RUN(test_loongarch64_coupling_validate_directmap_in_xkprange);
   RUN(test_loongarch64_coupling_validate_directmap_in_xkvrange);
 #endif
@@ -12015,7 +12088,8 @@ int main(void) {
   RUN(test_riscv64_text_base_confidence);
   RUN(test_riscv64_page_offset_layout);
   RUN(test_riscv64_po_from_vmalloc);
-  RUN(test_riscv64_po_from_vmemmap_default_window_uses_sv39);
+  RUN(test_riscv64_po_from_vmemmap_default_window);
+  RUN(test_riscv64_po_from_vmemmap_every_layout);
   RUN(test_riscv64_po_from_vmemmap_pinned_sv48);
   RUN(test_riscv64_po_from_vmalloc_vmemmap_no_obs);
 
