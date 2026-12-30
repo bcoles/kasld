@@ -157,7 +157,9 @@ int rule_s390_va_bits_from_config(const struct evidence_set *ev,
    * up to a 2 GiB granularity, so an over-estimate here is absorbed long before
    * it reaches the threshold. 256 is far above the mainline 64 and keeps the
    * bound an upper one when BTF did not supply the exact value. */
-  unsigned long struct_page = 256ul;
+  unsigned long struct_page = kasld_struct_page_bytes_observed(ev, NULL, NULL);
+  if (struct_page == 0)
+    struct_page = 256ul;
   uint32_t base_src = 0, kasan_src = 0, pfn_src = 0, vmalloc_src = 0;
   uint32_t kaslr_off_src = 0;
   enum kasld_confidence base_conf = CONF_UNKNOWN, kasan_conf = CONF_UNKNOWN,
@@ -195,10 +197,6 @@ int rule_s390_va_bits_from_config(const struct evidence_set *ev,
       vmalloc_size = o->scalar_value;
       vmalloc_src = o->id;
       vmalloc_conf = o->conf;
-      break;
-    case SF_STRUCT_PAGE_BYTES:
-      if (o->scalar_value >= 1 && o->scalar_value <= (1ul << 20))
-        struct_page = o->scalar_value;
       break;
     case SF_VIRT_KASLR_DISABLED:
       if (o->scalar_value != 0 && (!kaslr_off || o->conf > kaslr_off_conf)) {

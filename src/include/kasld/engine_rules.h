@@ -264,6 +264,30 @@ kasld_page_size_observed(const struct evidence_set *ev,
   return 0;
 }
 
+/* The observed sizeof(struct page), or 0 when none is trustworthy: like the
+ * page size, it crosses the tagged-line protocol and is checked like a parse.
+ * The structure is tens of bytes, so anything over 1 MiB is an artefact.
+ *
+ * Returning 0 leaves the default to the caller, because no one value is safe
+ * for all of them. The vmemmap holds one structure for each page frame. A rule
+ * that needs it to be at least so large assumes a small structure, and one that
+ * needs it to be at most so large assumes a big one. */
+static inline unsigned long
+kasld_struct_page_bytes_observed(const struct evidence_set *ev,
+                                 enum kasld_confidence *conf, uint32_t *src) {
+  unsigned long bytes =
+      kasld_scalar_fact_value(ev, SF_STRUCT_PAGE_BYTES, conf, src);
+
+  if (bytes >= 1 && bytes <= (1ul << 20))
+    return bytes;
+
+  if (conf)
+    *conf = CONF_UNKNOWN;
+  if (src)
+    *src = 0;
+  return 0;
+}
+
 /* LOAD_PHYSICAL_ADDR, the physical address an x86 kernel is built for, or 0
  * where this run cannot state it.
  *
@@ -349,10 +373,10 @@ kasld_link_base_from_vmalloc(const struct evidence_set *ev, unsigned long base,
     return 0;
 
   struct arm64_vmalloc_layout fit[ARM64_VMALLOC_LAYOUTS_MAX];
-  const int n = arm64_vmalloc_layouts(
-      span, kasld_page_size_observed(ev, NULL, NULL),
-      kasld_scalar_fact_value(ev, SF_STRUCT_PAGE_BYTES, NULL, NULL), fit,
-      ARM64_VMALLOC_LAYOUTS_MAX);
+  const int n =
+      arm64_vmalloc_layouts(span, kasld_page_size_observed(ev, NULL, NULL),
+                            kasld_struct_page_bytes_observed(ev, NULL, NULL),
+                            fit, ARM64_VMALLOC_LAYOUTS_MAX);
   if (n > ARM64_VMALLOC_LAYOUTS_MAX)
     return 0;
 

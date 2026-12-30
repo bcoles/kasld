@@ -4312,6 +4312,172 @@ static void test_s390_text_from_vmemmap_with_max_pfn(void) {
 #endif
 }
 
+/* The size is taken where it is plausible, with its confidence and id, and an
+ * implausible one leaves nothing behind for a caller to cite. */
+static void test_struct_page_bytes_observed(void) {
+  static const struct {
+    unsigned long stated, want;
+  } sizes[] = {{1ul, 1ul},
+               {64ul, 64ul},
+               {1ul << 20, 1ul << 20},
+               {(1ul << 20) + 1, 0},
+               {ULONG_MAX, 0}};
+  static struct engine e;
+  enum kasld_confidence conf;
+  uint32_t src;
+
+  for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+    engine_init(&e);
+    struct observation o =
+        mk_scalar(SF_STRUCT_PAGE_BYTES, sizes[i].stated, CONF_PARSED);
+    uint32_t id = evidence_add(&e.ev, &o);
+    conf = CONF_TIMING;
+    src = 99;
+    TH_CHECK(kasld_struct_page_bytes_observed(&e.ev, &conf, &src) ==
+             sizes[i].want);
+    TH_CHECK(conf == (sizes[i].want ? CONF_PARSED : CONF_UNKNOWN));
+    TH_CHECK(src == (sizes[i].want ? id : 0));
+    TH_CHECK(kasld_struct_page_bytes_observed(&e.ev, NULL, NULL) ==
+             sizes[i].want);
+  }
+
+  engine_init(&e);
+  conf = CONF_TIMING;
+  src = 99;
+  TH_CHECK(kasld_struct_page_bytes_observed(&e.ev, &conf, &src) == 0);
+  TH_CHECK(conf == CONF_UNKNOWN && src == 0);
+}
+
+/* Each rule that uses the size answers differently when one is stated, so a
+ * rule that stopped reading it fails here. An implausible size leaves the
+ * answer there is without one. */
+static void test_struct_page_bytes_changes_the_answer(void) {
+  static const unsigned long implausible = (1ul << 20) + 1;
+#if defined(__x86_64__)
+  /* 64 TiB of RAM takes a 1 TiB vmemmap at 64 bytes a page and 2 TiB at 128,
+   * and the base is at least that far below the CPU entry area, which is at
+   * 0xfffffe0000000000. */
+  static const struct {
+    unsigned long stated, upper;
+  } cases[] = {{0, 0xfffffd0000000000ul},
+               {64ul, 0xfffffd0000000000ul},
+               {128ul, 0xfffffc0000000000ul},
+               {implausible, 0xfffffd0000000000ul}};
+  static struct engine e;
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    engine_init(&e);
+    struct observation pf = mk_scalar(SF_PHYS_MAX_PFN, 1ul << 34, CONF_PARSED);
+    struct observation sp =
+        mk_scalar(SF_STRUCT_PAGE_BYTES, cases[i].stated, CONF_PARSED);
+    evidence_add(&e.ev, &pf);
+    uint32_t id = cases[i].stated ? evidence_add(&e.ev, &sp) : 0;
+    /* The rule waits for a known floor under the vmalloc area. */
+    e.est[Q_VMALLOC_BASE].lo = 0xffffc90000000000ul;
+    e.est[Q_VMALLOC_BASE].lo_binding = 1;
+    e.est[Q_VMALLOC_BASE].lo_conf = CONF_INFERRED;
+    struct constraint out[4];
+    int n = rule_x86_64_vmemmap_base_bound(&e.ev, e.est, out, 4), found = 0;
+    for (int k = 0; k < n; k++) {
+      if (out[k].op != C_UPPER_BOUND)
+        continue;
+      found = 1;
+      TH_CHECK(out[k].value == cases[i].upper);
+      const int cited = id != 0 && cases[i].stated != implausible;
+      TH_CHECK(out[k].lineage_count == 1 + cited);
+      TH_CHECK(!cited || out[k].derived_from[1] == id);
+    }
+    TH_CHECK(found);
+  }
+#elif defined(__aarch64__)
+  /* A 48-bit vmemmap starts at 0xfffffdffc0000000 with 64 bytes a page and at
+   * 0xfffffbffc0000000 with 128, so an address between the two is evidence of
+   * 52 bits only for the smaller size. */
+  static const struct {
+    unsigned long stated;
+    int wide;
+  } maps[] = {{0, 1}, {64ul, 1}, {128ul, 0}, {implausible, 1}};
+  static struct engine e;
+  for (size_t i = 0; i < sizeof(maps) / sizeof(maps[0]); i++) {
+    engine_init(&e);
+    struct observation mm =
+        mk_obs(KASLD_TYPE_VIRT, REGION_VMEMMAP, 0xfffffc0000000000ul,
+               LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
+    struct observation sp =
+        mk_scalar(SF_STRUCT_PAGE_BYTES, maps[i].stated, CONF_PARSED);
+    evidence_add(&e.ev, &mm);
+    uint32_t id = maps[i].stated ? evidence_add(&e.ev, &sp) : 0;
+    struct constraint out[4];
+    int n = rule_arm64_va_bits_from_vmemmap(&e.ev, e.est, out, 4);
+    TH_CHECK((n > 0) == maps[i].wide);
+    for (int k = 0; k < n; k++) {
+      const int cited = id != 0 && maps[i].stated != implausible;
+      TH_CHECK(out[k].lineage_count == 1 + cited);
+      TH_CHECK(!cited || out[k].derived_from[1] == id);
+    }
+  }
+
+  /* The newest layout at 48 bits, with 64 bytes a page. At 72 its vmemmap is
+   * twice as big and the vmalloc area cannot have this size. */
+  static const struct {
+    unsigned long stated;
+    int fits;
+  } areas[] = {{0, 1}, {64ul, 1}, {72ul, 0}, {implausible, 1}};
+  for (size_t i = 0; i < sizeof(areas) / sizeof(areas[0]); i++) {
+    engine_init(&e);
+    struct observation vt =
+        mk_scalar(SF_VMALLOC_TOTAL, 135288315904ul * 1024ul, CONF_PARSED);
+    struct observation ps = mk_scalar(SF_PAGE_SIZE, 4096ul, CONF_PARSED);
+    struct observation sp =
+        mk_scalar(SF_STRUCT_PAGE_BYTES, areas[i].stated, CONF_PARSED);
+    evidence_add(&e.ev, &vt);
+    evidence_add(&e.ev, &ps);
+    if (areas[i].stated)
+      evidence_add(&e.ev, &sp);
+    struct constraint out[4];
+    int n = rule_arm64_va_bits_from_vmalloc(&e.ev, e.est, out, 4);
+    TH_CHECK(n == areas[i].fits);
+    TH_CHECK(n == 0 || out[0].value == 48ul);
+
+    unsigned long base = 0;
+    enum kasld_confidence conf = CONF_UNKNOWN;
+    TH_CHECK(kasld_image_link_base(&e.ev, Q_VIRT_IMAGE_BASE,
+                                   0xffffa25a03400000ul, &base,
+                                   &conf) == areas[i].fits);
+    TH_CHECK(base == (areas[i].fits ? 0xffff800080000000ul : 0));
+  }
+#elif defined(__s390x__)
+  /* 3400 GiB of RAM needs 53 GiB of vmemmap at 64 bytes a page, which leaves
+   * room below the 4 TiB limit of three levels, and 212 GiB at 256, which does
+   * not. 256 is what the rule assumes when no size is stated. */
+  static const struct {
+    unsigned long stated;
+    int three;
+  } cases[] = {{0, 0}, {64ul, 1}, {256ul, 0}, {implausible, 0}};
+  static struct engine e;
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    engine_init(&e);
+    struct observation facts[] = {
+        mk_scalar(SF_VIRT_KERNEL_IMAGE_BASE, 0x3FFE0000000ul, CONF_PARSED),
+        mk_scalar(SF_KASAN_ENABLED, 0ul, CONF_PARSED),
+        mk_scalar(SF_PHYS_MAX_PFN, (3400ul << 18) - 1, CONF_PARSED),
+        mk_scalar(SF_PAGE_SIZE, 4096ul, CONF_PARSED),
+        mk_scalar(SF_CMDLINE_VMALLOC, 0ul, CONF_PARSED),
+        mk_scalar(SF_STRUCT_PAGE_BYTES, cases[i].stated, CONF_PARSED)};
+    const size_t n_facts =
+        sizeof(facts) / sizeof(facts[0]) - (cases[i].stated ? 0 : 1);
+    for (size_t k = 0; k < n_facts; k++)
+      evidence_add(&e.ev, &facts[k]);
+    struct constraint out[4];
+    int n = rule_s390_va_bits_from_config(&e.ev, e.est, out, 4);
+    TH_CHECK(n == cases[i].three);
+    TH_CHECK(n == 0 || (out[0].op == C_EQUALS && out[0].value == 42ul));
+  }
+#else
+  (void)implausible;
+  TH_CHECK(1);
+#endif
+}
+
 /* SF_STRUCT_PAGE_BYTES, when present, replaces the 64-byte default: the VMEMMAP
  * rung's floor uses the exact vmemmap-per-frame size and is strictly tighter.
  */
@@ -12452,6 +12618,8 @@ int main(void) {
   RUN(test_s390_text_from_vmalloc_lo_bound);
   RUN(test_s390_text_from_vmalloc_no_obs);
   RUN(test_s390_text_from_vmemmap_with_max_pfn);
+  RUN(test_struct_page_bytes_observed);
+  RUN(test_struct_page_bytes_changes_the_answer);
   RUN(test_s390_text_from_belows_uses_struct_page_fact);
   RUN(test_s390_text_from_vmemmap_no_max_pfn);
   RUN(test_s390_text_from_vmemmap_no_obs);

@@ -2497,9 +2497,9 @@ enum kasld_scalar_fact {
                          states 52 either way. */
   SF_STRUCT_PAGE_BYTES, /* exact sizeof(struct page)
                            (/sys/kernel/btf/vmlinux).*/
-                        /* vmemmap_size = max_pfn * this; the s390/x86_64/    */
-                        /* arm64 vmemmap rules consume it, falling back to 64 */
-                        /* (the common value) when BTF is unavailable.        */
+                        /* vmemmap_size = max_pfn * this. Read it through     */
+                        /* kasld_struct_page_bytes_observed(); each rule has  */
+                        /* its own default for when BTF is unavailable.       */
   SF_TEXT_ORDER,        /* kernel-text function ordering class                */
                         /* (enum kasld_text_order). Gates whether a generic   */
                         /* System.map can resolve symbols from the slide;     */

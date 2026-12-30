@@ -116,20 +116,12 @@ int rule_x86_64_vmemmap_base_bound(const struct evidence_set *ev,
    * else the common 64-byte default. A larger struct page means a larger
    * vmemmap, i.e. a tighter (lower) upper bound; the default under-estimates,
    * keeping the bound sound. */
-  unsigned long struct_page_bytes = 64ul;
   uint32_t sp_src = 0;
   enum kasld_confidence sp_conf = CONF_UNKNOWN;
-  for (int i = 0; i < ev->n_obs; i++) {
-    const struct observation *o = &ev->obs[i];
-    if (o->valid && o->value_kind == OBS_SCALAR &&
-        o->scalar_fact == SF_STRUCT_PAGE_BYTES && o->scalar_value >= 1 &&
-        o->scalar_value <= (1ul << 20)) {
-      struct_page_bytes = o->scalar_value;
-      sp_src = o->id;
-      sp_conf = o->conf;
-      break;
-    }
-  }
+  unsigned long struct_page_bytes =
+      kasld_struct_page_bytes_observed(ev, &sp_conf, &sp_src);
+  if (struct_page_bytes == 0)
+    struct_page_bytes = 64ul;
   if (max_pfn && n < out_max) {
     unsigned long page_bytes = max_pfn << PAGE_SHIFT;
     unsigned long memory_tb =

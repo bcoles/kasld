@@ -115,11 +115,11 @@ int rule_arm64_va_bits_from_vmalloc(const struct evidence_set *ev,
       kasld_scalar_fact_value(ev, SF_VMALLOC_TOTAL, &conf, &src);
   if (!observed)
     return 0;
-  /* Page size through its own accessor, which rejects a value the architecture
-   * does not admit rather than passing it on to be enumerated against. */
+  /* Each size through its own accessor, which rejects an implausible value
+   * rather than passing it on to be enumerated against. */
   const unsigned long page_size = kasld_page_size_observed(ev, NULL, NULL);
   const unsigned long struct_page =
-      kasld_scalar_fact_value(ev, SF_STRUCT_PAGE_BYTES, NULL, NULL);
+      kasld_struct_page_bytes_observed(ev, NULL, NULL);
 
   struct arm64_vmalloc_layout fit[ARM64_VMALLOC_LAYOUTS_MAX];
   const int n = arm64_vmalloc_layouts(observed, page_size, struct_page, fit,

@@ -83,20 +83,12 @@ int rule_arm64_va_bits_from_vmemmap(const struct evidence_set *ev,
    * else 64. A larger struct page lowers VMEMMAP_START(VA48) — i.e. lowers the
    * discrimination threshold — so an observation just below the 64-based line
    * is no longer mis-pinned to VA52. */
-  unsigned long struct_page_bytes = 64ul;
   uint32_t sp_src = 0;
   enum kasld_confidence sp_conf = CONF_UNKNOWN;
-  for (int i = 0; i < ev->n_obs; i++) {
-    const struct observation *o = &ev->obs[i];
-    if (o->valid && o->value_kind == OBS_SCALAR &&
-        o->scalar_fact == SF_STRUCT_PAGE_BYTES && o->scalar_value >= 1 &&
-        o->scalar_value <= (1ul << 20)) {
-      struct_page_bytes = o->scalar_value;
-      sp_src = o->id;
-      sp_conf = o->conf;
-      break;
-    }
-  }
+  unsigned long struct_page_bytes =
+      kasld_struct_page_bytes_observed(ev, &sp_conf, &sp_src);
+  if (struct_page_bytes == 0)
+    struct_page_bytes = 64ul;
   /* VMEMMAP_START(VA48) = VMEMMAP_END - (128 TiB / 4 KiB) * struct_page_bytes;
    * with the 64-byte default this is 0xfffffdffc0000000. */
   unsigned long va48_vmemmap_start =
