@@ -139,31 +139,44 @@ static void test_zone_at_pfn_zero_is_the_lowest(void) {
 #endif
 }
 
-/* A 32-bit kernel can have RAM above 4 GiB, so a page number can fit the word
- * and its address not. The top is held at the word's last page: a wrapped
- * product would put it below RAM that is there. */
+/* A 32-bit kernel can have RAM up to 4 GiB and above it, so a page number can
+ * fit the word and its address not. The top is then the word's last byte. A
+ * wrapped product would put it below RAM that is there, and so would leaving
+ * out the last page. */
 static void test_top_beyond_the_word_does_not_wrap(void) {
-  char zones[256];
-  snprintf(zones, sizeof(zones),
-           "Node 0, zone   Normal\n"
-           "        spanned  %lu\n"
-           "  start_pfn:           4096\n",
-           ULONG_MAX / (unsigned long)PAGE_SIZE_MIN);
-  th_sysroot_write("/proc/zoneinfo", zones);
-  int rc;
-  TH_RUN_COMPONENT(rc, proc_zoneinfo_main());
+  const unsigned long last = ULONG_MAX / (unsigned long)PAGE_SIZE_MIN;
+  const struct {
+    unsigned long end_pfn, hi;
+  } cases[] = {
+      {last - 1, ULONG_MAX - 2 * (unsigned long)PAGE_SIZE_MIN},
+      {last, ULONG_MAX - (unsigned long)PAGE_SIZE_MIN},
+      {last + 1, ULONG_MAX},
+      {last + 2, ULONG_MAX},
+      {last + 4096, ULONG_MAX},
+  };
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    char zones[256];
+    snprintf(zones, sizeof(zones),
+             "Node 0, zone   Normal\n"
+             "        spanned  %lu\n"
+             "  start_pfn:           4096\n",
+             cases[i].end_pfn - 4096);
+    th_sysroot_write("/proc/zoneinfo", zones);
+    int rc;
+    TH_RUN_COMPONENT(rc, proc_zoneinfo_main());
 #if !PAGE_SIZE_KNOWN_AT_BUILD
-  check_page_size_declined(rc);
+    check_page_size_declined(rc);
 #else
-  TH_CHECK(rc == 0);
-  TH_CHECK(th_cap_field_is("sample", phys_of(4096)));
-  TH_CHECK(th_cap_field_is(
-      "hi", phys_of(ULONG_MAX / (unsigned long)PAGE_SIZE_MIN) - 1));
+    TH_CHECK(rc == 0);
+    TH_CHECK(th_cap_field_is("sample", phys_of(4096)));
+    TH_CHECK(th_cap_field_is("hi", cases[i].hi));
 #endif
+  }
 }
 
 /* All of a 32-bit kernel's RAM can lie above 4 GiB, and then no address the
- * word holds is in RAM. The last page the word does hold is still stated. */
+ * word holds is in RAM. The last page the word does hold is still stated: its
+ * start as the sample and its end as the top. */
 static void test_ram_wholly_beyond_the_word_states_nothing(void) {
   const unsigned long last = ULONG_MAX / (unsigned long)PAGE_SIZE_MIN;
   for (unsigned long beyond = 0; beyond < 2; beyond++) {
@@ -185,8 +198,10 @@ static void test_ram_wholly_beyond_the_word_states_nothing(void) {
     TH_CHECK(rc == 0);
     if (beyond)
       TH_CHECK(th_cap[0] == '\0');
-    else
+    else {
       TH_CHECK(th_cap_field_is("sample", phys_of(last)));
+      TH_CHECK(th_cap_field_is("hi", ULONG_MAX));
+    }
 #endif
   }
 }

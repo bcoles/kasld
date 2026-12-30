@@ -181,16 +181,17 @@ int main(void) {
 
   /* A 32-bit kernel can have all of its RAM above 4 GiB. No address this build
    * can state is then in RAM. */
-  if (lo_pfn > ULONG_MAX / page_size) {
+  const unsigned long last_pfn = ULONG_MAX / page_size;
+  if (lo_pfn > last_pfn) {
     kasld_err("the lowest zone starts at PFN %lu, an address wider than this "
               "build's word; not emitted",
               lo_pfn);
     return 0;
   }
-  if (hi_use > ULONG_MAX / page_size)
-    hi_use = ULONG_MAX / page_size;
   unsigned long lo = lo_pfn * page_size;
-  unsigned long hi = hi_use * page_size - 1;
+  /* hi_use is the page after the last one, so a zone that takes in the last
+   * page the word can address ends at the word's last byte. */
+  unsigned long hi = hi_use > last_pfn ? ULONG_MAX : hi_use * page_size - 1;
 
   /* lo: the start of the lowest zone — in RAM, but not always where RAM
    * begins (see the file header). Emit as an interior
