@@ -2018,6 +2018,68 @@ static void test_full_engine_arm64_old_layout_sound(void) {
 #endif
 }
 
+/* Before v4.6 the arm64 image was inside the linear map, TEXT_OFFSET above its
+ * start (v4.4 _text = 0xffff800000080000), and never randomized. Every
+ * combination of the facts such a kernel can supply must leave the guaranteed
+ * window over that base, holes included, and must not resolve a 47-bit width
+ * for a 48-bit kernel. The v4.14 base runs through the same cases, since the
+ * two layouts share PAGE_OFFSET and pull the bounds in opposite directions. */
+static void test_full_engine_arm64_pre_v46_layout_sound(void) {
+#if defined(__aarch64__)
+  enum { WIDTH = 1, NOKASLR = 2, DMAP = 4, TEXT = 8, MODULE = 16, ALL = 32 };
+  const struct {
+    unsigned long text, module;
+  } kernels[] = {
+      {0xffff800000080000ul, 0xffff7ffffc123000ul}, /* v4.4 */
+      /* The highest that is on the 64 KiB grid bases are solved on. */
+      {0xffff8000001f0000ul, 0xffff7ffffc123000ul},
+      {0xffff000008080000ul, 0xffff000000123000ul}, /* v4.14 */
+  };
+  for (size_t k = 0; k < sizeof(kernels) / sizeof(kernels[0]); k++) {
+    for (int m = 0; m < ALL; m++) {
+      static struct engine e;
+      engine_init(&e);
+      if (m & WIDTH)
+        add_scalar_conf(&e, SF_USER_VIRT_ADDR_BITS, 48ul, CONF_INFERRED);
+      if (m & NOKASLR)
+        add_scalar(&e, SF_VIRT_KASLR_DISABLED, 0x1);
+      if (m & DMAP)
+        add_addr_conf(&e, KASLD_TYPE_VIRT, REGION_DIRECTMAP,
+                      0xffff80003c5ce000ul, 0, CONF_PARSED, NULL);
+      if (m & TEXT)
+        add_addr_conf(&e, KASLD_TYPE_VIRT, REGION_KERNEL_TEXT,
+                      kernels[k].text + 0x123450ul, 0, CONF_PARSED, NULL);
+      if (m & MODULE)
+        add_addr_conf(&e, KASLD_TYPE_VIRT, REGION_MODULE, kernels[k].module, 0,
+                      CONF_PARSED, NULL);
+
+      int nr = 0, nv = 0;
+      const rule_fn *rules = engine_rules(&nr);
+      const verdict_fn *vrules = engine_verdict_rules(&nv);
+      engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
+
+      struct range rs[32];
+      int held = 0;
+      const int n = quantity_ranges(Q_VIRT_IMAGE_BASE,
+                                    &e.est[Q_VIRT_IMAGE_BASE], CONF_INFERRED,
+                                    e.constraints, e.n_constraints, rs, 32);
+      for (int i = 0; i < n; i++)
+        held |= rs[i].lo <= kernels[k].text && kernels[k].text <= rs[i].hi;
+      if (!held || !quantity_admits(Q_VA_BITS, &e.est[Q_VA_BITS], 48ul))
+        fprintf(stderr, "arm64 _text %#lx, facts %#x: base %s, 48 bits %s\n",
+                kernels[k].text, (unsigned)m, held ? "held" : "EXCLUDED",
+                quantity_admits(Q_VA_BITS, &e.est[Q_VA_BITS], 48ul)
+                    ? "admitted"
+                    : "EXCLUDED");
+      TH_CHECK(held);
+      TH_CHECK(quantity_admits(Q_VA_BITS, &e.est[Q_VA_BITS], 48ul));
+      TH_CHECK(quantity_admits(Q_PAGE_OFFSET, &e.est[Q_PAGE_OFFSET],
+                               0xffff800000000000ul));
+    }
+  }
+#endif
+}
+
 /* An arm64 /proc/kcore text witness is the IMAGE BASE, not _stext, so it pins
  * Q_VIRT_IMAGE_BASE outright.
  *
@@ -4902,6 +4964,7 @@ int main(void) {
   RUN(test_full_engine_arm64_va48_kaslr_window);
   RUN(test_full_engine_arm64_va39_kaslr_window);
   RUN(test_full_engine_arm64_old_layout_sound);
+  RUN(test_full_engine_arm64_pre_v46_layout_sound);
   RUN(test_full_engine_arm64_kcore_text_witness_sound);
   RUN(test_full_engine_arm64_iomem_code_start_sound);
   RUN(test_full_engine_s390_old_identity_map_sound);

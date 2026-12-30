@@ -29,8 +29,11 @@
 // = 0xffff000000000000 is the WRONG page_offset for a pre-v5.4 VA48 kernel (its
 // real base is 0xffff800000000000). So the Q_VA_BITS pin for the va47 bucket is
 // GATED on an independent proof of the modern layout — a kernel-image VIRT
-// observation strictly ABOVE PAGE_OFFSET, which is impossible pre-v5.4 (there
-// the image sits BELOW the linear map, e.g. v4.14 _text = 0xffff000008080000).
+// observation at or above _PAGE_END(47) = 0xffffc00000000000, where every
+// modern VA47 image sits and no older VA48 one does. Before v5.4 the image was
+// either below the linear map (v4.6 .. v5.3, e.g. v4.14 _text =
+// 0xffff000008080000) or at its very start (v4.0 .. v4.5, e.g. v4.4 _text =
+// 0xffff800000080000), so being above PAGE_OFFSET is not itself a proof.
 // Without that proof Q_VA_BITS is left ambiguous — its finite set still admits
 // both 47 and 48, so it contains the true width under either layout — while the
 // page_offset pin (0xffff800000000000, correct for both) is emitted regardless.
@@ -96,8 +99,9 @@ int rule_arm64_va_bits_from_directmap(const struct evidence_set *ev,
 
   int n = 0;
   /* Q_VA_BITS = resolved width — but for the ambiguous va47 bucket, only when
-   * the modern layout is proven by a kernel-image observation above PAGE_OFFSET
-   * (see the 47/48 note above). Every other resolved width is unambiguous. */
+   * the modern layout is proven by a kernel-image observation above the modern
+   * linear map (see the 47/48 note above). Every other resolved width is
+   * unambiguous. */
   int pin_va = 1;
   uint32_t layout_witness = 0;
   if (resolved_va == 47ul) {
@@ -107,10 +111,9 @@ int rule_arm64_va_bits_from_directmap(const struct evidence_set *ev,
       if (!o->valid || o->value_kind != OBS_ADDRESS ||
           o->type != KASLD_TYPE_VIRT || !is_kernel_image_region(o->region))
         continue;
-      /* An image address above the linear-map base is impossible pre-v5.4
-       * (image below PAGE_OFFSET there), so it proves the modern VA47 layout.
-       */
-      if (obs_anchor(o) > po) {
+      /* The end of the modern linear map, not its base: a v4.0 .. v4.5 image
+       * starts within 2 MiB of the base and so is above it too. */
+      if (obs_anchor(o) >= arm64_page_end_for(resolved_va)) {
         pin_va = 1;
         layout_witness = o->id;
         break;

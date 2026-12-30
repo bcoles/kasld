@@ -4,7 +4,12 @@
 //
 // The arm64 kernel VAS layout has changed across versions.
 //
-// Old layout — modules and kernel image below PAGE_OFFSET:
+// Before v4.6 — kernel image inside the linear map, modules just below it:
+//   PAGE_OFFSET   = 0xffff800000000000
+//   _text         = PAGE_OFFSET + TEXT_OFFSET = 0xffff800000080000
+//   MODULES_VADDR = PAGE_OFFSET - SZ_64M
+//
+// Old layout (v4.6 .. v5.3) — modules and kernel image below PAGE_OFFSET:
 //   MODULES_VADDR = VA_START(48) = 0xffff000000000000
 //   KIMAGE_VADDR  = VA_START(48) + SZ_128M = 0xffff000008000000
 //   (with BPF JIT: +SZ_128M BPF, +SZ_128M modules → KIMAGE at +SZ_256M)
@@ -18,7 +23,8 @@
 //     +SZ_2G    → 0xffff800080000000
 //
 // The key runtime discriminator is whether kernel text is above or below
-// 0xffff800000000000 (_PAGE_END for 48-bit VA).
+// 0xffff800000000000 (_PAGE_END for 48-bit VA). Text within 2 MiB above it is
+// the pre-v4.6 layout: the lowest new-layout image is 128 MiB above it.
 //
 // KASLR support added in commit 588ab3f9afdfa1a6b1e5761c858b2c4ab6098285 in
 // kernel v4.6-rc1~110 on 2016-03-17.
@@ -131,22 +137,25 @@ arm64_page_offset_preflip_for(unsigned long va_bits) {
   return -(1UL << (va_bits - 1));
 }
 
-// Does an observed kernel-region address prove the MODERN ("flipped") VA
-// layout? On the old layout the linear map occupied the top of the kernel half
-// and every other kernel region -- image, modules, vmalloc, vmemmap -- sat
-// BELOW PAGE_OFFSET; the flip inverted that. So a kernel-region address
-// strictly above every PAGE_OFFSET the estimate still admits cannot have come
-// from the old layout, whatever VA_BITS that layout ran at. This is the same
-// discriminator arm64_va_bits_from_directmap uses to decide whether the
-// ambiguous linear-map base may pin a width.
+// Does an observed image or module address prove a VA layout on which
+// MODULES_BRACKET_TEXT bounds the distance between the two? The layout where it
+// may not is v4.6 .. v5.3, whose module region was randomized over a wider
+// window until v5.2. The linear map occupied the top of the kernel half there
+// and the image and the modules both sat BELOW PAGE_OFFSET, so an address of
+// either strictly above every PAGE_OFFSET the estimate still admits cannot have
+// come from it, whatever VA_BITS it ran at.
+//
+// It does not prove the MODERN ("flipped") layout. Before v4.6 the image was at
+// PAGE_OFFSET + TEXT_OFFSET, so an image address answers 1 there too; the
+// bracket holds, the modules being the 64 MiB below PAGE_OFFSET.
 //
 // page_offset_hi is the UPPER edge of the resolved window, so the answer holds
 // for every admitted value rather than one guess, and an unresolved
 // PAGE_OFFSET (edge at the top of the VAS) answers 0. That is the fail-safe
 // direction: the predicate is never wrongly true, only wrongly false. A 0 means
 // "the old layout is still possible", never "the layout is old".
-static inline int arm64_modern_layout_proven(unsigned long witness,
-                                             unsigned long page_offset_hi) {
+static inline int arm64_module_bracket_proven(unsigned long witness,
+                                              unsigned long page_offset_hi) {
   return witness != 0 && page_offset_hi != 0 && witness > page_offset_hi;
 }
 
@@ -172,8 +181,9 @@ static inline int arm64_modern_layout_proven(unsigned long witness,
 #define LINEAR_MAP_ANCHOR LM_ANCHOR_UNKNOWABLE
 // IMAGE_LINK_BASE: _text is linked at KIMAGE_VADDR, which follows the build's
 // address width and has moved between releases for the same width. It is where
-// the vmalloc area starts in every one of them, KIMAGE_VADDR and VMALLOC_START
-// both being MODULES_END.
+// the vmalloc area starts in every kernel that can randomize, KIMAGE_VADDR and
+// VMALLOC_START both being MODULES_END. Before v4.6 the image was in the linear
+// map instead, outside the vmalloc area, so no link address is derived there.
 // UNSLID_RUNS_AT_LINK_BASE stays 0: an un-randomized kernel keeps the part of
 // its load address below 2 MiB, which is zero only for a loader that honours
 // the boot protocol.
@@ -198,7 +208,9 @@ static inline int arm64_modern_layout_proven(unsigned long witness,
 
 // Module region — VALIDATION UNION across all in-scope kernel versions.
 //
-//   pre-v5.4 layout:   [0xffff000000000000, 0xffff000007fffffful]  (128 MiB at
+//   pre-v4.6 layout:   [0xffff7ffffc000000, 0xffff7ffffffffffful]  (64 MiB
+//   below PAGE_OFFSET)
+//   v4.6 .. v5.3:      [0xffff000000000000, 0xffff000007fffffful]  (128 MiB at
 //   old VA_START(48)) v5.4 .. v6.1 :     [0xffff800000000000,
 //   0xffff800007fffffful]  (128 MiB at _PAGE_END(48)) v5.0+ variant:
 //   [0xffff800000000000, 0xffff80000fffffful]   (256 MiB) v6.2+:
@@ -500,7 +512,8 @@ static inline int arm64_modern_layout_proven(unsigned long witness,
  *       at VA_START(48) + module-region (128 MiB) = 0xffff000008000000, with
  *       _text a TEXT_OFFSET above that (e.g. v4.14: 0xffff000008080000). This
  *       is the lowest text base across layouts (48-bit VA gives the lowest
- *       VA_START; sub-48 old layouts and all modern layouts sit higher);
+ *       VA_START; sub-48 old layouts, the pre-v4.6 image in the linear map and
+ *       all modern layouts sit higher);
  *   (b) the modern (v5.4+) no-KASLR case, where text sits at KIMAGE_VADDR;
  *   (c) the v6.12+ KASLR formula's lower edge at
  *       KIMAGE_VADDR + (VMALLOC_END − KIMAGE_VADDR) / 4 ≈ KIMAGE_VADDR + 31.5

@@ -29,11 +29,11 @@
 // that floor the reported band keeps a lower edge hundreds of TiB below
 // anything the allocator could have chosen.
 //
-// PRECONDITION. W bounds the allocator only on the modern VA layout; see the
-// PRECONDITION note in module_text_bracket for the older generations and why a
-// version string cannot separate them. The witness here is the resolved image
-// base itself -- an image proven to sit above the linear map is impossible on
-// the old layout, where every kernel region sat below it. Where the layout is
+// PRECONDITION. W may not bound the allocator on the v4.6 .. v5.3 VA layout;
+// see the PRECONDITION note in module_text_bracket for that generation and why
+// a version string cannot identify it. The witness here is the resolved image
+// base itself -- an image above the start of the linear map is impossible on
+// that layout, where the image sat below it. Where the layout is
 // not established the floor is still emitted, below the sound floor, so it
 // shapes the likely window only.
 //
@@ -80,7 +80,7 @@ int rule_module_base_from_text_bracket(const struct evidence_set *ev,
   {
     unsigned long po_lo = 0, po_hi = 0;
     if (quantity_window(Q_PAGE_OFFSET, &est[Q_PAGE_OFFSET], &po_lo, &po_hi) &&
-        arm64_modern_layout_proven(vt_lo, po_hi))
+        arm64_module_bracket_proven(vt_lo, po_hi))
       conf = CONF_INFERRED;
   }
 #else

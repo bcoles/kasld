@@ -255,6 +255,10 @@ sensitive interface within seconds, and there is no stealth mode.
 
 **Which kernel versions are supported?**
 
+Linux 4.4 and later. For a distribution kernel, this means the mainline release
+it is based on. KASLD may run on an older kernel, but it is not tested there,
+and a guaranteed window may exclude the true base.
+
 There is no version gate. Distributions backport, so a version string orders
 nothing — an Ubuntu 6.8 kernel is not newer than a mainline 6.2 one — and no
 decision is taken from one. What a run recovers follows from the facts observed

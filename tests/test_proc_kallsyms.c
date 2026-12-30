@@ -127,6 +127,20 @@ static void test_stext_below_text_is_not_a_base(void) {
   TH_CHECK(strstr(cap, "kernel_text:_stext pos=base") == NULL);
 }
 
+/* _text at address zero in a table that is not masked, as s390 linked it until
+ * v4.12. It is the image base and says so, rather than reading as a missing
+ * symbol and leaving _stext, a gap above it, as the only base claimed. */
+static void test_text_at_zero_is_the_base(void) {
+  stage_kallsyms("0 T _text\n100000 T _stext\n68ebc8 T _etext\n"
+                 "b2a49c B _end\n");
+  run_capture();
+  TH_CHECK(last_rc != KASLD_EXIT_NOPERM);
+  TH_CHECK(strstr(cap, "kernel_image:_text pos=base conf=parsed lo=0x0\n") !=
+           NULL);
+  TH_CHECK(strstr(cap, "image_size_min conf=parsed value=0xb2a49c") != NULL);
+  TH_CHECK(strstr(cap, "image_size_max conf=parsed value=0xb2a49c") != NULL);
+}
+
 /* _text and _end are the image's outer edges, so their distance is the
  * footprint itself and bounds it from both sides. */
 static void test_text_to_end_is_the_exact_footprint(void) {
@@ -230,6 +244,7 @@ int main(void) {
   RUN(test_readable_kallsyms_emits_base);
   BEGIN_CATEGORY("base claims");
   RUN(test_stext_below_text_is_not_a_base);
+  RUN(test_text_at_zero_is_the_base);
   BEGIN_CATEGORY("image footprint");
   RUN(test_text_to_end_is_the_exact_footprint);
   RUN(test_inner_symbols_bound_from_below_only);

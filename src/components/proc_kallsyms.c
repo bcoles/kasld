@@ -102,7 +102,12 @@ int main(void) {
     return KASLD_EXIT_NOPERM;
   }
 
+  /* Found is recorded apart from the value: the table is known not to be masked
+   * here, so an address of zero is one. s390 linked _text at zero until v4.12,
+   * and taking that for a missing symbol leaves _stext, 1 MiB above it, to
+   * stand as the image base. */
   unsigned long text = 0, stext = 0, etext = 0, end = 0;
+  int have_text = 0, have_stext = 0, have_etext = 0, have_end = 0;
 
   FILE *ks = kasld_fopen("/proc/kallsyms", "r");
   if (ks) {
@@ -117,21 +122,26 @@ int main(void) {
         continue;
       if (sscanf(e, " %c %255s", &type, sym) != 2)
         continue;
-      if (!text && strcmp(sym, "_text") == 0)
+      if (!have_text && strcmp(sym, "_text") == 0) {
         text = a;
-      else if (!stext && strcmp(sym, "_stext") == 0)
+        have_text = 1;
+      } else if (!have_stext && strcmp(sym, "_stext") == 0) {
         stext = a;
-      else if (!etext && strcmp(sym, "_etext") == 0)
+        have_stext = 1;
+      } else if (!have_etext && strcmp(sym, "_etext") == 0) {
         etext = a;
-      else if (!end && strcmp(sym, "_end") == 0)
+        have_etext = 1;
+      } else if (!have_end && strcmp(sym, "_end") == 0) {
         end = a;
-      if (text && stext && etext && end)
+        have_end = 1;
+      }
+      if (have_text && have_stext && have_etext && have_end)
         break;
     }
     fclose(ks);
   }
 
-  if (!text && !stext) {
+  if (!have_text && !have_stext) {
     kasld_err("neither _text nor _stext found in /proc/kallsyms");
     return 0;
   }
@@ -147,14 +157,14 @@ int main(void) {
    * engine anchors the image base on the real symbol, with no reliance on the
    * compile-time head gap. _stext is also reported (KERNEL_TEXT) for provenance
    * and as the source for arches/sources that only expose _stext. */
-  if (text) {
+  if (have_text) {
     kasld_found("kernel image base (_text): 0x%lx", text);
     kasld_result_base(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, text, "_text",
                       CONF_PARSED);
   }
 
-  if (stext) {
-    if (text && stext < text) {
+  if (have_stext) {
+    if (have_text && stext < text) {
       /* _stext below _text is not the start of .text. The head gap is unsigned
        * (_stext = _text + STEXT_OFFSET), so this value cannot be bridged to the
        * image base, and where the gap is exact it would be taken AS the image
@@ -171,10 +181,10 @@ int main(void) {
     }
   }
 
-  if (etext)
+  if (have_etext)
     kasld_info("kernel text end   (_etext): 0x%lx", etext);
 
-  if (end)
+  if (have_end)
     kasld_info("kernel image end  (_end):   0x%lx", end);
 
   /* Image footprint from the outermost symbols in hand. Any pair with
@@ -187,13 +197,13 @@ int main(void) {
    * every arch linker script places _end after BSS, so nothing in text, data or
    * bss lies above it. A span built from _stext or _etext understates and is
    * emitted as a lower bound alone. */
-  unsigned long lo = text ? text : stext;
-  unsigned long hi = end ? end : etext;
-  if (lo && hi && hi > lo) {
+  unsigned long lo = have_text ? text : stext;
+  unsigned long hi = have_end ? end : etext;
+  if (hi > lo) {
     unsigned long span = hi - lo;
     if (span >= KIMG_MIN_BYTES) {
       kasld_emit_scalar(SF_IMAGE_SIZE_MIN, span, CONF_PARSED);
-      if (text && end)
+      if (have_text && have_end)
         kasld_emit_scalar(SF_IMAGE_SIZE_MAX, span, CONF_PARSED);
     }
   }

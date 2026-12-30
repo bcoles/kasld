@@ -19,18 +19,17 @@
 // MODULES_START/END are a wide union of several VA layouts rather than the
 // live band.
 //
-// PRECONDITION — W bounds the allocator only on the MODERN VA layout. On the
-// older arm64 layout the module region was randomized across the whole vmalloc
+// PRECONDITION — W does not bound the allocator on every VA layout. From v4.6
+// to v4.16 the arm64 module region was randomized across the whole vmalloc
 // span, deliberately decoupled from the image ("this prevents modules from
-// leaking any information about the address of the kernel itself"), and an
-// intermediate generation drew the window at twice this width. A module
-// address on such a kernel can sit far further from _text than W, so applying
-// W there would place the guaranteed window where _text is not — the one
-// failure the sound floor exists to prevent. Neither generation can be
-// identified from a version string, so the layout is established from evidence:
-// the lowest module address itself is the witness, and
-// arm64_modern_layout_proven() answers whether it lies above every PAGE_OFFSET
-// still admitted.
+// leaking any information about the address of the kernel itself"), and from
+// v4.17 to v5.1 over twice this width. A module address on such a kernel can
+// sit far further from _text than W, so applying W there would place the
+// guaranteed window where _text is not — the one failure the sound floor exists
+// to prevent. Neither generation can be identified from a version string, so
+// the layout is established from evidence: the lowest module address itself is
+// the witness, and arm64_module_bracket_proven() answers whether it lies above
+// every PAGE_OFFSET still admitted.
 //
 // Unproven does not mean silent. The bounds are still emitted, at a confidence
 // BELOW the sound floor, so they shape the likely window and leave the
@@ -106,7 +105,7 @@ int rule_module_text_bracket(const struct evidence_set *ev,
   {
     unsigned long po_lo = 0, po_hi = 0;
     if (quantity_window(Q_PAGE_OFFSET, &est[Q_PAGE_OFFSET], &po_lo, &po_hi) &&
-        arm64_modern_layout_proven(vmod_lo, po_hi))
+        arm64_module_bracket_proven(vmod_lo, po_hi))
       conf = CONF_INFERRED;
   }
 #else

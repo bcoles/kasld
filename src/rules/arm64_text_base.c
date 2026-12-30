@@ -15,7 +15,9 @@
 //
 //   Before v5.4 the kernel image sat LOW, at VA_START(VA_BITS)+module =
 //   -(1<<VA_BITS)+module, one canonical bit BELOW the modern _PAGE_END base
-//   (e.g. v4.14 VA48 _text = 0xffff000008080000). The pre-v5.4 linear map was
+//   (e.g. v4.14 VA48 _text = 0xffff000008080000), and before v4.6 at the start
+//   of the linear map (e.g. v4.4 VA48 _text = 0xffff800000080000), which is
+//   below the modern base as well. The pre-v5.4 linear map was
 //   PAGE_OFFSET = -(1<<(VA_BITS-1)), so an old-VA_X directmap reads as modern
 //   VA_(X-1) under the -(1<<VA_BITS) formula. Across the candidate set
 //   {39,42,47,48,52} — pre-v5.4 supported only {39,42,47,48}, no LVA/52 — the
@@ -183,6 +185,11 @@ static unsigned long arm64_kasan_shadow_max(const struct evidence_set *ev,
  *   pre-flip: VA_START + 128 MiB (modules) at the floor; the ceiling adds the
  *             second 128 MiB region (BPF, absent on v4.x) and the KASAN shadow
  *
+ * Before v4.6 the image had no region of its own: it was linked TEXT_OFFSET
+ * above PAGE_OFFSET, inside the linear map. That base is within 2 MiB above
+ * _PAGE_END(VA_BITS), so it lies between the other two and the union already
+ * covers it; only the no-KASLR holes below have to step around it.
+ *
  * The two always MEET, so the union is one band and no hole is carved. That is
  * arithmetic, not a coincidence of the widths: measured from VA_START, the
  * modern floor sits at 2^(va-1) + 128 MiB, and the pre-flip ceiling at
@@ -294,7 +301,7 @@ static int arm64_text_band_union(const struct evidence_set *ev,
       c->lineage_count = 1;
       snprintf(c->origin, ORIGIN_LEN, "arm64_text_base");
     }
-    /* And the span between the two un-slid bands, which is where the narrowing
+    /* And the spans between the un-slid bands, which is where the narrowing
      * actually is. With the slide admitted the bands meet and there is nothing
      * to carve; drop the slide and they separate -- each is at most the
      * module-region spread, a couple of GiB, while the distance between them is
@@ -302,21 +309,35 @@ static int arm64_text_band_union(const struct evidence_set *ev,
      * in the count and is worth under a bit; excluding it is worth ten.
      *
      * Sound because a no-KASLR base is one layout's link-time KIMAGE_VADDR
-     * PLUS the physical-placement residue, and nothing lies between the two
-     * bands once each carries that term: the modern one is _PAGE_END +
+     * PLUS the physical-placement residue, and only one other base lies between
+     * the two bands once each carries that term: the modern one is _PAGE_END +
      * module_region, the pre-flip one VA_START + its own regions, and neither
      * can land in the gap. The hole therefore opens above the GRAFTED pre-flip
      * top, not above the link-time one -- starting it a byte above
      * p_hi_unslid would exclude a pre-flip image the bootloader placed off the
      * MIN_KIMG_ALIGN grid. Carried at the signal's confidence like the cap
-     * above, so a text leak still overrides it. */
-    if (sig_id != 0 && n < out_max && p_top + 1ul < m_lo) {
+     * above, so a text leak still overrides it.
+     *
+     * The other base is the v4.0 .. v4.5 one, linked TEXT_OFFSET above
+     * PAGE_OFFSET and never displaced from there: those kernels are not
+     * relocatable, so the residue does not apply. The gap is therefore carved
+     * as two holes, either side of the 2 MiB it can occupy. */
+    const unsigned long linear_lo = arm64_page_offset_preflip_for(va_old);
+    const struct {
+      unsigned long lo, hi;
+    } holes[] = {
+        {p_top + 1ul, linear_lo - 1ul},
+        {linear_lo + ARM64_PREFLIP_TEXT_OFFSET_MAX, m_lo - 1ul},
+    };
+    for (size_t h = 0; h < sizeof(holes) / sizeof(holes[0]); h++) {
+      if (sig_id == 0 || n >= out_max || holes[h].lo > holes[h].hi)
+        continue;
       struct constraint *c = &out[n++];
       memset(c, 0, sizeof(*c));
       c->q = Q_VIRT_IMAGE_BASE;
       c->op = C_EXCLUDE;
-      c->value = p_top + 1ul;
-      c->value2 = m_lo - 1ul;
+      c->value = holes[h].lo;
+      c->value2 = holes[h].hi;
       /* Where a read config shrank the shadow, this hole reaches addresses a
        * KASAN kernel could occupy, so it is no better than the fact that ruled
        * one out. Where the shadow stands admitted the hole is the narrower one

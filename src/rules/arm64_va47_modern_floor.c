@@ -13,17 +13,18 @@
 // kept. This rule supplies the missing tiebreaker.
 //
 // DISCRIMINATOR. On the pre-v5.4 unflipped layout the linear map occupies the
-// top of the kernel half and EVERY other kernel region — image, modules,
-// vmalloc, vmemmap — sits BELOW PAGE_OFFSET (v4.14 VA48: vmemmap
-// [0xffff7e0000000000, 0xffff800000000000], all under the 0xffff800000000000
-// linear-map base). The v5.4 flip inverted this: on modern kernels vmemmap is
-// anchored near the top (VMEMMAP_END = 0xffffffffc0000000), far ABOVE the
-// linear map. This holds for every pre-v5.4 VA_BITS (they share the unflipped
-// geometry), so a VIRT/VMEMMAP observation strictly ABOVE the resolved
-// PAGE_OFFSET is impossible before v5.4 and therefore proves the modern layout.
-// For PAGE_OFFSET = 0xffff800000000000 that means VA47, whose minimum image
-// base is _PAGE_END(47)+128M = 0xffffc00008000000 (smallest module region);
-// emit that as a lower bound — it admits any real modern VA47 _text.
+// top of the kernel half and every region outside it — modules, vmalloc,
+// vmemmap, and from v4.6 the image — sits BELOW PAGE_OFFSET (v4.14 VA48:
+// vmemmap [0xffff7e0000000000, 0xffff800000000000], all under the
+// 0xffff800000000000 linear-map base). The v5.4 flip inverted this: on modern
+// kernels vmemmap is anchored near the top (VMEMMAP_END = 0xffffffffc0000000),
+// far ABOVE the linear map. This holds for every pre-v5.4 VA_BITS (they share
+// the unflipped geometry), so a VIRT/VMEMMAP observation strictly ABOVE the
+// resolved PAGE_OFFSET is impossible before v5.4 and therefore proves the
+// modern layout. For PAGE_OFFSET = 0xffff800000000000 that means VA47, whose
+// minimum image base is _PAGE_END(47)+128M = 0xffffc00008000000 (smallest
+// module region); emit that as a lower bound — it admits any real modern VA47
+// _text.
 //
 // WHY VMEMMAP ONLY. A text/image observation would also prove modern, but it is
 // redundant: when one exists the base is already bounded directly (an interior

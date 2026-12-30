@@ -6192,6 +6192,43 @@ static void test_va_bits_arm64_va47_ambiguous_no_pin(void) {
 #endif
 }
 
+/* Before v4.6 the image was at the start of the linear map, so an image address
+ * above PAGE_OFFSET does not prove modern either: only one at or above the end
+ * of the modern VA47 linear map does. */
+static void test_va_bits_arm64_va47_image_in_linear_map(void) {
+#if defined(__aarch64__)
+  const struct {
+    unsigned long image;
+    int pins;
+  } cases[] = {
+      {0xffff800000080000ul, 0}, /* v4.4 VA48 _text, default TEXT_OFFSET */
+      {0xffff8000001ff000ul, 0}, /* the largest randomized TEXT_OFFSET */
+      {0xffff800002000000ul, 0}, /* an address inside that image */
+      {0xffffc00008000000ul, 1}, /* the lowest modern VA47 _text */
+  };
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    struct engine e;
+    engine_init(&e);
+    add_directmap(&e, 0xffff800000000000ul);
+    struct observation img =
+        mk_obs(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, cases[i].image,
+               LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
+    evidence_add(&e.ev, &img);
+    const rule_fn rules[] = {rule_arm64_va_bits_from_directmap};
+    engine_run(&e, rules, 1);
+
+    struct estimate vtop;
+    quantities[Q_VA_BITS].init_top(&vtop);
+    if (cases[i].pins)
+      TH_CHECK(finset_is(&e.est[Q_VA_BITS], 47));
+    else
+      TH_CHECK(e.est[Q_VA_BITS].lo == vtop.lo); /* 48 still admitted */
+    TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == 0xffff800000000000ul);
+    TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == 0xffff800000000000ul);
+  }
+#endif
+}
+
 /* No kernel-image witness -> va47 pin withheld, page_offset still emitted. */
 static void test_va_bits_arm64_va47_no_witness(void) {
   struct engine e;
@@ -7147,12 +7184,12 @@ static void test_arm64_page_offset_from_va_bits(void) {
 static void test_arm64_text_band_union_admits_both_layouts(void) {
 #if defined(__aarch64__)
   struct engine e;
-  struct constraint out[4];
+  struct constraint out[5];
 
   /* VA_BITS=48, PAGE_OFFSET left unresolved (honest top, two candidates). */
   engine_init(&e);
   resolve_finset(&e.est[Q_VA_BITS], 48);
-  int n = rule_arm64_text_base(&e.ev, e.est, out, 4);
+  int n = rule_arm64_text_base(&e.ev, e.est, out, 5);
   TH_CHECK(n >= 2);
 
   /* The pre-flip no-KASLR base, which every aarch64-mainline-4.19 boot sits at
@@ -7182,7 +7219,7 @@ static void test_arm64_text_band_union_admits_both_layouts(void) {
    * both edges move inside the honest top. */
   engine_init(&e);
   resolve_finset(&e.est[Q_VA_BITS], 39);
-  n = rule_arm64_text_base(&e.ev, e.est, out, 4);
+  n = rule_arm64_text_base(&e.ev, e.est, out, 5);
   TH_CHECK(n == 2);
   for (int i = 0; i < n; i++) {
     if (out[i].op == C_LOWER_BOUND)
@@ -7201,8 +7238,9 @@ static void test_arm64_text_band_union_admits_both_layouts(void) {
     struct observation d = mk_scalar(SF_VIRT_KASLR_DISABLED, 1, CONF_PARSED);
     evidence_add(&e.ev, &d);
   }
-  n = rule_arm64_text_base(&e.ev, e.est, out, 4);
-  TH_CHECK(n == 4); /* floor, slid ceiling, un-slid cap, and the gap */
+  n = rule_arm64_text_base(&e.ev, e.est, out, 5);
+  /* floor, slid ceiling, un-slid cap, and the gap in two parts */
+  TH_CHECK(n == 5);
   {
     const unsigned long unslid = 0xffff800080000000ul; /* _PAGE_END(48) + 2G */
     unsigned long cap = ~0ul;
@@ -7230,15 +7268,25 @@ static void test_arm64_text_band_union_admits_both_layouts(void) {
     TH_CHECK(grafted <= cap);
     /* And the gap between the two un-slid bands is carved, over neither of
      * them: the pre-flip no-KASLR base and the modern band's floor both
-     * survive. */
+     * survive. So does every base a pre-v4.6 kernel can have, which is in the
+     * gap: up to 2 MiB above the linear map's start. Those 2 MiB are all the
+     * two holes leave between them. */
+    const unsigned long linear_lo = 0xffff800000000000ul;
     int holes = 0;
+    unsigned long first_hi = 0, second_lo = 0;
     for (int i = 0; i < n; i++)
       if (out[i].op == C_EXCLUDE) {
         holes++;
         TH_CHECK(out[i].value > preflip_text);
         TH_CHECK(out[i].value2 < modern_text);
+        if (out[i].value2 < linear_lo)
+          first_hi = out[i].value2;
+        else
+          second_lo = out[i].value;
       }
-    TH_CHECK(holes == 1);
+    TH_CHECK(holes == 2);
+    TH_CHECK(first_hi == linear_lo - 1ul);
+    TH_CHECK(second_lo == linear_lo + ARM64_PREFLIP_TEXT_OFFSET_MAX);
   }
 
   /* The KASAN shadow is admitted unless a fact rules it out, and the fact's
@@ -7264,9 +7312,11 @@ static void test_arm64_text_band_union_admits_both_layouts(void) {
             mk_scalar(SF_KASAN_ENABLED, state == 1 ? 0 : 1, CONF_PARSED);
         evidence_add(&e.ev, &k);
       }
-      n = rule_arm64_text_base(&e.ev, e.est, out, 6);
+      n = rule_arm64_text_base(&e.ev, e.est, out, 5);
       for (int i = 0; i < n; i++)
-        if (out[i].op == C_EXCLUDE) {
+        /* The lower of the two holes: the upper one starts above the pre-v4.6
+         * image and does not depend on the shadow. */
+        if (out[i].op == C_EXCLUDE && out[i].value < 0xffff800000000000ul) {
           if (state == 0)
             hole_absent = out[i].value;
           else if (state == 1)
@@ -7318,7 +7368,7 @@ static void test_arm64_text_band_union_admits_both_layouts(void) {
                       1, CONF_PARSED);
         evidence_add(&e.ev, &d);
       }
-      n = rule_arm64_text_base(&e.ev, e.est, out, 4);
+      n = rule_arm64_text_base(&e.ev, e.est, out, 5);
       unsigned long *slot = (which == 0) ? &cap_disabled : &cap_failed;
       for (int i = 0; i < n; i++)
         if (out[i].op == C_UPPER_BOUND && out[i].value < *slot)
@@ -7330,7 +7380,7 @@ static void test_arm64_text_band_union_admits_both_layouts(void) {
 
   /* Unresolved width as well -> nothing, rather than a band over a guess. */
   engine_init(&e);
-  TH_CHECK(rule_arm64_text_base(&e.ev, e.est, out, 4) == 0);
+  TH_CHECK(rule_arm64_text_base(&e.ev, e.est, out, 5) == 0);
 #endif
 }
 
@@ -12063,6 +12113,7 @@ int main(void) {
   RUN(test_va_bits_arm64);
   RUN(test_va_bits_arm64_va47_modern_witness);
   RUN(test_va_bits_arm64_va47_ambiguous_no_pin);
+  RUN(test_va_bits_arm64_va47_image_in_linear_map);
   RUN(test_va_bits_arm64_va47_no_witness);
   RUN(test_va_bits_arm64_unambiguous_va48_pins);
   RUN(test_arm64_page_offset_from_va_bits);

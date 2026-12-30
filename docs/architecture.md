@@ -697,15 +697,15 @@ address therefore lies within `MODULES_BRACKET_TEXT` (2 GiB) of the image base,
 which `module_text_bracket` turns into a two-sided bound — narrowing the window
 to 4 GiB, or roughly 16 bits at the 64 KiB granule.
 
-That width bounds the allocator only on the modern VA layout. An older arm64
-layout randomized the module region across the whole vmalloc span, deliberately
-decoupled from the image, and an intermediate generation drew the window at
-twice this width; a module address on either can sit further from `_text` than
-the bracket allows. No version string separates them, so the layout is
-established from evidence — the lowest module address is the witness, and it
-must lie above every `PAGE_OFFSET` still admitted. Until that holds the bounds
-are emitted below the sound floor, refining the likely window and leaving the
-guaranteed one untouched.
+That width does not bound the allocator on every VA layout. From v4.6 to v4.16
+arm64 randomized the module region across the whole vmalloc span, deliberately
+decoupled from the image, and from v4.17 to v5.1 it drew the window at twice
+this width; a module address on either can sit further from `_text` than the
+bracket allows. No version string separates them, so the layout is established
+from evidence — the lowest module address is the witness, and it must lie above
+every `PAGE_OFFSET` still admitted. Until that holds the bounds are emitted
+below the sound floor, refining the likely window and leaving the guaranteed one
+untouched.
 
 Because the relation is relative, it holds regardless of where the region sits
 absolutely — which matters, as the region moves with KASLR and so has no fixed
@@ -845,9 +845,14 @@ Instead, KASLD treats each component as its own detector. Components probe the
 actual kernel — they either produce a result or they don't. Side-channel
 components that target patched vulnerabilities time out (bounded by `--timeout`)
 or exit with no output, which the orchestrator handles gracefully. This design
-means KASLD is correct on any kernel — mainline, distro, custom, or embedded —
-without maintaining per-component version ranges that would be inaccurate for
-most real-world deployments.
+covers every supported kernel — mainline, distro, custom, or embedded — without
+maintaining per-component version ranges that would be inaccurate for most
+real-world deployments.
+
+The oldest supported kernel is Linux 4.4. That limit is not checked at run time
+either: it states which kernels the rules are written and tested for. An older
+one can break them. Before v4.1, for example, the x86 boot stub randomized the
+kernel without recording it in `boot_params`, which reads as KASLR being off.
 
 ---
 
