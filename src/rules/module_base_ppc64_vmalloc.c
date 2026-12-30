@@ -1,12 +1,15 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Rule: resolve Q_MODULE_BASE on 64-bit PowerPC from a module's address, or
-// from the live translation mode and the page size.
+// Rule: resolve Q_MODULE_BASE on 64-bit PowerPC from where vmalloc starts, from
+// a module's address, or from the live translation mode and the page size.
 //
 // ppc64 defines no MODULES_VADDR, so modules are allocated from vmalloc, and
 // VMALLOC_START is one of several compile-time constants. Which one depends on
 // how the kernel booted and, for the hash MMU and Book3E, on which kernel it is
 // (see MODULES_PLACES in the ppc64 header).
+//
+// PIN, from the start of vmalloc, where a source states it: the kernel prints
+// the constant it runs with to the boot log.
 //
 // PIN, from a module's address. The ranges those constants open are disjoint,
 // so an address known to be a module's lies in one of them, and that range's
@@ -22,9 +25,10 @@
 // /proc/cpuinfo's "MMU" line (SF_PPC64_MMU_MODE), the page size from sysconf
 // (SF_PAGE_SIZE).
 //
-// PROVENANCE: addresses are read as REGION_MODULE only. An address that merely
-// fell in one of the ranges may be the linear map's: on a machine with enough
-// RAM it reaches the lower ones.
+// PROVENANCE: a module's address is read as REGION_MODULE only. An address that
+// merely fell in one of the ranges may be the linear map's: on a machine with
+// enough RAM it reaches the lower ones. A vmalloc address is read only where
+// the source states that the region begins there.
 //
 // POSITIVE EVIDENCE ONLY. Every branch requires a fact to be present and to
 // match a value this rule understands; nothing is concluded from a fact being
@@ -63,8 +67,20 @@ int rule_module_base_ppc64_vmalloc(const struct evidence_set *ev,
 #if defined(MODULES_BASE_PPC64_RADIX)
   (void)est;
   int n = 0;
-  if (out_max < 4)
+  if (out_max < 5)
     return 0;
+
+  const struct observation *start = NULL;
+  for (int i = 0; i < ev->n_obs; i++) {
+    const struct observation *o = &ev->obs[i];
+    if (o->valid && o->value_kind == OBS_ADDRESS &&
+        o->type == KASLD_TYPE_VIRT && o->region == REGION_VMALLOC &&
+        o->pos == POS_BASE && (!start || o->conf > start->conf))
+      start = o;
+  }
+  if (start)
+    mbp_claim(&out[n++], obs_anchor(start), start->conf, start->id)->op =
+        C_EQUALS;
 
   unsigned long base = 0;
   enum kasld_confidence conf = CONF_UNKNOWN;

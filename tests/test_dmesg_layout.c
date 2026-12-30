@@ -155,6 +155,34 @@ static void test_vmemmap_and_s390_spelling(void) {
   TH_CHECK(strstr(cap, want) != NULL);
 }
 
+/* ppc64 states where vmalloc starts and no end, in the two forms the kernel has
+ * printed. The figures around it are of regions nothing here describes. */
+static void test_ppc64_vmalloc_start(void) {
+  static const char *const forms[] = {
+      "vmalloc start     = ",
+      "hash-mmu: kernel vmalloc start   = ",
+  };
+  static const char *const others[] = {
+      "IO start          = ",
+      "hash-mmu: kernel IO start        = ",
+      "phys_mem_size     = ",
+  };
+  unsigned long lo = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT + 0x100000ul;
+  char line[256], want[80];
+
+  snprintf(want, sizeof(want), "V vmalloc pos=base conf=parsed lo=0x%lx\n", lo);
+  for (size_t i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
+    snprintf(line, sizeof(line), "%s0x%lx", forms[i], lo);
+    parse_capture(line, cap, sizeof(cap));
+    TH_CHECK(strstr(cap, want) != NULL);
+  }
+  for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
+    snprintf(line, sizeof(line), "%s0x%lx", others[i], lo);
+    parse_capture(line, cap, sizeof(cap));
+    TH_CHECK(cap[0] == '\0');
+  }
+}
+
 /* A line whose two figures are equal describes no region; stepping the high
  * edge back would put it under the low one, so nothing is emitted. */
 static void test_degenerate_range_emits_nothing(void) {
@@ -179,5 +207,7 @@ int main(void) {
   RUN(test_vmalloc_range_high_edge_is_exclusive);
   RUN(test_vmemmap_and_s390_spelling);
   RUN(test_degenerate_range_emits_nothing);
+  BEGIN_CATEGORY("ppc64 region start");
+  RUN(test_ppc64_vmalloc_start);
   return TEST_DONE();
 }

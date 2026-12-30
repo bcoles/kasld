@@ -15,14 +15,17 @@
 //   memory   -> V directmap (linear memory map, arm64)
 //   vmalloc  -> V vmalloc   (vmalloc region, range: riscv64 with
 //                            CONFIG_DEBUG_VM; xtensa/sh/parisc; s390 KERN_DEBUG
-//                            "vmalloc area:" boot-time line)
+//                            "vmalloc area:" boot-time line). ppc64 with a
+//                            Book3S CPU states only where it starts
 //   vmemmap  -> V vmemmap   (vmemmap region, range: riscv64 with
 //                            CONFIG_DEBUG_VM)
 //
 // On riscv64 the vmalloc/vmemmap range lines feed the engine's
 // riscv64_page_offset_from_vmalloc_vmemmap rule (tightens Q_PAGE_OFFSET).
 // On s390 the "vmalloc area:" range line feeds s390_text_from_belows
-// (tightens Q_VIRT_IMAGE_BASE lower bound). On other arches with these prints
+// (tightens Q_VIRT_IMAGE_BASE lower bound). On ppc64 the "vmalloc start" line
+// feeds module_base_ppc64_vmalloc, since modules are allocated from there
+// (pins Q_MODULE_BASE). On other arches with these prints
 // the observations are still recorded — they cost nothing if no rule consumes
 // them, and unlock future rules.
 //
@@ -59,6 +62,13 @@
 // Kernel virtual memory layout is printed (excluding .text section),
 // but requires kernel to be configured with CONFIG_DEBUG_VM.
 //
+// PowerPC:
+// https://elixir.bootlin.com/linux/v7.2/source/arch/powerpc/kernel/setup-common.c
+// Only 64-bit kernels for Book3S CPUs state an address. print_system_info()
+// prints "vmalloc start     = 0x..." for either MMU, whatever the
+// configuration; before v5.4 the hash MMU code printed it as "kernel vmalloc
+// start   = 0x...".
+//
 // Xtensa:
 // Code is still present as of 2023:
 // https://elixir.bootlin.com/linux/v6.1.1/source/arch/xtensa/mm/init.c#L134
@@ -75,7 +85,7 @@
 //   string) Status:           removed from most architectures (x86_32: v5.7,
 //   ARM: v5.1,
 //                     ARM64: v4.16). Still present on RISC-V (CONFIG_DEBUG_VM),
-//                     Xtensa, and SuperH.
+//                     64-bit PowerPC (vmalloc start only), Xtensa, and SuperH.
 //   Access check:     do_syslog() → check_syslog_permissions(); gated by
 //                     dmesg_restrict
 //   Source:
@@ -108,7 +118,8 @@ KASLD_EXPLAIN(
     "during boot. This block shows virtual address ranges for .text, "
     ".data, .bss (ARM and x86_32), lowmem, modules, and other sections. "
     "Removed from most architectures: ARM64 v4.16, ARM v5.1, x86_32 v5.7. "
-    "Access is gated by dmesg_restrict.");
+    "64-bit PowerPC prints only where vmalloc starts, which is where modules "
+    "are loaded. Access is gated by dmesg_restrict.");
 
 KASLD_META("method:parsed\n"
            "phase:inference\n"
@@ -130,6 +141,7 @@ KASLD_META("method:parsed\n"
  *   xtensa: "    vmalloc : 0x... - 0x... (    N MB)"   (range; current)
  *   sh:     "    vmalloc : 0x... - 0x... (   N MB)"    (range; current)
  *   s390:   "vmalloc area:        0x...-0x..."         (range; boot KERN_DEBUG)
+ *   ppc64:  "vmalloc start     = 0x..."                (start only; Book3S)
  */
 enum layout_kind {
   LK_BASE = 0, /* needle ... 0x<lo> ...      (single address) */
@@ -216,6 +228,10 @@ static const struct layout_entry entries[] = {
      KERNEL_VIRT_VAS_START, KERNEL_VIRT_VAS_END, LK_RANGE_HALF_OPEN},
     {"vmalloc area:", KASLD_TYPE_VIRT, "vmalloc region", REGION_VMALLOC,
      KERNEL_VIRT_VAS_START, KERNEL_VIRT_VAS_END, LK_RANGE_HALF_OPEN},
+    /* ppc64 states the start alone. Matched without the "= 0x", which stands at
+     * a different column in each of the two forms the kernel has printed. */
+    {"vmalloc start ", KASLD_TYPE_VIRT, "vmalloc region start", REGION_VMALLOC,
+     KERNEL_VIRT_VAS_START, KERNEL_VIRT_VAS_END, LK_BASE},
     {"vmemmap : 0x", KASLD_TYPE_VIRT, "vmemmap region", REGION_VMEMMAP,
      KERNEL_VIRT_VAS_START, KERNEL_VIRT_VAS_END, LK_RANGE_HALF_OPEN},
     {NULL, 0, NULL, REGION_UNKNOWN, 0, 0, LK_BASE},

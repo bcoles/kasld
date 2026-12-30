@@ -83,7 +83,7 @@ that `make test` builds and runs is `TEST_ALL_BINS` in the Makefile.
 | `test_render` | the renderers (text / json / markdown / oneline / hardening / map), what the text output says of the run itself, and the address-space model the map is drawn from | `render.c` / `render/*.c` / `memmap.c` / `report_facts.c` / `report_components.c` / `report_discards.c` / `report_environment.c` / `report_hardening.c` under `-DKASLD_TESTING` |
 | `test_align` | the text-base floor helpers (`kasld_floor_aligned_suboffset` / `kasld_floor_text_base`) | `vocabulary.h` (header-only) |
 | `test_text_order` | the kernel-text ordering classifier (`classify_text_order`) | `text_order.h` (header-only) |
-| `test_dmesg_layout` | the riscv `print_vm_layout` dump parser | `components/dmesg_mem_init_kernel_layout.c` (`#include`d, `main` renamed) |
+| `test_dmesg_layout` | the boot-log memory layout parser: the riscv `print_vm_layout` block and the ppc64 `vmalloc start` line | `components/dmesg_mem_init_kernel_layout.c` (`#include`d, `main` renamed) |
 | `test_btf` | the BTF struct-size reader behind `btf_facts` | `components/btf_facts.c` (`#include`d, `main` renamed) |
 
 After the drivers, `make test` runs `tests/check-render-width`: it renders the

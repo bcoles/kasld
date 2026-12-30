@@ -207,7 +207,8 @@ HEADERS=$ROOT/src/include/kasld
 #                                 symbols, so it pins only where a module's
 #                                 address lies in the first; with no address the
 #                                 same value is CONF_HEURISTIC, likely window only
-#   module_base_ppc64_vmalloc     computed: the base of the one range a module's
+#   module_base_ppc64_vmalloc     computed: VMALLOC_START as the kernel printed
+#                                 it, the base of the one range a module's
 #                                 address lies in, or VMALLOC_START as selected
 #                                 by the translation mode. Radix has one value
 #                                 in every kernel; hash has several, so its mode

@@ -11051,6 +11051,49 @@ static void test_module_base_ppc64_vmalloc(void) {
 #endif
 }
 
+/* Modules come from vmalloc on ppc64, so a source stating where vmalloc starts
+ * states the module base, on a hash MMU as well, where the mode only bounds it.
+ * An address somewhere in vmalloc states no start. */
+static void test_module_base_ppc64_from_vmalloc_start(void) {
+#ifdef MODULES_BASE_PPC64_RADIX
+  static const unsigned long starts[] = {
+      MODULES_BASE_PPC64_HASH_4K_16T, MODULES_BASE_PPC64_HASH_4K,
+      MODULES_BASE_PPC64_HASH_64K, MODULES_BASE_PPC64_HASH_OWN_REGION};
+  const rule_fn rules[] = {rule_module_base_ppc64_vmalloc,
+                           rule_module_base_bounds};
+  const struct observation hs =
+      mk_scalar(SF_PPC64_MMU_MODE, KASLD_PPC64_MMU_HASH, CONF_PARSED);
+  struct engine e;
+
+  for (size_t i = 0; i < sizeof(starts) / sizeof(starts[0]); i++) {
+    for (int with_mode = 0; with_mode < 2; with_mode++) {
+      engine_init(&e);
+      struct observation v = mk_obs(KASLD_TYPE_VIRT, REGION_VMALLOC, starts[i],
+                                    LO_SET, POS_BASE, CONF_PARSED);
+      evidence_add(&e.ev, &v);
+      if (with_mode)
+        evidence_add(&e.ev, &hs);
+      engine_run(&e, rules, 2);
+      TH_CHECK(e.est[Q_MODULE_BASE].lo == starts[i]);
+      TH_CHECK(e.est[Q_MODULE_BASE].hi == starts[i]);
+      TH_CHECK(e.est[Q_MODULE_BASE].lo_conf == CONF_PARSED);
+    }
+  }
+
+  engine_init(&e);
+  struct observation in =
+      mk_obs(KASLD_TYPE_VIRT, REGION_VMALLOC, starts[1] + 0x270000ul,
+             SAMPLE_SET, POS_INTERIOR, CONF_PARSED);
+  evidence_add(&e.ev, &in);
+  evidence_add(&e.ev, &hs);
+  engine_run(&e, rules, 2);
+  TH_CHECK(e.est[Q_MODULE_BASE].lo ==
+           (unsigned long)MODULES_BASE_PPC64_HASH_4K_16T);
+  TH_CHECK(e.est[Q_MODULE_BASE].hi ==
+           (unsigned long)MODULES_BASE_PPC64_HASH_OWN_REGION);
+#endif
+}
+
 /* The ranges ppc64 kernels have put modules in are disjoint, so a module's
  * address names the base, whatever else is known. */
 static void test_module_base_ppc64_from_an_address(void) {
@@ -12080,6 +12123,7 @@ int main(void) {
   RUN(test_module_base_from_text);
   RUN(test_loongarch64_module_base);
   RUN(test_module_base_ppc64_vmalloc);
+  RUN(test_module_base_ppc64_from_vmalloc_start);
   RUN(test_module_base_ppc64_from_an_address);
 
   BEGIN_CATEGORY("Text-base pin from observation");
