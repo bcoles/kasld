@@ -1103,6 +1103,114 @@ int main(void) {
     CHECK(!it->likely.present);
   }
 
+  /* 14a. What the guaranteed resolution excludes, the likely window excludes,
+   *      whether or not the all-signals run excluded it too. */
+  {
+    const enum kasld_quantity q = Q_VIRT_IMAGE_BASE;
+    struct kasld_report_point pts[Q__COUNT];
+    const struct kasld_report_quantity *it;
+    /* Ahead of the exclusion under test, two claims that span every address and
+     * exclude none: another quantity's, and a congruence. */
+    struct constraint gcs[3], lc, *const gc = &gcs[2];
+    unsigned long lo, hi, g, v;
+
+    memset(pts, 0, sizeof(pts));
+    memset(gcs, 0, sizeof(gcs));
+    gcs[0].q = Q_PHYS_IMAGE_BASE;
+    gcs[0].op = C_EXCLUDE;
+    gcs[1].q = q;
+    gcs[1].op = C_STRIDE;
+    gcs[0].value2 = gcs[1].value2 = ~0ul;
+    gcs[0].conf = gcs[1].conf = CONF_PARSED;
+    gc->q = q;
+    gc->op = C_EXCLUDE;
+    tops(gest);
+    tops(lest);
+    gv.est = gest;
+    gv.cs = gcs;
+    gv.n_cs = 3;
+    gv.floor = CONF_INFERRED;
+    lv.est = lest;
+    lv.cs = NULL;
+    lv.n_cs = 0;
+    lv.floor = CONF_BRUTE;
+    kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
+    it = kasld_report_find(&r, q);
+    CHECK(it != NULL);
+    g = it->align_min;
+    lo = gest[q].lo + 8 * g;
+    hi = lo + 16 * g;
+    gest[q].lo = lo;
+    gest[q].hi = hi;
+
+    const struct {
+      unsigned long from, to; /* what is excluded: [from, to) */
+      enum kasld_confidence conf;
+      unsigned long lo, hi; /* what the all-signals run resolved */
+      int present, holes;
+      unsigned long candidates;
+    } cases[] = {
+        /* inside the likely window, and past either of its edges */
+        {lo + 4 * g, lo + 7 * g, CONF_PARSED, lo + 2 * g, lo + 8 * g, 1, 1, 4},
+        {lo + 1 * g, lo + 4 * g, CONF_PARSED, lo + 2 * g, lo + 8 * g, 1, 1, 5},
+        {lo + 7 * g, lo + 12 * g, CONF_PARSED, lo + 2 * g, lo + 8 * g, 1, 1, 5},
+        /* clear of it */
+        {lo + 10 * g, lo + 12 * g, CONF_PARSED, lo + 2 * g, lo + 8 * g, 1, 0,
+         7},
+        /* over all of it, as a window and as a pin */
+        {lo + 1 * g, lo + 9 * g, CONF_PARSED, lo + 2 * g, lo + 8 * g, 0, 0, 0},
+        {lo + 1 * g, lo + 9 * g, CONF_PARSED, lo + 2 * g, lo + 2 * g, 0, 0, 0},
+        /* not proven, so the guaranteed window does not exclude it either */
+        {lo + 4 * g, lo + 7 * g, CONF_TIMING, lo + 2 * g, lo + 8 * g, 1, 0, 7},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+      gc->value = cases[i].from;
+      gc->value2 = cases[i].to - 1;
+      gc->conf = cases[i].conf;
+      lest[q].lo = cases[i].lo;
+      lest[q].hi = cases[i].hi;
+      pts[q].present = 1;
+      pts[q].value = cases[i].lo;
+      kasld_report_build(gv, lv, NULL, pts, 0, RPOSTURE_RANDOMIZED, 0, &r);
+      it = kasld_report_find(&r, q);
+      CHECK(it != NULL);
+      if (check_item(it))
+        return 1;
+      CHECK(it->likely.present == cases[i].present);
+      CHECK(it->likely.n_excluded == cases[i].holes);
+      CHECK(it->likely.candidates == cases[i].candidates);
+      CHECK(!it->has_point);
+      CHECK(!kasld_report_value(it, &v));
+    }
+
+    /* Each run excludes part, and what they exclude overlaps: one hole, less
+     * than the two of them counted apart. The all-signals run's own exclusion
+     * counts at any confidence. */
+    lc = *gc;
+    lc.conf = CONF_TIMING;
+    lc.value = lo + 6 * g;
+    lc.value2 = lo + 10 * g - 1;
+    lv.cs = &lc;
+    lv.n_cs = 1;
+    gc->conf = CONF_PARSED;
+    gc->value = lo + 4 * g;
+    gc->value2 = lo + 7 * g - 1;
+    lest[q].lo = lo + 2 * g;
+    lest[q].hi = lo + 12 * g;
+    kasld_report_build(gv, lv, NULL, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
+    it = kasld_report_find(&r, q);
+    CHECK(it != NULL);
+    CHECK(it->likely.present && it->likely.candidates == 5);
+    CHECK(it->likely.n_excluded == 1 && it->likely.excluded_listed == 1);
+    CHECK(it->likely.excluded[0].lo == gc->value);
+    CHECK(it->likely.excluded[0].hi == lc.value2);
+    CHECK(it->guaranteed.n_excluded == 1);
+    CHECK(it->guaranteed.excluded[0].hi == gc->value2);
+
+    gv.cs = lv.cs = NULL;
+    gv.n_cs = lv.n_cs = 0;
+  }
+
   /* 14b. The same for a set, which has no edges to clamp: the likely values are
    *      those both resolutions admit. */
   if (quantities[Q_VA_BITS].n_candidates > 1) {

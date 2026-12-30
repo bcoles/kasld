@@ -544,18 +544,42 @@ static void build_window(struct kasld_report_window *w, enum kasld_quantity q,
   collect_holes(w, q, v.floor, v.cs, v.n_cs);
 }
 
+/* Append to the `n` exclusions in `cs` those that resolution `v` carves out of
+ * `q`, leaving out any that one already there covers. Returns the new count. */
+static int add_exclusions(struct constraint *cs, int n, int max,
+                          enum kasld_quantity q,
+                          struct kasld_resolution_view v) {
+  for (int i = 0; i < v.n_cs && n < max; i++) {
+    const struct constraint *c = &v.cs[i];
+    int covered = 0;
+    if (c->q != q || c->op != C_EXCLUDE || (int)c->conf < (int)v.floor)
+      continue;
+    for (int j = 0; j < n && !covered; j++)
+      covered = cs[j].value <= c->value && cs[j].value2 >= c->value2;
+    if (!covered)
+      cs[n++] = *c;
+  }
+  return n;
+}
+
 /* Project the all-signals estimate, kept inside the guaranteed one.
  *
  * Each resolution is a fixpoint of its own over its own evidence, so the two
- * nest unaided only while every rule is monotone in what it observes. Here the
- * edges nest whatever the rules do; a hole is carved only where the all-signals
- * run states it too. The window is left absent where nothing that run admits is
- * also proven possible: every candidate it names is then one the evidence rules
- * out. */
+ * nest unaided only while every rule is monotone in what it observes. Here they
+ * nest whatever the rules do: the edges are clamped, and what the guaranteed
+ * resolution excludes is excluded here as well. The window is left absent where
+ * nothing the all-signals run admits is also proven possible: every candidate
+ * it names is then one the evidence rules out. */
 static void build_likely_window(struct kasld_report_window *w,
-                                enum kasld_quantity q, const struct estimate *g,
+                                enum kasld_quantity q,
+                                struct kasld_resolution_view guaranteed,
                                 struct kasld_resolution_view likely,
                                 unsigned long grain) {
+  const struct estimate *g = &guaranteed.est[q];
+  /* As many as a count can take. The proven ones go first, so they are not the
+   * ones left out where there are more. */
+  struct constraint cs[ESTIMATE_MAX_WORK];
+  int n;
   struct estimate l;
 
   memset(w, 0, sizeof(*w));
@@ -575,9 +599,13 @@ static void build_likely_window(struct kasld_report_window *w,
       l.lo = g->lo;
     break;
   }
+  n = add_exclusions(cs, 0, ESTIMATE_MAX_WORK, q, guaranteed);
+  n = add_exclusions(cs, n, ESTIMATE_MAX_WORK, q, likely);
+  likely.cs = cs;
+  likely.n_cs = n;
   build_window(w, q, &l, likely, grain);
   /* The edges can overlap and still hold no candidate, where a residue class
-   * has no member in the part they share. */
+   * has no member in the part they share or the exclusions cover it. */
   if (w->shape == RSHAPE_INTERVAL && w->candidates == 0)
     memset(w, 0, sizeof(*w));
 }
@@ -771,7 +799,7 @@ void kasld_report_build(struct kasld_resolution_view guaranteed,
       it->entropy_top = it->search_top;
 
     kasld_report_window_of(&it->guaranteed, q, guaranteed, page);
-    build_likely_window(&it->likely, q, &guaranteed.est[q], likely, grain);
+    build_likely_window(&it->likely, q, guaranteed, likely, grain);
 
     it->top_bits = report_bits(
         it->guaranteed.shape == RSHAPE_SET ? it->search_top : it->entropy_top);
