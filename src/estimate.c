@@ -147,14 +147,15 @@ static int stride_intersects_interval(unsigned long lo, unsigned long hi,
 }
 
 /* The lowest and highest members of the residue class in [lo, hi]. Returns 0,
- * writing nothing, when it has none there. `stride` must be non-zero. */
+ * writing nothing, when it has none there. A `stride` of zero is no class, and
+ * every address is a member. */
 static int stride_members(unsigned long lo, unsigned long hi,
                           unsigned long stride, unsigned long offset,
                           unsigned long *first, unsigned long *last) {
   if (!stride_intersects_interval(lo, hi, stride, offset))
     return 0;
   *first = stride_first_at_or_above(lo, stride, offset);
-  *last = *first + (hi - *first) / stride * stride;
+  *last = stride ? *first + (hi - *first) / stride * stride : hi;
   return 1;
 }
 
@@ -461,9 +462,9 @@ struct support {
   enum kasld_confidence conf;
 };
 
-/* What justifies moving an edge across [lo, hi]: the congruence, which rules
- * out every address there but the class members, and each exclusion that
- * removed one of those. Returns the least trusted. */
+/* What justifies moving an edge across [lo, hi]: the congruence, where one is
+ * held, which rules out every address there but the class members, and each
+ * exclusion that removed one of those. Returns the least trusted. */
 static struct support span_support(enum kasld_quantity q,
                                    enum kasld_confidence floor,
                                    const struct constraint *cs, int n_cs,
@@ -514,9 +515,9 @@ static int candidate_span(enum kasld_quantity q, enum kasld_confidence floor,
   int found = 0;
 
   for (int i = 0; i < n; i++) {
-    unsigned long first = rs[i].lo, last = rs[i].hi;
-    if (e->stride != 0 && !stride_members(rs[i].lo, rs[i].hi, e->stride,
-                                          e->stride_offset, &first, &last))
+    unsigned long first, last;
+    if (!stride_members(rs[i].lo, rs[i].hi, e->stride, e->stride_offset, &first,
+                        &last))
       continue;
     if (!found)
       *lo = first;
@@ -558,14 +559,15 @@ static void record_exclusion_conflicts(enum kasld_quantity q,
   }
 }
 
-/* Move the edges of an interval holding a residue inward to its lowest and
- * highest candidates, `lo` and `hi`.
+/* Move the edges of an interval inward to its lowest and highest candidates,
+ * `lo` and `hi`.
  *
  * A bound says nothing about the class, so an edge normally falls between two
- * members, and the span beyond the last one holds no candidate. Left there, a
- * window with a single member reads as a range: the count says one while
- * lo != hi, and quantity_pinned() withholds the address the evidence has
- * already settled on.
+ * members, and the span beyond the last one holds no candidate. Nor does it say
+ * anything about the exclusions: one met before the bound trims nothing, and
+ * the bound can then land inside it. Left there, a window with a single
+ * candidate reads as a range: the count says one while lo != hi, and
+ * quantity_pinned() withholds the address the evidence has already settled on.
  *
  * No candidate is dropped, so this cannot cost the true value. */
 static void move_edges_to_candidates(enum kasld_quantity q,
@@ -643,7 +645,7 @@ void estimate_resolve(enum kasld_quantity q, enum kasld_confidence floor,
   unsigned long lo, hi;
   if (!candidate_span(q, floor, cs, n_cs, &out->est, &lo, &hi))
     record_exclusion_conflicts(q, floor, cs, n_cs, out);
-  else if (out->est.stride != 0)
+  else
     move_edges_to_candidates(q, floor, cs, n_cs, &out->est, lo, hi);
 }
 

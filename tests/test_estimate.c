@@ -1086,7 +1086,7 @@ static void test_quantity_slots_stride_at_top_of_word(void) {
 }
 
 /* ========================================================================
- * Resolving an interval that holds a residue: its edges are candidates.
+ * Resolving an interval: its edges are candidates.
  * ======================================================================== */
 
 /* A 1 MiB-aligned address well inside the virtual image base's honest top, so
@@ -1288,24 +1288,101 @@ static void test_resolve_residue_moved_edge_trust(void) {
   TH_CHECK(r.est.hi_conf == CONF_INFERRED && r.est.hi_binding == 4);
 }
 
+/* A bound that lands inside an exclusion moves past it, whichever of the two
+ * was accepted first, and with no residue to say where a candidate is. */
+static void test_resolve_moves_edges_out_of_exclusions(void) {
+  const unsigned long b = residue_test_base();
+  struct constraint cs[] = {
+      mk(Q_VIRT_IMAGE_BASE, C_LOWER_BOUND, b + 0x4000ul, CONF_PARSED, 1),
+      mk(Q_VIRT_IMAGE_BASE, C_UPPER_BOUND, b + 0x45000ul, CONF_PARSED, 2),
+      mk_exclude(b + 0x1000ul, b + 0x5ffful, CONF_PARSED, 3),
+      mk_exclude(b + 0x40000ul, b + 0x4fffful, CONF_PARSED, 4),
+      mk_exclude(b + 0x10000ul, b + 0x1fffful, CONF_PARSED, 5),
+  };
+  const enum kasld_confidence trust[] = {CONF_INFERRED, CONF_PARSED};
+  for (int first = 0; first < 2; first++) {
+    for (int i = 0; i < 2; i++)
+      cs[i].conf = trust[first];
+    for (int i = 2; i < 5; i++)
+      cs[i].conf = trust[!first];
+    struct resolve_result r = resolve_virt(cs, 5);
+    TH_CHECK(r.n_conflicts == 0);
+    TH_CHECK(r.est.lo == b + 0x6000ul && r.est.hi == b + 0x3fffful);
+    /* Each edge is as trusted as the lesser of the bound and the exclusion. */
+    TH_CHECK(r.est.lo_conf == CONF_INFERRED);
+    TH_CHECK(r.est.hi_conf == CONF_INFERRED);
+    /* The one in the middle still splits what is left. */
+    struct range rs[4];
+    TH_CHECK(quantity_ranges(Q_VIRT_IMAGE_BASE, &r.est, CONF_BRUTE, cs, 5, rs,
+                             4) == 2);
+  }
+
+  /* Exclusions that meet are passed together, and the least trusted of them is
+   * the one the edge rests on. */
+  struct constraint run[] = {
+      mk(Q_VIRT_IMAGE_BASE, C_LOWER_BOUND, b, CONF_PARSED, 1),
+      mk(Q_VIRT_IMAGE_BASE, C_UPPER_BOUND, b + 0x5000ul, CONF_INFERRED, 2),
+      mk_exclude(b + 0x4000ul, b + 0x7ffful, CONF_PARSED, 3),
+      mk_exclude(b + 0x3000ul, b + 0x4ffful, CONF_HEURISTIC, 4),
+      mk_exclude(b + 0x2000ul, b + 0x2ffful, CONF_DERIVED, 5),
+  };
+  struct resolve_result r = resolve_virt(run, 5);
+  TH_CHECK(r.est.lo == b && r.est.lo_binding == 1);
+  TH_CHECK(r.est.hi == b + 0x1ffful);
+  TH_CHECK(r.est.hi_conf == CONF_HEURISTIC && r.est.hi_binding == 4);
+
+  /* An exclusion below the floor of the run moves nothing. */
+  estimate_resolve(Q_VIRT_IMAGE_BASE, CONF_INFERRED, run, 5, &r);
+  TH_CHECK(r.est.hi == b + 0x3ffful);
+  TH_CHECK(r.est.hi_conf == CONF_INFERRED && r.est.hi_binding == 2);
+
+  /* One address left is the answer. */
+  const struct constraint one[] = {
+      mk_exclude(b + 1, b + 0xffful, CONF_PARSED, 1),
+      mk(Q_VIRT_IMAGE_BASE, C_LOWER_BOUND, b, CONF_INFERRED, 2),
+      mk(Q_VIRT_IMAGE_BASE, C_UPPER_BOUND, b + 0x800ul, CONF_INFERRED, 3),
+  };
+  unsigned long v = 0;
+  r = resolve_virt(one, 3);
+  TH_CHECK(quantity_pinned(Q_VIRT_IMAGE_BASE, &r.est, &v) && v == b);
+}
+
+/* An exclusion that reaches the architecture's own limit moves that edge as it
+ * is accepted, and can leave it inside one accepted before. */
+static void test_resolve_exclusions_at_the_limit(void) {
+  struct estimate top;
+  quantities[Q_VIRT_IMAGE_BASE].init_top(&top);
+  const struct constraint cs[] = {
+      mk_exclude(top.lo + 0x1000ul, top.lo + 0x1ffful, CONF_PARSED, 1),
+      mk_exclude(top.lo, top.lo + 0xffful, CONF_DERIVED, 2),
+  };
+  const struct resolve_result r = resolve_virt(cs, 2);
+  TH_CHECK(r.est.lo == top.lo + 0x2000ul);
+  TH_CHECK(r.est.lo_conf == CONF_DERIVED && r.est.lo_binding == 2);
+  TH_CHECK(r.est.hi == top.hi && r.est.hi_binding == 0);
+}
+
 /* Over drawn windows, residues and exclusions: the resolved edges are the
  * lowest and highest candidate found by trying every address, and the count is
- * how many there were. */
-static void test_resolve_residue_matches_enumeration(void) {
+ * how many there were. One window in four holds no residue. */
+static void test_resolve_matches_enumeration(void) {
   const unsigned long b = residue_test_base();
   unsigned long long x = 0x9E3779B97F4A7C15ull;
-  int checked = 0, pinned = 0;
+  int checked = 0, pinned = 0, no_residue = 0;
 #define DRAW(n)                                                                \
   (x = x * 6364136223846793005ull + 1442695040888963407ull,                    \
    (unsigned long)((x >> 33) % (n)))
   for (int iter = 0; iter < 20000; iter++) {
     const unsigned long lo = b + DRAW(64), hi = lo + DRAW(200);
-    const unsigned long stride = 2 + DRAW(60), residue = DRAW(stride);
+    const unsigned long stride = DRAW(4) ? 2 + DRAW(60) : 1;
+    const unsigned long residue = DRAW(stride);
     struct constraint cs[7];
     int n = 0;
     cs[n++] = mk(Q_VIRT_IMAGE_BASE, C_LOWER_BOUND, lo, CONF_PARSED, 1);
     cs[n++] = mk(Q_VIRT_IMAGE_BASE, C_UPPER_BOUND, hi, CONF_PARSED, 2);
-    cs[n++] = mk_stride(Q_VIRT_IMAGE_BASE, residue, stride, 3);
+    if (stride > 1)
+      cs[n++] = mk_stride(Q_VIRT_IMAGE_BASE, residue, stride, 3);
+    const int exclusions = n;
     for (int k = (int)DRAW(5); k > 0; k--) {
       const unsigned long a = b + DRAW(264);
       cs[n] = mk_exclude(a, a + DRAW(40), CONF_INFERRED, (uint32_t)n + 1);
@@ -1315,7 +1392,7 @@ static void test_resolve_residue_matches_enumeration(void) {
     unsigned long first = 0, last = 0, count = 0;
     for (unsigned long v = lo; v <= hi; v++) {
       int live = v % stride == residue;
-      for (int i = 3; live && i < n; i++)
+      for (int i = exclusions; live && i < n; i++)
         live = v < cs[i].value || v > cs[i].value2;
       if (!live)
         continue;
@@ -1330,13 +1407,14 @@ static void test_resolve_residue_matches_enumeration(void) {
       continue; /* contradictory evidence: no candidate to name */
     checked++;
     pinned += count == 1;
+    no_residue += stride == 1;
     TH_CHECK(r.est.lo == first && r.est.hi == last);
     TH_CHECK(quantity_slots(Q_VIRT_IMAGE_BASE, &r.est, CONF_BRUTE, cs, n, 1) ==
              count);
   }
 #undef DRAW
-  /* The draw reaches both shapes often enough to mean something. */
-  TH_CHECK(checked > 10000 && pinned > 1000);
+  /* The draw reaches each shape often enough to mean something. */
+  TH_CHECK(checked > 10000 && pinned > 1000 && no_residue > 3000);
 }
 
 int main(void) {
@@ -1374,12 +1452,14 @@ int main(void) {
   RUN(test_quantity_slots_stride_member_at_zero);
   RUN(test_quantity_slots_stride_at_top_of_word);
 
-  BEGIN_CATEGORY("Resolved edges on a residue");
+  BEGIN_CATEGORY("Resolved edges");
   RUN(test_resolve_residue_moves_edges_to_members);
   RUN(test_resolve_residue_one_candidate_is_a_pin);
   RUN(test_resolve_residue_never_names_an_excluded_member);
   RUN(test_resolve_residue_moved_edge_trust);
-  RUN(test_resolve_residue_matches_enumeration);
+  RUN(test_resolve_moves_edges_out_of_exclusions);
+  RUN(test_resolve_exclusions_at_the_limit);
+  RUN(test_resolve_matches_enumeration);
 
   BEGIN_CATEGORY("Greedy resolver");
   RUN(test_resolve_stronger_wins);

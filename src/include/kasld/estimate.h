@@ -116,9 +116,11 @@ int quantity_narrowed(enum kasld_quantity q, const struct estimate *e);
  * deterministic. floor == CONF_BRUTE yields the headline (all real
  * constraints); a higher floor yields the trust-stratified bound.
  *
- * An interval holding a residue has its edges moved inward to the first and
- * last members of the class that no exclusion removes, so a window with one
- * candidate left resolves to a pin rather than to a range around it.
+ * The edges of an interval are moved inward to its first and last candidates:
+ * the addresses no exclusion removes and, where it holds a residue, that belong
+ * to the class. So neither edge names an address the evidence rules out, and a
+ * window with one candidate left resolves to a pin rather than to a range
+ * around it.
  *
  * Where the exclusions on an interval leave no candidate, with or without a
  * residue, the edges stay where the other constraints put them and the

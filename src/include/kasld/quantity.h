@@ -89,9 +89,10 @@ enum lattice_kind {
 
 /* One resolved quantity value. Representation per lattice:
  *  - LK_INTERVAL: [lo, hi]; lo_binding/hi_binding name the edge-setting
- *    constraints (0 = the top / no constraint bound this edge). Where a residue
- *    is known, a resolved estimate's edges are themselves candidates, and an
- *    edge moved to reach one names the least trusted constraint it rests on.
+ *    constraints (0 = the top / no constraint bound this edge). The edges of a
+ *    resolved estimate are themselves candidates where it has any: of the known
+ *    residue, and inside no exclusion. An edge moved to reach one names the
+ *    least trusted constraint it rests on.
  *  - LK_MAXALIGN: lo holds the alignment proven from below and hi, when
  *    non-zero, the alignment proven from above -- so lo == hi is a granularity
  *    known exactly and hi == 0 is the ordinary "at least lo". Each binding
