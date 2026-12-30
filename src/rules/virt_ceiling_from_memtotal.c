@@ -38,7 +38,6 @@
 // <bcoles@gmail.com>
 
 #include "include/kasld/engine_rules.h"
-#include "include/kasld/regions.h"
 
 #include <limits.h>
 #include <string.h>
@@ -67,40 +66,12 @@ int rule_virt_ceiling_from_memtotal(const struct evidence_set *ev,
   if (!quantity_window(Q_PAGE_OFFSET, po, NULL, &virt_page_offset))
     return 0;
 
-  unsigned long memtotal = 0, phys_floor = ULONG_MAX, dram_top = 0;
-  enum kasld_confidence mconf = CONF_UNKNOWN, fconf = CONF_PARSED,
-                        tconf = CONF_UNKNOWN;
-  uint32_t msrc = 0, fsrc = 0, tsrc = 0;
   const unsigned long min_image = evidence_image_size_min_or_floor(ev);
-  for (int i = 0; i < ev->n_obs; i++) {
-    const struct observation *o = &ev->obs[i];
-    if (!o->valid)
-      continue;
-    if (o->value_kind == OBS_SCALAR && o->scalar_fact == SF_PHYS_MEMTOTAL) {
-      memtotal = o->scalar_value;
-      mconf = o->conf;
-      msrc = o->id;
-    } else if (o->value_kind == OBS_ADDRESS && o->type == KASLD_TYPE_PHYS &&
-               is_phys_dram_region(o->region)) {
-      unsigned long a = obs_anchor(o);
-      if (a < phys_floor) {
-        phys_floor = a;
-        fconf = o->conf;
-        fsrc = o->id;
-      }
-      /* Spanned DRAM extent top (REGION_RAM POS_TOP, from zoneinfo). */
-      if (o->region == REGION_RAM && HAS_HI(o) && o->hi > dram_top) {
-        dram_top = o->hi;
-        tconf = o->conf;
-        tsrc = o->id;
-      }
-    }
-  }
-
   unsigned long ceiling;
   uint32_t src_a = 0, src_b = 0;
   enum kasld_confidence cconf;
 
+  const unsigned long dram_top = evidence_dram_top(ev, &cconf, &src_a);
   if (dram_top != 0) {
     /* Preferred: the spanned DRAM extent (host-true zoneinfo), mapped through
      * the resolved page_offset. Sound regardless of reserved regions inside
@@ -122,8 +93,6 @@ int rule_virt_ceiling_from_memtotal(const struct evidence_set *ev,
     if (ceiling == 0)
       return 0;
     ceiling += IMAGE_BASE_OFFSET;
-    src_a = tsrc;
-    cconf = tconf;
   } else {
     /* Fallback: MemTotal. It counts USABLE pages, so it under-counts the
      * spanned extent when holes/reserved regions sit inside DRAM, AND it is
@@ -131,10 +100,14 @@ int rule_virt_ceiling_from_memtotal(const struct evidence_set *ev,
      * Either way the ceiling can fall BELOW the true base, so it is a
      * convention, not a fact: capped at CONF_HEURISTIC to shape the LIKELY
      * window only, never the guaranteed one. */
+    enum kasld_confidence mconf = CONF_UNKNOWN, fconf = CONF_PARSED;
+    const unsigned long memtotal =
+        kasld_scalar_fact_value(ev, SF_PHYS_MEMTOTAL, &mconf, &src_a);
     const unsigned long span = kasld_image_ceiling_excl(memtotal, min_image);
     if (span == 0)
       return 0;
-    if (phys_floor == ULONG_MAX)
+    unsigned long phys_floor;
+    if (!evidence_lowest_address_in_dram(ev, &phys_floor, &fconf, &src_b))
       phys_floor = PHYS_OFFSET;
     unsigned long phys_floor_offset =
         (phys_floor > PHYS_OFFSET) ? (phys_floor - PHYS_OFFSET) : 0;
@@ -147,8 +120,6 @@ int rule_virt_ceiling_from_memtotal(const struct evidence_set *ev,
     if (memtotal > ULONG_MAX - lowmem_base)
       return 0;
     ceiling = lowmem_base + span + IMAGE_BASE_OFFSET;
-    src_a = msrc;
-    src_b = fsrc;
     cconf = kasld_conf_min(CONF_HEURISTIC, (mconf < fconf) ? mconf : fconf);
   }
   /* Align to the resolved Q_VIRT_KASLR_ALIGN (>= compile-time

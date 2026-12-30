@@ -22,7 +22,6 @@
 // <bcoles@gmail.com>
 
 #include "include/kasld/engine_rules.h"
-#include "include/kasld/regions.h"
 
 #include <string.h>
 
@@ -43,23 +42,10 @@ int rule_dram_ceiling(const struct evidence_set *ev, const struct estimate *est,
   if (!quantity_pinned(Q_PAGE_OFFSET, po, &virt_page_offset))
     return 0; /* virt_page_offset not yet pinned */
 
-  unsigned long dram_top = 0;
-  enum kasld_confidence kconf = CONF_UNKNOWN, tconf = CONF_PARSED;
+  enum kasld_confidence kconf = CONF_UNKNOWN, tconf = CONF_UNKNOWN;
   uint32_t ksrc = 0, tsrc = 0;
   unsigned long kernel_size = evidence_image_size_min(ev, &kconf, &ksrc);
-  for (int i = 0; i < ev->n_obs; i++) {
-    const struct observation *o = &ev->obs[i];
-    if (!o->valid)
-      continue;
-    if (o->value_kind == OBS_ADDRESS && o->type == KASLD_TYPE_PHYS &&
-        o->region == REGION_RAM && HAS_HI(o)) {
-      if (o->hi > dram_top) {
-        dram_top = o->hi;
-        tconf = o->conf;
-        tsrc = o->id;
-      }
-    }
-  }
+  const unsigned long dram_top = evidence_dram_top(ev, &tconf, &tsrc);
 
   if (kernel_size == 0 || kernel_size < KASLD_MIN_IMAGE_SIZE || dram_top == 0)
     return 0;

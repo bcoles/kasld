@@ -40,7 +40,6 @@
 // <bcoles@gmail.com>
 
 #include "include/kasld/engine_rules.h"
-#include "include/kasld/regions.h"
 
 #include <limits.h>
 #include <string.h>
@@ -55,44 +54,12 @@ int rule_phys_ceiling_from_memtotal(const struct evidence_set *ev,
   (void)out_max;
   return 0; /* coupled arches: deferred (see file header) */
 #else
-  unsigned long memtotal = 0, phys_floor = ULONG_MAX, dram_top = 0;
-  enum kasld_confidence mconf = CONF_UNKNOWN, fconf = CONF_PARSED;
-  enum kasld_confidence tconf = CONF_UNKNOWN;
-  uint32_t msrc = 0, fsrc = 0, tsrc = 0;
   const unsigned long min_image = evidence_image_size_min_or_floor(ev);
-
-  for (int i = 0; i < ev->n_obs; i++) {
-    const struct observation *o = &ev->obs[i];
-    if (!o->valid)
-      continue;
-    if (o->value_kind == OBS_SCALAR && o->scalar_fact == SF_PHYS_MEMTOTAL) {
-      memtotal = o->scalar_value;
-      mconf = o->conf;
-      msrc = o->id;
-    } else if (o->value_kind == OBS_ADDRESS && o->type == KASLD_TYPE_PHYS &&
-               is_phys_dram_region(o->region)) {
-      unsigned long a = obs_anchor(o);
-      if (a < phys_floor) {
-        phys_floor = a;
-        fconf = o->conf;
-        fsrc = o->id;
-      }
-      /* dram_top: highest hi seen from any REGION_RAM observation that
-       * carries an extent. POS_BASE observations on REGION_RAM (from
-       * proc_zoneinfo's start_pfn) provide phys_floor only; POS_TOP
-       * observations provide hi only — both are needed for the span. */
-      if (o->region == REGION_RAM && HAS_HI(o) && o->hi > dram_top) {
-        dram_top = o->hi;
-        tconf = o->conf;
-        tsrc = o->id;
-      }
-    }
-  }
-
   unsigned long ceiling;
   uint32_t src_a = 0, src_b = 0;
   enum kasld_confidence cconf;
 
+  const unsigned long dram_top = evidence_dram_top(ev, &cconf, &src_a);
   if (dram_top != 0) {
     /* Preferred path: spanned DRAM extent. Sound regardless of reserved
      * regions inside DRAM (kernel can be placed anywhere up to dram_top
@@ -100,8 +67,6 @@ int rule_phys_ceiling_from_memtotal(const struct evidence_set *ev,
     ceiling = kasld_image_ceiling_incl(dram_top, min_image);
     if (ceiling == 0)
       return 0;
-    src_a = tsrc;
-    cconf = tconf;
   } else {
     /* Fallback: MemTotal-based. Better than nothing on low-priv runs that
      * cannot read zoneinfo / iomem. MemTotal counts USABLE pages, so
@@ -111,10 +76,14 @@ int rule_phys_ceiling_from_memtotal(const struct evidence_set *ev,
      * base. So it is a convention, not a fact: capped at CONF_HEURISTIC so it
      * shapes the LIKELY window only, never the guaranteed one (the sound
      * dram_top path above keeps observation confidence). */
+    enum kasld_confidence mconf = CONF_UNKNOWN, fconf = CONF_PARSED;
+    const unsigned long memtotal =
+        kasld_scalar_fact_value(ev, SF_PHYS_MEMTOTAL, &mconf, &src_a);
     const unsigned long span = kasld_image_ceiling_excl(memtotal, min_image);
     if (span == 0)
       return 0;
-    if (phys_floor == ULONG_MAX) {
+    unsigned long phys_floor;
+    if (!evidence_lowest_address_in_dram(ev, &phys_floor, &fconf, &src_b)) {
 #if LINEAR_MAP_ANCHOR == LM_ANCHOR_LOAD_ADDR
       return 0; /* no observed DRAM, and the board decides where it starts */
 #else
@@ -127,8 +96,6 @@ int rule_phys_ceiling_from_memtotal(const struct evidence_set *ev,
     if (memtotal > ULONG_MAX - phys_floor)
       return 0;
     ceiling = phys_floor + span;
-    src_a = msrc;
-    src_b = fsrc;
     cconf = kasld_conf_min(CONF_HEURISTIC, (mconf < fconf) ? mconf : fconf);
   }
   /* Align to the RESOLVED Q_PHYS_KASLR_ALIGN (>= compile-time

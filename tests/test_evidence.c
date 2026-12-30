@@ -191,6 +191,54 @@ static void test_image_size_accessors(void) {
   TH_CHECK(evidence_image_size_min_or_floor(&ev) == KASLD_MIN_IMAGE_SIZE);
 }
 
+static uint32_t add_extent(struct evidence_set *ev, enum kasld_region region,
+                           unsigned long lo, unsigned long hi,
+                           enum kasld_confidence conf) {
+  struct observation o = mk_obs(KASLD_TYPE_PHYS, region, lo);
+  o.hi = hi;
+  o.set_mask = hi ? LO_SET | HI_SET : LO_SET;
+  o.conf = conf;
+  return evidence_add(ev, &o);
+}
+
+/* The two ends of RAM are answered from different evidence. The top comes only
+ * from an extent of RAM itself; the lowest known address comes from anything
+ * that lies in RAM. Each reports the observation it came from. */
+static void test_dram_accessors(void) {
+  static struct evidence_set ev;
+  evidence_init(&ev);
+  enum kasld_confidence conf = CONF_PARSED;
+  uint32_t src = 99;
+  unsigned long low = 77;
+
+  TH_CHECK(evidence_dram_top(&ev, &conf, &src) == 0);
+  TH_CHECK(conf == CONF_UNKNOWN && src == 0);
+  TH_CHECK(!evidence_lowest_address_in_dram(&ev, &low, &conf, &src));
+  TH_CHECK(low == 77);
+
+  /* An initrd above every RAM extent does not raise the top, a RAM address with
+   * no extent has none to give, and MMIO is not in RAM at either end. */
+  add_extent(&ev, REGION_RAM, 0x4000000ul, 0x5fffffful, CONF_PARSED);
+  uint32_t top =
+      add_extent(&ev, REGION_RAM, 0x6000000ul, 0x7fffffful, CONF_HEURISTIC);
+  add_extent(&ev, REGION_RAM, 0x9000000ul, 0, CONF_PARSED);
+  uint32_t initrd =
+      add_extent(&ev, REGION_INITRD, 0x2000000ul, 0xafffffful, CONF_INFERRED);
+  add_extent(&ev, REGION_MMIO, 0x1000000ul, 0xffffffful, CONF_PARSED);
+  evidence_resolve(&ev);
+  TH_CHECK(evidence_dram_top(&ev, &conf, &src) == 0x7fffffful);
+  TH_CHECK(conf == CONF_HEURISTIC && src == top);
+  TH_CHECK(evidence_dram_top(&ev, NULL, NULL) == 0x7fffffful);
+  TH_CHECK(evidence_lowest_address_in_dram(&ev, &low, &conf, &src));
+  TH_CHECK(low == 0x2000000ul && conf == CONF_INFERRED && src == initrd);
+
+  /* RAM can start at 0, so 0 is an answer and not the lack of one. */
+  uint32_t zero = add_extent(&ev, REGION_RAM, 0, 0xffffful, CONF_PARSED);
+  evidence_resolve(&ev);
+  TH_CHECK(evidence_lowest_address_in_dram(&ev, &low, &conf, &src));
+  TH_CHECK(low == 0 && src == zero);
+}
+
 /* The three places an image can meet an edge, on a range small enough to try
  * every base: a base fits when its last byte is below the edge, and is in the
  * band a region forbids when its last byte reaches the region. */
@@ -229,6 +277,7 @@ int main(void) {
   RUN(test_scalar_observation);
   RUN(test_image_size_accessors);
   RUN(test_image_edge_arithmetic);
+  RUN(test_dram_accessors);
 
   BEGIN_CATEGORY("Verdict resolution");
   RUN(test_resolve_no_verdicts_all_active);

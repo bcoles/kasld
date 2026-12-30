@@ -16,6 +16,7 @@
 
 #include "constraint.h" /* ORIGIN_LEN */
 #include "observation.h"
+#include "regions.h"
 
 #include <stdint.h>
 
@@ -270,6 +271,64 @@ static inline int evidence_lowest_dram_base(const struct evidence_set *ev,
     *conf = c;
   if (src)
     *src = s;
+  return 1;
+}
+
+/* evidence_dram_top — the last address of physical RAM: the highest `hi` of any
+ * phys REGION_RAM extent, or 0 if none. *conf / *src (each may be NULL) receive
+ * the winning observation's confidence and id.
+ *
+ * It is the top of what RAM spans, so the holes and reservations below it make
+ * no difference to a rule that asks where the image can end. REGION_RAM only:
+ * another region known to lie in RAM says nothing of where RAM ends. */
+static inline unsigned long evidence_dram_top(const struct evidence_set *ev,
+                                              enum kasld_confidence *conf,
+                                              uint32_t *src) {
+  unsigned long best = 0;
+  enum kasld_confidence c = CONF_UNKNOWN;
+  uint32_t s = 0;
+  for (int i = 0; i < ev->n_obs; i++) {
+    const struct observation *o = &ev->obs[i];
+    if (!o->valid || o->value_kind != OBS_ADDRESS ||
+        o->type != KASLD_TYPE_PHYS || o->region != REGION_RAM || !HAS_HI(o))
+      continue;
+    if (o->hi > best) {
+      best = o->hi;
+      c = o->conf;
+      s = o->id;
+    }
+  }
+  if (conf)
+    *conf = c;
+  if (src)
+    *src = s;
+  return best;
+}
+
+/* evidence_lowest_address_in_dram — the lowest physical address known to be in
+ * RAM, whatever it was seen to hold. Returns 1 and sets the outputs when there
+ * is one; 0, leaving them alone, when there is not.
+ *
+ * RAM starts at this address or below it. evidence_lowest_dram_base() is the
+ * one that answers where: it takes only a source that states it. */
+static inline int evidence_lowest_address_in_dram(const struct evidence_set *ev,
+                                                  unsigned long *out,
+                                                  enum kasld_confidence *conf,
+                                                  uint32_t *src) {
+  const struct observation *best = NULL;
+  for (int i = 0; i < ev->n_obs; i++) {
+    const struct observation *o = &ev->obs[i];
+    if (!o->valid || o->value_kind != OBS_ADDRESS ||
+        o->type != KASLD_TYPE_PHYS || !is_phys_dram_region(o->region))
+      continue;
+    if (!best || obs_anchor(o) < obs_anchor(best))
+      best = o;
+  }
+  if (!best)
+    return 0;
+  *out = obs_anchor(best);
+  *conf = best->conf;
+  *src = best->id;
   return 1;
 }
 
