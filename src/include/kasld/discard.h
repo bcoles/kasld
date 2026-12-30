@@ -32,23 +32,31 @@
  * by (reason, source) — a hundred rejected lines from one component are one
  * entry with a count, not a hundred entries.
  *
+ * Entries are held in order of reason, then source. Components finish in any
+ * order, so the order of arrival would list the same losses differently from
+ * one run to the next.
+ *
  * The engine does not write here: it is pure, records its own caps in
  * engine.saturation, and is projected in after the run.
  * =========================================================================
  */
+/* In the order the ledger lists them. A full ledger loses entries from its end,
+ * so the reasons few sources can give come first, and the two that every
+ * component can give come last. */
 enum kasld_discard_reason {
-  DISCARD_PARSE = 0, /* a wire line failed validation and was rejected */
-  DISCARD_BOUNDS,    /* an address fell outside its region's address space */
-  DISCARD_CURATED,   /* a curation rule invalidated an observation */
-  DISCARD_CONFLICT,  /* the resolver rejected a constraint that conflicted */
-  DISCARD_CAPACITY,  /* a fixed-size store was full; the record was dropped */
+  DISCARD_CAPACITY, /* a fixed-size store was full; the record was dropped */
+  DISCARD_CONFLICT, /* the resolver rejected a constraint that conflicted */
+  DISCARD_CURATED,  /* a curation rule invalidated an observation */
+  DISCARD_BOUNDS,   /* an address fell outside its region's address space */
+  DISCARD_PARSE,    /* a wire line failed validation and was rejected */
   DISCARD__COUNT
 };
 
 /* Distinct (reason, source) pairs kept. Sources are components, rules or store
  * names, so this binds only on a pathological run; kasld_discard_truncated()
  * reports it when it does, rather than the ledger quietly under-counting the
- * thing it exists to count. */
+ * thing it exists to count. The first MAX_DISCARDS pairs in order are the ones
+ * kept, each with its full count, whichever arrived first. */
 #define MAX_DISCARDS 64
 
 struct kasld_discard {

@@ -5348,13 +5348,13 @@ static void test_report_discards(void) {
   kasld_discard_record(DISCARD_PARSE, "alpha");
   kasld_report_discards_build(&d);
   TH_CHECK(d.n_entries == 2 && d.total == 3 && !d.truncated);
-  TH_CHECK(strcmp(d.entries[0].reason, "parse") == 0 &&
-           strcmp(d.entries[0].source, "alpha") == 0 &&
-           d.entries[0].count == 2);
-  TH_CHECK(d.entries[0].why == DISCARD_PARSE &&
-           d.entries[1].why == DISCARD_CURATED);
-  TH_CHECK(strcmp(d.entries[1].reason, "curated") == 0 &&
-           d.entries[1].source[0] == '\0' && d.entries[1].count == 1);
+  TH_CHECK(strcmp(d.entries[0].reason, "curated") == 0 &&
+           d.entries[0].source[0] == '\0' && d.entries[0].count == 1);
+  TH_CHECK(d.entries[0].why == DISCARD_CURATED &&
+           d.entries[1].why == DISCARD_PARSE);
+  TH_CHECK(strcmp(d.entries[1].reason, "parse") == 0 &&
+           strcmp(d.entries[1].source, "alpha") == 0 &&
+           d.entries[1].count == 2);
 
   for (int i = 0; i < MAX_DISCARDS; i++) {
     char src[32];
@@ -5522,10 +5522,11 @@ static void test_render_json_discards(void) {
   TH_CHECK(strstr(render_cap,
                   "  \"discarded\": {\n    \"total\": 3,\n    \"kinds\": 2,\n"
                   "    \"truncated\": false,\n    \"entries\": [\n"
-                  "      {\"reason\": \"bounds\", \"source\": "
-                  "\"alpha \\\"quoted\\\"\", \"count\": 1},\n"
                   "      {\"reason\": \"conflict\", \"source\": null, "
-                  "\"count\": 2}\n    ]\n  },\n") != NULL);
+                  "\"count\": 2},\n"
+                  "      {\"reason\": \"bounds\", \"source\": "
+                  "\"alpha \\\"quoted\\\"\", \"count\": 1}\n    ]\n  },\n") !=
+           NULL);
 
   for (int i = 0; i < MAX_DISCARDS; i++) {
     char src[32];

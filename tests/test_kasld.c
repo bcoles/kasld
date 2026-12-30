@@ -3272,7 +3272,8 @@ static void test_discard_ledger_aggregates_and_reports_truncation(void) {
   /* A NULL source is legal and distinct from a named one. */
   kasld_discard_record(DISCARD_CURATED, NULL);
   TH_CHECK(kasld_discard_count() == 3);
-  TH_CHECK(kasld_discard_at(2)->source[0] == '\0');
+  TH_CHECK(kasld_discard_at(0)->reason == DISCARD_CURATED &&
+           kasld_discard_at(0)->source[0] == '\0');
 
   /* Out-of-range indices report absence rather than reading past the array. */
   TH_CHECK(kasld_discard_at(-1) == NULL);
@@ -3306,6 +3307,100 @@ static void test_discard_ledger_aggregates_and_reports_truncation(void) {
   kasld_discard_reset();
   TH_CHECK(kasld_discard_count() == 0 && kasld_discard_total() == 0 &&
            !kasld_discard_truncated());
+}
+
+/* Record `n` numbered losses, the i-th of them i % 3 + 1 times, in an order
+ * `seed` picks. */
+#define MAX_LOSSES (2 * MAX_DISCARDS)
+static void record_losses(int n, unsigned int seed) {
+  int order[3 * MAX_LOSSES];
+  int n_records = 0;
+
+  for (int i = 0; i < n; i++)
+    for (int k = 0; k <= i % 3; k++)
+      order[n_records++] = i;
+  for (int i = n_records - 1; i > 0; i--) {
+    seed = seed * 1103515245u + 12345u;
+    const int j = (int)((seed >> 16) % (unsigned int)(i + 1));
+    const int swap = order[i];
+    order[i] = order[j];
+    order[j] = swap;
+  }
+  for (int i = 0; i < n_records; i++) {
+    char src[ORIGIN_LEN];
+    snprintf(src, sizeof(src), "c%03d", order[i] / DISCARD__COUNT);
+    kasld_discard_record((enum kasld_discard_reason)(order[i] % DISCARD__COUNT),
+                         src);
+  }
+}
+
+/* The ledger depends on what was lost and not on when. Components finish in any
+ * order, so the same losses in another order give the same entries, and where
+ * they do not all fit, the same ones are kept with the same counts. */
+static void test_discard_ledger_ignores_arrival_order(void) {
+  static const char *const names[] = {"capacity", "conflict", "curated",
+                                      "bounds", "parse"};
+  _Static_assert(sizeof(names) / sizeof(names[0]) == DISCARD__COUNT,
+                 "every reason is listed");
+  static const int sizes[] = {MAX_DISCARDS / 2, MAX_DISCARDS, MAX_LOSSES};
+
+  for (size_t c = 0; c < sizeof(sizes) / sizeof(sizes[0]); c++) {
+    const int n = sizes[c];
+    const int kept = n < MAX_DISCARDS ? n : MAX_DISCARDS;
+    struct kasld_discard first[MAX_DISCARDS];
+    for (unsigned int s = 0; s < 20; s++) {
+      kasld_discard_reset();
+      record_losses(n, s);
+      TH_CHECK(kasld_discard_count() == kept);
+      TH_CHECK(kasld_discard_truncated() == (n > MAX_DISCARDS));
+      for (int i = 0; i < kept; i++) {
+        const struct kasld_discard *d = kasld_discard_at(i);
+        if (s == 0) {
+          first[i] = *d;
+          /* Every pair kept has its full count. */
+          int num = atoi(d->source + 1) * DISCARD__COUNT + (int)d->reason;
+          TH_CHECK(d->count == (unsigned)(num % 3 + 1));
+          /* Strictly rising, by reason and then by source. */
+          if (i > 0)
+            TH_CHECK(first[i - 1].reason < d->reason ||
+                     (first[i - 1].reason == d->reason &&
+                      strcmp(first[i - 1].source, d->source) < 0));
+          continue;
+        }
+        TH_CHECK(d->reason == first[i].reason && d->count == first[i].count &&
+                 strcmp(d->source, first[i].source) == 0);
+      }
+    }
+  }
+
+  /* The reasons are listed in the order the schema gives. */
+  for (int r = 0; r < DISCARD__COUNT; r++)
+    TH_CHECK(strcmp(kasld_discard_reason_name((enum kasld_discard_reason)r),
+                    names[r]) == 0);
+
+  /* A store that filled is still named after every other pair has been taken by
+   * components whose lines were refused. */
+  kasld_discard_reset();
+  for (int i = 0; i < 2 * MAX_DISCARDS; i++) {
+    char src[ORIGIN_LEN];
+    snprintf(src, sizeof(src), "c%03d", i);
+    kasld_discard_record(DISCARD_PARSE, src);
+  }
+  kasld_discard_record(DISCARD_CAPACITY, DSRC_RESULTS);
+  TH_CHECK(kasld_discard_count() == MAX_DISCARDS);
+  TH_CHECK(kasld_discard_at(0)->reason == DISCARD_CAPACITY);
+  TH_CHECK(strcmp(kasld_discard_at(0)->source, DSRC_RESULTS) == 0);
+
+  /* A name too long to hold is cut, and still counted as one source. */
+  char longer[2 * ORIGIN_LEN];
+  memset(longer, 'x', sizeof(longer) - 1);
+  longer[sizeof(longer) - 1] = '\0';
+  kasld_discard_reset();
+  kasld_discard_record(DISCARD_PARSE, longer);
+  kasld_discard_record(DISCARD_PARSE, longer);
+  TH_CHECK(kasld_discard_count() == 1 && kasld_discard_at(0)->count == 2);
+  TH_CHECK(strlen(kasld_discard_at(0)->source) == ORIGIN_LEN - 1);
+  kasld_discard_reset();
 }
 
 /* =========================================================================
@@ -5097,6 +5192,7 @@ int main(void) {
   RUN(test_oracle_route_reads_file_metadata);
   RUN(test_vantage_user_namespace);
   RUN(test_discard_ledger_aggregates_and_reports_truncation);
+  RUN(test_discard_ledger_ignores_arrival_order);
   RUN(test_report_resolution_directmap_base_by_level);
   RUN(test_module_band_keeps_its_range);
   RUN(test_module_band_follows_the_resolved_range);

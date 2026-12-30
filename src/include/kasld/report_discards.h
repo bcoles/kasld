@@ -22,7 +22,7 @@ struct kasld_report_discard {
 };
 
 struct kasld_report_discards {
-  /* In the order each first occurred. */
+  /* In the ledger's order: by reason, then by source. */
   struct kasld_report_discard entries[MAX_DISCARDS];
   int n_entries;
   /* Every item discarded, those with no entry included. */

@@ -68,33 +68,46 @@ void kasld_discard_reset(void) {
   DISCARD_UNLOCK();
 }
 
+/* The ledger's order: by reason, then by source. */
+static int discard_cmp(const struct kasld_discard *a,
+                       const struct kasld_discard *b) {
+  if (a->reason != b->reason)
+    return a->reason < b->reason ? -1 : 1;
+  return strcmp(a->source, b->source);
+}
+
 void kasld_discard_record(enum kasld_discard_reason reason,
                           const char *source) {
-  const char *src = (source && *source) ? source : "";
   if (reason < 0 || reason >= DISCARD__COUNT)
     return;
+  struct kasld_discard d = {.reason = reason, .count = 1};
+  snprintf(d.source, sizeof(d.source), "%s", source ? source : "");
+
   DISCARD_LOCK();
   /* Counted before the aggregation cap, so the total stays truthful even once
    * the ledger stops taking new (reason, source) pairs. */
   discards_total++;
-  for (int i = 0; i < n_discards; i++) {
-    if (discard_ledger[i].reason == reason &&
-        strncmp(discard_ledger[i].source, src, ORIGIN_LEN) == 0) {
-      if (discard_ledger[i].count != UINT_MAX)
-        discard_ledger[i].count++;
-      DISCARD_UNLOCK();
-      return;
-    }
-  }
-  if (n_discards >= MAX_DISCARDS) {
-    discards_truncated = 1;
+  int at = 0;
+  while (at < n_discards && discard_cmp(&discard_ledger[at], &d) < 0)
+    at++;
+  if (at < n_discards && discard_cmp(&discard_ledger[at], &d) == 0) {
+    if (discard_ledger[at].count != UINT_MAX)
+      discard_ledger[at].count++;
     DISCARD_UNLOCK();
     return;
   }
-  discard_ledger[n_discards].reason = reason;
-  snprintf(discard_ledger[n_discards].source, ORIGIN_LEN, "%s", src);
-  discard_ledger[n_discards].count = 1;
-  n_discards++;
+  /* A full ledger drops its last pair, or this one where it would come after.
+   * MAX_DISCARDS earlier pairs are then held for good, so a dropped pair never
+   * returns, and every pair held has been counted from its first record. */
+  if (n_discards == MAX_DISCARDS)
+    discards_truncated = 1;
+  else
+    n_discards++;
+  if (at < n_discards) {
+    memmove(&discard_ledger[at + 1], &discard_ledger[at],
+            (size_t)(n_discards - 1 - at) * sizeof(d));
+    discard_ledger[at] = d;
+  }
   DISCARD_UNLOCK();
 }
 
@@ -114,16 +127,16 @@ unsigned int kasld_discard_total(void) { return discards_total; }
  * and the compiler's -Wswitch flags the omission. */
 const char *kasld_discard_reason_name(enum kasld_discard_reason r) {
   switch (r) {
-  case DISCARD_PARSE:
-    return "parse";
-  case DISCARD_BOUNDS:
-    return "bounds";
-  case DISCARD_CURATED:
-    return "curated";
-  case DISCARD_CONFLICT:
-    return "conflict";
   case DISCARD_CAPACITY:
     return "capacity";
+  case DISCARD_CONFLICT:
+    return "conflict";
+  case DISCARD_CURATED:
+    return "curated";
+  case DISCARD_BOUNDS:
+    return "bounds";
+  case DISCARD_PARSE:
+    return "parse";
   case DISCARD__COUNT:
     break;
   }

@@ -178,6 +178,7 @@
           "type": "boolean"
         },
         "entries": {
+          "description": "In order of reason (capacity, conflict, curated, bounds, parse), then of source, so two runs that lost the same evidence list it alike. The first ones in that order are kept where `truncated` is true.",
           "type": "array",
           "items": {
             "type": "object",
