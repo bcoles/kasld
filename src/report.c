@@ -236,8 +236,9 @@ static int report_bits(unsigned long v) {
  *     therefore has a denominator exactly when something established one.
  *
  *   Q_TOP_NOT_DRAWN      the value was not drawn from a set at all: an
- *     architecture that does not randomize the base, an alignment, a module
- *     band that is fixed or rides the text slide. Here narrowing establishes
+ *     architecture that does not randomize the image or the direct map, an
+ *     alignment, a module band that is fixed or rides the text slide. Here
+ *     narrowing establishes
  *     nothing either, because there was never a choice to reduce. These state
  *     the count alone.
  *
@@ -267,8 +268,14 @@ static enum q_top_kind q_top_kind(enum kasld_quantity q) {
     /* Moot: a finite set is its own denominator, and RSHAPE_SET is read from
      * search_top directly without passing through here. */
     return Q_TOP_DRAWN_WINDOW;
-  case Q_PHYS_IMAGE_BASE:
   case Q_PAGE_OFFSET:
+    /* Drawn only where the architecture randomizes its memory regions, which is
+     * the condition the other two regions are reported under at all. Elsewhere
+     * the base follows from the build or the paging mode, or, on s390, from
+     * where the image was put, so what narrows it leaves the admissible values
+     * and not a set the kernel chose from. */
+    return RANDOMIZE_MEMORY_ALIGN > 0 ? Q_TOP_ADDRESS_WIDTH : Q_TOP_NOT_DRAWN;
+  case Q_PHYS_IMAGE_BASE:
   case Q_VMALLOC_BASE:
   case Q_VMEMMAP_BASE:
     return Q_TOP_ADDRESS_WIDTH;

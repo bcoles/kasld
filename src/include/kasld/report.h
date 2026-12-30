@@ -195,12 +195,13 @@ struct kasld_report_quantity {
    * entropy the kernel started with, and so how much of it was stripped.
    *
    * Nothing decides on this figure: it is presented, never gated. Zero where
-   * neither tier applies: no proved window, and a top that is not a set of
-   * placements. That is the physical image base on every architecture, where
-   * the top is an address width; and it is the virtual one on an architecture
-   * with no KASLR, where the same constants bound where a bootloader may have
-   * put the image rather than a set the kernel drew from. Zero is not the same
-   * as having no candidates.
+   * no tier applies: no proved window, and a top that is not a set of
+   * placements. That is the physical image base wherever nothing bounds where
+   * the kernel could have been put, since its top is an address width; the
+   * virtual one on an architecture with no KASLR, where the same constants
+   * bound where a bootloader may have put the image rather than a set the
+   * kernel drew from; and the direct map on every architecture that does not
+   * draw its base at random. Zero is not the same as having no candidates.
    *
    * `search_top` is what the ENGINE was willing to consider, and is
    * deliberately wider than any single kernel's window: that window bakes in

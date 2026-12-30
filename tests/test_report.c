@@ -732,6 +732,52 @@ int main(void) {
     CHECK(!it->has_point);
   }
 
+  /* 8. The direct map has a set to be measured against only where the kernel
+   *    places it at random.
+   *
+   *    A build option or a paging mode bounds the base on every architecture,
+   *    so the leak-free resolution comes back narrower than the top everywhere.
+   *    Taken as a denominator where nothing was drawn, it gives a base that is
+   *    fixed by the build a reduction out of trillions of placements. */
+  {
+    struct estimate cest[Q__COUNT];
+    struct kasld_resolution_view cv;
+    const struct kasld_report_quantity *it;
+    struct constraint c;
+    unsigned long lo, hi;
+
+    tops(gest);
+    tops(cest);
+    /* One step above the lowest base, of the grain a randomized direct map is
+     * counted on. A base the architecture fixes leaves nothing to cut. */
+    CHECK(quantity_window(Q_PAGE_OFFSET, &cest[Q_PAGE_OFFSET], &lo, &hi));
+    memset(&c, 0, sizeof(c));
+    c.q = Q_PAGE_OFFSET;
+    c.op = C_UPPER_BOUND;
+    c.conf = CONF_PARSED;
+    c.value = lo < hi ? lo + 0x40000000ul : hi;
+    estimate_meet(&cest[Q_PAGE_OFFSET], &quantities[Q_PAGE_OFFSET], &c);
+    memset(&gv, 0, sizeof(gv));
+    memset(&cv, 0, sizeof(cv));
+    memset(&lv, 0, sizeof(lv));
+    gv.est = gest;
+    gv.floor = CONF_INFERRED;
+    cv.est = cest;
+    cv.floor = CONF_INFERRED;
+    kasld_report_build(gv, lv, &cv, NULL, 0, RPOSTURE_RANDOMIZED, 0, &r);
+    it = kasld_report_find(&r, Q_PAGE_OFFSET);
+    CHECK(it != NULL);
+#if RANDOMIZE_MEMORY_ALIGN > 0
+    CHECK(it->entropy_top == 2);
+    CHECK(it->top_bits == 1);
+#else
+    CHECK(it->entropy_top == 0);
+    CHECK(it->top_bits == 0);
+#endif
+    /* The count itself is stated either way. */
+    CHECK(it->guaranteed.candidates > 0);
+  }
+
   /* 9. A quantity a constraint pinned at zero is reported, and one whose edge
    *    is merely the lattice floor is not.
    *
