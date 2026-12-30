@@ -183,6 +183,53 @@ static void test_ppc64_vmalloc_start(void) {
   }
 }
 
+/* "lowmem" starts at PAGE_OFFSET, in the spelling of arm and x86_32 and in that
+ * of riscv, and is stated as both. */
+static void test_lowmem_states_page_offset(void) {
+  static const char *const forms[] = {
+      "    lowmem  : 0x%lx - 0x%lx   ( 768 MB)",
+      "      lowmem : 0x%lx - 0x%lx   ( 768 MB)",
+  };
+  unsigned long lo = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
+  char line[256], want[160];
+  snprintf(want, sizeof(want),
+           "V directmap pos=base conf=parsed lo=0x%lx\n"
+           "V virt_page_offset pos=base conf=parsed lo=0x%lx\n",
+           lo, lo);
+  for (size_t i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
+    snprintf(line, sizeof(line), forms[i], lo, lo + 0x30000000ul);
+    parse_capture(line, cap, sizeof(cap));
+    TH_CHECK(strcmp(cap, want) == 0);
+  }
+}
+
+/* arm64's "memory" line starts where RAM does, which PAGE_OFFSET can lie below.
+ * It is the direct map and nothing more. */
+static void test_memory_line_is_not_page_offset(void) {
+  unsigned long lo = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
+  char line[256], want[80];
+  snprintf(line, sizeof(line), "    memory  : 0x%lx - 0x%lx   (  2048 MB)", lo,
+           lo + 0x30000000ul);
+  parse_capture(line, cap, sizeof(cap));
+  snprintf(want, sizeof(want), "V directmap pos=base conf=parsed lo=0x%lx\n",
+           lo);
+  TH_CHECK(strcmp(cap, want) == 0);
+}
+
+/* The other lines of riscv's block have the shape of the ones that are read,
+ * and name regions nothing here describes. */
+static void test_riscv_other_lines_emit_nothing(void) {
+  static const char *const names[] = {"fixmap", "pci io", "kasan"};
+  unsigned long lo = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
+  char line[256];
+  for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+    snprintf(line, sizeof(line), "%12s : 0x%08lx - 0x%08lx   (  16 MB)",
+             names[i], lo, lo + 0x1000000ul);
+    parse_capture(line, cap, sizeof(cap));
+    TH_CHECK(cap[0] == '\0');
+  }
+}
+
 /* A line whose two figures are equal describes no region; stepping the high
  * edge back would put it under the low one, so nothing is emitted. */
 static void test_degenerate_range_emits_nothing(void) {
@@ -203,6 +250,10 @@ int main(void) {
 #endif
   BEGIN_CATEGORY("arm/x86_32 layout .text line");
   RUN(test_text_line_pins_image_base);
+  BEGIN_CATEGORY("direct map start");
+  RUN(test_lowmem_states_page_offset);
+  RUN(test_memory_line_is_not_page_offset);
+  RUN(test_riscv_other_lines_emit_nothing);
   BEGIN_CATEGORY("half-open region lines");
   RUN(test_vmalloc_range_high_edge_is_exclusive);
   RUN(test_vmemmap_and_s390_spelling);

@@ -10,7 +10,9 @@
 //   .text    -> V text      (kernel text virtual address)
 //   .data    -> V data      (kernel data virtual address)
 //   .bss     -> V bss       (kernel BSS virtual address; ARM and x86_32 only)
-//   lowmem   -> V directmap (lowmem / direct-mapped region, x86_32/arm)
+//   lowmem   -> V directmap and V virt_page_offset (the direct map, which these
+//                            kernels print from PAGE_OFFSET; x86_32/arm, and
+//                            riscv with CONFIG_DEBUG_VM)
 //   modules  -> V module    (kernel module region, arm/arm64)
 //   memory   -> V directmap (linear memory map, arm64)
 //   vmalloc  -> V vmalloc   (vmalloc region, range: riscv64 with
@@ -20,6 +22,7 @@
 //   vmemmap  -> V vmemmap   (vmemmap region, range: riscv64 with
 //                            CONFIG_DEBUG_VM)
 //
+// The "lowmem" line pins Q_PAGE_OFFSET through page_offset_from_landmark.
 // On riscv64 the vmalloc/vmemmap range lines feed the engine's
 // riscv64_page_offset_from_vmalloc_vmemmap rule (tightens Q_PAGE_OFFSET).
 // On s390 the "vmalloc area:" range line feeds s390_text_from_belows
@@ -138,6 +141,7 @@ KASLD_META("method:parsed\n"
  *   arm64:  "      .text : 0x%p",    "    modules : 0x%16lx",
  *           "    memory  : 0x%16lx"
  *   riscv:  "       vmalloc : 0x... - 0x... (   N MB)" (range; CONFIG_DEBUG_VM)
+ *           "      lowmem : 0x%08lx" (one space before the colon)
  *   xtensa: "    vmalloc : 0x... - 0x... (    N MB)"   (range; current)
  *   sh:     "    vmalloc : 0x... - 0x... (   N MB)"    (range; current)
  *   s390:   "vmalloc area:        0x...-0x..."         (range; boot KERN_DEBUG)
@@ -167,6 +171,10 @@ enum layout_kind {
                   * emit_base() must NOT apply the _start->_text projection (the
                   * ".text : 0x" line, distinct from the _start-reporting
                   * "kernel : 0x" needle). Parsed like LK_BASE. */
+  /* single address that IS PAGE_OFFSET as well as the start of the region, so
+   * emit_base() states both. The region alone would only bound PAGE_OFFSET from
+   * above. Parsed like LK_BASE. */
+  LK_PAGE_OFFSET,
 };
 
 struct layout_entry {
@@ -211,19 +219,23 @@ static const struct layout_entry entries[] = {
      * fixed VAS bound. */
     {"kernel : 0x", KASLD_TYPE_VIRT, "kernel image start", REGION_KERNEL_IMAGE,
      VIRT_TEXT_PLAUSIBLE_MIN, VIRT_TEXT_PLAUSIBLE_MAX, LK_BASE},
+    /* arm and riscv print PAGE_OFFSET here and x86_32 prints __va(0), which is
+     * the same address. riscv pads the name to a width instead of padding after
+     * it, hence the second spelling. */
     {"lowmem  : 0x", KASLD_TYPE_VIRT, "kernel lowmem start", REGION_DIRECTMAP,
-     KERNEL_VIRT_VAS_START, KERNEL_VIRT_VAS_END, LK_BASE},
+     KERNEL_VIRT_VAS_START, KERNEL_VIRT_VAS_END, LK_PAGE_OFFSET},
+    {"lowmem : 0x", KASLD_TYPE_VIRT, "kernel lowmem start", REGION_DIRECTMAP,
+     KERNEL_VIRT_VAS_START, KERNEL_VIRT_VAS_END, LK_PAGE_OFFSET},
     {"modules : 0x", KASLD_TYPE_VIRT, "kernel modules start",
      REGION_MODULE_BAND, MODULES_START, MODULES_END, LK_BASE},
+    /* arm64: where RAM begins in the linear map, which is not PAGE_OFFSET. */
     {"memory  : 0x", KASLD_TYPE_VIRT, "kernel memory start", REGION_DIRECTMAP,
      KERNEL_VIRT_VAS_START, KERNEL_VIRT_VAS_END, LK_BASE},
     /* Range extractions (lo,hi). One needle per print-format dialect:
      *   "vmalloc : 0x"  — riscv/xtensa/sh/parisc print_ml() style
      *   "vmalloc area:" — s390 boot KERN_DEBUG (boot_debug)
-     * The riscv/xtensa needle also matches "    fixmap : 0x", "    lowmem : 0x"
-     * etc. — guard with a prefix-anchor on the region NAME (the substring
-     * "vmalloc"/"vmemmap" appears only in matching layout lines on these
-     * kernels; the needle includes it explicitly). */
+     * The needle includes the region NAME, because every line of the block has
+     * the shape "<name> : 0x". */
     {"vmalloc : 0x", KASLD_TYPE_VIRT, "vmalloc region", REGION_VMALLOC,
      KERNEL_VIRT_VAS_START, KERNEL_VIRT_VAS_END, LK_RANGE_HALF_OPEN},
     {"vmalloc area:", KASLD_TYPE_VIRT, "vmalloc region", REGION_VMALLOC,
@@ -306,6 +318,9 @@ static void emit_base(int idx, unsigned long addr) {
   /* Each "kernel .text start" / ".data start" / "modules start" message
    * reports the BASE of the named region. */
   kasld_result_base(entries[idx].type, region, addr, NULL, CONF_PARSED);
+  if (entries[idx].kind == LK_PAGE_OFFSET)
+    kasld_result_base(entries[idx].type, REGION_PAGE_OFFSET, addr, NULL,
+                      CONF_PARSED);
 }
 
 static void emit_range(int idx, unsigned long lo, unsigned long hi) {
@@ -346,7 +361,8 @@ static int on_match(const char *line, void *ctx) {
       break;
     }
     case LK_BASE:
-    case LK_IMAGE_BASE: {
+    case LK_IMAGE_BASE:
+    case LK_PAGE_OFFSET: {
       unsigned long addr = extract_addr(line);
       if (!addr)
         continue;
