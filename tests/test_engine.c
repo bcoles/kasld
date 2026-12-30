@@ -7334,51 +7334,6 @@ static void test_arm64_text_band_union_admits_both_layouts(void) {
 #endif
 }
 
-/* riscv64_text_floor_from_va_bits: an active Sv48/Sv57 width proves the kernel
- * mapping was moved out of the linear map, so the image cannot sit below
- * KERNEL_LINK_ADDR. Sv39 spans both eras and must leave the rule inert: a 5.10
- * Sv39 board has its text in the linear map at 0xffffffe000229000, far below
- * that floor. */
-static void test_riscv64_text_floor_from_va_bits(void) {
-  struct engine e;
-  struct constraint out[4];
-
-#if defined(__riscv) && __riscv_xlen == 64
-  const unsigned long link = 0xffffffff80000000ul;
-  /* The legacy board's real _text, which the floor must never exclude. */
-  const unsigned long legacy_text = 0xffffffe000229000ul;
-
-  /* Sv57 -> the floor is emitted. */
-  engine_init(&e);
-  resolve_finset(&e.est[Q_VA_BITS], 57);
-  int n = rule_riscv64_text_floor_from_va_bits(&e.ev, e.est, out, 4);
-  TH_CHECK(n == 1);
-  TH_CHECK(out[0].q == Q_VIRT_IMAGE_BASE);
-  TH_CHECK(out[0].op == C_LOWER_BOUND);
-  TH_CHECK(out[0].value == link);
-  TH_CHECK(out[0].conf == CONF_INFERRED);
-
-  /* Sv48 -> likewise; it postdates the layout move too. */
-  engine_init(&e);
-  resolve_finset(&e.est[Q_VA_BITS], 48);
-  n = rule_riscv64_text_floor_from_va_bits(&e.ev, e.est, out, 4);
-  TH_CHECK(n == 1 && out[0].value == link);
-
-  /* Sv39 -> INERT. A floor here would exclude that board's text. */
-  engine_init(&e);
-  resolve_finset(&e.est[Q_VA_BITS], 39);
-  TH_CHECK(rule_riscv64_text_floor_from_va_bits(&e.ev, e.est, out, 4) == 0);
-  TH_CHECK(legacy_text < link); /* the reason Sv39 must stay inert */
-
-  /* Unresolved width -> inert, rather than a floor over a guess. */
-  engine_init(&e);
-  TH_CHECK(rule_riscv64_text_floor_from_va_bits(&e.ev, e.est, out, 4) == 0);
-#else
-  engine_init(&e);
-  TH_CHECK(rule_riscv64_text_floor_from_va_bits(&e.ev, e.est, out, 4) == 0);
-#endif
-}
-
 #if defined(__riscv) && __riscv_xlen == 64
 /* The direct-map window with one upper bound on it, resolved as a run would. */
 static struct estimate page_offset_below(unsigned long hi,
@@ -11579,15 +11534,47 @@ __attribute__((unused)) static void test_riscv64_text_base_modern(void) {
 #endif
 }
 
+/* riscv64_text_base with nothing said about KASLR: a PAGE_OFFSET known to be
+ * chosen at boot puts the text at KERNEL_LINK_ADDR or above. One that can still
+ * be a compile-time value leaves the text where an older kernel has it. */
+__attribute__((unused)) static void test_riscv64_text_base_floor(void) {
+#if defined(__riscv) && __riscv_xlen == 64
+  static const struct {
+    unsigned long po_top;
+    int floor;
+  } k[] = {
+      {0xff60000000000000ul, 1}, {0xffffaf8000000000ul, 1},
+      {0xffffffd600000000ul, 1}, {0xffffffd800000000ul, 1},
+      {0xffffffdffffffffful, 1}, {0xffffffe000000000ul, 0},
+      {0xffffffff80000000ul, 0},
+  };
+  const rule_fn rules[] = {rule_cap_page_offset, rule_riscv64_text_base};
+  struct estimate top;
+  quantities[Q_VIRT_IMAGE_BASE].init_top(&top);
+  for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++) {
+    struct engine e;
+    engine_init(&e);
+    struct observation po = mk_obs(KASLD_TYPE_VIRT, REGION_PAGE_OFFSET,
+                                   k[i].po_top, LO_SET, POS_BASE, CONF_PARSED);
+    evidence_add(&e.ev, &po);
+    engine_run(&e, rules, 2);
+    const struct estimate *vt = &e.est[Q_VIRT_IMAGE_BASE];
+    TH_CHECK(vt->lo == (k[i].floor ? (unsigned long)KERNEL_LINK_ADDR : top.lo));
+    TH_CHECK(vt->hi == top.hi);
+    if (k[i].floor)
+      TH_CHECK(vt->lo_conf == CONF_INFERRED);
+  }
+#endif
+}
+
 /* riscv64_text_base says no more than the PAGE_OFFSET edge that selected its
  * branch: evidence below the sound floor cannot come out of it above one. */
 __attribute__((unused)) static void test_riscv64_text_base_confidence(void) {
 #if defined(__riscv) && __riscv_xlen == 64
   static const struct {
     unsigned long po;
-    enum constraint_op op;
-  } cases[] = {{0xffffffd800000000ul, C_EQUALS},
-               {0xffffffe000000000ul, C_LOWER_BOUND}};
+    int claims;
+  } cases[] = {{0xffffffd800000000ul, 2}, {0xffffffe000000000ul, 1}};
   for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
     struct engine e;
     engine_init(&e);
@@ -11601,9 +11588,14 @@ __attribute__((unused)) static void test_riscv64_text_base_confidence(void) {
     const rule_fn rules[] = {rule_page_offset_from_landmark};
     engine_run(&e, rules, 1);
     struct constraint out[2];
-    TH_CHECK(rule_riscv64_text_base(&e.ev, e.est, out, 2) == 1);
-    TH_CHECK(out[0].op == cases[i].op);
-    TH_CHECK(out[0].conf == CONF_HEURISTIC);
+    TH_CHECK(rule_riscv64_text_base(&e.ev, e.est, out, 2) == cases[i].claims);
+    TH_CHECK(out[0].op == C_LOWER_BOUND);
+    TH_CHECK(cases[i].claims == 1 || out[1].op == C_EQUALS);
+    for (int j = 0; j < cases[i].claims; j++)
+      TH_CHECK(out[j].conf == CONF_HEURISTIC);
+    /* With room for one claim, the bound is the one made. */
+    TH_CHECK(rule_riscv64_text_base(&e.ev, e.est, out, 1) == 1);
+    TH_CHECK(out[0].op == C_LOWER_BOUND);
   }
 #endif
 }
@@ -12076,7 +12068,6 @@ int main(void) {
   RUN(test_arm64_page_offset_from_va_bits);
   RUN(test_arm64_page_offset_admits_preflip_base);
   RUN(test_arm64_text_band_union_admits_both_layouts);
-  RUN(test_riscv64_text_floor_from_va_bits);
   RUN(test_riscv64_va_bits_from_cpuinfo);
   RUN(test_x86_64_page_offset_floor_from_va_bits);
   RUN(test_va_bits_pin_chains_to_arm64_page_offset);
@@ -12085,6 +12076,7 @@ int main(void) {
   RUN(test_riscv64_non_efi_phys_base);
   RUN(test_riscv64_text_base_legacy);
   RUN(test_riscv64_text_base_modern);
+  RUN(test_riscv64_text_base_floor);
   RUN(test_riscv64_text_base_confidence);
   RUN(test_riscv64_page_offset_layout);
   RUN(test_riscv64_po_from_vmalloc);

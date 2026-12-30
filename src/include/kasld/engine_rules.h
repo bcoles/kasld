@@ -756,7 +756,6 @@ R(arm32_text_residue);
 R(riscv64_page_offset_layout);
 R(riscv64_va_bits_from_cpuinfo);
 R(riscv64_text_base);
-R(riscv64_text_floor_from_va_bits);
 R(riscv64_non_efi_phys_base);
 R(riscv64_page_offset_from_vmalloc_vmemmap);
 

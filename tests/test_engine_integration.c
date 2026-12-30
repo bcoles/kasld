@@ -1658,12 +1658,12 @@ static void test_full_engine_riscv64_legacy_2gb(void) {
 #endif
 }
 
-/* Every kind of riscv64 kernel there has been, with KASLR reported off, against
- * every combination of the evidence about it. /proc/cpuinfo names a paging mode
- * and never the kind of kernel, and up to v5.16 the mode it names can be one
- * the kernel does not run. So a kernel nothing identifies must keep its real
- * addresses in both windows, and one that is identified must not be taken for
- * another. */
+/* Every kind of riscv64 kernel there has been, with KASLR reported off, not
+ * reported, and on, against every combination of the evidence about it.
+ * /proc/cpuinfo names a paging mode and never the kind of kernel, and up to
+ * v5.16 the mode it names can be one the kernel does not run. So a kernel
+ * nothing identifies must keep its real addresses in both windows, and one that
+ * is identified must not be taken for another. */
 static void test_full_engine_riscv64_kernels_sound(void) {
 #if (defined(__riscv) || defined(__riscv__)) && __riscv_xlen == 64
   const unsigned long link = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
@@ -1719,14 +1719,19 @@ static void test_full_engine_riscv64_kernels_sound(void) {
   const verdict_fn *vrules = engine_verdict_rules(&nv);
 
   for (size_t i = 0; i < sizeof(k) / sizeof(k[0]); i++)
-    for (int seen = 0; seen < 16; seen++)
+    for (int seen = 0; seen < 48; seen++)
       for (int likely = 0; likely < 2; likely++) {
         const int config = seen & 1, meminfo = seen & 2, probe = seen & 4,
                   layout = seen & 8;
-        const unsigned long text = k[i].text ? k[i].text : link;
+        const int off = seen < 16, slid = seen >= 32;
+        if (slid && !k[i].kaslr)
+          continue;
+        const unsigned long text =
+            (k[i].text ? k[i].text : link) + (slid ? 0x1fa00000ul : 0ul);
         struct engine e;
         engine_init(&e);
-        add_scalar(&e, SF_VIRT_KASLR_DISABLED, 1ul);
+        if (off)
+          add_scalar(&e, SF_VIRT_KASLR_DISABLED, 1ul);
         /* What proc_cpuinfo states for the line. */
         add_scalar(&e,
                    k[i].line == 48 ? SF_CPU_VIRT_ADDR_BITS : SF_VIRT_ADDR_BITS,
@@ -1773,10 +1778,11 @@ static void test_full_engine_riscv64_kernels_sound(void) {
                           quantity_admits(Q_VIRT_IMAGE_BASE, vt, text) &&
                           quantity_admits(Q_VA_BITS, va, k[i].bits);
         if (!sound)
-          printf("  %s: config %d meminfo %d probe %d layout %d likely %d: "
-                 "page offset [%#lx, %#lx], text [%#lx, %#lx]\n",
-                 k[i].kernels, config, !!meminfo, !!probe, !!layout, likely,
-                 po_lo(po), po_hi(po), vt->lo, vt->hi);
+          printf("  %s: off %d slid %d config %d meminfo %d probe %d "
+                 "layout %d likely %d: page offset [%#lx, %#lx], "
+                 "text [%#lx, %#lx]\n",
+                 k[i].kernels, off, slid, config, !!meminfo, !!probe, !!layout,
+                 likely, po_lo(po), po_hi(po), vt->lo, vt->hi);
         TH_CHECK(sound);
         /* A true address is never thrown out, and always leaves its floor. */
         if (layout) {
@@ -1793,8 +1799,11 @@ static void test_full_engine_riscv64_kernels_sound(void) {
                           (meminfo && likely) || k[i].line == 57 ||
                           (probe && k[i].bits != 39);
         const int po_exact = po_lo(po) == k[i].po && po_hi(po) == k[i].po;
-        if (newer)
+        if (newer && off)
           TH_CHECK((vt->lo == link && vt->hi == link) == known);
+        /* Otherwise the 1 GiB the slide covers, and not the linear map. */
+        if (newer)
+          TH_CHECK((vt->lo >= (unsigned long)KERNEL_LINK_ADDR) == known);
         if (!newer || k[i].bits != 39)
           TH_CHECK(po_exact == known);
       }

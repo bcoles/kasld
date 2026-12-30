@@ -252,9 +252,9 @@ HEADERS=$ROOT/src/include/kasld
 #                                 For SV48 and SV57 the base follows from the
 #                                 resolved width: each has had one, and it is
 #                                 stated at the width's own confidence
-#   riscv64_text_base             gated on a KASLR-disabled signal, and capped at
-#                                 the PAGE_OFFSET edge that shows which layout the
-#                                 kernel has
+#   riscv64_text_base             the exact value is gated on a KASLR-disabled
+#                                 signal. Every claim is capped at the PAGE_OFFSET
+#                                 edge that shows which layout the kernel has
 #   riscv64_va_bits_from_cpuinfo  read: the mmu line, which older kernels copy from
 #                                 the device tree. Stated only where the
 #                                 PAGE_OFFSET window shows a newer kernel, and
