@@ -438,6 +438,65 @@ static void test_efi_runtime_map(void) {
 #endif
 }
 
+#if defined(__x86_64__) || defined(__amd64__)
+static void stage_efi_entry(int n, unsigned long virt, unsigned long phys) {
+  char path[96], val[32];
+  snprintf(path, sizeof(path), "/sys/firmware/efi/runtime-map/%d/virt_addr", n);
+  snprintf(val, sizeof(val), "0x%lx\n", virt);
+  stage_text(path, val);
+  snprintf(path, sizeof(path), "/sys/firmware/efi/runtime-map/%d/phys_addr", n);
+  snprintf(val, sizeof(val), "0x%lx\n", phys);
+  stage_text(path, val);
+}
+
+/* The dedicated EFI region, [-68 GiB, -4 GiB). Its entries are mapped one below
+ * another, so neighbours share a virt - phys offset exactly as a linear map's
+ * would, and where they end at physical 4 GiB that offset is 1 GiB-aligned as
+ * well. Nothing in the region is the direct map, so nothing is published. */
+static void test_efi_runtime_region_is_not_directmap(void) {
+  /* One RAM entry and a flash device described in two halves, at the addresses
+   * the default path gives them. Both halves are at offset
+   * 0xfffffffe00000000. */
+  th_sysroot_clear();
+  stage_efi_entry(0, 0xfffffffefee00000ul, 0x7e800000ul);
+  stage_efi_entry(1, 0xfffffffeff000000ul, 0xff000000ul);
+  stage_efi_entry(2, 0xfffffffeff800000ul, 0xff800000ul);
+  run_capture(efi_main);
+  TH_CHECK(strstr(cap, "V virt_page_offset") == NULL);
+  TH_CHECK(strstr(cap, "V directmap") == NULL);
+
+  /* The same map under efi=old_map: RAM through a randomized linear map, the
+   * flash halves through ioremap(). The RAM entries carry the base. */
+  th_sysroot_clear();
+  stage_efi_entry(0, 0xffff9a5bbe800000ul, 0x7e800000ul);
+  stage_efi_entry(1, 0xffff9a5bbe980000ul, 0x7e980000ul);
+  stage_efi_entry(2, 0xffffb2c100c00000ul, 0xff000000ul);
+  run_capture(efi_main);
+  TH_CHECK(strstr(cap, "V virt_page_offset") != NULL);
+  TH_CHECK(strstr(cap, "sample=0xffff9a5b40000000") != NULL);
+
+  /* Both flash halves through ioremap(), one after the other, with a single RAM
+   * entry to outvote: they share an offset, but no linear map begins there. */
+  th_sysroot_clear();
+  stage_efi_entry(0, 0xffff9a5bbe800000ul, 0x7e800000ul);
+  stage_efi_entry(1, 0xffffb2c100c00000ul, 0xff000000ul);
+  stage_efi_entry(2, 0xffffb2c101400000ul, 0xff800000ul);
+  run_capture(efi_main);
+  TH_CHECK(strstr(cap, "V virt_page_offset") == NULL);
+
+  /* The region starts at exactly -68 GiB. */
+  th_sysroot_clear();
+  stage_efi_entry(0, 0xffffffef00000000ul, 0x1000ul);
+  run_capture(efi_main);
+  TH_CHECK(strstr(cap, "V directmap") == NULL);
+  th_sysroot_clear();
+  stage_efi_entry(0, 0xffffffeefffff000ul, 0x1000ul);
+  run_capture(efi_main);
+  TH_CHECK(strstr(cap, "V directmap") != NULL);
+  th_sysroot_clear();
+}
+#endif
+
 /* --- EFI boot: either sign is enough, a denied path is not an absent one, and
  * a sign that is seen outweighs one that is denied. ------------------------ */
 static void test_efi_present(void) {
@@ -859,6 +918,9 @@ int main(void) {
   RUN(test_iommu_reserved_regions);
   RUN(test_devicetree_elfcorehdr);
   RUN(test_efi_runtime_map);
+#if defined(__x86_64__) || defined(__amd64__)
+  RUN(test_efi_runtime_region_is_not_directmap);
+#endif
   RUN(test_efi_present);
   RUN(test_nd_region);
   RUN(test_nd_region_size_absent_fallback);
