@@ -11652,7 +11652,7 @@ __attribute__((unused)) static void test_riscv64_text_base_confidence(void) {
 
 /* riscv64_page_offset_layout: what each piece of evidence says about the
  * direct-map base, and with what confidence. */
-static void test_riscv64_page_offset_layout(void) {
+__attribute__((unused)) static void test_riscv64_page_offset_layout(void) {
   struct engine e;
   struct constraint out[8];
 #if defined(__riscv) && __riscv_xlen == 64
