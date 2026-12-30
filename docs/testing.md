@@ -975,7 +975,7 @@ elsewhere, such as a self-built qemu in a non-standard prefix.
 make test-cross        # or: tests/test-cross
 ```
 
-Compiles thirty-nine suites — `test_engine`, `test_engine_integration`,
+Compiles forty suites — `test_engine`, `test_engine_integration`,
 `test_resolve`, `test_estimate`, `test_report`, `test_kasld`, `test_render`,
 `test_addr_parse`, `test_target_model`, `test_proc_kallsyms`,
 `test_sysfs_devicetree_memory`, `test_sysfs_memory_blocks`,
@@ -987,8 +987,8 @@ Compiles thirty-nine suites — `test_engine`, `test_engine_integration`,
 `test_boot_params_e820`, `test_dmesg_free_reserved_area`,
 `test_perf_code_address`, `test_zfs_dbgmsg`, `test_proc_stat_wchan`,
 `test_proc_net_sock_ptr`, `test_proc_timer_list`,
-`test_tracefs_available_filter_addrs`, `test_dmesg_ex_handler_msr` and
-`test_proc_cpuinfo` — with
+`test_tracefs_available_filter_addrs`, `test_dmesg_ex_handler_msr`,
+`test_proc_cpuinfo` and `test_mmap_va_bits` — with
 each cross toolchain and runs them under qemu-user, so arch-gated rule bodies
 (`#if defined(__aarch64__)` …) execute on their own architecture instead of
 compiling to no-ops on the host. The engine tests are pure, syscall-free C, so

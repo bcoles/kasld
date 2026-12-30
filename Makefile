@@ -1165,6 +1165,13 @@ $(TEST_EXMSR_BIN): $(TEST_DIR)/test_dmesg_ex_handler_msr.c $(SRC_DIR)/components
 	$(call ccv,CCLD,$@)
 	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_dmesg_ex_handler_msr.c -o $@
 
+# mmap_*_va_bits: the one component that builds on this architecture is #included
+# (main renamed) with mmap replaced by a simulated address space.
+TEST_MMAPVA_BIN := $(TEST_OBJ_DIR)/test_mmap_va_bits
+$(TEST_MMAPVA_BIN): $(TEST_DIR)/test_mmap_va_bits.c $(wildcard $(SRC_DIR)/components/mmap_*_va_bits.c) $(HDRS) | $(TEST_OBJ_DIR)
+	$(call ccv,CCLD,$@)
+	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_mmap_va_bits.c -o $@
+
 TEST_WCHAN_BIN := $(TEST_OBJ_DIR)/test_proc_stat_wchan
 $(TEST_WCHAN_BIN): $(TEST_DIR)/test_proc_stat_wchan.c $(SRC_DIR)/components/proc_stat_wchan.c $(HDRS) | $(TEST_OBJ_DIR)
 	$(call ccv,CCLD,$@)
@@ -1420,6 +1427,7 @@ TEST_ALL_BINS := $(TEST_BIN) \
   $(TEST_UIO_MAP_BIN) \
   $(TEST_ZFSDBG_BIN) \
   $(TEST_WCHAN_BIN) \
+  $(TEST_MMAPVA_BIN) \
   $(TEST_EXMSR_BIN) \
   $(TEST_FWMEMMAP_BIN) \
   $(TEST_ZONEINFO_BIN) \

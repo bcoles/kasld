@@ -21,9 +21,10 @@
 // and by the whole fixmap/PCI-IO/vmemmap stack on riscv32. Callers that want
 // the linear-map base must apply their architecture's relation themselves.
 //
-// 32-bit only. On 64-bit the two halves of the address space are astronomically
-// far apart, the top page of the address space is not past any boundary, and
-// there is no search worth running.
+// The search is 32-bit only. On 64-bit the two halves of the address space are
+// astronomically far apart and the top page is not past any boundary, but the
+// boundary has only a few possible places, one for each paging mode.
+// kasld_below_task_size() asks about one address, at either width.
 // ---
 // <bcoles@gmail.com>
 
@@ -71,10 +72,9 @@ enum kasld_ts_status {
 /* One probe of a candidate address: 1 below the boundary, 0 at or above it, -1
  * when the answer cannot be trusted. The two functions below are the pure
  * search and gap-detection logic; they take the probe as a callback so the
- * algorithm is exercised on its own — the live probe (kasld__ts_step,
- * mmap-backed, 32-bit only) in production, a synthetic address space in tests.
- * Kept out of the !LP64 gate for that reason: the logic is width-agnostic, only
- * the mmap layer is 32-bit. */
+ * algorithm is exercised on its own — the live probe (kasld__ts_step) in
+ * production, a synthetic address space in tests. Kept out of the !LP64 gate
+ * for that reason: the logic is width-agnostic. */
 typedef int (*kasld_ts_step_fn)(unsigned long addr, unsigned long len);
 
 /* Binary-search the lowest address that will not map, between `lo` (known
@@ -139,8 +139,6 @@ static inline int kasld__ts_nothing_above(kasld_ts_step_fn step,
   }
   return 1;
 }
-
-#if !defined(__LP64__) && !defined(_LP64)
 
 /* The page size the KERNEL is enforcing, which is what decides whether a probe
  * address is aligned. The vocabulary.h constant is 4 KiB; arm32, mips and ppc32
@@ -208,6 +206,41 @@ static inline int kasld__ts_step(unsigned long addr, unsigned long len) {
   return -1;  /* mmap_min_addr, seccomp, something unmodelled */
 }
 
+/* An address the kernel chose itself, which is therefore below TASK_SIZE and
+ * free to map again once released.
+ *
+ * Taking the anchor this way rather than guessing one settles the failure that
+ * no single probe can: RLIMIT_AS and max_map_count refuse at EVERY address, so
+ * a process against either limit reports a boundary wherever it starts looking.
+ * A request the kernel satisfies proves neither is binding. Returns 0 if even
+ * that fails. */
+static inline unsigned long kasld__ts_anchor(unsigned long len) {
+  void *p = mmap(NULL, len, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  unsigned long a;
+  if (p == MAP_FAILED)
+    return 0;
+  a = (unsigned long)p;
+  munmap(p, len);
+  return a;
+}
+
+/* Is `addr`, a page boundary, below TASK_SIZE? 1 if it is, 0 if it is at or
+ * above it, -1 when the answer cannot be trusted.
+ *
+ * A refusal counts only if a page placed by the kernel still maps. RLIMIT_AS
+ * and max_map_count refuse every address with the errno the boundary gives, so
+ * a process against either limit would otherwise appear to have a smaller
+ * address space than it does. */
+static inline int kasld_below_task_size(unsigned long addr) {
+  unsigned long len = kasld__ts_probe_len();
+  int below = kasld__ts_step(addr, len);
+  if (below == 0 && !kasld__ts_anchor(len))
+    return -1;
+  return below;
+}
+
+#if !defined(__LP64__) && !defined(_LP64)
+
 /* One step on a kernel that predates MAP_FIXED_NOREPLACE (< v4.17).
  *
  * There the flag is an unknown bit and mmap ignores it, so the request is a
@@ -260,24 +293,6 @@ static inline int kasld__ts_noreplace_honoured(unsigned long len) {
     return errno == EEXIST;
   munmap(p, len);
   return 0;
-}
-
-/* An address the kernel chose itself, which is therefore below TASK_SIZE and
- * free to map again once released.
- *
- * Taking the anchor this way rather than guessing one settles the failure that
- * no single probe can: RLIMIT_AS and max_map_count refuse at EVERY address, so
- * a process against either limit reports a boundary wherever it starts looking.
- * A request the kernel satisfies proves neither is binding. Returns 0 if even
- * that fails. */
-static inline unsigned long kasld__ts_anchor(unsigned long len) {
-  void *p = mmap(NULL, len, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-  unsigned long a;
-  if (p == MAP_FAILED)
-    return 0;
-  a = (unsigned long)p;
-  munmap(p, len);
-  return a;
 }
 
 /* Sweep the low 32-bit address space in 256 MiB steps, for kernels that do not

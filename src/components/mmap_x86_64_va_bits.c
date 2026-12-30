@@ -14,11 +14,10 @@
 // Q_VA_BITS from it, which unlocks the RANDOMIZE_MEMORY budget bounds on
 // LA57-capable hardware that exposes no direct-map leak.
 //
-// MAP_FIXED_NOREPLACE separates "beyond the user window" (ENOMEM/EINVAL -> the
-// level is 4) from "occupied" (EEXIST -> addressable -> level 5), and never
-// clobbers a live mapping. If the kernel ignores NOREPLACE (pre-v4.17) or
-// returns an unexpected errno (RLIMIT_AS, seccomp) the probe emits nothing
-// rather than guess.
+// A probe that is refused for a reason unrelated to the address says nothing
+// about the paging level, and neither does one on a kernel that ignores
+// NOREPLACE (pre-v4.17). kasld_below_task_size() tells these from the boundary,
+// and the component then emits nothing rather than guess.
 //
 // Leak primitive: none — a paging-level detection via the mmap syscall.
 // Unprivileged, no sysctl gate. x86_64 only.
@@ -32,14 +31,8 @@
 #define _GNU_SOURCE
 #include "include/kasld/api.h"
 #include "include/kasld/cli.h"
-#include <errno.h>
+#include "include/kasld/task_size.h"
 #include <stdio.h>
-#include <sys/mman.h>
-#include <unistd.h>
-
-#ifndef MAP_FIXED_NOREPLACE
-#define MAP_FIXED_NOREPLACE 0x100000
-#endif
 
 KASLD_EXPLAIN(
     "Probes mmap(MAP_FIXED_NOREPLACE) at 1<<48 on x86_64: it maps only when "
@@ -56,29 +49,17 @@ int main(void) {
   if (kasld_skip_live_probe("x86_64 paging-level mmap"))
     return 0;
 
-  long pg = sysconf(_SC_PAGESIZE);
-  unsigned long page = (pg > 0) ? (unsigned long)pg : 0x1000ul;
-
   /* 1<<48 is beyond the 4-level user window and inside the 5-level one. */
-  void *want = (void *)(1UL << 48);
-  unsigned long va_bits = 0;
-
-  void *p = mmap(want, (size_t)page, PROT_NONE,
-                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
-  if (p == want) { /* mapped here -> 5-level active */
-    munmap(p, (size_t)page);
+  unsigned long va_bits;
+  switch (kasld_below_task_size(1UL << 48)) {
+  case 1:
     va_bits = 57;
-  } else if (p != MAP_FAILED) { /* NOREPLACE not honoured -> unreliable */
-    munmap(p, (size_t)page);
-    kasld_info("mmap returned an unrequested address; probe unreliable");
-    return 0;
-  } else if (errno == EEXIST) { /* occupied -> addressable -> 5-level */
-    va_bits = 57;
-  } else if (errno == ENOMEM ||
-             errno == EINVAL) { /* beyond user VAS -> 4-level */
+    break;
+  case 0:
     va_bits = 48;
-  } else {
-    kasld_info("mmap(1<<48): unexpected errno %d; not inferring", errno);
+    break;
+  default:
+    kasld_info("mmap(1<<48) does not show the paging level; not inferring");
     return 0;
   }
 

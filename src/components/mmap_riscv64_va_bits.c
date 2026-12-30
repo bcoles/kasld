@@ -26,8 +26,10 @@
 // Leak primitive: virtual (kernel direct-map base) via the mmap syscall;
 // unprivileged, no sysctl gate. riscv64 only.
 //
-// Caveat: RLIMIT_AS exhaustion also returns ENOMEM. Unlikely at probe time;
-// the same risk mmap_brute_vmsplit accepts.
+// A probe that is refused for a reason unrelated to the address, or a kernel
+// that ignores MAP_FIXED_NOREPLACE, says nothing about the mode.
+// kasld_below_task_size() tells these from the boundary, and the component then
+// emits nothing.
 // ---
 // <bcoles@gmail.com>
 
@@ -38,10 +40,8 @@
 #define _GNU_SOURCE
 #include "include/kasld/api.h"
 #include "include/kasld/cli.h"
-#include <errno.h>
+#include "include/kasld/task_size.h"
 #include <stdio.h>
-#include <sys/mman.h>
-#include <unistd.h>
 
 KASLD_EXPLAIN(
     "Probes mmap(MAP_FIXED) at 1<<38 then 1<<47 on riscv64 to detect "
@@ -56,47 +56,8 @@ KASLD_META("method:inferred\n"
            "discloses:virtual\n"
            "source:live\n");
 
-#define RISCV_TASK_SIZE_SV39 ((void *)(1UL << 38))
-#define RISCV_TASK_SIZE_SV48 ((void *)(1UL << 47))
-#define RISCV_PROBE_LEN 0x1000ul
-
-#ifndef MAP_FIXED_NOREPLACE
-#define MAP_FIXED_NOREPLACE 0x100000
-#endif
-
-/* Is `want` inside this process's address space?
- *
- * MAP_FIXED_NOREPLACE rather than MAP_FIXED: the forcible flag does not decline
- * on a collision, it destroys whatever is mapped there. Both boundaries probed
- * here are legitimate user addresses whenever the active mode is wider than the
- * one being tested (1<<38 is an ordinary address under SV48), so the risk is
- * not hypothetical, merely unlikely. NOREPLACE also answers more precisely:
- * EEXIST means occupied, which is itself proof the address is below TASK_SIZE.
- *
- * The flag is v4.17+ and is ignored as a plain hint before that, which shows up
- * as a mapping at some other address; that is treated as unusable rather than
- * guessed at. RISC-V is not a practical concern there — the port predates the
- * flag by two releases and no real riscv64 system runs a kernel that old — but
- * declining costs nothing and keeps the rule uniform with the other probes. */
-enum probe_r { PROBE_WITHIN, PROBE_BEYOND, PROBE_UNUSABLE };
-
-static enum probe_r probe_boundary(void *want) {
-  void *p = mmap(want, RISCV_PROBE_LEN, PROT_NONE,
-                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
-  if (p == want) {
-    munmap(p, RISCV_PROBE_LEN);
-    return PROBE_WITHIN;
-  }
-  if (p != MAP_FAILED) {
-    munmap(p, RISCV_PROBE_LEN); /* displaced: the flag was not honoured */
-    return PROBE_UNUSABLE;
-  }
-  if (errno == EEXIST)
-    return PROBE_WITHIN;
-  if (errno == ENOMEM)
-    return PROBE_BEYOND;
-  return PROBE_UNUSABLE;
-}
+#define RISCV_TASK_SIZE_SV39 (1UL << 38)
+#define RISCV_TASK_SIZE_SV48 (1UL << 47)
 
 int main(void) {
   if (kasld_skip_live_probe("VA_BITS mmap"))
@@ -104,8 +65,8 @@ int main(void) {
   /* Live mmap boundary probe of the running VA space. */
 
   /* --- probe 1: SV39 boundary (1<<38) --- */
-  switch (probe_boundary(RISCV_TASK_SIZE_SV39)) {
-  case PROBE_BEYOND:
+  switch (kasld_below_task_size(RISCV_TASK_SIZE_SV39)) {
+  case 0:
     kasld_info("mmap(1<<38) rejected: SV39");
     kasld_emit_scalar(SF_VIRT_ADDR_BITS, 39, CONF_INFERRED);
     kasld_found("PAGE_OFFSET: [%#lx, %#lx]", RISCV_SV39_PAGE_OFFSET_MIN,
@@ -114,26 +75,28 @@ int main(void) {
                        RISCV_SV39_PAGE_OFFSET_MIN, RISCV_SV39_PAGE_OFFSET_MAX,
                        NULL, CONF_INFERRED);
     return 0;
-  case PROBE_UNUSABLE:
-    return 0; /* cannot tell; leave the engine its honest window */
-  case PROBE_WITHIN:
+  case 1:
     break;
+  default:
+    kasld_info("mmap(1<<38) does not show the SATP mode; not inferring");
+    return 0;
   }
 
   /* --- probe 2: SV48 boundary (1<<47) --- */
   unsigned long virt_page_offset, va_bits;
-  switch (probe_boundary(RISCV_TASK_SIZE_SV48)) {
-  case PROBE_BEYOND:
+  switch (kasld_below_task_size(RISCV_TASK_SIZE_SV48)) {
+  case 0:
     va_bits = 48;
     virt_page_offset = RISCV_SV48_PAGE_OFFSET;
     kasld_info("mmap(1<<47) rejected: SV48");
     break;
-  case PROBE_WITHIN:
+  case 1:
     va_bits = 57;
     virt_page_offset = RISCV_SV57_PAGE_OFFSET;
     kasld_info("mmap(1<<47) accepted: SV57");
     break;
   default:
+    kasld_info("mmap(1<<47) does not show the SATP mode; not inferring");
     return 0;
   }
   kasld_emit_scalar(SF_VIRT_ADDR_BITS, va_bits, CONF_INFERRED);

@@ -5,8 +5,8 @@
 // boundary is the real top rather than the bottom of a gap. Both take the probe
 // as a callback (kasld_ts_step_fn), so here they run against a SYNTHETIC
 // address space -- no mmap, no kernel, deterministic. The live mmap-backed
-// probe is 32-bit only and exercised by tests/vm boots; these cover the paths a
-// boot cannot reach on a normal kernel (a porous layout, a probe that returns
+// search is 32-bit only and exercised by tests/vm boots; these cover the paths
+// a boot cannot reach on a normal kernel (a porous layout, a probe that returns
 // untrusted mid-search) and pin exact convergence rather than a containing
 // window. Standalone -- task_size.h is header-only, so this links nothing.
 // ---

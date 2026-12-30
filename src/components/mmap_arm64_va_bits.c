@@ -24,13 +24,11 @@
 // width — rather than the direct PAGE_OFFSET — resolves Q_VA_BITS leak-free,
 // which a REGION_PAGE_OFFSET landmark alone does not.
 //
-// MAP_FIXED_NOREPLACE distinguishes "beyond TASK_SIZE" (ENOMEM/EINVAL → probe a
-// smaller boundary) from "occupied" (EEXIST → the address is within TASK_SIZE)
-// and never clobbers a live mapping. If the kernel returns an unrequested
-// address (NOREPLACE not honoured, pre-v4.17) the probe is unreliable and emits
-// nothing rather than guessing. Likewise an unexpected errno (RLIMIT_AS,
-// seccomp) or a VA_BITS below the smallest supported candidate → no emission,
-// leaving the engine's honest window (sound but wide).
+// A probe that is refused for a reason unrelated to the address, or a kernel
+// that ignores MAP_FIXED_NOREPLACE, says nothing about the width.
+// kasld_below_task_size() tells these from the boundary. In either case, or
+// with a VA_BITS below the smallest supported candidate, nothing is emitted and
+// the engine keeps its wide window.
 //
 // Detection via the mmap syscall; unprivileged, no sysctl gate. arm64 only.
 // ---
@@ -43,14 +41,9 @@
 #define _GNU_SOURCE
 #include "include/kasld/api.h"
 #include "include/kasld/cli.h"
-#include <errno.h>
+#include "include/kasld/task_size.h"
 #include <stdio.h>
-#include <sys/mman.h>
 #include <unistd.h>
-
-#ifndef MAP_FIXED_NOREPLACE
-#define MAP_FIXED_NOREPLACE 0x100000
-#endif
 
 KASLD_EXPLAIN(
     "Probes mmap(MAP_FIXED_NOREPLACE) at the 1<<VA_BITS boundaries on arm64 "
@@ -85,28 +78,15 @@ int main(void) {
   unsigned long va_bits = 0;
   for (int i = ncands - 1; i >= 0; i--) {
     unsigned long c = cset[i];
-    void *want = (void *)((1UL << c) - page);
-    void *p = mmap(want, (size_t)page, PROT_NONE,
-                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
-    if (p == want) { /* mapped exactly here -> within TASK_SIZE */
-      munmap(p, (size_t)page);
-      va_bits = c;
-      break;
-    }
-    if (p !=
-        MAP_FAILED) { /* NOREPLACE not honoured (old kernel) -> unreliable */
-      munmap(p, (size_t)page);
-      kasld_info("mmap returned an unrequested address; probe unreliable");
+    int below = kasld_below_task_size((1UL << c) - page);
+    if (below < 0) {
+      kasld_info("mmap(1<<%lu) does not show the width; not inferring", c);
       return 0;
     }
-    if (errno == EEXIST) { /* occupied -> addressable -> within TASK_SIZE */
+    if (below) {
       va_bits = c;
       break;
     }
-    if (errno == ENOMEM || errno == EINVAL)
-      continue; /* beyond this boundary; try a smaller VA_BITS */
-    kasld_info("mmap(1<<%lu): unexpected errno %d; not inferring", c, errno);
-    return 0; /* RLIMIT_AS / seccomp / etc. — don't guess */
   }
 
   if (va_bits == 0) {
