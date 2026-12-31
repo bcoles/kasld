@@ -3374,160 +3374,6 @@ static void test_cmdline_memmap_no_image_size(void) {
 #endif
 }
 
-/* x86_64_efi_phys_seed_zero: when EFI is present AND the cmdline
- * carries a memory-rewriting trigger (mem= / memmap= / hugepages=) AND a PHYS
- * kernel_image observation is in evidence, pin Q_PHYS_IMAGE_BASE to the
- * kernel_image lo. x86_64-only. */
-
-#if defined(__x86_64__)
-/* Helper: build evidence with EFI present + a kernel_image at `base` +
- * optional cmdline triggers, run the rule, return the est. */
-static void seed_zero_setup(struct engine *e, unsigned long base, int with_mem,
-                            int with_memmap, int with_hugepages) {
-  engine_init(e);
-  struct observation efi = mk_scalar(SF_EFI_PRESENT, 1, CONF_PARSED);
-  evidence_add(&e->ev, &efi);
-  /* kernel_image at the image base (aligned to KASLR_PHYS_ALIGN). */
-  struct observation img = mk_obs(KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, base,
-                                  LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
-  evidence_add(&e->ev, &img);
-  if (with_mem) {
-    struct observation m =
-        mk_scalar(SF_PHYS_CMDLINE_MEM, 0x40000000ul, CONF_PARSED);
-    evidence_add(&e->ev, &m);
-  }
-  if (with_memmap) {
-    struct observation mm;
-    memset(&mm, 0, sizeof(mm));
-    mm.value_kind = OBS_ADDRESS;
-    mm.type = KASLD_TYPE_PHYS;
-    mm.region = REGION_CMDLINE_MEMMAP;
-    mm.lo = PHYS_OFFSET + 0x20000000ul;
-    mm.hi = mm.lo + 0xffffful;
-    mm.set_mask = LO_SET | HI_SET;
-    mm.conf = CONF_PARSED;
-    evidence_add(&e->ev, &mm);
-  }
-  if (with_hugepages) {
-    struct observation hp = mk_scalar(SF_CMDLINE_HUGEPAGES, 1, CONF_PARSED);
-    evidence_add(&e->ev, &hp);
-  }
-}
-#endif
-
-__attribute__((unused)) static void test_x86_64_efi_phys_seed_zero_mem(void) {
-#if defined(__x86_64__)
-  unsigned long base =
-      (unsigned long)KERNEL_PHYS_DEFAULT + 0x4000000ul; /* 16+64 MiB */
-  /* Align to KASLR_PHYS_ALIGN (the rule rejects misaligned candidates). */
-  base &= ~((unsigned long)KASLR_PHYS_ALIGN - 1);
-  if (base < (unsigned long)KERNEL_PHYS_DEFAULT)
-    return; /* arch parameters degenerate; skip */
-  struct engine e;
-  seed_zero_setup(&e, base, 1, 0, 0); /* mem= trigger only */
-  const rule_fn rules[] = {rule_x86_64_efi_phys_seed_zero};
-  engine_run(&e, rules, 1);
-  /* Bilateral pin at base. */
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == base);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == base);
-#endif
-}
-
-__attribute__((unused)) static void
-test_x86_64_efi_phys_seed_zero_memmap(void) {
-#if defined(__x86_64__)
-  unsigned long base = (unsigned long)KERNEL_PHYS_DEFAULT + 0x4000000ul;
-  base &= ~((unsigned long)KASLR_PHYS_ALIGN - 1);
-  if (base < (unsigned long)KERNEL_PHYS_DEFAULT)
-    return;
-  struct engine e;
-  seed_zero_setup(&e, base, 0, 1, 0); /* memmap= trigger only */
-  const rule_fn rules[] = {rule_x86_64_efi_phys_seed_zero};
-  engine_run(&e, rules, 1);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == base);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == base);
-#endif
-}
-
-__attribute__((unused)) static void
-test_x86_64_efi_phys_seed_zero_hugepages(void) {
-#if defined(__x86_64__)
-  unsigned long base = (unsigned long)KERNEL_PHYS_DEFAULT + 0x4000000ul;
-  base &= ~((unsigned long)KASLR_PHYS_ALIGN - 1);
-  if (base < (unsigned long)KERNEL_PHYS_DEFAULT)
-    return;
-  struct engine e;
-  seed_zero_setup(&e, base, 0, 0, 1); /* hugepages= trigger only */
-  const rule_fn rules[] = {rule_x86_64_efi_phys_seed_zero};
-  engine_run(&e, rules, 1);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == base);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == base);
-#endif
-}
-
-/* No cmdline trigger → no pin (seed remains random). */
-__attribute__((unused)) static void
-test_x86_64_efi_phys_seed_zero_no_trigger(void) {
-#if defined(__x86_64__)
-  unsigned long base = (unsigned long)KERNEL_PHYS_DEFAULT + 0x4000000ul;
-  base &= ~((unsigned long)KASLR_PHYS_ALIGN - 1);
-  if (base < (unsigned long)KERNEL_PHYS_DEFAULT)
-    return;
-  struct engine e;
-  seed_zero_setup(&e, base, 0, 0, 0); /* EFI + kernel_image, no trigger */
-  const rule_fn rules[] = {rule_x86_64_efi_phys_seed_zero};
-  engine_run(&e, rules, 1);
-  /* Window stays wider than the bilateral pin. */
-  TH_CHECK(!(e.est[Q_PHYS_IMAGE_BASE].lo == base &&
-             e.est[Q_PHYS_IMAGE_BASE].hi == base));
-#endif
-}
-
-/* No EFI → no pin (the trigger only matters via the EFI stub). */
-__attribute__((unused)) static void
-test_x86_64_efi_phys_seed_zero_no_efi(void) {
-#if defined(__x86_64__)
-  struct engine e;
-  engine_init(&e);
-  unsigned long base = (unsigned long)KERNEL_PHYS_DEFAULT + 0x4000000ul;
-  base &= ~((unsigned long)KASLR_PHYS_ALIGN - 1);
-  if (base < (unsigned long)KERNEL_PHYS_DEFAULT)
-    return;
-  /* kernel_image + mem= trigger, but no SF_EFI_PRESENT. */
-  struct observation img = mk_obs(KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, base,
-                                  LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
-  struct observation m =
-      mk_scalar(SF_PHYS_CMDLINE_MEM, 0x40000000ul, CONF_PARSED);
-  evidence_add(&e.ev, &img);
-  evidence_add(&e.ev, &m);
-  const rule_fn rules[] = {rule_x86_64_efi_phys_seed_zero};
-  engine_run(&e, rules, 1);
-  TH_CHECK(!(e.est[Q_PHYS_IMAGE_BASE].lo == base &&
-             e.est[Q_PHYS_IMAGE_BASE].hi == base));
-#endif
-}
-
-/* No kernel_image observation → fallback case (deferred); no pin emitted. */
-__attribute__((unused)) static void
-test_x86_64_efi_phys_seed_zero_no_kernel_image(void) {
-#if defined(__x86_64__)
-  struct engine e;
-  engine_init(&e);
-  struct observation efi = mk_scalar(SF_EFI_PRESENT, 1, CONF_PARSED);
-  struct observation m =
-      mk_scalar(SF_PHYS_CMDLINE_MEM, 0x40000000ul, CONF_PARSED);
-  evidence_add(&e.ev, &efi);
-  evidence_add(&e.ev, &m);
-  const rule_fn rules[] = {rule_x86_64_efi_phys_seed_zero};
-  engine_run(&e, rules, 1);
-  struct estimate top;
-  quantities[Q_PHYS_IMAGE_BASE].init_top(&top);
-  /* No pin: window unchanged. */
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == top.lo);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == top.hi);
-#endif
-}
-
 /* highmem_32bit_bound (coupled 32-bit) + ppc64_firmware_ceiling (ppc64):
  * batch of in-process parity ceilings. Active paths run when cross-built for
  * the relevant arch; inert (no-op) on the x86_64 host. */
@@ -5793,58 +5639,6 @@ static void test_s390_va_bits_from_config_no_config_inert(void) {
   unsigned long v = 0;
   TH_CHECK(
       !estimate_finset_value(&quantities[Q_VA_BITS], &e.est[Q_VA_BITS], &v));
-#endif
-}
-
-/* cmdline_memmap_too_large_phys_pin: cmdline carries 5+ memmap=
- * tokens with offset → SF_CMDLINE_MEMMAP_COUNT > 4 + a PHYS kernel_image
- * observation pins Q_PHYS_IMAGE_BASE bilaterally. */
-
-__attribute__((unused)) static void
-test_cmdline_memmap_too_large_phys_pin(void) {
-#if defined(__x86_64__)
-  unsigned long base = (unsigned long)KERNEL_PHYS_DEFAULT + 0x4000000ul;
-  base &= ~((unsigned long)KASLR_PHYS_ALIGN - 1);
-  if (base < (unsigned long)KERNEL_PHYS_DEFAULT)
-    return;
-  struct engine e;
-  engine_init(&e);
-  /* Trigger: count = 5 (> MAX_MEMMAP_REGIONS = 4). */
-  struct observation cnt = mk_scalar(SF_CMDLINE_MEMMAP_COUNT, 5, CONF_PARSED);
-  evidence_add(&e.ev, &cnt);
-  /* Anchor: PHYS kernel_image observation. */
-  struct observation img = mk_obs(KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, base,
-                                  LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
-  evidence_add(&e.ev, &img);
-
-  const rule_fn rules[] = {rule_cmdline_memmap_too_large_phys_pin};
-  engine_run(&e, rules, 1);
-  /* Bilateral pin. */
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == base);
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == base);
-#endif
-}
-
-/* Count ≤ 4 → no pin (kernel honours the entries; KASLR continues). */
-__attribute__((unused)) static void
-test_cmdline_memmap_too_large_phys_pin_under_threshold(void) {
-#if defined(__x86_64__)
-  unsigned long base = (unsigned long)KERNEL_PHYS_DEFAULT + 0x4000000ul;
-  base &= ~((unsigned long)KASLR_PHYS_ALIGN - 1);
-  if (base < (unsigned long)KERNEL_PHYS_DEFAULT)
-    return;
-  struct engine e;
-  engine_init(&e);
-  struct observation cnt = mk_scalar(SF_CMDLINE_MEMMAP_COUNT, 4, CONF_PARSED);
-  struct observation img = mk_obs(KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, base,
-                                  LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
-  evidence_add(&e.ev, &cnt);
-  evidence_add(&e.ev, &img);
-  const rule_fn rules[] = {rule_cmdline_memmap_too_large_phys_pin};
-  engine_run(&e, rules, 1);
-  /* Window not narrowed to a point. */
-  TH_CHECK(!(e.est[Q_PHYS_IMAGE_BASE].lo == base &&
-             e.est[Q_PHYS_IMAGE_BASE].hi == base));
 #endif
 }
 
@@ -12490,8 +12284,6 @@ int main(void) {
   RUN(test_cmdline_memmap_phys_exclude);
   RUN(test_cmdline_memmap_no_image_size);
 #if defined(__x86_64__)
-  RUN(test_cmdline_memmap_too_large_phys_pin);
-  RUN(test_cmdline_memmap_too_large_phys_pin_under_threshold);
 #endif
 
   BEGIN_CATEGORY("KASLR alignment");
@@ -12581,12 +12373,6 @@ int main(void) {
   BEGIN_CATEGORY("x86_64-specific rules");
   RUN(test_x86_32_vmsplit_ceiling);
 #if defined(__x86_64__)
-  RUN(test_x86_64_efi_phys_seed_zero_mem);
-  RUN(test_x86_64_efi_phys_seed_zero_memmap);
-  RUN(test_x86_64_efi_phys_seed_zero_hugepages);
-  RUN(test_x86_64_efi_phys_seed_zero_no_trigger);
-  RUN(test_x86_64_efi_phys_seed_zero_no_efi);
-  RUN(test_x86_64_efi_phys_seed_zero_no_kernel_image);
 #endif
 #if __SIZEOF_LONG__ >= 8 /* 64-bit-only block (vmalloc/vmemmap + va_bits) */
   RUN(test_x86_64_vmalloc_vmemmap_chain);

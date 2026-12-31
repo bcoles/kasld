@@ -2459,10 +2459,9 @@ enum kasld_scalar_fact {
   /* Consumed by: s390_text_no_random (low-memory upper bound on s390    */
   /* phys text from the boot stub's nokaslr_text_lma path) and the       */
   /* hardening report.                                                   */
-  SF_PHYS_CMDLINE_MEM,  /* `mem=N` cmdline cap on usable RAM (bytes; x86)   */
-  SF_CMDLINE_HUGEPAGES, /* 1 if `hugepages=` on cmdline (x86 EFI)      */
-  SF_CMDLINE_MEMMAP_COUNT, /* count of `memmap=size{@,$,!,#}start` with offset
-                            */
+
+  /* `mem=N` cmdline cap on usable RAM (bytes; x86) */
+  SF_PHYS_CMDLINE_MEM,
   SF_CMDLINE_VMALLOC, /* `vmalloc=N` cmdline size in bytes (s390), or 0     */
                       /* where /proc/cmdline was read and carries no such   */
                       /* token, so the kernel took VMALLOC_DEFAULT_SIZE.    */
@@ -2573,8 +2572,6 @@ static const char *const kasld_scalar_fact_wire_table[SF__COUNT] = {
     [SF_VIRT_KASLR_RANDOMIZATION_FAILED] = "virt_kaslr_randomization_failed",
     [SF_PHYS_KASLR_RANDOMIZATION_FAILED] = "phys_kaslr_randomization_failed",
     [SF_PHYS_CMDLINE_MEM] = "phys_cmdline_mem",
-    [SF_CMDLINE_HUGEPAGES] = "cmdline_hugepages",
-    [SF_CMDLINE_MEMMAP_COUNT] = "cmdline_memmap_count",
     [SF_CMDLINE_VMALLOC] = "cmdline_vmalloc",
     [SF_PHYSICAL_START] = "physical_start",
     [SF_KASAN_ENABLED] = "kasan_enabled",

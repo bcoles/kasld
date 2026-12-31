@@ -173,9 +173,6 @@ HEADERS=$ROOT/src/include/kasld
 #                                 keeps the image clear of one, and nothing says
 #                                 whether it placed this kernel, so it is capped
 #                                 at CONF_HEURISTIC and refines LIKELY only
-#   cmdline_memmap_too_large_phys_pin
-#                                 read: the lowest observed KERNEL_IMAGE phys
-#                                 address, alignment-checked
 #   cmdline_phys_exclude          computed: bases whose image would overlap the
 #                                 bootloader cmdline; same size dependency and cap
 #   directmap_kaslr_disabled_pin  computed: the compile-time defaults for the
@@ -313,8 +310,6 @@ HEADERS=$ROOT/src/include/kasld
 #                                 is what makes the link address the one in use; a
 #                                 learned base is preferred where evidence
 #                                 supplies one
-#   x86_64_efi_phys_seed_zero     read: the observed kernel_image phys address,
-#                                 alignment-checked, on a corroborated zero seed
 #   x86_64_la57_from_directmap    computed: the paging level from a directmap
 #                                 address's top bits. The L5 vmalloc region alone
 #                                 keeps every L5 directmap address below the L4
@@ -337,7 +332,6 @@ arm64_va_bits_from_vmemmap
 boot_params_kaslr_align
 kaslr_align_from_phys_base
 cmdline_memmap_phys_exclude
-cmdline_memmap_too_large_phys_pin
 cmdline_phys_exclude
 directmap_kaslr_disabled_pin
 initrd_phys_exclude
@@ -362,7 +356,6 @@ s390_va_bits_from_config
 s390_text_segment_mod
 text_pin_from_observation
 virt_kaslr_disabled_pin
-x86_64_efi_phys_seed_zero
 x86_64_la57_from_directmap
 "
 

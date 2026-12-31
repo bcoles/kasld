@@ -61,8 +61,6 @@ static const rule_fn k_rules[] = {
     rule_cmdline_mem_phys_ceiling,
     rule_cmdline_mem_virt_ceiling,
     rule_cmdline_memmap_phys_exclude,
-    rule_cmdline_memmap_too_large_phys_pin,
-    rule_x86_64_efi_phys_seed_zero,
 
     /* KASLR alignment */
     rule_kaslr_align_arch_default,

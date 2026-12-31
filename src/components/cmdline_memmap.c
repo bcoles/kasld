@@ -108,7 +108,6 @@ int main(void) {
   const char *key = "memmap=";
   size_t klen = sizeof("memmap=") - 1;
   int emitted_avoid = 0;
-  unsigned long with_offset = 0; /* counts ALL `@$!#` separators */
   const char *p = buf;
   while ((p = strstr(p, key)) != NULL) {
     /* Word-boundary check (mirrors the kernel's parsers). */
@@ -122,28 +121,19 @@ int main(void) {
       unsigned long lo = 0, hi = 0;
       char sep = 0;
       int is_avoid = 0;
-      if (parse_one_memmap(entry, &lo, &hi, &sep, &is_avoid)) {
-        with_offset++;
-        if (is_avoid) {
-          char name[16];
-          snprintf(name, sizeof(name), "memmap%c", sep);
-          kasld_found("cmdline %s -> [%#lx, %#lx]", name, lo, hi);
-          kasld_result_range(KASLD_TYPE_PHYS, REGION_CMDLINE_MEMMAP, lo, hi,
-                             name, CONF_PARSED);
-          emitted_avoid++;
-        }
+      if (parse_one_memmap(entry, &lo, &hi, &sep, &is_avoid) && is_avoid) {
+        char name[16];
+        snprintf(name, sizeof(name), "memmap%c", sep);
+        kasld_found("cmdline %s -> [%#lx, %#lx]", name, lo, hi);
+        kasld_result_range(KASLD_TYPE_PHYS, REGION_CMDLINE_MEMMAP, lo, hi, name,
+                           CONF_PARSED);
+        emitted_avoid++;
       }
       entry += strcspn(entry, ", \t\n");
       entry = *entry == ',' ? entry + 1 : NULL;
     }
   }
-  /* Emit the count scalar when any with-offset memmap= was seen — the
-   * cmdline_memmap_too_large_phys_pin rule consumes it and fires on
-   * count > 4. Skipping the emission when zero keeps the no-signal-on-clean-
-   * cmdline path quiet. */
-  if (with_offset > 0)
-    kasld_emit_scalar(SF_CMDLINE_MEMMAP_COUNT, with_offset, CONF_PARSED);
-  if (emitted_avoid == 0 && with_offset == 0)
+  if (emitted_avoid == 0)
     kasld_err("no avoidance `memmap=` reservations on cmdline");
   return 0;
 }

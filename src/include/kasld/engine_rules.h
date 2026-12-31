@@ -714,7 +714,7 @@ R(page_offset_from_config);
 R(directmap_page_offset_bounds);
 R(randomize_memory_page_offset);
 
-/* Cmdline rules (mem= / memmap= / initrd / efi-seed) */
+/* Cmdline rules (mem= / memmap= / initrd) */
 R(initrd_phys_exclude);
 R(phys_reservation_exclude);
 R(ram_map_phys_exclude);
@@ -723,8 +723,6 @@ R(cmdline_phys_exclude);
 R(cmdline_mem_phys_ceiling);
 R(cmdline_mem_virt_ceiling);
 R(cmdline_memmap_phys_exclude);
-R(cmdline_memmap_too_large_phys_pin);
-R(x86_64_efi_phys_seed_zero);
 
 /* KASLR alignment */
 R(kaslr_align_arch_default);
