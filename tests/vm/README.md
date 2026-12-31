@@ -153,11 +153,23 @@ kernel the base comes from inference, not the symbol table.
 | `nokaslr`     | `nokaslr` on the cmdline | the KASLR-disabled pin |
 | `no5lvl`      | `no5lvl` on the cmdline (x86_64, riscv64) | the kernel's fallback paging level when 5-level is disabled |
 | `no4lvl`      | `no4lvl` on the cmdline (riscv64) | a third paging level from one image — a distinct `PAGE_OFFSET` |
-| `la57`        | `-cpu max` under `-accel tcg` (x86_64) | 5-level paging emulated where the host lacks `la57`; the only mode that varies QEMU, not the cmdline — slow (TCG) |
+| `la57`        | `-cpu max` under `-accel tcg` (x86_64) | 5-level paging emulated where the host lacks `la57`; varies QEMU, not the cmdline — slow (TCG) |
+| `uefi`        | UEFI firmware (x86_64, i686, aarch64, armv7, riscv64) | the EFI stub placing the image, where every other mode has QEMU load the kernel; varies QEMU, not the cmdline |
 
 `no5lvl`/`no4lvl`/`la57` resolve a different `PAGE_OFFSET` from the *same* kernel
 image by changing the paging level, so one build exercises several linear-map
 bases. `la57` forces TCG because KVM cannot expose a CPU feature the host lacks.
+
+`uefi` boots the same kernel image the way a machine with UEFI firmware does. The
+two paths differ in what places the image and in what they record about it, so a
+component can be right on one and wrong on the other. On `aarch64` and `riscv64`
+it is the only mode that randomizes the physical base. `loongarch64` boots
+through UEFI in every mode, and the remaining architectures have no UEFI kernel;
+both are skipped, as is a cell whose firmware is not found. The firmware is edk2
+under the names QEMU gives it (`edk2-<arch>-code.fd` and its `-vars.fd`), looked
+for next to the qemu binary (`pc-bios/`), then in `/usr/share/qemu`, then where
+distributions put their own builds. `UEFI_DIR` names one directory to use
+instead.
 
 ## Architectures
 
@@ -281,6 +293,9 @@ The mainline cells are built on request, never part of the default gap set.
   here.
 - `loongarch64` boots via UEFI; the firmware is auto-discovered next to the qemu
   binary or set via `LOONGARCH_BIOS`.
+- `riscv64` in `uefi` mode boots with ACPI off, so the firmware passes on the
+  device tree, and with `/chosen/boot-hartid` spliced into that tree the way the
+  seed below is. The EFI stub before v5.19 needs it and edk2 does not add it.
 - riscv text KASLR needs both a kernel built with `RANDOMIZE_BASE` and a
   boot-supplied seed, and `qemu -M virt` provides neither by default (its DTB
   carries only `rng-seed`, not `kaslr-seed`, and the cells run without `-cpu max`
@@ -290,7 +305,7 @@ The mainline cells are built on request, never part of the default gap set.
   required), so the base is randomized like the other 64-bit arches. This is
   gated on the staged `.config` having `CONFIG_RANDOMIZE_BASE=y`, so the Alpine
   `riscv64` kernel (not built with it) and 5.15 (predates riscv KASLR, added in
-  5.18) stay seedless — KASLR off, the disabled-base pin, still a soundness point.
+  6.6) stay seedless — KASLR off, the disabled-base pin, still a soundness point.
   Other seedless arches (`ppc64le` on `-M pseries`, etc.) likewise land on the
   disabled-base pin.
 - `riscv32` needs 32-bit OpenSBI, which most qemu builds do not bundle (only the

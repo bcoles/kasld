@@ -267,7 +267,7 @@ build_one() {
   # its RELOCATABLE prerequisite) so the mainline riscv64 cells exercise the
   # randomized layout, matching the KASLR-on posture of the other 64-bit arches.
   # riscv KASLR needs a boot-supplied seed (DT /chosen/kaslr-seed or the Zkr CSR),
-  # which tests/vm/run injects. Harmless on trees predating riscv KASLR (5.18-):
+  # which tests/vm/run injects. Harmless on trees predating riscv KASLR (v6.6):
   # the symbols do not exist there, so olddefconfig simply drops the request.
   case "$base" in
   riscv64)

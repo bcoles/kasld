@@ -27,7 +27,8 @@
 #   tests/vm/run <arch> <mode>   # mode: default | kptr-hidden | perf-open |
 #                                #       dmesg-open | bpf-open |
 #                                #       tracefs-open | hardened |
-#                                #       nokaslr | no5lvl | no4lvl | la57
+#                                #       nokaslr | no5lvl | no4lvl | la57 |
+#                                #       uefi
 #   tests/vm/run all <mode>      # every arch in a given mode
 #   tests/vm/run table           # render the results matrix (markdown) from the
 #                                # boot LEDGER, followed by the speculative-
@@ -76,15 +77,20 @@
 #               linear-map base other than the one the cell boots by default.
 #   no4lvl      boot with `no4lvl` — riscv64 drops to SV39, its third paging
 #               mode and a third PAGE_OFFSET.
-#   la57        x86_64 only, and the one mode that changes QEMU rather than the
-#               kernel command line: forces TCG so `-cpu max` can expose la57.
+#   la57        x86_64 only, and changes QEMU rather than the kernel command
+#               line: forces TCG so `-cpu max` can expose la57.
 #               Under KVM the guest only gets features the HOST has, and a host
 #               without la57 pins the guest to 4-level paging however the kernel
 #               is configured — so this is the only way to reach x86_64's
 #               5-level layout on such a host. Slow: TCG, not KVM.
+#   uefi        changes QEMU too: boots through UEFI firmware, so the kernel's
+#               EFI stub places the image. In every other mode QEMU loads the
+#               kernel itself. For x86_64, i686, aarch64, armv7 and riscv64;
+#               loongarch64 boots through UEFI in every mode, and the rest have
+#               no UEFI kernel. Skipped where no firmware is found.
 #
-# The last two are kernel parameters, not init tokens: the paging mode is
-# chosen at boot, so it needs no separate cell the way a VMSPLIT does. Every
+# `no5lvl` and `no4lvl` are kernel parameters, not init tokens: the paging mode
+# is chosen at boot, so it needs no separate cell the way a VMSPLIT does. Every
 # other architecture ignores them and boots exactly as `default`.
 #
 # Env overrides:
@@ -93,6 +99,8 @@
 #   ALPINE_MIRROR   mirror base URL
 #   BUILD_DIR       kasld build root (default: ./build)
 #   LOONGARCH_BIOS  path to edk2 loongarch firmware (loongarch64 needs UEFI)
+#   UEFI_DIR        directory holding the `uefi` mode's firmware under the names
+#                   QEMU gives it: edk2-<arch>-code.fd and its -vars.fd
 #   TIMEOUT         per-boot timeout seconds (default: 600)
 #   JOBS            cells booted at once for `all` (default: online CPUs minus
 #                   one, capped at 4; 1 is a sequential sweep). One named cell is
@@ -1286,6 +1294,38 @@ arm_be32_binary() {
   [ $((0x$_fl & 0x00800000)) -eq 0 ]
 }
 
+# Find UEFI firmware for an architecture: the code image, and the variable store
+# built with it. Sets fw_code and fw_vars, or returns 1. QEMU ships one store for
+# both x86 widths and one for both arm widths.
+find_uefi() { # arch qemu
+  case $1 in
+  x86_64) _fu_code=x86_64 _fu_vars=i386 ;;
+  i686) _fu_code=i386 _fu_vars=i386 ;;
+  aarch64) _fu_code=aarch64 _fu_vars=arm ;;
+  armv7) _fu_code=arm _fu_vars=arm ;;
+  riscv64) _fu_code=riscv _fu_vars=riscv ;;
+  *) return 1 ;;
+  esac
+  for _fu_dir in ${UEFI_DIR:-"$(dirname "$2")/pc-bios" /usr/share/qemu}; do
+    fw_code=$_fu_dir/edk2-$_fu_code-code.fd fw_vars=$_fu_dir/edk2-$_fu_vars-vars.fd
+    [ -f "$fw_code" ] && [ -f "$fw_vars" ] && return 0
+  done
+  [ -z "${UEFI_DIR:-}" ] || return 1
+  # Where distributions put their own builds.
+  while read -r _fu_arch fw_code fw_vars; do
+    [ "$_fu_arch" = "$1" ] && [ -f "$fw_code" ] && [ -f "$fw_vars" ] && return 0
+  done <<EOF
+x86_64 /usr/share/OVMF/OVMF_CODE_4M.fd /usr/share/OVMF/OVMF_VARS_4M.fd
+x86_64 /usr/share/OVMF/OVMF_CODE.fd /usr/share/OVMF/OVMF_VARS.fd
+x86_64 /usr/share/edk2/x64/OVMF_CODE.4m.fd /usr/share/edk2/x64/OVMF_VARS.4m.fd
+x86_64 /usr/share/edk2/ovmf/OVMF_CODE.fd /usr/share/edk2/ovmf/OVMF_VARS.fd
+aarch64 /usr/share/AAVMF/AAVMF_CODE.fd /usr/share/AAVMF/AAVMF_VARS.fd
+armv7 /usr/share/AAVMF/AAVMF32_CODE.fd /usr/share/AAVMF/AAVMF32_VARS.fd
+riscv64 /usr/share/qemu-efi-riscv64/RISCV_VIRT_CODE.fd /usr/share/qemu-efi-riscv64/RISCV_VIRT_VARS.fd
+EOF
+  return 1
+}
+
 # Stage the cell's initramfs: the tree the guest boots into, and the image made
 # from it. Reads the caller's $work / $bdir / $name, as the rest of run_one does.
 stage_image() {
@@ -1447,27 +1487,36 @@ EOF
   # randomized. QEMU still applies its own bootargs/initrd fixups over a supplied
   # -dtb, so the cmdline and initramfs are unaffected. dtc is required; without it
   # the seed is skipped and the kernel boots unrandomized (still sound, KASLR-off).
+  # A UEFI boot needs no seed, since the EFI stub asks the firmware for randomness.
+  # It needs the boot hart's ID there: the stub before v5.19 reads it from nowhere
+  # else, and edk2 leaves it to the loader.
   dtb=""
+  chosen=""
   cfg="$CACHE/kbuild-$name/.config"
-  if [ "${name%%-*}" = riscv64 ] && [ -f "$cfg" ] &&
-     grep -q '^CONFIG_RANDOMIZE_BASE=y' "$cfg"; then
+  if [ "${name%%-*}" = riscv64 ]; then
+    if [ "$mode" = uefi ]; then
+      chosen="boot-hartid = <0>;"
+    elif [ -f "$cfg" ] && grep -q '^CONFIG_RANDOMIZE_BASE=y' "$cfg"; then
+      _hi=$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')
+      _lo=$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')
+      chosen="kaslr-seed = <0x$_hi 0x$_lo>;"
+    fi
+  fi
+  if [ -n "$chosen" ]; then
     if command -v dtc >/dev/null 2>&1; then
-      _raw="$work/qemu.dtb"; _seeded="$work/kaslr-seed.dtb"
+      _raw="$work/qemu.dtb"; _seeded="$work/chosen.dtb"
       rm -f "$_raw" "$_seeded"
       # shellcheck disable=SC2086
       $qemu $machine -smp 1 -m "$mem" $bios -machine dumpdtb="$_raw" -nographic \
         >/dev/null 2>&1
       if [ -f "$_raw" ]; then
-        _hi=$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')
-        _lo=$(od -An -N4 -tx4 /dev/urandom | tr -d ' ')
         dtc -I dtb -O dts "$_raw" 2>/dev/null |
-          awk -v s="0x$_hi 0x$_lo" \
-            '/chosen \{/{print; print "\t\tkaslr-seed = <" s ">;"; next} {print}' |
+          awk -v s="$chosen" '/chosen \{/{print; print "\t\t" s; next} {print}' |
           dtc -I dts -O dtb -o "$_seeded" 2>/dev/null
         [ -f "$_seeded" ] && dtb="-dtb $_seeded"
       fi
     else
-      echo "  !! dtc not found — riscv64 kaslr-seed skipped (boots unrandomized)" >&2
+      echo "  !! dtc not found — riscv64 device tree left as it is (no $chosen)" >&2
     fi
   fi
 
@@ -1484,6 +1533,23 @@ EOF
     no5lvl)      append="$append no5lvl" ;;
     no4lvl)      append="$append no4lvl" ;;
     la57)        accel="-accel tcg" ;;
+    uefi)
+      case "${name%%-*}" in
+        x86_64 | i686 | aarch64 | armv7 | riscv64) ;;
+        loongarch64) echo "  SKIP  $name boots through UEFI in every mode"; return 3 ;;
+        *) echo "  SKIP  ${name%%-*} has no UEFI kernel"; return 3 ;;
+      esac
+      find_uefi "${name%%-*}" "$qemu" || { echo "  SKIP  no UEFI firmware for ${name%%-*} (set UEFI_DIR)"; return 3; }
+      # The firmware writes to its variable store. The writes go to a temporary
+      # overlay, so every boot starts from the same state. The device is where a
+      # virtual machine's firmware gets the random numbers the EFI stub asks for.
+      bios="-drive if=pflash,format=raw,unit=0,readonly=on,file=$fw_code"
+      bios="$bios -drive if=pflash,format=raw,unit=1,snapshot=on,file=$fw_vars"
+      bios="$bios -device virtio-rng-pci"
+      # RISC-V machines are described by a device tree, which this firmware passes
+      # on only with ACPI off.
+      [ "${name%%-*}" != riscv64 ] || bios="$bios -machine acpi=off"
+      ;;
     capture)     append="$append capture" ;;
     *) echo "  unknown mode: $mode"; return 2 ;;
   esac
@@ -1957,7 +2023,7 @@ EOF
     arch_disp=${a%%-*}
     variant=$(printf '%s' "$a" | cut -d- -f4-)
     for scen in default kptr-hidden perf-open dmesg-open bpf-open hardened tracefs-open nokaslr \
-      no5lvl no4lvl la57; do
+      no5lvl no4lvl la57 uefi; do
       line=$(printf '%s\n' "$agg" | awk -F'\t' -v c="$a" -v p="$scen" '$1==c && $2==p {print; exit}')
       [ -n "$line" ] || continue
       # Which scenarios earn a row. All of them are gate-checked above; this
@@ -1975,6 +2041,7 @@ EOF
       no5lvl) case "$arch_disp" in x86_64 | riscv64) ;; *) continue ;; esac ;;
       no4lvl) [ "$arch_disp" = riscv64 ] || continue ;;
       la57) [ "$arch_disp" = x86_64 ] || continue ;;
+      uefi) case "$arch_disp" in x86_64 | i686 | aarch64 | armv7 | riscv64) ;; *) continue ;; esac ;;
       esac
       shown_boots="${shown_boots}$(printf '%s' "$line" | cut -f8)${nl}"
       rel=$(printf '%s' "$line" | cut -f3)
@@ -2406,7 +2473,7 @@ arches=$(echo "$TABLE" | awk -F'|' 'NF>1{gsub(/ /,"",$1); print $1}' |
 cmd_summary() {
   _sm=$(mktemp) || return 1
   cmd_table >"$_sm" || { rm -f "$_sm"; return 1; }
-  awk -F'|' -v scens="default kptr-hidden perf-open dmesg-open bpf-open hardened tracefs-open nokaslr no5lvl no4lvl la57" '
+  awk -F'|' -v scens="default kptr-hidden perf-open dmesg-open bpf-open hardened tracefs-open nokaslr no5lvl no4lvl la57 uefi" '
     BEGIN { n = split(scens, a, " "); for (i = 1; i <= n; i++) ok[a[i]] = 1
       print "| arch | release | source | KASLR | default (virt / phys) | perf-open (virt / phys) |"
       print "|------|---------|--------|-------|-----------------------|-------------------------|" }
@@ -2446,7 +2513,7 @@ matrix_rows() { # markdown-file -> key<TAB>virt<TAB>phys
   # overwrites the real rows under identical keys. The two headers differ --
   # this one names KASLR, that one names `guaranteed` -- so the opening is what
   # distinguishes them, not the rows.
-  awk -F'|' -v scens="default kptr-hidden perf-open dmesg-open bpf-open hardened tracefs-open nokaslr no5lvl no4lvl la57" '
+  awk -F'|' -v scens="default kptr-hidden perf-open dmesg-open bpf-open hardened tracefs-open nokaslr no5lvl no4lvl la57 uefi" '
     BEGIN { n = split(scens, a, " "); for (i = 1; i <= n; i++) ok[a[i]] = 1 }
     /^\| arch \| release \| source \| scenario \| KASLR \|/ { inmx = 1; next }
     /^Every cell was booted/ { inmx = 0 }
@@ -2512,7 +2579,7 @@ cmd_table_diff() { # published-document
 # append a command-line token only x86_64 and riscv64 parse, and `la57` changes
 # only the accelerator, so on any other cell they boot exactly as `default`
 # would and record it under a profile naming a configuration the guest never
-# had.
+# had. `uefi` is narrowed to the architectures it applies to.
 #
 # SWEEP stamps both passes, so a pair deepened in pass 2 carries its pass-1
 # boots too and the matrix spans all of them.
@@ -2530,6 +2597,8 @@ cmd_sweep() {
   _sel=${1:-all}
   _x86=$(printf '%s\n' "$arches" | grep '^x86_64-' | tr '\n' ' ')
   _rv=$(printf '%s\n' "$arches" | grep '^riscv64-' | tr '\n' ' ')
+  _efi=$(printf '%s\n' "$arches" |
+    grep -E '^(x86_64|i686|aarch64|armv7|riscv64)-' | tr '\n' ' ')
   echo "[*] sweep $_sw: pass 1 at $_probe boots, pass 2 at $_deep where boots disagree"
 
   for _m in default kptr-hidden perf-open dmesg-open bpf-open hardened \
@@ -2540,6 +2609,7 @@ cmd_sweep() {
     sweep_pass "$_x86 $_rv" no5lvl "$_probe" "$_sw" || return 1
     sweep_pass "$_rv" no4lvl "$_probe" "$_sw" || return 1
     sweep_pass "$_x86" la57 "$_probe" "$_sw" || return 1
+    sweep_pass "$_efi" uefi "$_probe" "$_sw" || return 1
   fi
 
   # A pair whose boots disagree on either axis. Read from the ledger rather than
@@ -2556,7 +2626,7 @@ cmd_sweep() {
   [ "$_n" -gt 0 ] || return 0
 
   for _m in default kptr-hidden perf-open dmesg-open bpf-open hardened \
-    tracefs-open nokaslr no5lvl no4lvl la57; do
+    tracefs-open nokaslr no5lvl no4lvl la57 uefi; do
     _cells=$(printf '%s\n' "$_vary" | awk -F'\t' -v m="$_m" '$2 == m { printf "%s ", $1 }')
     sweep_pass "$_cells" "$_m" "$_deep" "$_sw" || return 1
   done
