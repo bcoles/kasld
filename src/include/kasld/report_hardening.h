@@ -15,6 +15,8 @@
 #define KASLD_REPORT_HARDENING_H
 
 #include "environment.h"
+#include "meta.h"
+#include "origin_set.h"
 #include "report.h"
 
 /* An axis whose candidate set the engine could not count. A window with no
@@ -57,15 +59,19 @@ typedef void (*kasld_posture_projector)(const char *const *exclude,
  * them: what an exemption or a bypass of dmesg_restrict went through. */
 #define HR_DMESG_FALLBACK_PATH "/var/log/dmesg"
 
-#define HR_NAME_MAX 64
 /* A row for each setting in the assessment's table, one for the syscall filter
  * and one for the mandatory access control policy. */
 #define HR_GATES_MAX 7
-#define HR_VULNS_MAX 16
-#define HR_SURFACE_MAX 64
-#define HR_HW_MAX 64
-#define HR_NOMIT_MAX 128
-#define HR_SUGG_MAX 8
+/* At most one suggestion for each of those rows. */
+#define HR_SUGG_MAX HR_GATES_MAX
+
+/* Every list of components below holds a component at most once, and a run
+ * holds at most MAX_COMPONENTS of them. A list of that size therefore has room
+ * for all of them, and its count is the full count.
+ *
+ * The compile-time surface holds a row for each config option a component
+ * declares, and META_MAX_ENTRIES bounds what one can declare. */
+#define HR_SURFACE_MAX (MAX_COMPONENTS * META_MAX_ENTRIES)
 
 /* What a gate's exemption was owed to: a privilege the account holds that the
  * gate's own check accepts, rather than the gate having been got around. */
@@ -81,13 +87,13 @@ struct hr_gate {
   const char *surface; /* enforcement lever: "sysctl" / "boot_param" /
                         * "seccomp" — routes a report to the owning team */
   int value, threshold, active;
-  int gated, blocked, bypassed, fallback; /* full counts (names may be fewer) */
-  const char *gated_names[HR_NAME_MAX];
-  int n_gated_names;
-  const char *blocked_names[HR_NAME_MAX];
-  int n_blocked_names;
-  const char *bypassed_names[HR_NAME_MAX];
-  int n_bypassed_names;
+  const char *gated_names[MAX_COMPONENTS];
+  int gated;
+  const char *blocked_names[MAX_COMPONENTS];
+  int blocked;
+  const char *bypassed_names[MAX_COMPONENTS];
+  int bypassed;
+  int fallback; /* of `bypassed`, those declaring a fallback source */
   /* Succeeded through a privilege this account holds that the gate does not
    * restrict -- a capability the gate's check accepts, or, for dmesg_restrict,
    * a group the log copies grant read to -- so neither blocked nor a way around
@@ -98,9 +104,8 @@ struct hr_gate {
    * names what was read where the gate has a source worth naming, `exempt_cap`
    * the capability, `exempt_gid` the groups. Each gate carries its own because
    * a vantage can be exempt from several through different privileges. */
+  const char *exempt_names[MAX_COMPONENTS];
   int exempt;
-  const char *exempt_names[HR_NAME_MAX];
-  int n_exempt_names;
   enum hr_exempt_kind exempt_kind;
   const char *exempt_cap;
   const char *exempt_source;
@@ -109,7 +114,7 @@ struct hr_gate {
   /* Components enabling this gate would actually SILENCE: succeeded and gated
    * with no fallback source (a fallback-bypassing leak survives the sysctl).
    * The exclude set for the counterfactual posture projection. */
-  const char *silenced_names[HR_NAME_MAX];
+  const char *silenced_names[MAX_COMPONENTS];
   int n_silenced;
 };
 
@@ -226,21 +231,19 @@ struct hardening_report {
    * found nothing, or a control was confirmed to stop it -- the only subset
    * the "likely patched or blocked" line covers. `vuln_na`: an absent
    * prerequisite, a denial, a crash, a timeout, or an inconclusive run, which
-   * say nothing either way. The three sum to `vuln_total`. `vuln_succeeded` is
-   * the uncapped tally; `vulns[]` holds the first HR_VULNS_MAX for display, so
-   * do not compute counts from the array length. */
+   * say nothing either way. The three sum to `vuln_total`. */
   int vuln_total;
-  struct hr_vuln vulns[HR_VULNS_MAX]; /* succeeded (possibly unpatched) */
-  int n_vulns;                        /* entries in vulns[], capped */
-  int vuln_succeeded, vuln_quiet, vuln_na;
+  struct hr_vuln vulns[MAX_COMPONENTS]; /* succeeded (possibly unpatched) */
+  int vuln_succeeded;                   /* entries in vulns[] */
+  int vuln_quiet, vuln_na;
 
   struct hr_surface surface[HR_SURFACE_MAX];
   int n_surface;
 
-  struct hr_hw hw[HR_HW_MAX]; /* side-channels */
+  struct hr_hw hw[MAX_COMPONENTS]; /* side-channels */
   int n_hw, hw_succeeded;
 
-  struct hr_nomit nomit[HR_NOMIT_MAX];
+  struct hr_nomit nomit[MAX_COMPONENTS];
   int n_nomit;
 
   /* Controls a component positively observed to defeat it at runtime (a
@@ -253,7 +256,7 @@ struct hardening_report {
     const char *component;
     const char *gate;
     const char *message;
-  } confirmed[HR_NAME_MAX];
+  } confirmed[MAX_COMPONENTS];
   int n_confirmed;
 
   /* Kernel-text function ordering, as the report's facts state it.

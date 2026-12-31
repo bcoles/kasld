@@ -784,7 +784,7 @@
           ],
           "properties": {
             "total": {
-              "description": "Vulnerability-based components that ran. The three counts partition it, so the succeeded tally is total - likely_patched - did_not_apply; possibly_unpatched is capped for display and its length is not that tally.",
+              "description": "Vulnerability-based components that ran. likely_patched, did_not_apply and the number of entries in possibly_unpatched add up to it.",
               "type": "integer"
             },
             "likely_patched": {

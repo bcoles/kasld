@@ -570,7 +570,7 @@ void render_hardening_text(const struct kasld_report *rep,
              style_color(st, C_RESET));
       if (blocked > 0 && blocked <= 5) {
         printf("blocked ");
-        for (int n = 0; n < hg->n_blocked_names; n++) {
+        for (int n = 0; n < hg->blocked; n++) {
           if (n > 0)
             printf(", ");
           printf("%s", hg->blocked_names[n]);
@@ -600,8 +600,8 @@ void render_hardening_text(const struct kasld_report *rep,
       printf("  %-34s = %-4d %s%s%s  permissive - ", hg->display, hg->value,
              style_color(st, C_YELLOW), STYLE_FAIL(st),
              style_color(st, C_RESET));
-      if (hg->n_bypassed_names > 0 && bypassed <= 5) {
-        for (int n = 0; n < hg->n_bypassed_names; n++) {
+      if (bypassed <= 5) {
+        for (int n = 0; n < hg->bypassed; n++) {
           if (n > 0)
             printf(", ");
           printf("%s", hg->bypassed_names[n]);
@@ -744,7 +744,7 @@ void render_hardening_text(const struct kasld_report *rep,
       printf("  %s%d component%s succeeded%s - kernel may lack fixes for:\n",
              style_color(st, C_YELLOW), hr->vuln_succeeded,
              hr->vuln_succeeded == 1 ? "" : "s", style_color(st, C_RESET));
-      for (int i = 0; i < hr->n_vulns; i++) {
+      for (int i = 0; i < hr->vuln_succeeded; i++) {
         printf("    %s", hr->vulns[i].name);
         if (hr->vulns[i].cve)
           printf(" (%s", hr->vulns[i].cve);
@@ -755,8 +755,6 @@ void render_hardening_text(const struct kasld_report *rep,
           printf(")");
         printf("\n");
       }
-      if (hr->vuln_succeeded > hr->n_vulns)
-        printf("    (%d more not listed)\n", hr->vuln_succeeded - hr->n_vulns);
     }
   }
 
@@ -775,7 +773,7 @@ void render_hardening_text(const struct kasld_report *rep,
      * all -- in the virtual bucket and told the operator it leaked virtual
      * addresses. A kind nothing states is now its own group, named as unstated
      * rather than folded into one of the others. */
-    const char *kinds[HR_SURFACE_MAX];
+    const char *kinds[MAX_COMPONENTS]; /* a component discloses one kind */
     int nkinds = 0, any_phys = 0;
     for (int i = 0; i < hr->n_surface; i++) {
       const char *d = hr->surface[i].discloses;
@@ -785,7 +783,7 @@ void render_hardening_text(const struct kasld_report *rep,
           seen = 1;
           break;
         }
-      if (!seen && nkinds < HR_SURFACE_MAX)
+      if (!seen)
         kinds[nkinds++] = d;
       /* Exact, as the physical/virtual split was before: this gates the note
        * about physical addresses ALONE, so a component disclosing both is not
@@ -878,7 +876,7 @@ void render_hardening_text(const struct kasld_report *rep,
      * names. A bare "name  physical addresses" column leaves the reader to
      * guess what the two have to do with each other, and repeats the same
      * phrase once per row. */
-    const char *kinds[HR_NOMIT_MAX];
+    const char *kinds[MAX_COMPONENTS]; /* a component discloses one kind */
     int nkinds = 0;
     for (int i = 0; i < hr->n_nomit; i++) {
       int seen = 0;
@@ -887,7 +885,7 @@ void render_hardening_text(const struct kasld_report *rep,
           seen = 1;
           break;
         }
-      if (!seen && nkinds < HR_NOMIT_MAX)
+      if (!seen)
         kinds[nkinds++] = hr->nomit[i].discloses;
     }
     for (int k = 0; k < nkinds; k++) {
@@ -1007,7 +1005,7 @@ void render_hardening_json(const struct kasld_report *rep) {
     printf("        \"active\": %s,\n", hg->active ? "true" : "false");
 
     printf("        \"components_gated\": [");
-    for (int i = 0; i < hg->n_gated_names; i++) {
+    for (int i = 0; i < hg->gated; i++) {
       if (i > 0)
         printf(", ");
       json_print_escaped(hg->gated_names[i]);
@@ -1015,7 +1013,7 @@ void render_hardening_json(const struct kasld_report *rep) {
     printf("],\n");
 
     printf("        \"components_blocked\": [");
-    for (int i = 0; i < hg->n_blocked_names; i++) {
+    for (int i = 0; i < hg->blocked; i++) {
       if (i > 0)
         printf(", ");
       json_print_escaped(hg->blocked_names[i]);
@@ -1023,7 +1021,7 @@ void render_hardening_json(const struct kasld_report *rep) {
     printf("],\n");
 
     printf("        \"components_bypassed\": [");
-    for (int i = 0; i < hg->n_bypassed_names; i++) {
+    for (int i = 0; i < hg->bypassed; i++) {
       if (i > 0)
         printf(", ");
       json_print_escaped(hg->bypassed_names[i]);
@@ -1031,7 +1029,7 @@ void render_hardening_json(const struct kasld_report *rep) {
     printf("],\n");
 
     printf("        \"components_exempt\": [");
-    for (int i = 0; i < hg->n_exempt_names; i++) {
+    for (int i = 0; i < hg->exempt; i++) {
       if (i > 0)
         printf(", ");
       json_print_escaped(hg->exempt_names[i]);
@@ -1153,15 +1151,15 @@ void render_hardening_json(const struct kasld_report *rep) {
     printf("    },\n");
   }
 
-  /* Patched vulnerabilities. The three counts partition `total`, so a consumer
-   * derives the succeeded tally exactly; `possibly_unpatched` is capped for
-   * display and its length is not that tally. */
+  /* Patched vulnerabilities. The two counts and the entries of
+   * `possibly_unpatched`, which lists every component that succeeded, add up to
+   * `total`. */
   printf("    \"patched_vulnerabilities\": {\n");
   printf("      \"total\": %d,\n", hr->vuln_total);
   printf("      \"likely_patched\": %d,\n", hr->vuln_quiet);
   printf("      \"did_not_apply\": %d,\n", hr->vuln_na);
   printf("      \"possibly_unpatched\": [\n");
-  for (int i = 0; i < hr->n_vulns; i++) {
+  for (int i = 0; i < hr->vuln_succeeded; i++) {
     if (i > 0)
       printf(",\n");
     printf("        {\"component\": ");
@@ -1318,7 +1316,7 @@ void render_hardening_markdown(const struct kasld_report *rep,
       int wrote = 0;
       if (hg->blocked > 0 && hg->blocked <= 5) {
         printf("blocked ");
-        for (int n = 0; n < hg->n_blocked_names; n++)
+        for (int n = 0; n < hg->blocked; n++)
           printf("%s%s", n ? ", " : "", hg->blocked_names[n]);
         wrote = 1;
       } else if (hg->blocked > 0) {
@@ -1343,8 +1341,8 @@ void render_hardening_markdown(const struct kasld_report *rep,
     } else if (hg->bypassed > 0) {
       printf("| `%s` | %d | %s | permissive - ", hg->display, hg->value,
              STYLE_FAIL(st));
-      if (hg->n_bypassed_names > 0 && hg->bypassed <= 5) {
-        for (int n = 0; n < hg->n_bypassed_names; n++)
+      if (hg->bypassed <= 5) {
+        for (int n = 0; n < hg->bypassed; n++)
           printf("%s%s", n ? ", " : "", hg->bypassed_names[n]);
         printf(" leak%s", hg->bypassed == 1 ? "s" : "");
       } else {
@@ -1448,7 +1446,7 @@ void render_hardening_markdown(const struct kasld_report *rep,
     if (hr->vuln_succeeded > 0) {
       printf("**%d component%s succeeded** - kernel may lack fixes for:\n\n",
              hr->vuln_succeeded, hr->vuln_succeeded == 1 ? "" : "s");
-      for (int i = 0; i < hr->n_vulns; i++) {
+      for (int i = 0; i < hr->vuln_succeeded; i++) {
         printf("- %s", hr->vulns[i].name);
         if (hr->vulns[i].cve)
           printf(" (%s", hr->vulns[i].cve);
@@ -1459,8 +1457,6 @@ void render_hardening_markdown(const struct kasld_report *rep,
           printf(")");
         printf("\n");
       }
-      if (hr->vuln_succeeded > hr->n_vulns)
-        printf("- (%d more not listed)\n", hr->vuln_succeeded - hr->n_vulns);
       printf("\n");
     }
   }

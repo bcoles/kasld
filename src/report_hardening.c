@@ -323,8 +323,8 @@ __extension__ _Static_assert(HR_GATES_MAX == GATE__COUNT + HR_POLICY_GATES,
 /* Check if a component's sysctl meta matches a given gate */
 static int component_has_gate(const struct component_log *cl,
                               const struct sysctl_gate *g) {
-  const char *vals[8];
-  int nvals = meta_get_all(&cl->meta, "sysctl", vals, 8);
+  const char *vals[META_MAX_ENTRIES];
+  int nvals = meta_get_all(&cl->meta, "sysctl", vals, META_MAX_ENTRIES);
   for (int v = 0; v < nvals; v++) {
     /* meta value is like "dmesg_restrict>=1" — match the name prefix */
     size_t nlen = strlen(g->name);
@@ -424,8 +424,8 @@ static int seccomp_blocked_perf(const struct component_log *cl, int seccomp,
   if (cl->outcome != OUTCOME_ACCESS_DENIED || seccomp <= 0 ||
       !kasld_hardening_known(host_paranoid))
     return 0;
-  const char *vals[8];
-  int n = meta_get_all(&cl->meta, "sysctl", vals, 8);
+  const char *vals[META_MAX_ENTRIES];
+  int n = meta_get_all(&cl->meta, "sysctl", vals, META_MAX_ENTRIES);
   for (int i = 0; i < n; i++) {
     int thr;
     if (sscanf(vals[i], "perf_event_paranoid>=%d", &thr) == 1)
@@ -444,8 +444,8 @@ static int seccomp_blocked_perf(const struct component_log *cl, int seccomp,
  * being credited to a policy. */
 static int declared_sysctl_gates_permit(const struct kasld_hardening *h,
                                         const struct component_log *cl) {
-  const char *vals[8];
-  int n = meta_get_all(&cl->meta, "sysctl", vals, 8);
+  const char *vals[META_MAX_ENTRIES];
+  int n = meta_get_all(&cl->meta, "sysctl", vals, META_MAX_ENTRIES);
   if (n == 0)
     return 0;
   int checked = 0;
@@ -492,6 +492,14 @@ static int mac_blocked(const struct component_log *cl,
          declared_sysctl_gates_permit(&env->hardening, cl);
 }
 
+/* Add a component to a list of distinct ones, unless the list has it. */
+static void add_distinct(const char **list, int *n, const char *name) {
+  for (int i = 0; i < *n; i++)
+    if (strcmp(list[i], name) == 0)
+      return;
+  list[(*n)++] = name;
+}
+
 /* Leave-one-out projection: re-resolve the guaranteed window with every
  * suggestion's silenced leaks removed EXCEPT this one's (i.e. exclude the full
  * hardened union `all` minus this suggestion's set `sub`). The bits forfeited
@@ -509,7 +517,7 @@ static void project_skipping(kasld_posture_projector project,
         in_sub = 1;
         break;
       }
-    if (!in_sub && n < MAX_COMPONENTS)
+    if (!in_sub)
       ex[n++] = all[i];
   }
   project(ex, n, out);
@@ -546,9 +554,7 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
   r->text_order = rep->facts.text_order;
   r->text_order_conf = rep->facts.text_order_conf;
 
-  /* Active defenses: one row per readable gate with >= 1 gated component.
-   * Full counts and the (capped) name lists are kept separately so text can
-   * say "blocked N of M" while json dumps the arrays. */
+  /* Active defenses: one row per readable gate with >= 1 gated component. */
   for (int g = 0; g < ngates; g++) {
     const int value = gate_value(&env->hardening, &gates[g]);
     if (!kasld_hardening_known(value)) {
@@ -572,9 +578,7 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
         continue;
       if (!component_has_gate(&logs[i], &gates[g]))
         continue;
-      hg.gated++;
-      if (hg.n_gated_names < HR_NAME_MAX)
-        hg.gated_names[hg.n_gated_names++] = logs[i].name;
+      hg.gated_names[hg.gated++] = logs[i].name;
       if (logs[i].outcome == OUTCOME_ACCESS_DENIED &&
           !(g == GATE_PERF_EVENT_PARANOID &&
             seccomp_blocked_perf(&logs[i], vant->seccomp, host_paranoid)) &&
@@ -583,14 +587,10 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
          * seccomp-blocked perf denial goes to the seccomp gate below, and a
          * denial no declared knob explains goes to the MAC gate, rather than
          * either being blamed on a knob that was not at a blocking level. */
-        hg.blocked++;
-        if (hg.n_blocked_names < HR_NAME_MAX)
-          hg.blocked_names[hg.n_blocked_names++] = logs[i].name;
+        hg.blocked_names[hg.blocked++] = logs[i].name;
       } else if (logs[i].outcome == OUTCOME_SUCCESS) {
         if (hg.active && hr_gate_exempt(vant, r, g, &hg, &logs[i])) {
-          hg.exempt++;
-          if (hg.n_exempt_names < HR_NAME_MAX)
-            hg.exempt_names[hg.n_exempt_names++] = logs[i].name;
+          hg.exempt_names[hg.exempt++] = logs[i].name;
           /* The gate's own row counts every component it gates, as its gated,
            * blocked and bypassed totals do. The report-level figure is a share
            * of the exposure instead, since that is what the headline states it
@@ -602,12 +602,10 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
             r->exempt++;
           continue;
         }
-        hg.bypassed++;
-        if (hg.n_bypassed_names < HR_NAME_MAX)
-          hg.bypassed_names[hg.n_bypassed_names++] = logs[i].name;
+        hg.bypassed_names[hg.bypassed++] = logs[i].name;
         if (meta_get(&logs[i].meta, "fallback")) {
           hg.fallback++;
-        } else if (hg.n_silenced < HR_NAME_MAX && hr_in_exposure(&logs[i])) {
+        } else if (hr_in_exposure(&logs[i])) {
           /* No fallback source, so enabling the gate actually removes this leak
            * — the exclude set for the counterfactual projection. */
           hg.silenced_names[hg.n_silenced++] = logs[i].name;
@@ -641,12 +639,8 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
         continue;
       if (!seccomp_blocked_perf(&logs[i], vant->seccomp, host_paranoid))
         continue;
-      sg.gated++;
-      sg.blocked++;
-      if (sg.n_gated_names < HR_NAME_MAX)
-        sg.gated_names[sg.n_gated_names++] = logs[i].name;
-      if (sg.n_blocked_names < HR_NAME_MAX)
-        sg.blocked_names[sg.n_blocked_names++] = logs[i].name;
+      sg.gated_names[sg.gated++] = logs[i].name;
+      sg.blocked_names[sg.blocked++] = logs[i].name;
     }
     if (sg.gated > 0 && r->n_gates < HR_GATES_MAX)
       r->gates[r->n_gates++] = sg;
@@ -669,12 +663,8 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
         continue;
       if (!mac_blocked(&logs[i], env))
         continue;
-      mg.gated++;
-      mg.blocked++;
-      if (mg.n_gated_names < HR_NAME_MAX)
-        mg.gated_names[mg.n_gated_names++] = logs[i].name;
-      if (mg.n_blocked_names < HR_NAME_MAX)
-        mg.blocked_names[mg.n_blocked_names++] = logs[i].name;
+      mg.gated_names[mg.gated++] = logs[i].name;
+      mg.blocked_names[mg.blocked++] = logs[i].name;
     }
     if (mg.gated > 0 && r->n_gates < HR_GATES_MAX)
       r->gates[r->n_gates++] = mg;
@@ -702,11 +692,10 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
     }
   }
 
-  /* Each suggestion's silenced set is accumulated into the hardened union `all`
-   * (deduped below); the lockdown/dmesg sets are kept for the leave-one-out
-   * pass. All sets are bounded by the component count. */
-  /* Only the first nall entries carry a name, and only the first nuniq of those
-   * survive the dedup below -- but the whole array is handed to
+  /* Each suggestion's silenced set is added to the hardened union `all`, which
+   * holds a component once however many suggestions silence it; the
+   * lockdown/dmesg sets are kept for the leave-one-out pass. */
+  /* Only the first nall entries carry a name, but the whole array is handed to
    * the projector as a pointer, where the count is the only thing
    * bounding the read. Defined in full so the call is well-formed at any count,
    * including the empty one. */
@@ -729,8 +718,7 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
       sg->silences = r->gates[i].n_silenced;
     }
     for (int k = 0; k < r->gates[i].n_silenced; k++)
-      if (nall < MAX_COMPONENTS)
-        all[nall++] = r->gates[i].silenced_names[k];
+      add_distinct(all, &nall, r->gates[i].silenced_names[k]);
   }
 
   /* Lockdown suggestion. A lockdown-gated leak reads a kernel-memory interface
@@ -752,8 +740,7 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
       if (strcmp(ld, "confidentiality") == 0)
         suggest_mode = LOCKDOWN_CONFIDENTIALITY;
       if (logs[i].outcome == OUTCOME_SUCCESS &&
-          !meta_get(&logs[i].meta, "fallback") && n_ld < MAX_COMPONENTS &&
-          hr_in_exposure(&logs[i]))
+          !meta_get(&logs[i].meta, "fallback") && hr_in_exposure(&logs[i]))
         ld_sil[n_ld++] = logs[i].name;
     }
     if (lockdown_gated > 0) {
@@ -762,8 +749,7 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
       r->lockdown_impact = lockdown_gated;
       r->lockdown_silences = n_ld;
       for (int k = 0; k < n_ld; k++)
-        if (nall < MAX_COMPONENTS)
-          all[nall++] = ld_sil[k];
+        add_distinct(all, &nall, ld_sil[k]);
     }
   }
 
@@ -788,36 +774,23 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
           continue;
         if (!hr_in_exposure(&logs[i]))
           continue;
-        if (n_dm < MAX_COMPONENTS)
-          dm_sil[n_dm++] = logs[i].name;
+        dm_sil[n_dm++] = logs[i].name;
       }
     }
     r->world_log_silences = n_dm;
     for (int k = 0; k < n_dm; k++)
-      if (nall < MAX_COMPONENTS)
-        all[nall++] = dm_sil[k];
+      add_distinct(all, &nall, dm_sil[k]);
   }
 
-  /* Ceiling posture: re-resolve with the deduped union of every suggestion's
-   * silenced set removed at once. */
-  int nuniq = 0;
+  /* Ceiling posture: re-resolve with the union of every suggestion's silenced
+   * set removed at once. */
   if (r->has_projection) {
-    for (int i = 0; i < nall; i++) {
-      int dup = 0;
-      for (int m = 0; m < nuniq; m++)
-        if (strcmp(all[m], all[i]) == 0) {
-          dup = 1;
-          break;
-        }
-      if (!dup)
-        all[nuniq++] = all[i];
-    }
     struct projected_posture pa;
-    project(all, nuniq, &pa);
+    project(all, nall, &pa);
     if (pa.available) {
       r->all_vbits = pa.vbits;
       r->all_pbits = pa.pbits;
-      r->all_impact = nuniq;
+      r->all_impact = nall;
     }
   }
 
@@ -831,7 +804,7 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
         continue;
       struct hr_suggestion *sg = &r->gate_suggestions[k++];
       struct projected_posture pp;
-      project_skipping(project, all, nuniq, r->gates[i].silenced_names,
+      project_skipping(project, all, nall, r->gates[i].silenced_names,
                        r->gates[i].n_silenced, &pp);
       if (pp.available) {
         sg->has_projection = 1;
@@ -841,7 +814,7 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
     }
     if (r->suggest_lockdown) {
       struct projected_posture pp;
-      project_skipping(project, all, nuniq, ld_sil, n_ld, &pp);
+      project_skipping(project, all, nall, ld_sil, n_ld, &pp);
       if (pp.available) {
         r->lockdown_has_projection = 1;
         r->lockdown_skip_vbits = pp.vbits;
@@ -850,7 +823,7 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
     }
     if (r->suggest_world_log && n_dm > 0) {
       struct projected_posture pp;
-      project_skipping(project, all, nuniq, dm_sil, n_dm, &pp);
+      project_skipping(project, all, nall, dm_sil, n_dm, &pp);
       if (pp.available) {
         r->world_log_has_projection = 1;
         r->world_log_skip_vbits = pp.vbits;
@@ -895,13 +868,10 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
       continue;
     r->vuln_total++;
     if (logs[i].outcome == OUTCOME_SUCCESS) {
-      r->vuln_succeeded++;
-      if (r->n_vulns < HR_VULNS_MAX) {
-        r->vulns[r->n_vulns].name = logs[i].name;
-        r->vulns[r->n_vulns].cve = cve;
-        r->vulns[r->n_vulns].patch = patch;
-        r->n_vulns++;
-      }
+      struct hr_vuln *v = &r->vulns[r->vuln_succeeded++];
+      v->name = logs[i].name;
+      v->cve = cve;
+      v->patch = patch;
       continue;
     }
     if (logs[i].disposition.category == DISP_MITIGATION)
@@ -919,8 +889,8 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
       continue;
     if (logs[i].outcome != OUTCOME_SUCCESS)
       continue;
-    const char *configs[4];
-    int ncfg = meta_get_all(&logs[i].meta, "config", configs, 4);
+    const char *configs[META_MAX_ENTRIES];
+    int ncfg = meta_get_all(&logs[i].meta, "config", configs, META_MAX_ENTRIES);
     if (ncfg == 0)
       continue;
     /* Observed only. The loop above already skipped everything that is not
@@ -930,11 +900,11 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
      * possible in the type and the renderers handle it, rather than the report
      * depending on two loops agreeing forever. */
     const char *d = component_disclosed(rep, i);
-    for (int j = 0; j < ncfg && r->n_surface < HR_SURFACE_MAX; j++) {
-      r->surface[r->n_surface].name = logs[i].name;
-      r->surface[r->n_surface].config = configs[j];
-      r->surface[r->n_surface].discloses = d;
-      r->n_surface++;
+    for (int j = 0; j < ncfg; j++) {
+      struct hr_surface *s = &r->surface[r->n_surface++];
+      s->name = logs[i].name;
+      s->config = configs[j];
+      s->discloses = d;
     }
   }
 
@@ -951,20 +921,15 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
     const char *method = meta_get(&logs[i].meta, "method");
     if (!method || strcmp(method, "detection") == 0)
       continue;
-    if (r->n_hw < HR_HW_MAX) {
-      r->hw[r->n_hw].name = logs[i].name;
-      r->hw[r->n_hw].hardware = hw;
-      {
-        const char *hd = component_disclosed(rep, i);
-        if (!hd)
-          hd = disclosure_descr(meta_get(&logs[i].meta, "discloses"));
-        r->hw[r->n_hw].discloses = hd;
-      }
-      r->hw[r->n_hw].succeeded = (logs[i].outcome == OUTCOME_SUCCESS);
-      r->n_hw++;
-      if (logs[i].outcome == OUTCOME_SUCCESS)
-        r->hw_succeeded++;
-    }
+    struct hr_hw *row = &r->hw[r->n_hw++];
+    row->name = logs[i].name;
+    row->hardware = hw;
+    row->discloses = component_disclosed(rep, i);
+    if (!row->discloses)
+      row->discloses = disclosure_descr(meta_get(&logs[i].meta, "discloses"));
+    row->succeeded = (logs[i].outcome == OUTCOME_SUCCESS);
+    if (row->succeeded)
+      r->hw_succeeded++;
   }
 
   /* No known mitigation: succeeded components in the exposure with no
@@ -978,32 +943,30 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
       continue;
     if (has_mitigation_keys(&logs[i].meta))
       continue;
-    if (r->n_nomit < HR_NOMIT_MAX) {
-      r->nomit[r->n_nomit].name = logs[i].name;
-      /* Every component reaching here is OUTCOME_SUCCESS, so it disclosed
-       * something the orchestrator parsed and attributed. Read the kind off
-       * those records rather than off the component's own `addr:` claim, which
-       * is optional and unvalidated: a missing one rendered as the section
-       * heading repeated back ("no mitigation"), and `addr:none` rendered as
-       * "leaks none addresses". */
-      r->nomit[r->n_nomit].discloses = component_disclosed(rep, i);
-      r->n_nomit++;
-    }
+    struct hr_nomit *row = &r->nomit[r->n_nomit++];
+    row->name = logs[i].name;
+    /* Every component reaching here is OUTCOME_SUCCESS, so it disclosed
+     * something the orchestrator parsed and attributed. Read the kind off
+     * those records rather than off the component's own `addr:` claim, which
+     * is optional and unvalidated: a missing one rendered as the section
+     * heading repeated back ("no mitigation"), and `addr:none` rendered as
+     * "leaks none addresses". */
+    row->discloses = component_disclosed(rep, i);
   }
 
   /* Confirmed active mitigations: controls a component observed to foil its
    * leak this run (a `mitigation` disposition). Runtime observation, not the
    * static "this leak could be gated by X" inference the sysctl gates and meta
    * carry. */
-  for (int i = 0; i < n_logs && r->n_confirmed < HR_NAME_MAX; i++) {
+  for (int i = 0; i < n_logs; i++) {
     if (!logs[i].ran)
       continue;
     const struct component_disposition *d = &logs[i].disposition;
     if (d->category != DISP_MITIGATION)
       continue;
-    r->confirmed[r->n_confirmed].component = logs[i].name;
-    r->confirmed[r->n_confirmed].gate = d->gate;
-    r->confirmed[r->n_confirmed].message = d->message[0] ? d->message : NULL;
-    r->n_confirmed++;
+    struct hr_confirmed *row = &r->confirmed[r->n_confirmed++];
+    row->component = logs[i].name;
+    row->gate = d->gate;
+    row->message = d->message[0] ? d->message : NULL;
   }
 }

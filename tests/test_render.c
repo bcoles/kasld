@@ -7275,7 +7275,7 @@ static void test_hardening_synthesises_a_seccomp_gate(void) {
     TH_CHECK(rep.gates[i].value == 2);
     TH_CHECK(rep.gates[i].gated == 1);
     TH_CHECK(rep.gates[i].blocked == 1);
-    TH_CHECK(rep.gates[i].n_blocked_names == 1);
+    TH_CHECK(rep.gates[i].blocked == 1);
     TH_CHECK(strcmp(rep.gates[i].blocked_names[0], "c_perf") == 0);
   }
   TH_CHECK(found);
@@ -7475,7 +7475,7 @@ static void test_build_hardening_report(void) {
   TH_CHECK(gk && gd && gp);
   TH_CHECK(gk->active && gk->gated == 1 && gk->blocked == 1 &&
            gk->bypassed == 0);
-  TH_CHECK(gk->n_blocked_names == 1 &&
+  TH_CHECK(gk->blocked == 1 &&
            strcmp(gk->blocked_names[0], "c_kptr_blocked") == 0);
   TH_CHECK(gd->active && gd->bypassed == 1 && gd->fallback == 1);
   TH_CHECK(!gp->active && gp->bypassed == 1);
@@ -7494,7 +7494,7 @@ static void test_build_hardening_report(void) {
   TH_CHECK(rep.suggest_lockdown == 1 && rep.lockdown_impact == 1);
 
   /* Lists. */
-  TH_CHECK(rep.vuln_total == 1 && rep.n_vulns == 1);
+  TH_CHECK(rep.vuln_total == 1 && rep.vuln_succeeded == 1);
   TH_CHECK(strcmp(rep.vulns[0].cve, "CVE-2021-1234") == 0);
   TH_CHECK(strcmp(rep.vulns[0].patch, "v5.10") == 0);
   TH_CHECK(rep.n_surface == 1 &&
@@ -8865,9 +8865,8 @@ static void test_hardening_capability_exemption_per_gate(void) {
   TH_CHECK(g && g->exempt == 1 && g->bypassed == 1);
   TH_CHECK(g && g->exempt_kind == HR_EXEMPT_CAPABILITY &&
            strcmp(g->exempt_cap, "CAP_SYSLOG") == 0);
-  TH_CHECK(g && g->n_exempt_names == 1 &&
-           strcmp(g->exempt_names[0], "c_kptr") == 0);
-  TH_CHECK(g && g->n_bypassed_names == 1 &&
+  TH_CHECK(g && g->exempt == 1 && strcmp(g->exempt_names[0], "c_kptr") == 0);
+  TH_CHECK(g && g->bypassed == 1 &&
            strcmp(g->bypassed_names[0], "c_kptr_setuid") == 0);
 
   g = hr_named_gate(&rep, "kernel.perf_event_paranoid");
@@ -9534,8 +9533,7 @@ static void test_render_hardening_pointer_hashing_gate(void) {
   const struct hr_gate *g = &rep.gates[0];
   TH_CHECK(strcmp(g->display, "kernel pointer hashing (%pK)") == 0);
   TH_CHECK(g->active && g->value == 1);
-  TH_CHECK(g->gated == 1 && g->n_gated_names == 1 &&
-           strcmp(g->gated_names[0], "c_pk_leak") == 0);
+  TH_CHECK(g->gated == 1 && strcmp(g->gated_names[0], "c_pk_leak") == 0);
   TH_CHECK(g->blocked == 0 && g->bypassed == 0);
 
   /* An active gate is not offered as available hardening. */
@@ -9790,14 +9788,13 @@ static void test_hardening_holds_every_defense_row(void) {
     TH_CHECK(hr_named_gate(&rep, gates[g].display) != NULL);
 
   const struct hr_gate *f = hr_named_gate(&rep, "seccomp syscall filter");
-  TH_CHECK(f && f->blocked == 1 && f->n_blocked_names == 1 &&
-           strcmp(f->blocked_names[0], "c_perf") == 0);
+  TH_CHECK(f && f->blocked == 1 && strcmp(f->blocked_names[0], "c_perf") == 0);
   const struct hr_gate *m = hr_named_gate(&rep, "SELinux policy");
-  TH_CHECK(m && m->blocked == 3 && m->n_blocked_names == 3);
+  TH_CHECK(m && m->blocked == 3);
   /* By name: a component's slot, and so its place in the row, is not the order
    * it was seeded in. */
   int accounted = 0;
-  for (int i = 0; m && i < m->n_blocked_names; i++)
+  for (int i = 0; m && i < m->blocked; i++)
     accounted += strcmp(m->blocked_names[i], "c_kptr") == 0 ||
                  strcmp(m->blocked_names[i], "c_dmesg") == 0 ||
                  strcmp(m->blocked_names[i], "c_bpf") == 0;
@@ -9813,6 +9810,198 @@ static void test_hardening_holds_every_defense_row(void) {
   hr_reset_state();
   kasld_env.hardening.unprivileged_bpf_disabled = KASLD_SYSCTL_UNREAD;
   kasld_env.hardening.hashed_pointers = KASLD_SYSCTL_UNREAD;
+}
+
+/* Seed `n` components named `<stem>_<i>`, each ending in `oc`, and return the
+ * slot of the first. A test that needs a crowd starts from an empty discovery
+ * table and leaves an empty one, so it takes no slot from the others. */
+static int hr_seed_crowd(const char *stem, int n, enum component_outcome oc) {
+  const int first = num_components;
+  for (int i = 0; i < n; i++) {
+    char name[32];
+    snprintf(name, sizeof(name), "%s_%d", stem, i);
+    hr_seed_meta(hr_seed_comp(name, oc), "method", "parsed");
+  }
+  return first;
+}
+
+static void hr_crowd_meta(int first, int n, const char *k, const char *v) {
+  for (int i = first; i < first + n; i++)
+    hr_seed_meta(&comp_logs[i], k, v);
+}
+
+/* The assessment lists every component a statement covers. One left out would
+ * make a count too low, drop a name a reader greps for, and leave its leak in
+ * the posture that is meant to be without it. The crowd is larger than the
+ * whole set in the tree. */
+static void test_hardening_lists_hold_every_component(void) {
+  enum { N = 140 };
+  static struct hardening_report rep;
+  hr_reset_state();
+  num_components = 0;
+  kasld_env.hardening.kptr_restrict = 1;
+  kasld_env.vantage.seccomp = 2;
+
+  /* Past an active kptr_restrict, with a CVE, six options and a hardware
+   * requirement each. */
+  const int leaky = hr_seed_crowd("leaky", N, OUTCOME_SUCCESS);
+  hr_crowd_meta(leaky, N, "discloses", "virtual");
+  hr_crowd_meta(leaky, N, "sysctl", "kptr_restrict>=1");
+  hr_crowd_meta(leaky, N, "bypass", "CAP_SYSLOG");
+  hr_crowd_meta(leaky, N, "cve", "CVE-2021-1234");
+  hr_crowd_meta(leaky, N, "hardware", "KPTI");
+  for (int i = 0; i < 6; i++)
+    hr_crowd_meta(leaky, N, "config", "CONFIG_FOO");
+
+  /* Denied, by kptr_restrict and by the syscall filter, and each names the
+   * control that stopped it. */
+  const int denied = hr_seed_crowd("denied", N, OUTCOME_ACCESS_DENIED);
+  hr_crowd_meta(denied, N, "discloses", "virtual");
+  hr_crowd_meta(denied, N, "sysctl", "kptr_restrict>=1");
+  hr_crowd_meta(denied, N, "sysctl", "perf_event_paranoid>=2");
+  for (int i = denied; i < denied + N; i++) {
+    comp_logs[i].disposition.category = DISP_MITIGATION;
+    snprintf(comp_logs[i].disposition.gate, DISP_GATE_LEN, "kpti");
+  }
+
+  /* Nothing is known to stop these. */
+  const int open = hr_seed_crowd("open", N, OUTCOME_SUCCESS);
+  hr_crowd_meta(open, N, "discloses", "virtual");
+
+  stage_hardening_report(&rep);
+  const struct hr_gate *g = hr_named_gate(&rep, "kernel.kptr_restrict");
+  TH_CHECK(g && g->gated == 2 * N &&
+           strcmp(g->gated_names[2 * N - 1], "denied_139") == 0);
+  TH_CHECK(g && g->blocked == N &&
+           strcmp(g->blocked_names[N - 1], "denied_139") == 0);
+  TH_CHECK(g && g->bypassed == N &&
+           strcmp(g->bypassed_names[N - 1], "leaky_139") == 0);
+  TH_CHECK(g && g->n_silenced == N &&
+           strcmp(g->silenced_names[N - 1], "leaky_139") == 0);
+  g = hr_named_gate(&rep, "seccomp syscall filter");
+  TH_CHECK(g && g->gated == N && g->blocked == N &&
+           strcmp(g->blocked_names[N - 1], "denied_139") == 0);
+
+  TH_CHECK(rep.vuln_succeeded == N &&
+           strcmp(rep.vulns[N - 1].name, "leaky_139") == 0);
+  TH_CHECK(rep.n_surface == 6 * N &&
+           strcmp(rep.surface[6 * N - 1].name, "leaky_139") == 0);
+  TH_CHECK(rep.n_hw == N && rep.hw_succeeded == N &&
+           strcmp(rep.hw[N - 1].name, "leaky_139") == 0);
+  TH_CHECK(rep.n_nomit == N && strcmp(rep.nomit[N - 1].name, "open_139") == 0);
+  TH_CHECK(rep.n_confirmed == N &&
+           strcmp(rep.confirmed[N - 1].component, "denied_139") == 0);
+
+  /* The formats print what the lists hold. */
+  capture_stdout(wrap_render_hardening_text, NULL);
+  TH_CHECK(strstr(render_cap, "    leaky_139 (CVE-2021-1234)\n") != NULL);
+  TH_CHECK(strstr(render_cap, "    open_139\n") != NULL);
+  capture_stdout(wrap_render_hardening_markdown, NULL);
+  TH_CHECK(strstr(render_cap, "- leaky_139 (CVE-2021-1234)\n") != NULL);
+  TH_CHECK(strstr(render_cap, "| open_139 | ") != NULL);
+
+  /* Holding the capability the same leaks declare: exempt, every one. */
+  hr_stage_vantage(1, 1ull << 34);
+  stage_hardening_report(&rep);
+  g = hr_named_gate(&rep, "kernel.kptr_restrict");
+  TH_CHECK(g && g->exempt == N && g->bypassed == 0 &&
+           strcmp(g->exempt_names[N - 1], "leaky_139") == 0);
+
+  /* No declared setting explains the same denials, so the policy does. */
+  hr_reset_state();
+  num_components = 0;
+  kasld_env.vantage.selinux = SELINUX_ENFORCING;
+  const int policy = hr_seed_crowd("policy", N, OUTCOME_ACCESS_DENIED);
+  hr_crowd_meta(policy, N, "sysctl", "kptr_restrict>=1");
+  stage_hardening_report(&rep);
+  g = hr_named_gate(&rep, "SELinux policy");
+  TH_CHECK(g && g->gated == N && g->blocked == N &&
+           strcmp(g->blocked_names[N - 1], "policy_139") == 0);
+
+  hr_reset_state();
+  num_components = 0;
+}
+
+/* The posture with every suggestion applied leaves out each leak once, however
+ * many of the suggestions silence it. The overlap is large enough that counting
+ * a leak once per suggestion would exceed the most components a run can hold,
+ * and the last leak is one only the last suggestion silences. */
+static void test_hardening_projection_counts_a_leak_once(void) {
+  static struct hardening_report rep;
+  static const char *const settings[] = {
+      "dmesg_restrict>=1", "kptr_restrict>=1", "perf_event_paranoid>=2",
+      "unprivileged_bpf_disabled>=1"};
+  enum {
+    N_SETTINGS = sizeof(settings) / sizeof(settings[0]),
+    /* Each is silenced by every setting and by lockdown. */
+    N = MAX_COMPONENTS / (N_SETTINGS + 1) + 1
+  };
+
+  hr_reset_state();
+  num_components = 0;
+  const int bpf = kasld_env.hardening.unprivileged_bpf_disabled;
+  kasld_env.hardening.unprivileged_bpf_disabled = 0;
+  const int many = hr_seed_crowd("many", N, OUTCOME_SUCCESS);
+  hr_crowd_meta(many, N, "discloses", "virtual");
+  for (int i = 0; i < N_SETTINGS; i++)
+    hr_crowd_meta(many, N, "sysctl", settings[i]);
+  hr_crowd_meta(many, N, "lockdown", "confidentiality");
+  struct component_log *last = hr_seed_comp("lockdown_only", OUTCOME_SUCCESS);
+  hr_seed_meta(last, "method", "parsed");
+  hr_seed_meta(last, "discloses", "virtual");
+  hr_seed_meta(last, "lockdown", "confidentiality");
+
+  test_projection = 1; /* 4 bits, and one for each component left out */
+  stage_hardening_report(&rep);
+  test_projection = 0;
+  TH_CHECK(rep.n_gate_suggestions == N_SETTINGS);
+  TH_CHECK(rep.lockdown_silences == N + 1);
+  TH_CHECK(rep.all_impact == N + 1);
+  TH_CHECK(rep.all_vbits == 4 + N + 1);
+  for (int i = 0; i < rep.n_gate_suggestions; i++)
+    TH_CHECK(rep.gate_suggestions[i].silences == N &&
+             rep.gate_suggestions[i].skip_vbits == 4 + 1);
+  TH_CHECK(rep.lockdown_skip_vbits == 4);
+
+  kasld_env.hardening.unprivileged_bpf_disabled = bpf;
+  hr_reset_state();
+  num_components = 0;
+}
+
+/* A component is weighed by every setting it declares, wherever in its list the
+ * one that matters stands. */
+static void test_hardening_reads_every_declared_setting(void) {
+  static struct hardening_report rep;
+  hr_reset_state();
+  kasld_env.hardening.kptr_restrict = 1;
+  struct component_log *c = hr_seed_comp("c_ninth", OUTCOME_ACCESS_DENIED);
+  hr_seed_meta(c, "method", "parsed");
+  hr_seed_meta(c, "discloses", "virtual");
+  for (int i = 0; i < 8; i++)
+    hr_seed_meta(c, "sysctl", "another_setting>=1");
+  hr_seed_meta(c, "sysctl", "kptr_restrict>=1");
+  stage_hardening_report(&rep);
+  const struct hr_gate *g = hr_named_gate(&rep, "kernel.kptr_restrict");
+  TH_CHECK(g && g->gated == 1 && g->blocked == 1);
+
+  /* The same setting at a value that permits the read, which is what leaves the
+   * denial to the policy. */
+  kasld_env.hardening.kptr_restrict = 0;
+  kasld_env.vantage.selinux = SELINUX_ENFORCING;
+  stage_hardening_report(&rep);
+  g = hr_named_gate(&rep, "SELinux policy");
+  TH_CHECK(g && g->blocked == 1);
+
+  /* And one whose level leaves the denial to the syscall filter. */
+  hr_reset_state();
+  kasld_env.vantage.seccomp = 2;
+  c = hr_seed_comp("c_ninth", OUTCOME_ACCESS_DENIED);
+  for (int i = 0; i < 8; i++)
+    hr_seed_meta(c, "sysctl", "another_setting>=1");
+  hr_seed_meta(c, "sysctl", "perf_event_paranoid>=2");
+  stage_hardening_report(&rep);
+  TH_CHECK(hr_named_gate(&rep, "seccomp syscall filter") != NULL);
+  hr_reset_state();
 }
 
 /* SF_VIRT_KASLR_RANDOMIZATION_FAILED surfaces in the text hardening report as a
@@ -10120,6 +10309,9 @@ int main(void) {
   RUN(test_hardening_mac_attribution_scope);
   RUN(test_hardening_mac_blocked_predicate);
   RUN(test_hardening_holds_every_defense_row);
+  RUN(test_hardening_lists_hold_every_component);
+  RUN(test_hardening_projection_counts_a_leak_once);
+  RUN(test_hardening_reads_every_declared_setting);
   RUN(test_render_hardening_text_rand_failed_surfaces);
   RUN(test_render_hardening_json_rand_failed_state);
   RUN(test_render_hardening_text_no_rand_failed_silent);
