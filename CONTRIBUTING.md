@@ -548,7 +548,7 @@ Supported metadata keys:
 | `hardware` | CPU feature or erratum the technique needs, placing it in the hardware side-channel section | `prefetch side-channel (mitigated by KPTI)` |
 | `config` | Kernel compile-time config dependency | `CONFIG_E820_TABLE` |
 | `cve` | Associated CVE identifier | `CVE-2022-4543` |
-| `patch` | Kernel version where the leak was patched | `v4.10`, `v6.2` |
+| `patch` | Kernel version where the leak was patched | `v4.10`, `v6.3` |
 | `status` | Opt-in gate; the component runs only with `-x` | `experimental` |
 
 `method`, `discloses` and `source` are mandatory — `tests/check-component-meta`

@@ -135,6 +135,20 @@ static void test_real_pointers_emit_lowest(void) {
   TH_CHECK(strstr(cap, "mitigation") == NULL);
 }
 
+/* A kernel that prints 0 where the address was: the unix row pads it to eight
+ * digits and the netlink row to none. Neither is an address or a hashed id, so
+ * nothing is stated and no control is credited. */
+static void test_constant_zero_states_nothing(void) {
+  stage_unix("Num       RefCount Protocol Flags    Type St Inode Path\n"
+             "00000000: 00000002 00000000 00010000 0001 01 1234 /run/a\n");
+  th_sysroot_write(
+      "/proc/net/netlink",
+      "sk Eth Pid        Groups   Rmem     Wmem     Dump  Locks    Drops\n"
+      "0  0   1234       00000440 0        0        0     2        0\n");
+  TH_CHECK(run_capture() == 0);
+  TH_CHECK(cap[0] == '\0');
+}
+
 int main(void) {
   th_sysroot_init("proc_net_sock_ptr");
 
@@ -143,5 +157,6 @@ int main(void) {
   RUN(test_classify_alignment_beats_vas);
   RUN(test_hashed_batch_declines);
   RUN(test_real_pointers_emit_lowest);
+  RUN(test_constant_zero_states_nothing);
   return TEST_DONE();
 }

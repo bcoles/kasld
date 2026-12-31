@@ -7,13 +7,19 @@
 //   Data leaked:      a struct sock * (kmalloc slab object → direct-map VA)
 //   Address type:     virtual (direct map / linear region)
 //   Method:           parsed (first hex token of each data line)
-//   Privilege:        unprivileged read of /proc/net/*; the pointer is
-//                     printed with %pK, so the REAL address appears when
-//                     read with CAP_SYSLOG (root) under kptr_restrict=1, OR
-//                     for any reader when the kernel booted no_hash_pointers.
-//                     Otherwise %pK is hashed to a random word, detected and
-//                     rejected by the slab-alignment gate below — so only
-//                     genuine direct-map addresses are ever emitted.
+//   Privilege:        unprivileged read of /proc/net/*
+//   Patched:          v7.4 (commit 7c0ec6288b49; the field is a constant 0)
+//
+// Before v7.4 the pointer is printed with %pK, so what a reader gets depends on
+// kptr_restrict:
+//
+//   0  the real address before v4.15, a hashed id from v4.15 (the real address
+//      again where the kernel booted no_hash_pointers, from v5.18)
+//   1  the real address for a CAP_SYSLOG reader, 0 for any other
+//   2  0
+//
+// A hashed id is detected and rejected by the slab-alignment gate below, so
+// only genuine direct-map addresses are ever emitted.
 //
 // Hashed-pointer rejection: a real struct sock is slab-allocated from a
 // SLAB_HWCACHE_ALIGN kmem_cache (af_unix.c / af_netlink.c register their proto
@@ -36,10 +42,9 @@
 // is fixed. Fed to directmap_page_offset_bounds.
 //
 // /proc/net/unix and /proc/net/netlink are chosen because the sock pointer is
-// the FIRST field of each data line (af_unix.c "%pK:", af_netlink.c "%pK "),
-// and both are reliably populated (systemd/udev sockets) without privilege.
-// (tcp/udp/raw print the pointer as a trailing field — left for a later
-// positional parse.)
+// the FIRST field of each data line (af_unix.c, af_netlink.c), and both are
+// reliably populated (systemd/udev sockets) without privilege. (tcp/udp/raw
+// print the pointer as a trailing field — left for a later positional parse.)
 // ---
 // <bcoles@gmail.com>
 
@@ -56,18 +61,20 @@ KASLD_EXPLAIN(
     "Reads the socket-pointer field of /proc/net/unix and /proc/net/netlink. "
     "Each kmalloc'd struct sock lives in the kernel direct map, so its address "
     "(page_offset + phys) bounds the direct-map base from above. The pointer "
-    "is "
-    "printed with %pK: real for a CAP_SYSLOG reader under kptr_restrict=1, or "
-    "for anyone when the kernel runs no_hash_pointers; otherwise it is hashed "
-    "to a random id and discarded by the slab-alignment gate. Mainly useful "
-    "on x86_64, where the direct map is randomized.");
+    "is printed with %pK before v7.4, which replaced it with 0. The real "
+    "address goes to a CAP_SYSLOG reader at kptr_restrict=1, and at "
+    "kptr_restrict=0 to any reader where pointers are not hashed (before "
+    "v4.15, or booted no_hash_pointers). A hashed id is discarded by the "
+    "slab-alignment gate. Mainly useful on x86_64, where the direct map is "
+    "randomized.");
 
 KASLD_META("method:parsed\n"
            "phase:inference\n"
            "discloses:virtual\n"
            "source:files\n"
            "sysctl:kptr_restrict>=1\n"
-           "bypass:CAP_SYSLOG\n");
+           "bypass:CAP_SYSLOG\n"
+           "patch:v7.4\n");
 
 struct sock_range {
   unsigned long lo, hi;
@@ -172,8 +179,8 @@ int main(int argc, char *argv[]) {
   }
 
   if (r.lo == 0) {
-    kasld_err("no sock pointers in /proc/net/* "
-              "(kptr_restrict denies the value)");
+    kasld_err("no sock pointers in /proc/net/* (kptr_restrict hides them, or "
+              "this kernel prints 0 in their place)");
     return 0;
   }
 

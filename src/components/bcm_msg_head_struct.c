@@ -14,14 +14,14 @@
 //   Address type:     virtual (kernel text, recovered from stack padding)
 //   Method:           heuristic
 //   CVE:              CVE-2021-34693
-//   Patched:          v5.12 (multiple commits)
-//   Status:           fixed in v5.12
-//   Access check:     none pre-v5.12 (AF_CAN socket creation, unprivileged)
+//   Patched:          v5.13 (commit 5e87ddbe3942)
+//   Status:           fixed in v5.13
+//   Access check:     none pre-v5.13 (AF_CAN socket creation, unprivileged)
 //   Source:
-//   https://elixir.bootlin.com/linux/v5.11/source/net/can/bcm.c
+//   https://elixir.bootlin.com/linux/v5.12/source/net/can/bcm.c
 //
 // Mitigations:
-//   Patched in v5.12. Requires CONFIG_CAN=y and CONFIG_CAN_BCM=y/m.
+//   Patched in v5.13. Requires CONFIG_CAN=y and CONFIG_CAN_BCM=y/m.
 //   AF_CAN socket creation may be restricted by LSM or network namespace
 //   policy. No runtime sysctl can restrict access.
 //
@@ -53,14 +53,14 @@ KASLD_EXPLAIN(
     "and can_id fields to userspace without zeroing them. Reading the "
     "reply back via recvfrom() returns uninitialised kernel-stack bytes "
     "in the high half of ival2.tv_sec, which often holds a kernel text "
-    "or stack virtual address. Fixed in v5.12.");
+    "or stack virtual address. Fixed in v5.13.");
 
 KASLD_META("method:heuristic\n"
            "phase:probing\n"
            "discloses:virtual\n"
            "source:live\n"
            "cve:CVE-2021-34693\n"
-           "patch:v5.12\n"
+           "patch:v5.13\n"
            "config:CONFIG_CAN\n"
            "config:CONFIG_CAN_BCM\n");
 

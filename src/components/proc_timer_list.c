@@ -2,44 +2,55 @@
 //
 // Read per-CPU timer base pointers from /proc/timer_list '.base:' lines.
 //
-// kernel/time/timer_list.c prints the per-CPU timer base struct pointer
-// via raw '%p' on '.base:' lines:
+// kernel/time/timer_list.c prints the address of each per-CPU hrtimer clock
+// base on a '.base:' line:
 //
 //   .base:       ffff88001234abcd
 //
 // This is a direct-map address pointing into per-CPU data; it bounds
-// virt_page_offset_base. The file was world-readable (0444) but was restricted
-// to root (0400) in v4.11; a privileged read still sees hashed values on
-// v4.15+, since %p hashing is not lifted by CAP_SYSLOG.
+// virt_page_offset_base.
 //
-// The '%p' → salted-hash change in v4.15 (commit ad67b74d) replaced all
-// remaining raw pointer output including '.base:', making each value a
-// uniform-random word on v4.15+ (unless no_hash_pointers). A real timer base is
-// a per-CPU struct address, pointer-aligned; a hashed word is not. Pointer
-// hashing is all-or-nothing per boot, so a single misaligned '.base:' condemns
-// the read — decline rather than emit a forged direct-map address. The
-// kernel-VA-range check alone does NOT catch hashing on 32-bit, where the VAS
-// floor is the wide lowest-vmsplit value (0x40000000) and a hashed word passes
-// it; the alignment gate below closes that (as proc_net_sock_ptr does).
+// The line is printed with '%pK' before v6.15 and with '%p' from v6.15. What a
+// reader gets from '%pK' depends on kptr_restrict:
+//
+//   0  the real address before v4.15, a hashed id from v4.15
+//   1  the real address for a CAP_SYSLOG reader, 0 for any other
+//   2  0
+//
+// '%p' is a hashed id at every setting and for every reader. A kernel booted
+// with no_hash_pointers prints the real address wherever a hashed id is named
+// here ('%pK' follows it from v5.18).
+//
+// A real clock base is pointer-aligned; a hashed id is a uniform-random word
+// and need not be. Pointer hashing is all-or-nothing per boot, so a single
+// misaligned '.base:' condemns the read — decline rather than emit a forged
+// direct-map address. The kernel-VA-range check alone does NOT catch hashing on
+// 32-bit, where the VAS floor is the wide lowest-vmsplit value (0x40000000) and
+// a hashed word passes it; the alignment gate below closes that (as
+// proc_net_sock_ptr does).
 //
 // Leak primitive:
 //   Data leaked:      per-CPU timer base pointer (direct-map address)
 //   Kernel subsystem: kernel/time/timer_list.c — /proc/timer_list
-//   Data structure:   struct timer_base (per-CPU)
+//   Data structure:   struct hrtimer_clock_base (per-CPU)
 //   Address type:     virtual (direct-map)
 //   Method:           parsed (proc text file)
-//   Status:           hashed in v4.15 (commit ad67b74d)
-//   Access check:     root-only (mode 0400) since v4.11; was 0444 before
+//   Patched:          v6.15 (commit a52067c24ccf; '%pK' -> '%p')
+//   Status:           hashed for every reader since v6.15
+//   Access check:     root-only (mode 0400) since v4.15 (commit 8e7df2b5b7f2);
+//                     was 0444 before. Then kptr_restrict, as above.
 //   Source:
-//   https://elixir.bootlin.com/linux/v4.14/source/kernel/time/timer_list.c
+//   https://elixir.bootlin.com/linux/v6.14/source/kernel/time/timer_list.c
 //
 // Mitigations:
-//   v4.15 global '%p' salted-hash change (commit ad67b74d) hashes all
-//   pointer output including '.base:'.
+//   v4.15 closed the file to other users and hashed the value at
+//   kptr_restrict=0, which left a root reader holding CAP_SYSLOG at
+//   kptr_restrict=1. v6.15 hashes it for that reader too.
 //
 // References:
+// https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=8e7df2b5b7f245c9bd11064712db5cb69044a362
 // https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=ad67b74d2469d9b82aaa572d76474c95bc484d57
-// https://elixir.bootlin.com/linux/v4.14/source/kernel/time/timer_list.c
+// https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=a52067c24ccf6ee4c85acffa0f155e9714f9adce
 // ---
 // <bcoles@gmail.com>
 
@@ -54,22 +65,24 @@
 
 KASLD_EXPLAIN(
     "Reads per-CPU timer base pointers from /proc/timer_list '.base:' lines. "
-    "The struct timer_base pointer is printed via raw '%p' and resides in the "
-    "direct-map range, bounding virt_page_offset_base. Root-only (0400) since "
-    "v4.11. Hashed in v4.15 (commit ad67b74d); a misaligned '.base:' is a "
-    "hashed id, so the read is declined rather than trusted.");
+    "Each is the address of an hrtimer clock base in the direct-map range, "
+    "bounding virt_page_offset_base. Root-only (0400) since v4.15. From then "
+    "until v6.15 the real address is printed for a CAP_SYSLOG reader at "
+    "kptr_restrict=1; since v6.15 every reader gets a hashed id. A misaligned "
+    "'.base:' is a hashed id, so the read is declined rather than trusted.");
 
 KASLD_META("method:parsed\n"
            "phase:inference\n"
            "discloses:virtual\n"
            "source:files\n"
-           "patch:v4.15\n");
+           "patch:v6.15\n");
 
-/* Minimum alignment a real per-CPU struct timer_base pointer is guaranteed to
- * have: the struct holds pointers, so its address is at least pointer-aligned.
- * A hashed %p word clears this only 1-in-sizeof(void*) of the time. Kept at
- * that conservative floor so a real read is never mistaken for hashed; the
- * all-or-nothing decline over the many '.base:' lines does the rest. */
+/* Minimum alignment a real per-CPU struct hrtimer_clock_base pointer is
+ * guaranteed to have: the struct holds pointers, so its address is at least
+ * pointer-aligned. A hashed %p word clears this only 1-in-sizeof(void*) of the
+ * time. Kept at that conservative floor so a real read is never mistaken for
+ * hashed; the all-or-nothing decline over the many '.base:' lines does the
+ * rest. */
 #define TIMER_BASE_ALIGN sizeof(void *)
 
 enum tb_class {
@@ -141,9 +154,9 @@ int main(void) {
   fclose(f);
 
   if (hashed) {
-    kasld_err(
-        "timer base pointers are hashed (%%p ids, not real addresses); "
-        "boot no_hash_pointers or read a pre-v4.15 kernel for real values");
+    kasld_err("timer base pointers are hashed ids, not real addresses; boot "
+              "no_hash_pointers or, before v6.15, read as CAP_SYSLOG under "
+              "kptr_restrict=1 for the real values");
     return kasld_disp_mitigation("pointer_hashing",
                                  "timer base addresses print as hashed ids");
   }

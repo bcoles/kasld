@@ -10,9 +10,8 @@
 // EntryBleed is a KPTI-specific bypass (Intel; AMD never enables KPTI, so it is
 // not affected). Under KPTI the user page tables expose only the entry
 // trampoline, so entry_SYSCALL_64 stands out as the one leakable kernel page
-// and the base is pinned reliably. v6.2 (97e3d26b) randomizes the per-cpu entry
-// area to blunt it, but distro versions do not track mainline so there is no
-// clean version boundary, and it is won't-fix upstream and by distros.
+// and the base is pinned reliably. No release closes it: it is won't-fix
+// upstream and by distros.
 //
 // Without KPTI the whole kernel is user-mapped, so no single page stands out
 // and the technique does not apply: the component declines. Recovering a
@@ -21,8 +20,9 @@
 // prefetch channel must also be live: some CPUs neutralise it in microcode (the
 // timing goes flat) and a hypervisor can flatten it too.
 //
-// Per-cpu entry-area randomization (mitigates the KPTI path only) landed in
-// ~v6.2 on 2022-12-16:
+// Per-cpu entry-area randomization, which landed in v6.2, does not affect it.
+// That area is a mapping of its own; the entry text timed here is still cloned
+// into the user page tables at its offset from the image base:
 // https://github.com/torvalds/linux/commit/97e3d26b5e5f371b3ee223d94dd123e6c442ba80
 //
 // Based on proof of concept code by Will:
@@ -39,17 +39,15 @@
 //   Address type:     virtual (kernel text, page-aligned)
 //   Method:           timing (prefetch side-channel)
 //   CVE:              CVE-2022-4543
-//   Patched:          v6.2 (97e3d26b); won't-fix upstream and by distros
+//   Patched:          no; won't-fix upstream and by distros
 //   Access check:     N/A (hardware side-channel — no kernel gate)
 //   Source:           N/A (hardware side-channel)
 //
 // Mitigations:
-//   v6.2 (97e3d26b) randomizes the per-cpu entry area, blunting the leak. AMD
-//   is not affected (it never enables KPTI). Some CPUs neutralise the prefetch
-//   channel in microcode (the signal goes flat). Treated as won't-fix upstream
-//   and by distros (KASLR is not held to resist local attacks), so there is no
-//   reliable per-version boundary; the component probes and self-detects
-//   instead.
+//   AMD is not affected (it never enables KPTI). Some CPUs neutralise the
+//   prefetch channel in microcode (the signal goes flat). Treated as won't-fix
+//   upstream and by distros (KASLR is not held to resist local attacks); the
+//   component probes and self-detects.
 //
 // References:
 // https://gruss.cc/files/prefetch.pdf
@@ -93,16 +91,15 @@ KASLD_EXPLAIN(
     "trampoline, so timing prefetch across candidate addresses reveals "
     "that one uniquely-mapped page and pins the base. Without KPTI the "
     "whole kernel is mapped and no page stands out, so the component "
-    "declines and leaves KPTI-off bases to a general prefetch scan. v6.2 "
-    "randomizes the entry area to blunt it; some CPUs neutralise the "
-    "channel in microcode.");
+    "declines and leaves KPTI-off bases to a general prefetch scan. No "
+    "kernel release closes it; some CPUs neutralise the channel in "
+    "microcode.");
 
 KASLD_META("method:timing\n"
            "phase:probing\n"
            "discloses:virtual\n"
            "source:live\n"
            "cve:CVE-2022-4543\n"
-           "patch:v6.2\n"
            "hardware:prefetch side-channel\n");
 
 struct kernel_info {

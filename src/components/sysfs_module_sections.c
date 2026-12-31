@@ -19,7 +19,7 @@
 //   Data structure:   struct module_sect_attr → address
 //   Address type:     virtual (kernel module text)
 //   Method:           parsed (sysfs file read)
-//   Patched:          v4.15 (commit 277642dcca76; mode 0444 -> 0400)
+//   Restricted:       v4.15 (commit 277642dcca76; mode 0444 -> 0400)
 //   Status:           gated since v4.15 (file mode, then kptr_restrict)
 //   Access check:     mode 0400 root-owned, so the open needs uid 0 or
 //                     CAP_DAC_READ_SEARCH / CAP_DAC_OVERRIDE;
@@ -60,8 +60,7 @@ KASLD_META("method:parsed\n"
            "discloses:virtual\n"
            "source:files\n"
            "sysctl:kptr_restrict>=1\n"
-           "bypass:CAP_SYSLOG\n"
-           "patch:v4.15\n");
+           "bypass:CAP_SYSLOG\n");
 
 /* Results of a scan over the section files. `denied` counts opens that failed
  * with EACCES/EPERM (the 0400 mode); `zeroed` counts files that read back a

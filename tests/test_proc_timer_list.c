@@ -5,10 +5,11 @@
 // classify_timer_base is in scope, and it is driven end-to-end over a staged
 // KASLD_SYSROOT /proc/timer_list.
 //
-// The '.base:' field is a per-CPU struct timer_base pointer printed with '%p',
-// hashed to a random word on v4.15+. A real base is pointer-aligned; alignment
-// is checked before the kernel-VAS floor, so an in-VAS hashed id is still
-// caught, and a single misaligned '.base:' condemns the whole read.
+// The '.base:' field is the address of a per-CPU struct hrtimer_clock_base. A
+// reader may be given a hashed id in its place, a random word. A real base is
+// pointer-aligned; alignment is checked before the kernel-VAS floor, so an
+// in-VAS hashed id is still caught, and a single misaligned '.base:' condemns
+// the whole read.
 // ---
 // <bcoles@gmail.com>
 #define _GNU_SOURCE

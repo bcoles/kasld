@@ -826,7 +826,7 @@ state the report gives and for the names each format prints beside it.
 
 ## Kernel version detection
 
-Some techniques (e.g. EntryBleed) have been mitigated in specific mainline
+Some techniques (e.g. the `mincore()` leak) have been fixed in specific mainline
 kernel releases. It would seem natural to check `uname -r` and skip components
 that target patched vulnerabilities. **KASLD deliberately does not do this.**
 

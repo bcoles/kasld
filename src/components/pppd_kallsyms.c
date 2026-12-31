@@ -1,8 +1,11 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Prior to v4.8, the kptr_restrict %pK check was performed at read() time
-// rather than at open() time, allowing symbol disclosure using set-uid
-// executables; v4.8 moved the check to open() time.
+// /proc/kallsyms printed its addresses with %pK, and kptr_restrict=1 lets a
+// CAP_SYSLOG reader have them. The file's permissions are checked at open() and
+// the capability at read(), so a set-uid program that opens the file for its
+// user and then reads it as root was given the addresses. From v3.13 the
+// reader's effective ids must also equal its real ones, which a set-uid program
+// run by another user does not meet; from v4.15 the decision is made at open().
 // pppd is set-uid root and returns a portion of the first line of
 // user-specified files. On 32-bit systems, the first line
 // of /proc/kallsyms contains the startup symbol.
@@ -13,17 +16,17 @@
 //   Data structure:   /proc/kallsyms first line (kernel startup symbol address)
 //   Address type:     virtual (kernel text)
 //   Method:           parsed
-//   Patched:          v4.8 (commit ef0010a30935; kptr_restrict moved to open())
-//   Status:           fixed in v4.8
-//   Access check:     kptr_restrict checked at read() pre-v4.8; set-uid pppd
-//                     bypasses at open()
+//   Patched:          v3.13 (commit 312b4e226951; %pK compares the reader's
+//                     effective and real ids)
+//   Status:           fixed in v3.13, and in stable kernels that took the fix
+//   Access check:     kptr_restrict, against the capability of whoever calls
+//                     read()
 //   Source:
-//   https://elixir.bootlin.com/linux/v4.7/source/kernel/kallsyms.c
+//   https://elixir.bootlin.com/linux/v3.12/source/lib/vsprintf.c
 //
 // Mitigations:
-//   Patched in v4.8 (kptr_restrict check at open() instead of read()).
-//   Also gated by kptr_restrict >= 1 (the Debian/Ubuntu default; mainline
-//   defaults to 0). Requires set-uid pppd binary to be installed.
+//   Patched in v3.13. kptr_restrict=2 hides the addresses from every reader.
+//   Requires set-uid pppd binary to be installed.
 //
 // Subprocess invocation:
 //   posix_spawnp (not popen). The leak relies on pppd's syscall sequence
@@ -36,8 +39,9 @@
 //
 // References:
 // https://www.openwall.com/lists/kernel-hardening/2013/10/14/2
+// https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/commit/?id=312b4e226951f707e120b95b118cbc14f3d162b2
 //
-// 32-bit-kernel only — gated at compile time. The pre-v4.8 kernel bug
+// 32-bit-kernel only — gated at compile time. The pre-v3.13 kernel bug
 // affects every architecture, but the exploit technique relies on the
 // FIRST line of /proc/kallsyms being _stext, which is the case on 32-bit
 // kernels. On 64-bit kernels the first symbol is typically a per-CPU
@@ -62,20 +66,22 @@
 /* `environ` is declared by <unistd.h> under _GNU_SOURCE on glibc + musl. */
 
 KASLD_EXPLAIN(
-    "Prior to v4.8, kptr_restrict's %pK check happened at read() rather "
-    "than open() time. The set-UID-root pppd binary accepts a 'file' "
+    "Before v3.13, a set-UID program that opened /proc/kallsyms for its user "
+    "and read it as root was given the addresses that kptr_restrict=1 hides "
+    "from that user. The set-UID-root pppd binary accepts a 'file' "
     "argument and parses it as a configuration file. When given "
     "/proc/kallsyms, pppd opens and reads the file as root, then prints "
     "an error containing the first address token: 'unrecognized option "
     "<addr>'. On 32-bit systems the first kallsyms entry is typically "
-    "_stext. Fixed in v4.8 by moving the kptr_restrict check to open().");
+    "_stext. Fixed in v3.13 by comparing the reader's effective and real "
+    "ids.");
 
 KASLD_META("method:parsed\n"
            "phase:inference\n"
            "discloses:virtual\n"
            "source:live\n"
            "sysctl:kptr_restrict>=1\n"
-           "patch:v4.8\n");
+           "patch:v3.13\n");
 
 /* Spawn `pppd file /proc/kallsyms` with stdout + stderr captured. Returns
  * a FILE* read handle on success (caller must fclose + waitpid via the
