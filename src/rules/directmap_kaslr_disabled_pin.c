@@ -9,8 +9,9 @@
 //
 // (identical in linux-6.6 … 7.0 and mainline). So page_offset_base /
 // vmalloc_base / vmemmap_base keep their compile-time defaults whenever KASLR
-// is off (SF_VIRT_KASLR_DISABLED) OR CONFIG_KASAN=y (SF_KASAN_ENABLED) — and on
-// x86_64 __PAGE_OFFSET / VMALLOC_START / VMEMMAP_START ARE those variables
+// is off (SF_VIRT_KASLR_DISABLED), the flag that kaslr_enabled() reads is clear
+// (SF_KASLR_FLAG_CLEAR) OR CONFIG_KASAN=y (SF_KASAN_ENABLED) — and on x86_64
+// __PAGE_OFFSET / VMALLOC_START / VMEMMAP_START ARE those variables
 // unconditionally (page_64_types.h, pgtable_64_types.h), so the runtime base
 // equals the constant. The non-obvious case is KASAN with
 // CONFIG_RANDOMIZE_MEMORY=y: the config advertises a randomized direct map but
@@ -56,6 +57,7 @@ int rule_directmap_kaslr_disabled_pin(const struct evidence_set *ev,
     if (!o->valid || o->value_kind != OBS_SCALAR)
       continue;
     if ((o->scalar_fact == SF_KASAN_ENABLED ||
+         o->scalar_fact == SF_KASLR_FLAG_CLEAR ||
          o->scalar_fact == SF_VIRT_KASLR_DISABLED) &&
         o->scalar_value != 0) {
       if (sig_id == 0) {

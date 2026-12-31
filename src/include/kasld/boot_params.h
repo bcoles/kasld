@@ -23,6 +23,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <stdint.h>
+#include <string.h>
 #include <unistd.h>
 
 /* setup_header starts at boot_params+0x1f1 (__packed). init_size is hdr+0x6f
@@ -36,6 +37,8 @@
 #define KASLD_BOOT_PARAMS_PREF_ADDRESS 0x258ul
 #define KASLD_BOOT_PARAMS_LOADFLAGS 0x211ul
 #define KASLD_BOOT_PARAMS_KASLR_FLAG (1u << 1) /* bootparam.h KASLR_FLAG */
+/* efi_info.efi_loader_signature, the first field of efi_info. */
+#define KASLD_BOOT_PARAMS_EFI_SIGNATURE 0x1c0ul
 /* The header's own "HdrS" magic is hdr+0x11 => boot_params+0x202, and the boot
  * protocol version hdr+0x15 => boot_params+0x206. */
 #define KASLD_BOOT_PARAMS_HDR_MAGIC 0x202ul
@@ -193,15 +196,44 @@ __attribute__((unused)) static int kasld_read_boot_relocatable(void) {
 #endif
 }
 
-/* Did the boot stub randomize the kernel THIS BOOT? 1 yes, 0 no, -1 unreadable.
+/* Was this kernel booted through EFI? 1 yes, 0 no, -1 unreadable.
+ *
+ * The EFI stub, or a boot loader that leaves the firmware itself, writes "EL64"
+ * or "EL32" here, and the kernel takes the boot to be an EFI one by the same
+ * test (arch/x86/kernel/setup.c). A container that hides /sys/firmware does not
+ * hide this. */
+__attribute__((unused)) static int kasld_boot_params_efi(void) {
+#if defined(__x86_64__) || defined(__i386__)
+  int fd = kasld_open(KASLD_BOOT_PARAMS_PATH, O_RDONLY);
+  if (fd < 0)
+    return -1;
+  char sig[4] = {0};
+  ssize_t n = pread(fd, sig, 4, KASLD_BOOT_PARAMS_EFI_SIGNATURE);
+  close(fd);
+  if (n != 4)
+    return -1;
+  return memcmp(sig, "EL64", 4) == 0 || memcmp(sig, "EL32", 4) == 0;
+#else
+  return -1;
+#endif
+}
+
+/* Does the boot code record that it randomized the kernel THIS BOOT? 1 yes, 0
+ * no, -1 unreadable.
  *
  * boot_params.hdr.loadflags carries KASLR_FLAG, which the decompressor clears
  * on entry (misc.c) and sets in choose_random_location() -- after that
  * function's early return on a `nokaslr` command line, and from a translation
- * unit the build includes only under CONFIG_RANDOMIZE_BASE. So the bit answers
- * three questions at once: whether randomization happened, whether the option
- * was even compiled in, and hence which KERNEL_IMAGE_SIZE (and therefore which
- * MODULES_VADDR) the kernel is using.
+ * unit the build includes only under CONFIG_RANDOMIZE_BASE. So a set bit
+ * answers three questions at once: whether randomization happened, whether the
+ * option was even compiled in, and hence which KERNEL_IMAGE_SIZE (and therefore
+ * which MODULES_VADDR) the kernel is using.
+ *
+ * A clear bit says that the image was not randomized only on a boot that did
+ * not go through EFI. From a1b87d54f4e4 (v6.6) the EFI stub randomizes the
+ * image without the decompressor, and it left the bit clear until 01638431c465
+ * (v6.7), which the 6.6 stable series does not have. What a clear bit says on
+ * every boot is that kaslr_enabled() is false, because that function reads it.
  *
  * READ ONLY FROM /sys/kernel/boot_params/data. The bit is written at RUNTIME
  * into the copy the kernel kept; the same header in /boot/vmlinuz-<release>

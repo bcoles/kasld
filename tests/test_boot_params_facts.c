@@ -115,6 +115,7 @@ static void test_synthesized_header_states_nothing_build_time(void) {
   run_capture(bpfacts_main);
 
   TH_CHECK(strstr(cap, "kaslr_randomized conf=parsed value=0x1") != NULL);
+  TH_CHECK(strstr(cap, "kaslr_flag_clear") == NULL);
   TH_CHECK(!emits_kaslr_off());
   /* The same zeroes must not be read as an image size or a slot granularity. */
   TH_CHECK(strstr(cap, "image_size_min") == NULL);
@@ -167,8 +168,8 @@ static void test_synthesized_header_defers_to_the_image(void) {
  *
  * The flag is the whole difference from the synthesized case above, and here it
  * is an answer rather than an unwritten field: only the decompressor and the
- * EFI stub ever set it, so a clear flag on a path where neither ran means the
- * image was never randomized. The KASLR-off facts are therefore correct.
+ * EFI stub randomize an image, and the page carries no EFI signature either, so
+ * neither ran. The KASLR-off facts are therefore correct.
  *
  * The build-time fields must still go unread. An absent magic means they were
  * never written, and taking them at face value would state a zero image size
@@ -193,6 +194,44 @@ static void test_synthesized_header_flag_clear_states_kaslr_off(void) {
            NULL);
   TH_CHECK(strstr(cap, "kernel_nonrelocatable") == NULL);
   TH_CHECK(strstr(cap, "physical_start") == NULL);
+  TH_CHECK(strstr(cap, "kaslr_flag_clear conf=parsed value=0x1") != NULL);
+}
+
+/* A clear flag on an EFI boot. The stub of a 6.6 kernel randomizes the image
+ * and leaves the flag clear, so nothing may say that the image stayed in place.
+ * What the kernel itself concluded from the flag is still stated.
+ *
+ * Checked for both signatures, and for a header the stub built as well as one
+ * that a boot loader copied out of the image. */
+static void test_efi_flag_clear_does_not_state_kaslr_off(void) {
+  static const char *const sig[] = {"EL64", "EL32"};
+  for (int copied = 0; copied < 2; copied++) {
+    for (int i = 0; i < 2; i++) {
+      memset(zp, 0, sizeof(zp));
+      if (copied)
+        hdr_copied(zp, 1);
+      memcpy(zp + 0x1c0, sig[i], 4);
+      stage();
+      run_capture(bpfacts_main);
+
+      TH_CHECK(!emits_kaslr_off());
+      TH_CHECK(strstr(cap, "kaslr_randomized") == NULL);
+      TH_CHECK(strstr(cap, "kaslr_flag_clear conf=parsed value=0x1") != NULL);
+    }
+  }
+}
+
+/* An EFI boot of a kernel that cannot be relocated. The flag no longer says
+ * that KASLR is off, and the header still does. */
+static void test_efi_non_relocatable_states_kaslr_off(void) {
+  memset(zp, 0, sizeof(zp));
+  hdr_copied(zp, 0);
+  memcpy(zp + 0x1c0, "EL64", 4);
+  stage();
+  run_capture(bpfacts_main);
+
+  TH_CHECK(strstr(cap, "virt_kaslr_disabled conf=parsed value=0x1") != NULL);
+  TH_CHECK(strstr(cap, "phys_kaslr_disabled conf=parsed value=0x1") != NULL);
 }
 
 /* A header a boot loader really copied, from a kernel built without
@@ -217,8 +256,9 @@ static void test_copied_header_reports_non_relocatable(void) {
 /* A copied header from a relocatable kernel that the stub randomized: the
  * build-time fields are read, and nothing claims KASLR is off. The KASLR flag
  * is set so the runtime path is silent and this isolates the build-time one --
- * with it clear the component reports KASLR off from loadflags alone, which is
- * correct and is what test_copied_header_reports_non_relocatable covers. */
+ * with it clear, and no EFI signature, the component reports KASLR off from
+ * loadflags alone, which is what test_relocatable_nokaslr_is_not_nonrelocatable
+ * covers. */
 static void test_copied_header_relocatable_is_silent(void) {
   memset(zp, 0, sizeof(zp));
   hdr_copied(zp, 1);
@@ -275,6 +315,8 @@ int main(void) {
   RUN(test_synthesized_header_states_nothing_build_time);
   RUN(test_synthesized_header_defers_to_the_image);
   RUN(test_synthesized_header_flag_clear_states_kaslr_off);
+  RUN(test_efi_flag_clear_does_not_state_kaslr_off);
+  RUN(test_efi_non_relocatable_states_kaslr_off);
   RUN(test_copied_header_reports_non_relocatable);
   RUN(test_copied_header_relocatable_is_silent);
   RUN(test_relocatable_nokaslr_is_not_nonrelocatable);

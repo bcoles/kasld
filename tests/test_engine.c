@@ -7905,7 +7905,35 @@ static void test_module_base_no_kaslr_ceiling(void) {
   evidence_add(&e.ev, &h);
   TH_CHECK(rule_module_base_no_kaslr_ceiling(&e.ev, e.est, out, 2) == 1);
   TH_CHECK(out[0].conf == CONF_HEURISTIC);
+
+  /* The flag the kernel itself reads says the same of the module base, with
+   * nothing said about the image. */
+  engine_init(&e);
+  struct observation f = mk_scalar(SF_KASLR_FLAG_CLEAR, 1, CONF_PARSED);
+  evidence_add(&e.ev, &f);
+  TH_CHECK(rule_module_base_no_kaslr_ceiling(&e.ev, e.est, out, 2) == 1);
+  TH_CHECK(out[0].value == (unsigned long)MODULES_BASE_RANDOMIZED);
+  TH_CHECK(out[0].conf == CONF_PARSED);
 #endif
+}
+
+/* A clear KASLR flag speaks for the regions the kernel places, not for the
+ * image: an EFI stub can randomize the image and leave the flag clear. No rule
+ * may bound either image base from it. */
+static void test_kaslr_flag_clear_leaves_the_image_alone(void) {
+  const rule_fn rules[] = {rule_virt_kaslr_disabled_pin,
+                           rule_phys_kaslr_disabled_pin};
+  static struct engine with, without;
+  engine_init(&with);
+  engine_init(&without);
+  struct observation f = mk_scalar(SF_KASLR_FLAG_CLEAR, 1, CONF_PARSED);
+  evidence_add(&with.ev, &f);
+  engine_run(&with, rules, 2);
+  engine_run(&without, rules, 2);
+  TH_CHECK(with.est[Q_VIRT_IMAGE_BASE].lo == without.est[Q_VIRT_IMAGE_BASE].lo);
+  TH_CHECK(with.est[Q_VIRT_IMAGE_BASE].hi == without.est[Q_VIRT_IMAGE_BASE].hi);
+  TH_CHECK(with.est[Q_PHYS_IMAGE_BASE].lo == without.est[Q_PHYS_IMAGE_BASE].lo);
+  TH_CHECK(with.est[Q_PHYS_IMAGE_BASE].hi == without.est[Q_PHYS_IMAGE_BASE].hi);
 }
 
 /* The execmem window is licensed by the boot stub's own record of having
@@ -8764,6 +8792,19 @@ static void test_directmap_kaslr_disabled_pin(void) {
   engine_run(&e2, rules, 1);
   TH_CHECK(po_lo(&e2.est[Q_PAGE_OFFSET]) == PAGE_OFFSET_BASE_L5 &&
            po_hi(&e2.est[Q_PAGE_OFFSET]) == PAGE_OFFSET_BASE_L5);
+
+  /* A clear KASLR flag alone + 5-level: the kernel left these bases where they
+   * were linked, whether or not the image moved. */
+  static struct engine eflag;
+  engine_init(&eflag);
+  struct observation fc = mk_scalar(SF_KASLR_FLAG_CLEAR, 1, CONF_PARSED);
+  evidence_add(&eflag.ev, &fc);
+  evidence_add(&eflag.ev, &vb2);
+  engine_run(&eflag, rules, 1);
+  TH_CHECK(po_lo(&eflag.est[Q_PAGE_OFFSET]) == PAGE_OFFSET_BASE_L5 &&
+           po_hi(&eflag.est[Q_PAGE_OFFSET]) == PAGE_OFFSET_BASE_L5);
+  TH_CHECK(eflag.est[Q_VMALLOC_BASE].lo == VMALLOC_BASE_L5 &&
+           eflag.est[Q_VMALLOC_BASE].hi == VMALLOC_BASE_L5);
 
   /* Negative: VA width but no disable signal — no pin. */
   static struct engine e3;
@@ -12203,6 +12244,7 @@ int main(void) {
   RUN(test_image_base_grid_align_sound);
   RUN(test_image_base_grid_align_admits_a_finely_aligned_base);
   RUN(test_module_base_no_kaslr_ceiling);
+  RUN(test_kaslr_flag_clear_leaves_the_image_alone);
   RUN(test_module_base_execmem_window_from_kaslr_flag);
   RUN(test_image_base_grid_align_stops_at_the_page_on_mips);
   RUN(test_image_align_spans_every_admissible_text_position);

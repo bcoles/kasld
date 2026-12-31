@@ -378,9 +378,12 @@ disabled*, naming the component that read it. The compile-time default is then
 the likely base, and the guaranteed window is as wide as it would be without the
 file.
 
-On x86 the boot stub records whether it randomized the kernel, in `KASLR_FLAG`
-of `boot_params.hdr.loadflags`. Where that record can be read it settles the
-state, whatever a configuration says.
+On x86 the boot stub records that it randomized the kernel, in `KASLR_FLAG` of
+`boot_params.hdr.loadflags`. A set flag settles the state, whatever a
+configuration says. A clear flag means that KASLR is off, except on a kernel
+booted through EFI: there Linux 6.6 randomizes the image and leaves the flag
+clear. Such a kernel does not randomize its direct map, vmalloc, vmemmap or
+module base, because it reads the same flag before moving them.
 
 Per-host fingerprintability: in the *randomization failed* state, the
 position is deterministic per (firmware, kernel build, hardware)

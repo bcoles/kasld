@@ -631,7 +631,8 @@ Key rules for cross-region derivation:
   `Q_PAGE_OFFSET` from a `pageoffset` landmark or `CONFIG_PAGE_OFFSET`; this is
   how a runtime vmsplit propagates on coupled architectures.
 - **`directmap_kaslr_disabled_pin`** (x86_64) — when `CONFIG_KASAN=y`
-  (`SF_KASAN_ENABLED`) or KASLR is off (`SF_VIRT_KASLR_DISABLED`) the direct-map
+  (`SF_KASAN_ENABLED`), KASLR is off (`SF_VIRT_KASLR_DISABLED`) or the flag that
+  `kaslr_enabled()` reads is clear (`SF_KASLR_FLAG_CLEAR`) the direct-map
   randomization is suppressed (`kaslr_memory_enabled() = kaslr_enabled() &&
   !CONFIG_KASAN`), so `Q_PAGE_OFFSET` / `Q_VMALLOC_BASE` / `Q_VMEMMAP_BASE` are
   bounded by their compile-time L4/L5 layouts. At 4-level paging the guaranteed
@@ -734,7 +735,7 @@ they have different implications for the inference engine:
 | State | Scalar fact(s) | Kernel position | Engine action |
 |---|---|---|---|
 | **Disabled** (user/build opt-out) | `SF_VIRT_KASLR_DISABLED` + `SF_PHYS_KASLR_DISABLED` | Compile-time default on the virtual axis. On the physical axis x86_64 expects it there too, but only a kernel built without `CONFIG_RELOCATABLE` has to be: any other runs from the address the boot loader chose | `virt_kaslr_disabled_pin` pins `Q_VIRT_IMAGE_BASE` on arches that set `KASLR_DISABLED_PINS_VIRT_TEXT`; `phys_kaslr_disabled_pin` pins `Q_PHYS_IMAGE_BASE` on arches that set `KASLR_DISABLED_PINS_PHYS` — each at `CONF_INFERRED` where `CONFIG_PHYSICAL_START` and `CONFIG_PHYSICAL_ALIGN` are both parsed, and at `CONF_HEURISTIC` (likely window only) where the compile-time default has to stand in. The physical pin also needs `SF_KERNEL_NONRELOCATABLE`, without `SF_BOOT_HEADER_SYNTHESIZED`, to reach `CONF_INFERRED`; otherwise the guaranteed physical window is left to the rest of the evidence. On x86_64 `directmap_kaslr_disabled_pin` also pins the direct-map bases |
-| **Direct map unrandomized** (x86_64 `CONFIG_KASAN`) | `SF_KASAN_ENABLED` | TEXT still randomized; `page_offset` / `vmalloc` / `vmemmap` at their L4/L5 defaults | `directmap_kaslr_disabled_pin` bounds the three direct-map quantities, exactly at L5 and to a two-address span at L4 — `kaslr_memory_enabled() = kaslr_enabled() && !CONFIG_KASAN`, so KASAN suppresses `RANDOMIZE_MEMORY` even when it is configured |
+| **Direct map unrandomized** (x86_64 `CONFIG_KASAN`, or an EFI boot that leaves `KASLR_FLAG` clear) | `SF_KASAN_ENABLED`, `SF_KASLR_FLAG_CLEAR` | TEXT still randomized; `page_offset` / `vmalloc` / `vmemmap` at their L4/L5 defaults | `directmap_kaslr_disabled_pin` bounds the three direct-map quantities, exactly at L5 and to a two-address span at L4 — `kaslr_memory_enabled() = kaslr_enabled() && !CONFIG_KASAN`, so KASAN or a clear flag suppresses `RANDOMIZE_MEMORY` even when it is configured. A clear flag also leaves the module base unrandomized, which `module_base_no_kaslr_ceiling` bounds |
 | **Unsupported** (arch never had KASLR) | both `SF_*_KASLR_DISABLED` synthesized with origin `arch-no-kaslr` | Bootloader-determined | Inert for inference (these arches set neither pin flag); lights the renderer's "KASLR not supported" banner |
 | **Randomization failed** (boot stub tried, no entropy) | `SF_VIRT_KASLR_RANDOMIZATION_FAILED` + `SF_PHYS_KASLR_RANDOMIZATION_FAILED` | On s390 from v6.10 boot-stub-deterministic, NOT the link-time default; on older s390 kernels that default | Does not pin. Drives the hardening-report entropy downgrade and the `s390_text_no_random` upper bound |
 
@@ -753,6 +754,14 @@ and sets only after randomizing, so it is the randomizer's own record of what it
 did. The same component emits the pair for a kernel built without
 `CONFIG_RELOCATABLE`, which cannot be randomized because it ignores the address
 the boot loader chose and decompresses to the one it was compiled for.
+
+A clear flag proves less on an EFI boot. From v6.6 the EFI stub randomizes the
+image itself, and until v6.7 it left the flag clear; the 6.6 stable series still
+does. So the pair is emitted from a clear flag only where `boot_params` carries
+no EFI loader signature. What a clear flag proves on every boot is that
+`kaslr_enabled()` is false, so the kernel left its direct map, vmalloc, vmemmap
+and module bases unrandomized. That is `SF_KASLR_FLAG_CLEAR`, and no rule bounds
+the image from it.
 
 That flag also answers in the positive, which nothing else does. Set, it is
 emitted as `SF_KASLR_RANDOMIZED` — and because the code that sets it is compiled

@@ -24,12 +24,12 @@
 // kernel was placed physically: a kexec-loaded kernel running somewhere else
 // entirely still has its module region begin at MODULES_VADDR.
 //
-// Reads SF_VIRT_KASLR_DISABLED, which every off-signal converges on -- a clear
-// KASLR flag in boot_params, `nokaslr` on the command line,
-// CONFIG_RANDOMIZE_BASE unset, a kernel built without CONFIG_RELOCATABLE. Each
-// of them means kaslr_enabled() was false, which is the condition the allocator
-// tested. Capped at the confidence of the signal it rests on, so an unkeyed
-// config cannot reach the guaranteed window.
+// Reads SF_KASLR_FLAG_CLEAR, the flag kaslr_enabled() itself reads, and
+// SF_VIRT_KASLR_DISABLED, which the other off-signals converge on -- `nokaslr`
+// on the command line, CONFIG_RANDOMIZE_BASE unset, a kernel built without
+// CONFIG_RELOCATABLE. Each of them means kaslr_enabled() was false, which is
+// the condition the allocator tested. Capped at the confidence of the signal it
+// rests on, so an unkeyed config cannot reach the guaranteed window.
 //
 // Inert where the architecture declares no randomized module placement.
 // ---
@@ -54,7 +54,9 @@ int rule_module_base_no_kaslr_ceiling(const struct evidence_set *ev,
     const struct observation *o = &ev->obs[i];
     if (!o->valid || o->value_kind != OBS_SCALAR)
       continue;
-    if (o->scalar_fact != SF_VIRT_KASLR_DISABLED || !o->scalar_value)
+    if ((o->scalar_fact != SF_VIRT_KASLR_DISABLED &&
+         o->scalar_fact != SF_KASLR_FLAG_CLEAR) ||
+        !o->scalar_value)
       continue;
     /* Strongest signal wins, matching how every other consumer of this fact
      * treats a set of them. */

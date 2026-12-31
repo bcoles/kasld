@@ -2399,8 +2399,15 @@ enum kasld_scalar_fact {
   /* only under CONFIG_RANDOMIZE_BASE, so a set flag also */
   /* proves that option -- and therefore KERNEL_IMAGE_SIZE */
   /* and MODULES_VADDR. Emitted only when set: a clear    */
-  /* flag is the KASLR-off signal the SF_*_KASLR_DISABLED */
-  /* facts already carry.                                 */
+  /* flag is SF_KASLR_FLAG_CLEAR.                         */
+
+  /* 1 where that flag is clear. kaslr_enabled() is then false, so the kernel
+   * randomized neither its direct map, vmalloc and vmemmap bases nor its module
+   * base. It says nothing by itself about the image, which some EFI stubs
+   * randomize without setting the flag; where the image is known to have stayed
+   * in place the SF_*_KASLR_DISABLED facts say so. */
+  SF_KASLR_FLAG_CLEAR,
+
   SF_KASLR_COMPILED_IN, /* 1 where the kernel config carries                  */
                         /* CONFIG_RANDOMIZE_BASE=y. The BUILD-time answer,    */
                         /* which SF_KASLR_RANDOMIZED only implies: the option */
@@ -2591,6 +2598,7 @@ static const char *const kasld_scalar_fact_wire_table[SF__COUNT] = {
     [SF_PPC64_MMU_MODE] = "ppc64_mmu_mode",
     [SF_KMSAN_ENABLED] = "kmsan_enabled",
     [SF_KASLR_RANDOMIZED] = "kaslr_randomized",
+    [SF_KASLR_FLAG_CLEAR] = "kaslr_flag_clear",
     [SF_KASLR_COMPILED_IN] = "kaslr_compiled_in",
     [SF_BOOT_HEADER_SYNTHESIZED] = "boot_header_synthesized",
     [SF_KERNEL_NONRELOCATABLE] = "kernel_nonrelocatable",

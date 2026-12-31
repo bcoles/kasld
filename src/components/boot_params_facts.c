@@ -100,16 +100,24 @@ int main(void) {
   /* Whether the stub randomized the kernel this boot. The set case is a fact
    * nothing else can state -- the cmdline, the config and the dmesg string all
    * describe intent, while this is the randomizer's own record of what it did,
-   * and it carries CONFIG_RANDOMIZE_BASE with it. The clear case is the
-   * KASLR-off signal the existing vocabulary already carries, so it is emitted
-   * in those terms rather than as a second way of saying the same thing. */
+   * and it carries CONFIG_RANDOMIZE_BASE with it. The clear case says two
+   * things. The kernel left its own memory regions where they were linked,
+   * since it asks this flag before it moves them. And the image was not moved
+   * either, unless the boot was an EFI one: the stub of some kernels moves it
+   * and leaves the flag clear. */
   switch (kasld_read_boot_kaslr_randomized()) {
   case 1:
     kasld_emit_scalar(SF_KASLR_RANDOMIZED, 1, CONF_PARSED);
     break;
   case 0:
-    kasld_emit_scalar(SF_VIRT_KASLR_DISABLED, 1, CONF_PARSED);
-    kasld_emit_scalar(SF_PHYS_KASLR_DISABLED, 1, CONF_PARSED);
+    kasld_emit_scalar(SF_KASLR_FLAG_CLEAR, 1, CONF_PARSED);
+    if (kasld_boot_params_efi() == 0) {
+      kasld_emit_scalar(SF_VIRT_KASLR_DISABLED, 1, CONF_PARSED);
+      kasld_emit_scalar(SF_PHYS_KASLR_DISABLED, 1, CONF_PARSED);
+    } else {
+      kasld_info("the KASLR flag is clear, which on an EFI boot does not show "
+                 "that the image was left in place");
+    }
     break;
   default:
     break;
