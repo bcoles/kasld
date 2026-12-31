@@ -28,8 +28,8 @@
 // itself there regardless. So the learned value reaches CONF_INFERRED only
 // beside SF_KERNEL_NONRELOCATABLE, and is otherwise pinned at CONF_HEURISTIC
 // (likely window only), as the assumed default always is; the guaranteed window
-// keeps the lower bound physical_start_lower_bound states, which holds either
-// way. A PVH boot of an uncompressed vmlinux is excluded even then, because the
+// keeps the lower bound that physical_start_lower_bound can state for the boot.
+// A PVH boot of an uncompressed vmlinux is excluded even then, because the
 // decompressor that does the moving never runs; SF_BOOT_HEADER_SYNTHESIZED
 // identifies it. A real phys-text leak outranks the pin by confidence.
 //

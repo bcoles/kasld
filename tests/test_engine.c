@@ -2886,7 +2886,8 @@ static void test_ram_map_phys_exclude(void) {
 }
 
 /* cmdline_mem_phys_ceiling: `mem=N` + SF_IMAGE_SIZE_MIN → C_UPPER_BOUND
- * on Q_PHYS_IMAGE_BASE at (mem - ksize), aligned down. Decoupled arches. */
+ * on Q_PHYS_IMAGE_BASE at (mem - ksize), aligned down. Decoupled arches. The
+ * likely window only: some kernels are placed by code that ignores `mem=`. */
 
 static void test_cmdline_mem_phys_ceiling(void) {
 #if !TEXT_TRACKS_DIRECTMAP
@@ -2910,6 +2911,9 @@ static void test_cmdline_mem_phys_ceiling(void) {
     TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == min_ul(expect, top.hi));
   else
     TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == top.hi); /* below floor: inert */
+
+  engine_run_full_floored(&e, CONF_INFERRED, rules, 1, NULL, 0);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == top.hi);
 #endif
 }
 
@@ -2976,6 +2980,9 @@ static void test_cmdline_mem_virt_ceiling(void) {
         expect < vtop.hi)
       TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == expect);
   }
+  /* The likely window only, as for the physical ceiling. */
+  engine_run_full_floored(&e, CONF_INFERRED, rules, 2, NULL, 0);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == vtop.hi);
 #else
   TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi ==
            vtop.hi); /* inert off coupled arches */
@@ -3333,6 +3340,10 @@ static void test_cmdline_memmap_phys_exclude(void) {
   unsigned long bare = quantity_slots(Q_PHYS_IMAGE_BASE, est, CONF_BRUTE, NULL,
                                       0, KASLR_PHYS_ALIGN);
   TH_CHECK(with < bare);
+  /* The likely count only: some kernels are placed by code that does not look
+   * at the reservations, so the guaranteed count keeps those bases. */
+  TH_CHECK(quantity_slots(Q_PHYS_IMAGE_BASE, est, CONF_INFERRED, e.constraints,
+                          e.n_constraints, KASLR_PHYS_ALIGN) == bare);
 #endif
 }
 
@@ -5838,10 +5849,10 @@ test_cmdline_memmap_too_large_phys_pin_under_threshold(void) {
 }
 
 /* physical_start_lower_bound (1.1 fix): when SF_PHYSICAL_START is learned,
- * push Q_VIRT_IMAGE_BASE.lo + Q_PHYS_IMAGE_BASE.lo to the precise floor at
- * CONF_PARSED; without the scalar, fall back to compile-time
- * VIRT_TEXT_MIN_DEFAULT_CONFIG at CONF_HEURISTIC (overridable by any real
- * evidence). */
+ * push Q_VIRT_IMAGE_BASE.lo + Q_PHYS_IMAGE_BASE.lo to the precise floor, the
+ * physical one at CONF_PARSED only off EFI; without the scalar, fall back to
+ * compile-time VIRT_TEXT_MIN_DEFAULT_CONFIG at CONF_HEURISTIC (overridable by
+ * any real evidence). */
 
 __attribute__((unused)) static void
 test_physical_start_lower_bound_learned(void) {
@@ -5858,6 +5869,38 @@ test_physical_start_lower_bound_learned(void) {
            (unsigned long)VIRT_TEXT_PLAUSIBLE_MIN + learned);
   /* Q_PHYS_IMAGE_BASE.lo raised to learned. */
   TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == learned);
+#endif
+}
+
+/* The guaranteed physical floor needs the decompressor to have placed the
+ * kernel, which is certain only of a boot that was not through EFI. An EFI
+ * boot, and one whose kind is not known, keep it for the likely window and fall
+ * back to the lowest base any build admits. The virtual floor holds for all
+ * three. */
+__attribute__((unused)) static void
+test_physical_start_lower_bound_physical_floor_needs_no_efi(void) {
+#if defined(__x86_64__)
+  const unsigned long learned = 0x1000000ul;
+  const rule_fn rules[] = {rule_physical_start_lower_bound};
+  for (int kind = 0; kind < 3; kind++) { /* 0: not EFI, 1: EFI, 2: unknown */
+    struct engine e;
+    engine_init(&e);
+    struct observation o = mk_scalar(SF_PHYSICAL_START, learned, CONF_PARSED);
+    evidence_add(&e.ev, &o);
+    if (kind < 2) {
+      struct observation efi =
+          mk_scalar(SF_EFI_PRESENT, (unsigned long)kind, CONF_PARSED);
+      evidence_add(&e.ev, &efi);
+    }
+    engine_run(&e, rules, 1);
+    TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == learned);
+
+    engine_run_full_floored(&e, CONF_INFERRED, rules, 1, NULL, 0);
+    TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo ==
+             (kind == 0 ? learned : (unsigned long)PHYS_MIN_ANY_CONFIG));
+    TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo ==
+             (unsigned long)VIRT_TEXT_PLAUSIBLE_MIN + learned);
+  }
 #endif
 }
 
@@ -7317,7 +7360,7 @@ static void test_va_bits_from_vmalloc_stays_below_the_floor(void) {
       continue;
     seen = 1;
     /* The whole point: strictly below the floor the guaranteed window reads.
-     * Spelled CONF_INFERRED because the floor itself, KASLD_SOUND_FLOOR,
+     * Spelled CONF_INFERRED because the floor itself, CONF_INFERRED,
      * belongs to the report model, which a rule and its tests do without. */
     TH_CHECK((int)e.constraints[i].conf < (int)CONF_INFERRED);
   }
@@ -9042,8 +9085,8 @@ static void test_phys_kaslr_disabled_pin_learned_unaligned(void) {
 /* The same constants without SF_KERNEL_NONRELOCATABLE. With KASLR off a
  * relocatable kernel runs from the address its boot loader chose, so
  * LOAD_PHYSICAL_ADDR is where to expect it and not where it has to be. The pin
- * shapes the likely window alone, and a kernel that kexec or the firmware put
- * higher up stays inside the guaranteed one. */
+ * shapes the likely window alone, and a kernel that kexec put higher up stays
+ * inside the guaranteed one. */
 static void test_phys_kaslr_disabled_pin_relocatable_is_a_guess(void) {
 #if KASLR_DISABLED_PINS_PHYS
   struct engine e;
@@ -9058,9 +9101,12 @@ static void test_phys_kaslr_disabled_pin_relocatable_is_a_guess(void) {
   struct observation sig = mk_scalar(SF_PHYS_KASLR_DISABLED, 1, CONF_PARSED);
   struct observation psf = mk_scalar(SF_PHYSICAL_START, ps, CONF_PARSED);
   struct observation alf = mk_scalar(SF_PHYS_KERNEL_ALIGN, align, CONF_PARSED);
+  /* Not an EFI boot, so the floor is a guaranteed one. */
+  struct observation efi = mk_scalar(SF_EFI_PRESENT, 0, CONF_PARSED);
   evidence_add(&e.ev, &sig);
   evidence_add(&e.ev, &psf);
   evidence_add(&e.ev, &alf);
+  evidence_add(&e.ev, &efi);
   const rule_fn rules[] = {rule_physical_start_lower_bound,
                            rule_phys_kaslr_disabled_pin};
   engine_run(&e, rules, 2);
@@ -12479,6 +12525,7 @@ int main(void) {
   RUN(test_phys_kaslr_disabled_pin_inert_on_decoupled);
 #if defined(__x86_64__)
   RUN(test_physical_start_lower_bound_learned);
+  RUN(test_physical_start_lower_bound_physical_floor_needs_no_efi);
   RUN(test_physical_start_lower_bound_caps_the_physical_floor);
   RUN(test_physical_start_lower_bound_heuristic);
   RUN(test_physical_start_lower_bound_leak_below_heuristic);

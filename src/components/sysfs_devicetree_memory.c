@@ -139,7 +139,8 @@ int main(void) {
   case KASLD_EFI_BOOT_YES:
     return kasld_disp_absent("EFI boot: the kernel takes its RAM from the EFI "
                              "memory map, not from the memory nodes");
-  case KASLD_EFI_BOOT_UNKNOWN:
+  case KASLD_EFI_BOOT_HIDDEN: /* only where the device tree is empty */
+  case KASLD_EFI_BOOT_DENIED:
     kasld_err("access denied: cannot tell whether this is an EFI boot, where "
               "the kernel ignores the memory nodes");
     return KASLD_EXIT_NOPERM;

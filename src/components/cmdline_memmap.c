@@ -5,13 +5,15 @@
 //
 // Detection component — emits memory extents (cmdline-reported), not kernel
 // pointers.
-//   Purpose: arch/x86/boot/compressed/kaslr.c parse_memmap() +
-//   mem_avoid_memmap() add each reservation interval to mem_avoid[] so
-//   find_random_phys_addr() refuses to place the kernel image overlapping
-//   it. The cmdline_memmap_phys_exclude rule consumes the emitted extents
-//   (with SF_IMAGE_SIZE_MIN) to widen each into the inclusive forbidden hole
-//   `[start - image_size + 1, start + size - 1]` and emits C_EXCLUDE on
-//   Q_PHYS_IMAGE_BASE — mirroring initrd_phys_exclude / cmdline_phys_exclude.
+//   Purpose: in x86's decompressor, arch/x86/boot/compressed/kaslr.c
+//   parse_memmap() + mem_avoid_memmap() add each reservation interval to
+//   mem_avoid[] so find_random_phys_addr() refuses to place the kernel image
+//   overlapping it. The cmdline_memmap_phys_exclude rule consumes the emitted
+//   extents (with SF_IMAGE_SIZE_MIN) to widen each into the inclusive forbidden
+//   hole `[start - image_size + 1, start + size - 1]` and emits C_EXCLUDE on
+//   Q_PHYS_IMAGE_BASE. The exclusion is likely and not guaranteed: kernels
+//   before v4.11, and EFI boots from v6.6, are placed by code that does not
+//   compare the address with the reservations.
 //
 // Syntax (mirrors lib/cmdline.c memparse + the kernel's @$!# delimiters):
 //   memmap=<size>@<start>   usable RAM (NO avoidance — size=0 in mem_avoid)
@@ -19,9 +21,10 @@
 //   memmap=<size>!<start>   persistent memory
 //   memmap=<size>#<start>   ACPI NVS
 //   memmap=<size>           equivalent to mem=<size> (no avoidance entry)
-// Up to 4 with-offset entries are honoured by the kernel; a 5th sets
-// memmap_too_large = true and KASLR bails — all are still emitted (the rule
-// treats each as an exclusion regardless).
+// One option may hold several of these, separated by commas, and the option may
+// be repeated. mem_avoid[] has room for four reservations. The running kernel
+// applies every one (parse_memmap_opt(), arch/x86/kernel/e820.c), so every one
+// is emitted.
 //
 // /proc/cmdline is world-readable (0444). x86 only: on other architectures
 // memmap= is parsed later and constrains no layout the KASLR placer chooses,
@@ -43,24 +46,26 @@
 #include "include/kasld/cli.h"
 #include <errno.h>
 #include <stdio.h>
+#include <string.h>
 
 KASLD_EXPLAIN(
     "x86 only: parses `memmap=size$start` / `size!start` / `size#start` "
-    "reservations from /proc/cmdline and emits each as a PHYS "
-    "REGION_CMDLINE_MEMMAP extent. The kernel placer refuses to overlap "
-    "these intervals; cmdline_memmap_phys_exclude turns each into a "
-    "forbidden zone on Q_PHYS_IMAGE_BASE. /proc/cmdline is world-readable.");
+    "reservations from /proc/cmdline, one option or several, comma lists "
+    "included, and emits each as a PHYS REGION_CMDLINE_MEMMAP extent. The "
+    "KASLR code in x86's decompressor refuses to overlap these intervals; an "
+    "EFI boot from v6.6 skips that code, so cmdline_memmap_phys_exclude turns "
+    "each into a likely, not a guaranteed, forbidden zone on "
+    "Q_PHYS_IMAGE_BASE. /proc/cmdline is world-readable.");
 
 KASLD_META("method:detection\n"
            "phase:inference\n"
            "discloses:physical\n"
            "source:files\n");
 
-/* Parse one memmap=<size><sep><start> token starting at p. On success,
- * stores the (lo, hi) interval, the separator character, and `is_avoid` =
- * 1 iff the token contributes a forbidden interval (`$`, `!`, `#`); 0 for
- * `@` (usable RAM — counted toward MAX_MEMMAP_REGIONS by the kernel but
- * produces no avoidance band). Returns 1 on parse, 0 on malformed input.
+/* Parse one <size><sep><start> entry starting at p. On success, stores the
+ * (lo, hi) interval, the separator character, and `is_avoid` = 1 iff the entry
+ * contributes a forbidden interval (`$`, `!`, `#`); 0 for `@` (usable RAM,
+ * which the kernel may use). Returns 1 on parse, 0 on malformed input.
  * The bare `memmap=size` form (no separator) is handled by the bare-mem=
  * cmdline path and is rejected here. */
 static int parse_one_memmap(const char *p, unsigned long *lo, unsigned long *hi,
@@ -107,11 +112,17 @@ int main(void) {
   const char *p = buf;
   while ((p = strstr(p, key)) != NULL) {
     /* Word-boundary check (mirrors the kernel's parsers). */
-    if (p == buf || p[-1] == ' ' || p[-1] == '\t' || p[-1] == '\n') {
+    int at_word = p == buf || p[-1] == ' ' || p[-1] == '\t' || p[-1] == '\n';
+    p += klen;
+    if (!at_word)
+      continue;
+    /* Each entry of the comma list stands alone, as parse_memmap_opt() takes
+     * them: one that does not parse does not end the list. */
+    for (const char *entry = p; entry;) {
       unsigned long lo = 0, hi = 0;
       char sep = 0;
       int is_avoid = 0;
-      if (parse_one_memmap(p + klen, &lo, &hi, &sep, &is_avoid)) {
+      if (parse_one_memmap(entry, &lo, &hi, &sep, &is_avoid)) {
         with_offset++;
         if (is_avoid) {
           char name[16];
@@ -122,8 +133,9 @@ int main(void) {
           emitted_avoid++;
         }
       }
+      entry += strcspn(entry, ", \t\n");
+      entry = *entry == ',' ? entry + 1 : NULL;
     }
-    p += klen;
   }
   /* Emit the count scalar when any with-offset memmap= was seen — the
    * cmdline_memmap_too_large_phys_pin rule consumes it and fires on

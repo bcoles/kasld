@@ -12,6 +12,10 @@
 // The second is there for a captured tree, which can hold the device tree
 // without the directory, and for a vantage that can reach only one of them.
 //
+// Finding neither is an answer only where one of them could have been seen. A
+// container runtime covers /sys/firmware with an empty directory, and a sandbox
+// may have no /sys at all; an EFI machine looks the same from there.
+//
 // Reads go through the kasld_* wrappers, so KASLD_SYSROOT applies.
 // ---
 // <bcoles@gmail.com>
@@ -21,22 +25,38 @@
 
 #include "sysroot.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <stddef.h>
+#include <string.h>
 #include <unistd.h>
 
 enum kasld_efi_boot {
   KASLD_EFI_BOOT_NO,     /* every sign was looked for, and none is there */
   KASLD_EFI_BOOT_YES,    /* a sign is there */
-  KASLD_EFI_BOOT_UNKNOWN /* none was seen, and access to one was denied */
+  KASLD_EFI_BOOT_DENIED, /* none was seen, and access to one was denied */
+  KASLD_EFI_BOOT_HIDDEN  /* none was seen, and nothing there would show one */
 };
 
-/* A denied path is not an absent one: a confined process that cannot traverse
- * /sys/firmware would otherwise be told "not EFI" on an EFI boot, and callers
- * narrow a window on that answer. A denial is the only failure that leaves
- * doubt. The others mean there is nothing at the path, one too long to open
- * included: a KASLD_SYSROOT of any length that names no tree gives the same
- * answer. */
+/* Whether a directory can be read and holds anything. */
+__attribute__((unused)) static int kasld_dir_has_entry(const char *path) {
+  DIR *d = kasld_opendir(path);
+  const struct dirent *ent;
+  int found = 0;
+  if (!d)
+    return 0;
+  while (!found && (ent = readdir(d)) != NULL)
+    found = strcmp(ent->d_name, ".") != 0 && strcmp(ent->d_name, "..") != 0;
+  closedir(d);
+  return found;
+}
+
+/* Callers narrow a window on NO, so it needs more than a failure to find a
+ * sign. A confined process that cannot traverse /sys/firmware is DENIED. One
+ * that finds /sys/firmware empty or missing, and no device tree, is looking at
+ * a system that has hidden them: the kernel creates /sys/firmware on every boot
+ * (drivers/base/firmware.c), and a PC that did not boot through EFI usually
+ * lists its BIOS memory map or ACPI tables there. */
 __attribute__((unused)) static enum kasld_efi_boot kasld_efi_boot(void) {
   static const char *const signs[] = {
       "/sys/firmware/efi",
@@ -50,7 +70,12 @@ __attribute__((unused)) static enum kasld_efi_boot kasld_efi_boot(void) {
     if (errno == EACCES || errno == EPERM)
       denied = 1;
   }
-  return denied ? KASLD_EFI_BOOT_UNKNOWN : KASLD_EFI_BOOT_NO;
+  if (denied)
+    return KASLD_EFI_BOOT_DENIED;
+  return kasld_dir_has_entry("/sys/firmware") ||
+                 kasld_dir_has_entry("/proc/device-tree")
+             ? KASLD_EFI_BOOT_NO
+             : KASLD_EFI_BOOT_HIDDEN;
 }
 
 #endif /* KASLD_EFI_BOOT_H */

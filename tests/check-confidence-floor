@@ -169,9 +169,10 @@ HEADERS=$ROOT/src/include/kasld
 #                                 contradict the baseline instead of being
 #                                 dominated by it
 #   cmdline_memmap_phys_exclude   computed: bases whose image would overlap a
-#                                 memmap= reservation the placer refuses. Rests on
-#                                 the image size as well as the reservation, and
-#                                 is capped to the weaker of the two
+#                                 memmap= reservation. Only x86's decompressor
+#                                 keeps the image clear of one, and nothing says
+#                                 whether it placed this kernel, so it is capped
+#                                 at CONF_HEURISTIC and refines LIKELY only
 #   cmdline_memmap_too_large_phys_pin
 #                                 read: the lowest observed KERNEL_IMAGE phys
 #                                 address, alignment-checked

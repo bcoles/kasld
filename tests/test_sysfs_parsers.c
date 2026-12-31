@@ -498,7 +498,9 @@ static void test_efi_runtime_region_is_not_directmap(void) {
 #endif
 
 /* --- EFI boot: either sign is enough, a denied path is not an absent one, and
- * a sign that is seen outweighs one that is denied. ------------------------ */
+ * a sign that is seen outweighs one that is denied. "Not an EFI boot" is said
+ * only where a sign could have been seen: a container covers /sys/firmware with
+ * an empty directory. ------------------------------------------------------ */
 static void test_efi_present(void) {
   static const char *const signs[] = {
       "/sys/firmware/efi/systab",
@@ -506,10 +508,29 @@ static void test_efi_present(void) {
       "/proc/device-tree/chosen/linux,uefi-system-table",
   };
   const size_t n = sizeof(signs) / sizeof(signs[0]);
+  /* What the kernel lists on a boot that was not through EFI. */
+  static const char *const others[] = {
+      "/sys/firmware/memmap/0/start",
+      "/sys/firmware/acpi/tables/APIC",
+      "/sys/firmware/devicetree/base/model",
+      "/proc/device-tree/model",
+  };
 
+  for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
+    th_sysroot_clear();
+    stage_text(others[i], "x");
+    run_capture(efi_present_main);
+    TH_CHECK(strstr(cap, "S efi_present conf=parsed value=0x0\n") != NULL);
+  }
+
+  /* No /sys/firmware, then an empty one. */
   th_sysroot_clear();
   run_capture(efi_present_main);
-  TH_CHECK(strstr(cap, "S efi_present conf=parsed value=0x0\n") != NULL);
+  TH_CHECK(strstr(cap, "efi_present") == NULL);
+  stage_text("/sys/firmware/x", "x");
+  th_sysroot_rm("/sys/firmware/x");
+  run_capture(efi_present_main);
+  TH_CHECK(strstr(cap, "efi_present") == NULL);
 
   for (size_t i = 0; i < n; i++) {
     th_sysroot_clear();
@@ -519,6 +540,7 @@ static void test_efi_present(void) {
   }
 
   th_sysroot_clear();
+  stage_text(others[1], "x");
   deny_path = "/sys/firmware/efi";
   run_capture(efi_present_main);
   TH_CHECK(strstr(cap, "efi_present") == NULL);

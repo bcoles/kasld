@@ -290,6 +290,9 @@ run_target() {
   # An MSR fault inside a module prints an address the text window holds on
   # x86_32 and not on x86_64.
   compile_obj "$ROOT/tests/test_dmesg_ex_handler_msr.c" "$obj/test_dmesg_ex_handler_msr.o" || { echo fail >"$st"; return; }
+  # An area the command line reserves above 4 GiB has no address in a 32-bit
+  # build.
+  compile_obj "$ROOT/tests/test_cmdline_memmap.c" "$obj/test_cmdline_memmap.o" || { echo fail >"$st"; return; }
   compile_obj "$ROOT/tests/test_proc_cpuinfo.c" "$obj/test_proc_cpuinfo.o" || { echo fail >"$st"; return; }
   # Which small number is no kernel address, and which kernel address belongs to
   # no region, is answered by each architecture's windows.
@@ -326,7 +329,7 @@ run_target() {
            test_dmesg_free_reserved_area test_perf_code_address test_zfs_dbgmsg \
            test_proc_stat_wchan test_proc_net_sock_ptr test_proc_timer_list \
            test_tracefs_available_filter_addrs test_dmesg_ex_handler_msr \
-           test_proc_cpuinfo test_mmap_va_bits; do
+           test_proc_cpuinfo test_mmap_va_bits test_cmdline_memmap; do
     link_bin "$d/$t" "$obj/$t.o" || { echo fail >"$st"; return; }
   done
   ok=1
@@ -342,7 +345,7 @@ run_target() {
            test_dmesg_free_reserved_area test_perf_code_address test_zfs_dbgmsg \
            test_proc_stat_wchan test_proc_net_sock_ptr test_proc_timer_list \
            test_tracefs_available_filter_addrs test_dmesg_ex_handler_msr \
-           test_proc_cpuinfo test_mmap_va_bits; do
+           test_proc_cpuinfo test_mmap_va_bits test_cmdline_memmap; do
     if ! "$qemu" "$d/$t" >/dev/null 2>"$d/$t.run"; then
       printf 'FAIL  %-30s (%s under qemu)\n' "$triple" "$t"; tail -3 "$d/$t.run" | sed 's/^/      /'; ok=0
     fi

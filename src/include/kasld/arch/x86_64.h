@@ -361,8 +361,9 @@ static inline unsigned long arch_default_phys_text_base(void) {
  * Kconfig-enforced minimum _SEGMENT_SIZE alignment) instead of the
  * default. Real kernels built with smaller CONFIG_PHYSICAL_START are now
  * admitted. The physical_start_lower_bound rule pushes the floor back up
- * at the right confidence (CONF_PARSED when learned, CONF_HEURISTIC
- * otherwise) — so default-config kernels still see a tight window.
+ * at the right confidence (CONF_PARSED when learned, and for the physical floor
+ * only off EFI; CONF_HEURISTIC otherwise) — so default-config kernels still see
+ * a tight likely window.
  *
  * The 2 MiB minimum is Kconfig-enforced only where PHYSICAL_ALIGN carries a
  * 64-bit-specific range (0x200000 to 0x1000000 if X86_64). Kernels predating

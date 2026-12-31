@@ -14,13 +14,24 @@
 //   - SF_PHYSICAL_START present (parsed from the x86 setup header, a kernel
 //     config or the PVH relocation note):
 //       C_LOWER_BOUND at the *learned* value, CONF_PARSED. Tight + correct. The
-//       physical floor stops at 512 MiB, where the randomizer's own does.
+//       physical floor stops at 512 MiB, where the randomizer's own does, and
+//       is CONF_PARSED only where SF_EFI_PRESENT says the boot was not through
+//       EFI (see below).
 //   - SF_PHYSICAL_START absent: C_LOWER_BOUND at the compile-time default
 //       (VIRT_TEXT_MIN_DEFAULT_CONFIG), CONF_HEURISTIC. Same window as the
 //       pre-widening behaviour on default-config kernels — but overridable: a
 //       real text leak below the heuristic floor would force-bottom the
 //       heuristic, the resolver discards it (lower confidence), the leak
 //       wins. Soundness preserved.
+//
+// The physical floor belongs to the decompressor, which moves a kernel loaded
+// below LOAD_PHYSICAL_ADDR up to it. An EFI boot from v6.6 (a1b87d54f4e4) skips
+// the decompressor, and until 2f77465b05b1 (v6.8) the EFI stub allocated the
+// image with no minimum, so it could land below. Nothing readable says which
+// code placed the running kernel. The floor is therefore CONF_HEURISTIC on an
+// EFI boot and where the kind of boot is unknown; PHYS_MIN_ANY_CONFIG holds the
+// guaranteed window there. The virtual floor is the same in both: the stub,
+// too, starts from LOAD_PHYSICAL_ADDR.
 //
 // x86_64 only, though not because it is the only arch whose invariant floor
 // sits below its default-build floor: arm64, riscv64 and s390 all widen theirs.
@@ -88,22 +99,30 @@ int rule_physical_start_lower_bound(const struct evidence_set *ev,
     learned_conf = o->conf;
   }
 
+  unsigned long efi = 0;
+  uint32_t efi_src = 0;
+  enum kasld_confidence efi_conf = CONF_UNKNOWN;
+  int not_efi = kasld_scalar_fact_present(ev, SF_EFI_PRESENT, &efi, &efi_conf,
+                                          &efi_src) &&
+                efi == 0;
+
   unsigned long virt_floor, phys_floor;
-  enum kasld_confidence emit_conf;
-  uint32_t lineage = 0;
+  enum kasld_confidence virt_conf, phys_conf;
   if (learned) {
     virt_floor = (unsigned long)VIRT_TEXT_PLAUSIBLE_MIN + learned;
     phys_floor =
         learned < PHYS_RANDOM_FLOOR_CAP ? learned : PHYS_RANDOM_FLOOR_CAP;
-    emit_conf = learned_conf;
-    lineage = learned_src;
+    virt_conf = learned_conf;
+    phys_conf =
+        kasld_conf_min(learned_conf, not_efi ? efi_conf : CONF_HEURISTIC);
   } else {
     /* Heuristic fallback — same value as the pre-widening KASLR_*_MIN. A
      * real leak below this is allowed to win via the resolver's
      * confidence-priority handling of bottom-forcing constraints. */
     virt_floor = (unsigned long)VIRT_TEXT_MIN_DEFAULT_CONFIG;
     phys_floor = (unsigned long)KERNEL_PHYS_DEFAULT;
-    emit_conf = CONF_HEURISTIC;
+    virt_conf = CONF_HEURISTIC;
+    phys_conf = CONF_HEURISTIC;
   }
 
   int n = 0;
@@ -115,9 +134,9 @@ int rule_physical_start_lower_bound(const struct evidence_set *ev,
     c->q = Q_VIRT_IMAGE_BASE;
     c->op = C_LOWER_BOUND;
     c->value = virt_floor;
-    c->conf = emit_conf;
-    c->derived_from[0] = lineage;
-    c->lineage_count = lineage ? 1 : 0;
+    c->conf = virt_conf;
+    if (learned)
+      c->derived_from[c->lineage_count++] = learned_src;
     snprintf(c->origin, ORIGIN_LEN, "physical_start_lower_bound");
   }
   if (phys_floor > (unsigned long)PHYS_MIN_ANY_CONFIG && n < out_max) {
@@ -126,9 +145,11 @@ int rule_physical_start_lower_bound(const struct evidence_set *ev,
     c->q = Q_PHYS_IMAGE_BASE;
     c->op = C_LOWER_BOUND;
     c->value = phys_floor;
-    c->conf = emit_conf;
-    c->derived_from[0] = lineage;
-    c->lineage_count = lineage ? 1 : 0;
+    c->conf = phys_conf;
+    if (learned)
+      c->derived_from[c->lineage_count++] = learned_src;
+    if (learned && not_efi)
+      c->derived_from[c->lineage_count++] = efi_src;
     snprintf(c->origin, ORIGIN_LEN, "physical_start_lower_bound");
   }
   return n;

@@ -1,6 +1,6 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Rule: virtual KASLR ceiling from `mem=N` cmdline (coupled arches).
+// Rule: likely virtual KASLR ceiling from `mem=N` cmdline (coupled arches).
 //
 // The coupled-arch counterpart to cmdline_mem_phys_ceiling. On x86_32 (the
 // only `mem=`-respecting coupled arch in scope) phys_to_directmap_virt() links
@@ -12,8 +12,10 @@
 //
 // aligned down to the resolved virtual KASLR granularity. Cross-quantity:
 // fires only once Q_PAGE_OFFSET has collapsed to a point (VMSPLIT resolved by
-// page_offset_from_config / a landmark), otherwise emits nothing — sound
-// under the "no-input → no-constraint" principle.
+// page_offset_from_config / a landmark), otherwise emits nothing.
+//
+// CONF_HEURISTIC, for the reasons cmdline_mem_phys_ceiling gives: some kernels
+// are placed by code that does not read `mem=`.
 //
 // Reads SF_PHYS_CMDLINE_MEM (cmdline_mem.c) + SF_IMAGE_SIZE_MIN + Q_PAGE_OFFSET
 // pinned; emits nothing when any is absent.
@@ -87,7 +89,7 @@ int rule_cmdline_mem_virt_ceiling(const struct evidence_set *ev,
   c->q = Q_VIRT_IMAGE_BASE;
   c->op = C_UPPER_BOUND;
   c->value = ceiling;
-  c->conf = (mconf < kconf) ? mconf : kconf;
+  c->conf = kasld_conf_min(kasld_conf_min(mconf, kconf), CONF_HEURISTIC);
   c->derived_from[0] = msrc;
   c->derived_from[1] = ksrc;
   c->lineage_count = 2;

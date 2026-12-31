@@ -56,14 +56,13 @@ COMP=$ROOT/src/components
 # Parsing components without a test, at the time this guard was written. Keep
 # alphabetical. Removing an entry is the point; adding one needs a reason.
 #
-# cmdline_memmap and hibernation_nokaslr joined when the scope stopped keying on
-# method:. They were always parsers; only the selector had failed to notice, so
-# they are pre-existing debt now stated rather than new.
+# hibernation_nokaslr joined when the scope stopped keying on method:. It was
+# always a parser; only the selector had failed to notice, so it is pre-existing
+# debt now stated rather than new.
 UNTESTED="
 bootconfig_facts
 bpf_verifier_ksym
 bpf_verifier_log
-cmdline_memmap
 cmdline_region
 cmdline_vmalloc
 devicetree_facts

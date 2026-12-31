@@ -307,7 +307,7 @@ The following KASLD components read boot configuration:
 * [proc_config.c](../src/components/proc_config.c) — reads `/proc/config.gz` for the same configuration options
 * [proc_cmdline.c](../src/components/proc_cmdline.c) — reads `/proc/cmdline` to check for `nokaslr`
 * [cmdline_region.c](../src/components/cmdline_region.c) — the physical extent of the command line itself, from `boot_params` (x86): the boot-time placement code refuses to position the kernel image overlapping it, so the span is excluded as a physical base
-* [cmdline_memmap.c](../src/components/cmdline_memmap.c) — the reservations named by `memmap=` on the command line (x86) — the `$`, `!` and `#` forms, not `@`, which marks usable RAM — excluded the same way: the placement code adds each to the intervals it will not overlap
+* [cmdline_memmap.c](../src/components/cmdline_memmap.c) — the reservations named by `memmap=` on the command line (x86) — the `$`, `!` and `#` forms, not `@`, which marks usable RAM — excluded from the likely physical range: the decompressor keeps the image clear of each, but an EFI boot from v6.6 skips the decompressor
 * [hibernation_nokaslr.c](../src/components/hibernation_nokaslr.c) — checks whether hibernation resume has disabled KASLR
 
 ## Side-channels
