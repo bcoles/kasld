@@ -53,7 +53,7 @@ static void stage_timer_list(const char *text) {
   th_sysroot_write("/proc/timer_list", text);
 }
 
-static void run_capture(void) {
+static int run_capture(void) {
   fflush(stdout);
   char tmpl[] = "/tmp/kasld_tl_capXXXXXX";
   int fd = mkstemp(tmpl);
@@ -66,7 +66,7 @@ static void run_capture(void) {
   if (devnull >= 0)
     dup2(devnull, 2);
 
-  proc_timer_list_main();
+  int status = proc_timer_list_main();
 
   fflush(stdout);
   fflush(stderr);
@@ -81,6 +81,7 @@ static void run_capture(void) {
   cap[r > 0 ? r : 0] = '\0';
   close(fd);
   unlink(tmpl);
+  return status;
 }
 
 /* classify_timer_base: alignment decided BEFORE the kernel-VAS floor. */
@@ -103,8 +104,11 @@ static void test_hashed_batch_declines(void) {
            TIMER_ADDR + 5, /* misaligned -> hashed */
            TIMER_ADDR);    /* aligned sibling, but the read is condemned */
   stage_timer_list(fx);
-  run_capture();
+  TH_CHECK(run_capture() == KASLD_EXIT_UNAVAILABLE);
   TH_CHECK(strstr(cap, "directmap") == NULL);
+  /* Reported as a control seen to hold, which is what the hardening report
+   * lists; a miss alone would leave the reason unsaid. */
+  TH_CHECK(strstr(cap, "R cat=mitigation gate=pointer_hashing ") != NULL);
 }
 
 /* End-to-end: real (aligned, in-VAS) '.base:' values emit the first as an
@@ -122,7 +126,7 @@ static void test_real_emits(void) {
   char fx[512];
   snprintf(fx, sizeof(fx), "cpu: 0\n clock 0:\n  .base:       %016lx\n", v);
   stage_timer_list(fx);
-  run_capture();
+  TH_CHECK(run_capture() == 0);
   char want[64];
   snprintf(want, sizeof(want), "sample=0x%lx", v);
   TH_CHECK(strstr(cap, want) != NULL);
@@ -131,6 +135,7 @@ static void test_real_emits(void) {
    * trailing space, a band tag never does. */
   TH_CHECK(strstr(cap, "V directmap ") == NULL);
   TH_CHECK(strstr(cap, "V kernel_text ") == NULL);
+  TH_CHECK(strstr(cap, "mitigation") == NULL);
 }
 
 #ifdef UNPLACED_ADDR

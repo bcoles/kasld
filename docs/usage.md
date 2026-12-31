@@ -925,10 +925,9 @@ The `--hardening` (`-H`) flag appends a post-run hardening assessment that
 evaluates the system's KASLR defenses based on the component results and
 their machine-readable metadata. It opens with **Confirmed active mitigations**
 — controls a component observed to defeat its leak this run, keyed by the gate
-(`kpti`, an MDS hardware fix, a hardening `CONFIG`, or a CVE whose fix was
-observed in place); this is the
-runtime-observed complement to the sysctl gates, and appears in json as
-`hardening.confirmed_mitigations`. The section is always present, empty
+(`kpti`, `pointer_hashing`, an MDS hardware fix, a hardening `CONFIG`, or a CVE
+whose fix was observed in place); this is the runtime-observed complement to
+the sysctl gates, and appears in json as `hardening.confirmed_mitigations`. The section is always present, empty
 included: it lists only controls that stopped a technique *and* named
 themselves, so it is never a survey of the target's defenses, and an empty list
 says no technique was stopped that way rather than that nothing is defending the
@@ -949,10 +948,10 @@ kernel. It is followed by seven analysis sections:
 
 2. **Active defenses** — runtime security settings detected on the system
    (`dmesg_restrict`, `kptr_restrict`, `perf_event_paranoid`,
-   `unprivileged_bpf_disabled`, `%pK` pointer hashing, lockdown mode) and
-   their current values, with the components each one blocked and those that
-   got past it — as a bypass, or as exempt where they went through a privilege
-   of this account's own that the gate's own check accepts.
+   `unprivileged_bpf_disabled`, lockdown mode) and their current values, with
+   the components each one blocked and those that got past it — as a bypass, or
+   as exempt where they went through a privilege of this account's own that the
+   gate's own check accepts.
 
 3. **Available hardening** — actionable suggestions for settings that are
    not currently active but would block one or more successful components
@@ -1023,9 +1022,9 @@ when the kernel-text order is determined, carrying `class` and
 `symbol_resolution` (the JSON form of the Function-layout block above).
 
 Each `active_defenses` and `available_hardening` entry carries a `surface` — the
-enforcement lever the change lives on (`sysctl`, `boot_param`, `lsm`, `mac`,
-`file_permissions`, `seccomp`, or `config`) — so a report can route each item to
-the team that owns it. Kernel lockdown and a MAC policy are both LSMs but are
+enforcement lever the change lives on (`sysctl`, `lsm`, `mac`,
+`file_permissions`, or `seccomp`) — so a report can route each item to the team
+that owns it. Kernel lockdown and a MAC policy are both LSMs but are
 different levers, so they carry `lsm` and `mac` separately. A denial is credited
 to the `mac` surface only when the component declares sysctl gates and none of
 them accounts for it, so an ordinary file-permission denial is never reported as
@@ -1050,9 +1049,9 @@ check accepts is read from the kernel and differs per gate: `CAP_SYSLOG` lifts
 everyone, and only while the reader's effective ids equal its real ones;
 `CAP_PERFMON` or `CAP_SYS_ADMIN` lift `perf_event_paranoid`, and `CAP_BPF` or
 `CAP_SYS_ADMIN` lift `unprivileged_bpf_disabled`, at any value they are active
-at; nothing lifts pointer hashing. A component is credited only where it
-declares the capability that bypasses it, so a technique that reached the same
-data another way — through a set-uid helper, say — stays a bypass.
+at. A component is credited only where it declares the capability that bypasses
+it, so a technique that reached the same data another way — through a set-uid
+helper, say — stays a bypass.
 
 `kernel.dmesg_restrict` is the one gate whose source has copies on disk, so its
 exemption can also be owed to a file: the copies grant root and the log-reader

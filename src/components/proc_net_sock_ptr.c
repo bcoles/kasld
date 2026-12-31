@@ -167,7 +167,8 @@ int main(int argc, char *argv[]) {
     kasld_err("sock pointers are hashed (%%pK ids, not real addresses); "
               "boot no_hash_pointers or read as CAP_SYSLOG under "
               "kptr_restrict=1 for the real values");
-    return 0;
+    return kasld_disp_mitigation("pointer_hashing",
+                                 "socket addresses print as hashed ids");
   }
 
   if (r.lo == 0) {

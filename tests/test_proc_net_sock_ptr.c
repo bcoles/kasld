@@ -51,7 +51,7 @@ static void stage_unix(const char *text) {
 
 /* Run the component, capturing its stdout (the wire channel) into `cap`; stderr
  * diagnostics are silenced. */
-static void run_capture(void) {
+static int run_capture(void) {
   fflush(stdout);
   char tmpl[] = "/tmp/kasld_sock_capXXXXXX";
   int fd = mkstemp(tmpl);
@@ -66,7 +66,7 @@ static void run_capture(void) {
 
   char arg0[] = "proc_net_sock_ptr";
   char *argv[] = {arg0, NULL};
-  proc_net_sock_ptr_main(1, argv);
+  int status = proc_net_sock_ptr_main(1, argv);
 
   fflush(stdout);
   fflush(stderr);
@@ -81,6 +81,7 @@ static void run_capture(void) {
   cap[r > 0 ? r : 0] = '\0';
   close(fd);
   unlink(tmpl);
+  return status;
 }
 
 /* classify_sock_ptr: alignment is decided BEFORE the kernel-VAS floor. */
@@ -108,8 +109,11 @@ static void test_hashed_batch_declines(void) {
            SOCK_ADDR + 5, /* misaligned -> hashed */
            SOCK_ADDR);    /* aligned sibling, but the read is condemned */
   stage_unix(fx);
-  run_capture();
+  TH_CHECK(run_capture() == KASLD_EXIT_UNAVAILABLE);
   TH_CHECK(strstr(cap, "directmap") == NULL); /* nothing forged */
+  /* Reported as a control seen to hold, which is what the hardening report
+   * lists; a miss alone would leave the reason unsaid. */
+  TH_CHECK(strstr(cap, "R cat=mitigation gate=pointer_hashing ") != NULL);
 }
 
 /* End-to-end: real (aligned, in-VAS) pointers emit the lowest as a direct-map
@@ -123,11 +127,12 @@ static void test_real_pointers_emit_lowest(void) {
            "%016lx: 00000002 00000000 00010000 0001 01  1235 /run/b\n",
            hi, lo);
   stage_unix(fx);
-  run_capture();
+  TH_CHECK(run_capture() == 0);
   char want[64];
   snprintf(want, sizeof(want), "sample=0x%lx", lo);
   TH_CHECK(strstr(cap, "directmap") != NULL);
   TH_CHECK(strstr(cap, want) != NULL);
+  TH_CHECK(strstr(cap, "mitigation") == NULL);
 }
 
 int main(void) {

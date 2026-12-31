@@ -3728,7 +3728,6 @@ static void test_environment_defaults_to_unknown(void) {
   TH_CHECK(!kasld_hardening_known(fresh.hardening.perf_event_paranoid));
   TH_CHECK(!kasld_hardening_known(fresh.hardening.unprivileged_bpf_disabled));
   TH_CHECK(!kasld_hardening_known(fresh.hardening.panic_on_oops));
-  TH_CHECK(!kasld_hardening_known(fresh.hardening.hashed_pointers));
   TH_CHECK(fresh.hardening.lockdown == LOCKDOWN_UNAVAILABLE);
   /* -1 is a real setting for perf_event_paranoid ("unrestricted"), so the
    * unread marker must not be it -- otherwise the most permissive value the

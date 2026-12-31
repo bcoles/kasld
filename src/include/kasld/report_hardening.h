@@ -61,7 +61,7 @@ typedef void (*kasld_posture_projector)(const char *const *exclude,
 
 /* A row for each setting in the assessment's table, one for the syscall filter
  * and one for the mandatory access control policy. */
-#define HR_GATES_MAX 7
+#define HR_GATES_MAX 6
 /* At most one suggestion for each of those rows. */
 #define HR_SUGG_MAX HR_GATES_MAX
 
@@ -84,8 +84,8 @@ enum hr_exempt_kind {
 
 struct hr_gate {
   const char *display;
-  const char *surface; /* enforcement lever: "sysctl" / "boot_param" /
-                        * "seccomp" — routes a report to the owning team */
+  const char *surface; /* enforcement lever: "sysctl" / "seccomp" / "mac" —
+                        * routes a report to the owning team */
   int value, threshold, active;
   const char *gated_names[MAX_COMPONENTS];
   int gated;

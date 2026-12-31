@@ -8818,11 +8818,10 @@ static const struct hr_gate *hr_named_gate(const struct hardening_report *r,
  * The conditions are what the kernel actually imposes, so each is asserted
  * from both sides. kptr_restrict lifts for CAP_SYSLOG only up to value 1 and
  * only where the reader's effective ids equal its real ones; perf and bpf lift
- * for either of two capabilities at any value they are active at; pointer
- * hashing lifts for none. A component that declares no bypassing capability is
- * never credited whatever the account holds -- the shape of a technique that
- * reached its data through a set-uid helper rather than through this account.
- */
+ * for either of two capabilities at any value they are active at. A component
+ * that declares no bypassing capability is never credited whatever the account
+ * holds -- the shape of a technique that reached its data through a set-uid
+ * helper rather than through this account. */
 static void test_hardening_capability_exemption_per_gate(void) {
   struct hardening_report rep;
   const struct hr_gate *g;
@@ -8832,7 +8831,6 @@ static void test_hardening_capability_exemption_per_gate(void) {
   kasld_env.hardening.kptr_restrict = 1;
   kasld_env.hardening.perf_event_paranoid = 2;
   kasld_env.hardening.unprivileged_bpf_disabled = 1;
-  kasld_env.hardening.hashed_pointers = 1;
 
   c = hr_seed_comp("c_kptr", OUTCOME_SUCCESS);
   hr_seed_meta(c, "method", "parsed");
@@ -8851,10 +8849,6 @@ static void test_hardening_capability_exemption_per_gate(void) {
   hr_seed_meta(c, "method", "parsed");
   hr_seed_meta(c, "sysctl", "unprivileged_bpf_disabled>=1");
   hr_seed_meta(c, "bypass", "CAP_BPF");
-  c = hr_seed_comp("c_hashed", OUTCOME_SUCCESS);
-  hr_seed_meta(c, "method", "parsed");
-  hr_seed_meta(c, "sysctl", "hashed_pointers>=1");
-  hr_seed_meta(c, "bypass", "CAP_SYSLOG");
 
   /* Holding every one of them: three gates exempt through three different
    * capabilities, which is why the reason is held per gate. */
@@ -8877,12 +8871,7 @@ static void test_hardening_capability_exemption_per_gate(void) {
   TH_CHECK(g && g->exempt == 1 && g->bypassed == 0 &&
            strcmp(g->exempt_cap, "CAP_BPF") == 0);
 
-  /* Pointer hashing applies to every reader alike. */
-  g = hr_named_gate(&rep, "kernel pointer hashing (%pK)");
-  TH_CHECK(g && g->exempt == 0 && g->bypassed == 1);
-
-  /* Three of the four exemptions are in the exposure; the set-uid one is a
-   * bypass and the hashing gate exempts nothing. */
+  /* The set-uid one is a bypass, so it is not among the exempt. */
   TH_CHECK(rep.exempt == 3);
 
   /* A gate with nothing left bypassing it reads as satisfied, and names what
@@ -8975,7 +8964,6 @@ static void test_hardening_capability_exemption_per_gate(void) {
   kasld_env.hardening.kptr_restrict = 0;
   kasld_env.hardening.perf_event_paranoid = 0;
   kasld_env.hardening.unprivileged_bpf_disabled = 0;
-  kasld_env.hardening.hashed_pointers = 0;
 }
 
 /* A copy of the kernel log every account can read is flagged from any vantage
@@ -9367,10 +9355,10 @@ static void test_hardening_projection_redundant(void) {
   /* A gate that governs a component which did NOT succeed: it becomes a
    * suggestion (impact > 0) but silences nothing -> the "no base-leak" verdict.
    */
-  kasld_env.hardening.hashed_pointers = 0; /* inactive -> a suggestion */
-  c = hr_seed_comp("c_hashed_denied", OUTCOME_ACCESS_DENIED);
+  kasld_env.hardening.unprivileged_bpf_disabled = 0; /* inactive */
+  c = hr_seed_comp("c_bpf_denied", OUTCOME_ACCESS_DENIED);
   hr_seed_meta(c, "method", "parsed");
-  hr_seed_meta(c, "sysctl", "hashed_pointers>=1");
+  hr_seed_meta(c, "sysctl", "unprivileged_bpf_disabled>=1");
   hr_seed_meta(c, "discloses", "virtual");
 
   test_projection = 3;
@@ -9398,11 +9386,11 @@ static void test_hardening_projection_redundant(void) {
   /* Suggestions are ranked by forfeit, so the critical gate (forfeits 9) sorts
    * ahead of the redundant one (forfeits 0), regardless of gate-table order. */
   TH_CHECK(&rep.gate_suggestions[0] == crit);
-  /* Hashed-pointers gate: governs a denied component, so silences nothing. */
+  /* The bpf gate governs a denied component, so it silences nothing. */
   const struct hr_suggestion *none = NULL;
   for (int i = 0; i < rep.n_gate_suggestions; i++)
     if (strcmp(rep.gate_suggestions[i].display,
-               "kernel pointer hashing (%pK)") == 0)
+               "kernel.unprivileged_bpf_disabled") == 0)
       none = &rep.gate_suggestions[i];
   TH_CHECK(none && none->silences == 0);
 
@@ -9427,7 +9415,7 @@ static void test_hardening_projection_redundant(void) {
   kasld_env.hardening.kptr_restrict = 0;
   kasld_env.hardening.dmesg_restrict = 0;
   kasld_env.hardening.lockdown = LOCKDOWN_NONE;
-  kasld_env.hardening.hashed_pointers = 0;
+  kasld_env.hardening.unprivileged_bpf_disabled = KASLD_SYSCTL_UNREAD;
   memset(&kasld_env.vantage, 0, sizeof kasld_env.vantage);
   kasld_env.vantage.selinux = SELINUX_PERMISSIVE;
   reset_comp_logs();
@@ -9500,48 +9488,39 @@ static void test_hardening_projection_uncounted(void) {
   num_scalar_facts = 0;
 }
 
-/* The pointer-hashing gate: a %pK leak tagged sysctl:hashed_pointers is gated
- * by kernel pointer hashing. With hashing on (the modern default) the gate is
- * active, the leak yields nothing (hashed ids fail the kernel-VAS filter), and
- * an active gate is not re-offered as available hardening. */
-static void test_render_hardening_pointer_hashing_gate(void) {
+/* A setting at its blocking level whose component ran and found nothing: a
+ * source that opens and yields no address. The row counts the component as one
+ * it gates, and as neither blocked nor a bypass; and a setting already in force
+ * is not offered as available hardening. */
+static void test_render_hardening_active_gate_without_a_denial(void) {
   reset_results();
   reset_comp_logs();
   stage_likely_reset();
   num_scalar_facts = 0;
-  /* Isolate the pointer-hashing gate — make the three sysctl gates unreadable
-   * so only it can surface. */
-  kasld_env.hardening.kptr_restrict = KASLD_SYSCTL_UNREAD;
+  /* The other settings unread, so only this one can have a row. */
+  kasld_env.hardening.kptr_restrict = 1;
   kasld_env.hardening.dmesg_restrict = KASLD_SYSCTL_UNREAD;
   kasld_env.hardening.perf_event_paranoid = KASLD_SYSCTL_UNREAD;
   kasld_env.hardening.lockdown = LOCKDOWN_NONE;
-  kasld_env.hardening.hashed_pointers = 1; /* hashing on => gate active */
 
   struct component_log *c = hr_seed_comp("c_pk_leak", OUTCOME_NO_RESULT);
   hr_seed_meta(c, "method", "parsed");
-  hr_seed_meta(c, "sysctl", "hashed_pointers>=1");
+  hr_seed_meta(c, "sysctl", "kptr_restrict>=1");
 
   struct hardening_report rep;
   stage_hardening_report(&rep);
 
-  /* The leak ran but pointer hashing blocked it: counted, did not succeed. */
   TH_CHECK(rep.total == 1 && rep.succeeded == 0);
-
-  /* Exactly the pointer-hashing gate surfaces, active, gating the one leak,
-   * with neither a blocked (access-denied) nor bypassed (success) outcome. */
   TH_CHECK(rep.n_gates == 1);
   const struct hr_gate *g = &rep.gates[0];
-  TH_CHECK(strcmp(g->display, "kernel pointer hashing (%pK)") == 0);
+  TH_CHECK(strcmp(g->display, "kernel.kptr_restrict") == 0);
+  TH_CHECK(strcmp(g->surface, "sysctl") == 0);
   TH_CHECK(g->active && g->value == 1);
   TH_CHECK(g->gated == 1 && strcmp(g->gated_names[0], "c_pk_leak") == 0);
   TH_CHECK(g->blocked == 0 && g->bypassed == 0);
-
-  /* An active gate is not offered as available hardening. */
   TH_CHECK(rep.n_gate_suggestions == 0);
 
-  /* Restore globals so later tests see a clean state. */
-  kasld_env.hardening.hashed_pointers = KASLD_SYSCTL_UNREAD;
-  kasld_env.hardening.lockdown = LOCKDOWN_NONE;
+  kasld_env.hardening.kptr_restrict = KASLD_SYSCTL_UNREAD;
   reset_comp_logs();
   stage_likely_reset();
   num_scalar_facts = 0;
@@ -9758,8 +9737,8 @@ static void test_hardening_mac_blocked_predicate(void) {
 /* Every row at once: each setting with a component it gates, a syscall filter
  * and an enforcing policy. The policy's row is built last, so it is the one a
  * list too short for them all would lose, and the denials it accounts for would
- * be left with no explanation. Pointer hashing is on and the other settings are
- * permissive, which leaves three denials to the policy. */
+ * be left with no explanation. The settings are permissive and the filter takes
+ * the perf denial, which leaves three to the policy. */
 static void test_hardening_holds_every_defense_row(void) {
   static const struct {
     const char *name, *gate;
@@ -9768,11 +9747,9 @@ static void test_hardening_holds_every_defense_row(void) {
       {"c_dmesg", "dmesg_restrict>=1"},
       {"c_perf", "perf_event_paranoid>=2"},
       {"c_bpf", "unprivileged_bpf_disabled>=1"},
-      {"c_hashed", "hashed_pointers>=1"},
   };
   hr_reset_state();
   kasld_env.hardening.unprivileged_bpf_disabled = 0;
-  kasld_env.hardening.hashed_pointers = 1;
   kasld_env.vantage.seccomp = 2; /* filter */
   kasld_env.vantage.selinux = SELINUX_ENFORCING;
   for (size_t i = 0; i < sizeof(seed) / sizeof(seed[0]); i++) {
@@ -9809,7 +9786,6 @@ static void test_hardening_holds_every_defense_row(void) {
 
   hr_reset_state();
   kasld_env.hardening.unprivileged_bpf_disabled = KASLD_SYSCTL_UNREAD;
-  kasld_env.hardening.hashed_pointers = KASLD_SYSCTL_UNREAD;
 }
 
 /* Seed `n` components named `<stem>_<i>`, each ending in `oc`, and return the
@@ -10301,7 +10277,7 @@ int main(void) {
   RUN(test_hardening_projection_no_exposure);
   RUN(test_hardening_projection_redundant);
   RUN(test_hardening_projection_uncounted);
-  RUN(test_render_hardening_pointer_hashing_gate);
+  RUN(test_render_hardening_active_gate_without_a_denial);
   RUN(test_group_gate_table_is_complete);
   RUN(test_vantage_group_gate_needs_the_resolved_name);
   RUN(test_render_hardening_value_states);

@@ -98,24 +98,6 @@ static int read_sysctl_int(const char *path) {
   return val;
 }
 
-/* Detect kernel pointer hashing from /proc/cmdline. %pK (and %p) print a hashed
- * id unless no_hash_pointers / hash_pointers=never is on the boot cmdline.
- * Returns 1 (hashed — the default), 0 (raw), or the marker the failure earns.
- * /proc/cmdline is 0440 root:radio on Android, so a refusal here is a routine
- * vantage fact rather than a corner case. */
-static int read_pointer_hashing(void) {
-  FILE *f = kasld_fopen("/proc/cmdline", "r");
-  if (!f)
-    return unread_marker();
-  char buf[4096];
-  size_t n = fread(buf, 1, sizeof(buf) - 1, f);
-  fclose(f);
-  buf[n] = '\0';
-  if (strstr(buf, "no_hash_pointers") || strstr(buf, "hash_pointers=never"))
-    return 0;
-  return 1;
-}
-
 /* Read /sys/kernel/security/lockdown and parse the active mode.
  * Format: "none [integrity] confidentiality" — bracketed word is active. */
 static enum lockdown_mode read_lockdown(void) {
@@ -144,8 +126,8 @@ static enum lockdown_mode read_lockdown(void) {
   return LOCKDOWN_NONE;
 }
 
-/* Read the runtime hardening state: the sysctls, kernel lockdown and pointer
- * hashing that gate what any process on this system can read. */
+/* Read the runtime hardening state: the sysctls and the kernel lockdown that
+ * gate what any process on this system can read. */
 static void read_hardening_state(struct kasld_hardening *h) {
   h->kptr_restrict = read_sysctl_int("/proc/sys/kernel/kptr_restrict");
   h->dmesg_restrict = read_sysctl_int("/proc/sys/kernel/dmesg_restrict");
@@ -155,7 +137,6 @@ static void read_hardening_state(struct kasld_hardening *h) {
       read_sysctl_int("/proc/sys/kernel/unprivileged_bpf_disabled");
   h->panic_on_oops = read_sysctl_int("/proc/sys/kernel/panic_on_oops");
   h->lockdown = read_lockdown();
-  h->hashed_pointers = read_pointer_hashing();
 }
 
 /* ---- Recon vantage: container + confinement facts, shared by all renderers

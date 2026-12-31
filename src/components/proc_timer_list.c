@@ -144,7 +144,8 @@ int main(void) {
     kasld_err(
         "timer base pointers are hashed (%%p ids, not real addresses); "
         "boot no_hash_pointers or read a pre-v4.15 kernel for real values");
-    return 0;
+    return kasld_disp_mitigation("pointer_hashing",
+                                 "timer base addresses print as hashed ids");
   }
   if (base == 0) {
     kasld_err("no timer base address found in %s", path);

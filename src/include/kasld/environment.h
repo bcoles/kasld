@@ -59,10 +59,6 @@ struct kasld_hardening {
    * unprivileged bpf leak components. */
   int unprivileged_bpf_disabled;
   int panic_on_oops; /* reported only; gates nothing */
-  /* 1 = %p/%pK print a hashed id (the default, and mitigating); 0 =
-   * no_hash_pointers / hash_pointers=never on the boot cmdline, so pointers
-   * print raw. */
-  int hashed_pointers;
   enum lockdown_mode lockdown;
 };
 
@@ -302,7 +298,6 @@ struct kasld_environment {
                     .perf_event_paranoid = KASLD_SYSCTL_UNREAD,                \
                     .unprivileged_bpf_disabled = KASLD_SYSCTL_UNREAD,          \
                     .panic_on_oops = KASLD_SYSCTL_UNREAD,                      \
-                    .hashed_pointers = KASLD_SYSCTL_UNREAD,                    \
                     .lockdown = LOCKDOWN_UNAVAILABLE},                         \
       .vantage = {.seccomp = -1,                                               \
                   .no_new_privs = -1,                                          \

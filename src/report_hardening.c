@@ -127,7 +127,6 @@ struct gate_cap {
 struct sysctl_gate {
   const char *name;    /* meta value prefix, e.g. "dmesg_restrict" */
   const char *display; /* display string, e.g. "kernel.dmesg_restrict" */
-  const char *surface; /* enforcement lever, e.g. "sysctl" / "boot_param" */
   size_t value_at;     /* where the settings hold its value */
   int threshold;       /* blocking threshold (value >= threshold blocks) */
   /* What the gate's own check lets past, which is not what it restricts: a
@@ -150,7 +149,6 @@ enum {
   GATE_DMESG_RESTRICT,
   GATE_PERF_EVENT_PARANOID,
   GATE_UNPRIVILEGED_BPF,
-  GATE_HASHED_POINTERS,
   GATE__COUNT,
 };
 static const struct sysctl_gate gates[GATE__COUNT] = {
@@ -164,7 +162,6 @@ static const struct sysctl_gate gates[GATE__COUNT] = {
      * than an exemption the kernel might not have granted. */
     [GATE_KPTR_RESTRICT] = {"kptr_restrict",
                             "kernel.kptr_restrict",
-                            "sysctl",
                             offsetof(struct kasld_hardening, kptr_restrict),
                             1,
                             {{{HR_CAP_SYSLOG, "CAP_SYSLOG"}, {0, NULL}}, 1, 1}},
@@ -174,7 +171,6 @@ static const struct sysctl_gate gates[GATE__COUNT] = {
      * settles both from what was observed; no entry here. */
     [GATE_DMESG_RESTRICT] = {"dmesg_restrict",
                              "kernel.dmesg_restrict",
-                             "sysctl",
                              offsetof(struct kasld_hardening, dmesg_restrict),
                              1,
                              {{{0, NULL}, {0, NULL}}, 0, 0}},
@@ -186,7 +182,6 @@ static const struct sysctl_gate gates[GATE__COUNT] = {
      * nothing here reads a version. */
     [GATE_PERF_EVENT_PARANOID] = {"perf_event_paranoid",
                                   "kernel.perf_event_paranoid",
-                                  "sysctl",
                                   offsetof(struct kasld_hardening,
                                            perf_event_paranoid),
                                   2,
@@ -203,7 +198,6 @@ static const struct sysctl_gate gates[GATE__COUNT] = {
      * it, so either bit lifts the gate at every value it is active at. */
     [GATE_UNPRIVILEGED_BPF] = {"unprivileged_bpf_disabled",
                                "kernel.unprivileged_bpf_disabled",
-                               "sysctl",
                                offsetof(struct kasld_hardening,
                                         unprivileged_bpf_disabled),
                                1,
@@ -211,16 +205,6 @@ static const struct sysctl_gate gates[GATE__COUNT] = {
                                  {HR_CAP_SYS_ADMIN, "CAP_SYS_ADMIN"}},
                                 HR_EXEMPT_ANY_VALUE,
                                 0}},
-    /* Not a /proc/sys knob — boot-time (no_hash_pointers) — but the same gate
-     * plumbing fits: a runtime-readable mitigation that gates %pK address
-     * leaks (hashed by default => low-priv readers get an id, not the addr).
-     * No capability lifts it: %p hashing is applied to every reader alike. */
-    [GATE_HASHED_POINTERS] = {"hashed_pointers",
-                              "kernel pointer hashing (%pK)",
-                              "boot_param",
-                              offsetof(struct kasld_hardening, hashed_pointers),
-                              1,
-                              {{{0, NULL}, {0, NULL}}, 0, 0}},
 };
 
 /* The value a gate was read at, or one of the unread markers. */
@@ -569,7 +553,7 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
     struct hr_gate hg;
     memset(&hg, 0, sizeof(hg));
     hg.display = gates[g].display;
-    hg.surface = gates[g].surface;
+    hg.surface = "sysctl";
     hg.value = value;
     hg.threshold = gates[g].threshold;
     hg.active = value >= gates[g].threshold;

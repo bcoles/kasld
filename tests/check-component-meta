@@ -4,7 +4,8 @@
 # check-component-meta — every component declares `KASLD_META` with the
 # mandatory `method:`, `discloses:` and `source:` keys, each carrying a value
 # from its closed vocabulary, and both `api.h` and `CONTRIBUTING.md` document
-# exactly that vocabulary
+# exactly that vocabulary; the settings named by `sysctl:` are exactly those the
+# hardening report has a row for
 #
 # -- end of published summary (docs/testing.md) --
 #
@@ -67,6 +68,12 @@
 # column. Rewriting either away from that shape fails this check rather than
 # passing silently.
 #
+# sysctl: names a setting, and the hardening report matches it by that name
+# against a table of its own (src/report_hardening.c). A name the table lacks is
+# read by nothing, so the component is counted under no setting; a row no
+# component names is never printed. Both are silent, so the two sets are held
+# equal here.
+#
 # A quoted-values entry is read from its own lines only: the range runs to the
 # NEXT key and that delimiter line is dropped, so a value quoted in the
 # neighbouring entry cannot be counted as this one's.
@@ -115,6 +122,7 @@ nosrc=""
 badsrc=""
 badstatus=""
 nofallback=""
+badsysctl=""
 n=0
 for f in "$COMP"/*.c; do
   n=$((n + 1))
@@ -174,6 +182,14 @@ for f in "$COMP"/*.c; do
   if grep -qE '"status:' "$f" &&
     ! grep -qE '"status:('"$stat_alt"')\\n"' "$f"; then
     badstatus="$badstatus $base"
+    rc=1
+  fi
+
+  # sysctl: is matched by name and threshold, so any other form is read as no
+  # setting at all.
+  if grep -E '"sysctl:' "$f" |
+    grep -qvE '"sysctl:[a-z_]+>=[0-9]+\\n"'; then
+    badsysctl="$badsysctl $base"
     rc=1
   fi
 
@@ -303,6 +319,30 @@ if [ -n "$unused" ]; then
   rc=1
 fi
 
+# The settings named by components against the rows of the report's table.
+GATES="$ROOT/src/report_hardening.c"
+rows=$(sed -n 's/^ *\[GATE_[A-Z_]*\] = {"\([a-z_]*\)".*/\1/p' "$GATES" | sort -u)
+used_sysctl=$(grep -hoE '"sysctl:[a-z_]+' "$COMP"/*.c | sed 's/"sysctl://' |
+              sort -u)
+if [ -z "$rows" ] || [ -z "$used_sysctl" ]; then
+  printf '%scheck-component-meta: FAIL%s — found no setting rows in %s, or no sysctl: key in any component\n' \
+    "$RED" "$RESET" "src/report_hardening.c"
+  rc=1
+fi
+for v in $used_sysctl; do
+  printf '%s\n' "$rows" | grep -qx "$v" && continue
+  printf '%scheck-component-meta: FAIL%s — sysctl:%s has no row in src/report_hardening.c, so nothing reads it; declared by:\n' \
+    "$RED" "$RESET" "$v"
+  grep -lE "\"sysctl:$v>" "$COMP"/*.c | sed 's|.*/|  |'
+  rc=1
+done
+for v in $rows; do
+  printf '%s\n' "$used_sysctl" | grep -qx "$v" && continue
+  printf '%scheck-component-meta: FAIL%s — the %s row in src/report_hardening.c is named by no component, so it is never printed\n' \
+    "$RED" "$RESET" "$v"
+  rc=1
+done
+
 if [ -n "$missing" ]; then
   printf '%scheck-component-meta: FAIL%s — missing KASLD_META:\n' "$RED" "$RESET"
   for c in $missing; do printf '  %s\n' "$c"; done
@@ -340,6 +380,10 @@ if [ -n "$badstatus" ]; then
   printf '  back -- but the JSON, the documents and the readout tally all go by\n'
   printf '  the value, and none of them will agree that it is\n'
 fi
+if [ -n "$badsysctl" ]; then
+  printf '%scheck-component-meta: FAIL%s — sysctl: must be written <setting>>=<number>:\n' "$RED" "$RESET"
+  for c in $badsysctl; do printf '  %s\n' "$c"; done
+fi
 if [ -n "$nofallback" ]; then
   printf '%scheck-component-meta: FAIL%s — reaches the kernel log through /var/log/dmesg under a dmesg_restrict gate, but declares no fallback::\n' "$RED" "$RESET"
   for c in $nofallback; do printf '  %s\n' "$c"; done
@@ -354,6 +398,6 @@ fi
 if [ "$rc" -eq 0 ]; then
 guard_scope "check-component-meta" "$n" 80
 
-  printf '%scheck-component-meta: OK%s (%d components: method:, discloses: and source: on every one, status: where present; fallback: on every dmesg_restrict-gated log reader; all four vocabularies match api.h and CONTRIBUTING.md)\n' "$GREEN" "$RESET" "$n"
+  printf '%scheck-component-meta: OK%s (%d components: method:, discloses: and source: on every one, status: where present; fallback: on every dmesg_restrict-gated log reader; sysctl: names every setting the hardening report has a row for and no other; all four vocabularies match api.h and CONTRIBUTING.md)\n' "$GREEN" "$RESET" "$n"
 fi
 exit $rc
