@@ -2346,6 +2346,10 @@ enum kasld_scalar_fact {
   SF_PHYS_LOWMEM,    /* 32-bit lowmem bytes (/proc/meminfo LowTotal)     */
   SF_PHYS_FW_RESERVED_BASE, /* ppc64 firmware reserved region base (OPAL/RTAS)
                              */
+
+  /* Pages of RAM below ZONE_DMA_END that the kernel has not handed to its page
+   * allocator (/proc/zoneinfo, x86_64) */
+  SF_PHYS_DMA_UNMANAGED_PAGES,
   SF_PHYS_MAX_PFN,      /* highest spanned PFN (/proc/zoneinfo)             */
   SF_PHYS_MIN_PFN,      /* lowest spanned PFN, from the same file. Zero is  */
                         /* an ordinary answer: RAM starts there on many     */
@@ -2560,6 +2564,7 @@ static const char *const kasld_scalar_fact_wire_table[SF__COUNT] = {
     [SF_IMAGE_SIZE_MAX] = "image_size_max",
     [SF_PHYS_LOWMEM] = "phys_lowmem",
     [SF_PHYS_FW_RESERVED_BASE] = "phys_fw_reserved_base",
+    [SF_PHYS_DMA_UNMANAGED_PAGES] = "phys_dma_unmanaged_pages",
     [SF_PHYS_MAX_PFN] = "phys_max_pfn",
     [SF_PHYS_MIN_PFN] = "phys_min_pfn",
     [SF_PHYS_KERNEL_ALIGN] = "phys_kernel_align",

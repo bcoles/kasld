@@ -3,7 +3,9 @@
 // Emit memory-size scalar facts from /proc/meminfo and /proc/zoneinfo:
 // SF_PHYS_MEMTOTAL, SF_PHYS_LOWMEM (highmem kernels), SF_PHYS_MIN_PFN and
 // SF_PHYS_MAX_PFN. These bound the physical KASLR window (the kernel image must
-// fit within RAM) and say how much memory the linear map covers.
+// fit within RAM) and say how much memory the linear map covers. On x86_64
+// SF_PHYS_DMA_UNMANAGED_PAGES says how much of the lowest 16 MiB the kernel
+// keeps for itself, which its image would be part of.
 // ---
 // <bcoles@gmail.com>
 #include "include/cmdline.h"
@@ -11,9 +13,10 @@
 #include "include/kasld/cli.h"
 #include "include/kasld/meminfo.h"
 
-KASLD_EXPLAIN("Reads /proc/meminfo (MemTotal, LowTotal) and /proc/zoneinfo "
-              "(spanned PFNs) and emits them as scalar system facts that bound "
-              "the physical address window. World-readable, no privileges.");
+KASLD_EXPLAIN(
+    "Reads /proc/meminfo (MemTotal, LowTotal) and /proc/zoneinfo "
+    "(PFNs and page counts) and emits them as scalar facts that bound "
+    "the physical address window. World-readable, no privileges.");
 KASLD_META("method:parsed\n"
            "phase:inference\n"
            "discloses:facts\n"
@@ -30,6 +33,10 @@ int main(void) {
     kasld_emit_scalar(SF_PHYS_MIN_PFN, pfn_lo, CONF_PARSED);
     kasld_emit_scalar(SF_PHYS_MAX_PFN, pfn_hi, CONF_PARSED);
   }
+#if defined(ZONE_DMA_END)
+  if (kasld_read_unmanaged_below(ZONE_DMA_END / PAGE_SIZE_MIN, &v))
+    kasld_emit_scalar(SF_PHYS_DMA_UNMANAGED_PAGES, v, CONF_PARSED);
+#endif
   if ((v = kasld_read_vmalloc_total_bytes()))
     kasld_emit_scalar(SF_VMALLOC_TOTAL, v, CONF_PARSED);
   /* PAGE SIZE. Not read directly, because the direct reader asks the running

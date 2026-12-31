@@ -29,9 +29,11 @@
 // the decompressor, and until 2f77465b05b1 (v6.8) the EFI stub allocated the
 // image with no minimum, so it could land below. Nothing readable says which
 // code placed the running kernel. The floor is therefore CONF_HEURISTIC on an
-// EFI boot and where the kind of boot is unknown; PHYS_MIN_ANY_CONFIG holds the
-// guaranteed window there. The virtual floor is the same in both: the stub,
-// too, starts from LOAD_PHYSICAL_ADDR.
+// EFI boot and where the kind of boot is unknown. The guaranteed window there
+// starts at PHYS_MIN_ANY_CONFIG, or at 16 MiB where the kernel's own page
+// counts show nothing of it below (x86_64_phys_floor_from_dma_zone). The
+// virtual floor is the same in both: the stub, too, starts from
+// LOAD_PHYSICAL_ADDR.
 //
 // x86_64 only, though not because it is the only arch whose invariant floor
 // sits below its default-build floor: arm64, riscv64 and s390 all widen theirs.

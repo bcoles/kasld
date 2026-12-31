@@ -5642,6 +5642,68 @@ static void test_s390_va_bits_from_config_no_config_inert(void) {
 #endif
 }
 
+/* x86_64_phys_floor_from_dma_zone: the image is above 16 MiB where fewer pages
+ * are missing below it than an image takes. 158 and 670 are the counts of one
+ * kernel loaded above 16 MiB and at 14 MiB. */
+static void test_x86_64_phys_floor_from_dma_zone(void) {
+  static struct engine e;
+  const rule_fn rules[] = {rule_x86_64_phys_floor_from_dma_zone,
+                           rule_physical_start_lower_bound};
+  struct constraint c[2];
+#if defined(__x86_64__)
+  const unsigned long limit = KASLD_MIN_IMAGE_SIZE / PAGE_SIZE_MIN;
+  const struct {
+    unsigned long pages;
+    int bounds;
+  } cases[] = {{0, 1},     {158, 1}, {limit - 1, 1},
+               {limit, 0}, {670, 0}, {2226, 0}};
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    engine_init(&e);
+    struct observation p =
+        mk_scalar(SF_PHYS_DMA_UNMANAGED_PAGES, cases[i].pages, CONF_PARSED);
+    evidence_add(&e.ev, &p);
+    TH_CHECK(rule_x86_64_phys_floor_from_dma_zone(&e.ev, e.est, c, 2) ==
+             cases[i].bounds);
+    /* On an EFI boot no other source guarantees the floor. */
+    struct observation efi = mk_scalar(SF_EFI_PRESENT, 1, CONF_PARSED);
+    struct observation start =
+        mk_scalar(SF_PHYSICAL_START, ZONE_DMA_END, CONF_PARSED);
+    evidence_add(&e.ev, &efi);
+    evidence_add(&e.ev, &start);
+    engine_run_full_floored(&e, CONF_INFERRED, rules, 2, NULL, 0);
+    TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo ==
+             (cases[i].bounds ? ZONE_DMA_END : PHYS_MIN_ANY_CONFIG));
+  }
+
+  /* No more certain than an inference, so a base read below it stands. */
+  engine_init(&e);
+  struct observation p =
+      mk_scalar(SF_PHYS_DMA_UNMANAGED_PAGES, 158, CONF_PARSED);
+  evidence_add(&e.ev, &p);
+  TH_CHECK(rule_x86_64_phys_floor_from_dma_zone(&e.ev, e.est, c, 2) == 1);
+  TH_CHECK(c[0].conf == CONF_INFERRED);
+  TH_CHECK(c[0].lineage_count == 1);
+  TH_CHECK(rule_x86_64_phys_floor_from_dma_zone(&e.ev, e.est, c, 0) == 0);
+
+  /* A weaker count gives a weaker bound. */
+  engine_init(&e);
+  p = mk_scalar(SF_PHYS_DMA_UNMANAGED_PAGES, 158, CONF_HEURISTIC);
+  evidence_add(&e.ev, &p);
+  TH_CHECK(rule_x86_64_phys_floor_from_dma_zone(&e.ev, e.est, c, 2) == 1);
+  TH_CHECK(c[0].conf == CONF_HEURISTIC);
+#else
+  (void)rules;
+  engine_init(&e);
+  struct observation p =
+      mk_scalar(SF_PHYS_DMA_UNMANAGED_PAGES, 158, CONF_PARSED);
+  evidence_add(&e.ev, &p);
+#endif
+
+  /* No count is not a count of none. */
+  engine_init(&e);
+  TH_CHECK(rule_x86_64_phys_floor_from_dma_zone(&e.ev, e.est, c, 2) == 0);
+}
+
 /* physical_start_lower_bound (1.1 fix): when SF_PHYSICAL_START is learned,
  * push Q_VIRT_IMAGE_BASE.lo + Q_PHYS_IMAGE_BASE.lo to the precise floor, the
  * physical one at CONF_PARSED only off EFI; without the scalar, fall back to
@@ -12316,6 +12378,7 @@ int main(void) {
   RUN(test_phys_kaslr_disabled_pin_defers_to_real_leak);
   RUN(test_phys_kaslr_disabled_pin_inert_on_decoupled);
 #if defined(__x86_64__)
+  RUN(test_x86_64_phys_floor_from_dma_zone);
   RUN(test_physical_start_lower_bound_learned);
   RUN(test_physical_start_lower_bound_physical_floor_needs_no_efi);
   RUN(test_physical_start_lower_bound_caps_the_physical_floor);

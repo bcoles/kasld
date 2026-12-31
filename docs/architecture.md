@@ -580,6 +580,10 @@ Key rules for cross-region derivation:
 - **`dram_floor_bound`** — bounds `Q_PHYS_IMAGE_BASE` from below, by where RAM
   begins (the lowest `PHYS/REGION_RAM` base) and by the lowest page any memory
   zone spans (`/proc/zoneinfo`).
+- **`x86_64_phys_floor_from_dma_zone`** — bounds `Q_PHYS_IMAGE_BASE` from below
+  at 16 MiB, where the kernel has kept too few pages for itself under that
+  address (`/proc/zoneinfo`) for its image to be there. It holds for any kind of
+  boot.
 - **`dram_ceiling`** — bounds the virtual text base from above, by the highest
   physical RAM address, where the image sits in the linear map.
 - **`text_cluster_filter`** — drops outlier `VIRT/REGION_KERNEL_TEXT` candidates

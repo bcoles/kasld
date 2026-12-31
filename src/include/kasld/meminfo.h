@@ -15,6 +15,7 @@
 
 #include <limits.h>
 #include <stdio.h>
+#include <string.h>
 
 /* Total RAM in bytes from /proc/meminfo, or 0 on failure. Clamped to
  * ULONG_MAX so callers never see wraparound on 32-bit. */
@@ -129,6 +130,53 @@ __attribute__((unused)) static int kasld_read_pfn_span(unsigned long *lo,
   }
   fclose(f);
   return found;
+}
+
+/* The pages of RAM below page frame `end` that the kernel has not handed to its
+ * page allocator: what each zone there has present, less what it has managed.
+ * Returns 1 with the sum in *pages, and 0 where the file does not give it.
+ *
+ * It does not where a zone runs across `end`, since its counts then take in RAM
+ * on both sides, nor where a zone lacks one of the counts or has more pages
+ * managed than present. The sum takes in every zone that lies below, because a
+ * machine with several memory nodes prints one per node. A zone with no RAM has
+ * no start_pfn line and adds nothing. */
+__attribute__((unused)) static int
+kasld_read_unmanaged_below(unsigned long end, unsigned long *pages) {
+  FILE *f = kasld_fopen("/proc/zoneinfo", "r");
+  if (!f)
+    return 0;
+
+  char line[256];
+  unsigned long spanned = 0, present = 0, managed = 0, total = 0;
+  int have = 0, found = 0, ok = 1;
+  while (ok && fgets(line, sizeof(line), f)) {
+    unsigned long val;
+    if (strncmp(line, "Node ", 5) == 0) {
+      have = 0;
+    } else if (sscanf(line, " spanned %lu", &val) == 1) {
+      spanned = val;
+      have |= 1;
+    } else if (sscanf(line, " present %lu", &val) == 1) {
+      present = val;
+      have |= 2;
+    } else if (sscanf(line, " managed %lu", &val) == 1) {
+      managed = val;
+      have |= 4;
+    } else if (sscanf(line, " start_pfn: %lu", &val) == 1 && val < end) {
+      ok = have == 7 && spanned <= end - val && managed <= present &&
+           present - managed <= ULONG_MAX - total;
+      if (ok) {
+        total += present - managed;
+        found = 1;
+      }
+    }
+  }
+  fclose(f);
+  if (!ok || !found)
+    return 0;
+  *pages = total;
+  return 1;
 }
 
 /* Default huge page size in bytes from /proc/meminfo's `Hugepagesize:` line,

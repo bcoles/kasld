@@ -126,6 +126,98 @@ static void test_min_pfn_is_the_lowest_zone_start(void) {
   TH_CHECK(!th_cap_field_is("value", 0ul));
 }
 
+/* The pages below 16 MiB that the kernel keeps. The first two layouts are the
+ * counts of one kernel loaded above 16 MiB and at 14 MiB. */
+static int unmanaged_is(const char *zones, unsigned long want) {
+  int rc;
+  char line[64];
+  th_sysroot_clear();
+  th_sysroot_write("/proc/zoneinfo", zones);
+  run(&rc);
+  snprintf(line, sizeof(line),
+           "phys_dma_unmanaged_pages conf=parsed value=%#lx", want);
+  return strstr(th_cap, line) != NULL;
+}
+
+static int unmanaged_not_stated(const char *zones) {
+  int rc;
+  th_sysroot_clear();
+  th_sysroot_write("/proc/zoneinfo", zones);
+  run(&rc);
+  return strstr(th_cap, "phys_dma_unmanaged_pages") == NULL;
+}
+
+#define ZONE(node, name, span, present, managed, start)                        \
+  "Node " node ", zone " name "\n"                                             \
+  "  pages free     1000\n"                                                    \
+  "        spanned  " span "\n"                                                \
+  "        present  " present "\n"                                             \
+  "        managed  " managed "\n"                                             \
+  "      nr_zone_inactive_anon 7\n"                                            \
+  "  start_pfn:           " start "\n"
+
+static void test_unmanaged_pages_below_16_mib(void) {
+  const char *const dma32 =
+      ZONE("0", "  DMA32", "126944", "126944", "124686", "4096");
+  char zones[2048];
+#if defined(__x86_64__)
+  snprintf(zones, sizeof(zones), "%s%s",
+           ZONE("0", "    DMA", "4095", "3998", "3840", "1"), dma32);
+  TH_CHECK(unmanaged_is(zones, 158));
+  snprintf(zones, sizeof(zones), "%s%s",
+           ZONE("0", "    DMA", "4095", "3998", "3328", "1"), dma32);
+  TH_CHECK(unmanaged_is(zones, 670));
+
+  /* One zone per memory node: the image can be in either. */
+  TH_CHECK(unmanaged_is(ZONE("0", "    DMA", "2047", "1950", "1800", "1") ZONE(
+                            "1", "    DMA", "2048", "2048", "1448", "2048"),
+                        750));
+
+  /* A zone that holds no RAM prints its counts and no start. */
+  TH_CHECK(unmanaged_is(
+      ZONE("0", "    DMA", "4095", "3998", "3840", "1") "Node 1, zone     DMA\n"
+                                                        "  pages free     0\n"
+                                                        "        spanned  0\n"
+                                                        "        present  0\n"
+                                                        "        managed  0\n",
+      158));
+
+  /* It is where a zone ends that counts, and not its name. */
+  TH_CHECK(
+      unmanaged_is(ZONE("0", "  DMA32", "4095", "3998", "3840", "1"), 158));
+  TH_CHECK(
+      unmanaged_not_stated(ZONE("0", "    DMA", "4096", "3998", "3840", "1")));
+#else
+  snprintf(zones, sizeof(zones), "%s%s",
+           ZONE("0", "    DMA", "4095", "3998", "3840", "1"), dma32);
+  TH_CHECK(unmanaged_not_stated(zones));
+#endif
+}
+
+/* Counts that do not cover all the RAM below 16 MiB, or that cannot be right,
+ * give no number. */
+static void test_unmanaged_pages_not_stated(void) {
+  /* One zone from page 1 to 4 GiB, as without CONFIG_ZONE_DMA. */
+  TH_CHECK(unmanaged_not_stated(
+      ZONE("0", "  DMA32", "1048575", "1044350", "1044200", "1")));
+  /* The second node's zone runs across 16 MiB. */
+  TH_CHECK(unmanaged_not_stated(
+      ZONE("0", "    DMA", "2047", "1950", "1800", "1")
+          ZONE("1", " Normal", "262144", "262144", "262000", "2048")));
+  /* Nothing below 16 MiB. */
+  TH_CHECK(unmanaged_not_stated(
+      ZONE("0", " Normal", "262144", "262144", "262000", "4096")));
+  /* More handed over than there is. */
+  TH_CHECK(
+      unmanaged_not_stated(ZONE("0", "    DMA", "4095", "3840", "3998", "1")));
+  /* A count left out, which must not be taken from the zone before. */
+  TH_CHECK(unmanaged_not_stated(ZONE("0", "    DMA", "1023", "1000", "900",
+                                     "1") "Node 0, zone    DMA32\n"
+                                          "        spanned  1024\n"
+                                          "        present  1024\n"
+                                          "  start_pfn:           1024\n"));
+}
+
 /* No files: nothing claimed. A component that reads nothing must say nothing
  * rather than emit a zero. */
 /* The page size from the RAM total and the page count it was rendered from.
@@ -325,6 +417,7 @@ static void test_absent_sources_emit_nothing(void) {
   TH_CHECK(strstr(th_cap, "phys_lowmem") == NULL);
   TH_CHECK(strstr(th_cap, "phys_max_pfn") == NULL);
   TH_CHECK(strstr(th_cap, "phys_min_pfn") == NULL);
+  TH_CHECK(strstr(th_cap, "phys_dma_unmanaged_pages") == NULL);
 }
 
 int main(void) {
@@ -338,6 +431,8 @@ int main(void) {
   BEGIN_CATEGORY("Zone extents");
   RUN(test_max_pfn_is_the_highest_zone_end);
   RUN(test_min_pfn_is_the_lowest_zone_start);
+  RUN(test_unmanaged_pages_below_16_mib);
+  RUN(test_unmanaged_pages_not_stated);
 
   BEGIN_CATEGORY("Absence");
   RUN(test_page_size_from_ram_totals);

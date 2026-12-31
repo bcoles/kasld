@@ -377,6 +377,11 @@ static inline unsigned long arch_default_phys_text_base(void) {
   (VIRT_TEXT_PLAUSIBLE_MIN + PHYSICAL_START_MIN_PRACTICAL)
 #define PHYS_MIN_ANY_CONFIG PHYSICAL_START_MIN_PRACTICAL
 
+/* The end of ZONE_DMA (MAX_DMA_PFN), which no option moves. The kernel counts
+ * the pages of each zone apart, so its count for the RAM below this address
+ * says whether the image is there: see x86_64_phys_floor_from_dma_zone. */
+#define ZONE_DMA_END 0x1000000ul
+
 // The /boot artefact is a boot blob, not an ELF, so its on-disk size never
 // exceeds the in-memory footprint and can be read with stat() where the file
 // content is unreadable. See the axis contract in vocabulary.h.
