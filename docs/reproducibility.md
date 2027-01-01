@@ -371,11 +371,12 @@ architecture predating a kernel line has no row for it (LoongArch, mainlined in
 unprivileged vantage, not what the build configured: the three MIPS cells on the
 6.6 line are built without `CONFIG_RANDOMIZE_BASE`, because on that line MIPS
 Oopses in the exception path once the kernel actually relocates, yet they read
-`on` alongside their randomized neighbours. An unprivileged process cannot read
+`on` alongside their randomized neighbours. The Alpine kernel on `aarch64` is
+built without it too, and reads `on`. An unprivileged process cannot read
 `CONFIG_RANDOMIZE_BASE`, so KASLD reports the conservative KASLR-possible
 window, which must contain the fixed base like any other — those cells test
 soundness exactly as the rest do, and the counts of KASLR-on cells below include
-all three. A cell reads `off` only where the posture is established from
+all four. A cell reads `off` only where the posture is established from
 evidence the vantage does reach.
 
 The summary names the two scenarios that carry the result: `default` is the

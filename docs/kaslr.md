@@ -176,9 +176,9 @@ valid_slots = (range_size - kernel_size) / slot_grain
 ```
 
 `kernel_size` is measured differently per architecture. On x86
-(`arch/x86/boot/compressed/kaslr.c`), it is `init_size` from the boot
-header — the decompression buffer requirement, which is larger than the
-final loaded kernel size. On RISC-V (`arch/riscv/mm/init.c`), it is
+(`arch/x86/boot/compressed/misc.c`), it is the larger of `_end − _text` and
+the unpacked payload, whose relocation data the running kernel does not keep,
+rounded up to 2 MiB. On RISC-V (`arch/riscv/mm/init.c`), it is
 `_end − _start` — the actual in-memory kernel size with no overhead.
 On x86, `MODULES_VADDR` is defined as `__START_KERNEL_map +
 KERNEL_IMAGE_SIZE` with no gap, so the ceiling is hard. (KASLD counts a closed
@@ -233,8 +233,8 @@ counts candidates on the 64 KiB step.
 
 | Architecture | Max slots | Approx. `kernel_size` | Typical runtime slots | Reduction |
 |---|---|---|---|---|
-| x86_64 | 504 | `init_size` ≈ 70 MiB | ~469 | ~7% |
-| x86_32 | 248 | `init_size` ≈ 40 MiB | ~228 | ~8% |
+| x86_64 | 504 | ≈ 70 MiB | ~469 | ~7% |
+| x86_32 | 248 | ≈ 40 MiB | ~228 | ~8% |
 | RISC-V64 | 512 | `_end−_start` ≈ 30 MiB | ~497 | ~3% |
 | s390 | ≥131K⁵ | ≈ 70 MiB | ≥127K | ≤3% |
 | arm64 | ~1073M | ≈ 50 MiB | ~1073M | <0.01% |
