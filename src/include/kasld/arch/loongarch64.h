@@ -195,11 +195,12 @@
 /* KASLR-off ⇒ pin contract: arch/loongarch/kernel/relocate.c kaslr_disabled()
  * short-circuits the relocate path and the kernel stays at the link address
  * VMLINUX_LOAD_ADDRESS = PAGE_OFFSET + IMAGE_BASE_OFFSET =
- * KERNEL_VIRT_TEXT_DEFAULT here. Triggered by the "kexec_file" cmdline token
- * (loongarch_kexec_file_nokaslr), the resume= hibernation path
+ * KERNEL_VIRT_TEXT_DEFAULT here. Triggered by the resume= hibernation path
  * (hibernation_nokaslr), nokaslr cmdline (proc_cmdline), or RANDOMIZE_BASE=n
- * (proc_config / boot_config). The pin rule's window-containment check is the
- * backstop for a distro-overridden VMLINUX_LOAD_ADDRESS. */
+ * (proc_config / boot_config). A kernel started by kexec_file_load() stays
+ * where it was loaded, and loongarch_kexec_file_nokaslr stops the pin there.
+ * The pin rule's window-containment check is the backstop for a
+ * distro-overridden VMLINUX_LOAD_ADDRESS. */
 #define KASLR_DISABLED_PINS_VIRT_TEXT 1
 #define KASLD_ARCH_DEFAULT_TEXT_BASE_DEFINED 1
 static inline unsigned long arch_default_text_base(void) {

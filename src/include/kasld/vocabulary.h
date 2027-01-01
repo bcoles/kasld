@@ -2484,7 +2484,9 @@ enum kasld_scalar_fact {
   /* SF_PHYS_KASLR_RANDOMIZATION_FAILED together. From v6.10 the s390    */
   /* boot stub still relocates the kernel, to a virt position that is    */
   /* NOT the link-time default. An arm64 boot with no seed is            */
-  /* SF_VIRT_KASLR_DISABLED instead: it runs un-slid.                    */
+  /* SF_VIRT_KASLR_DISABLED instead: it runs un-slid. A loongarch64      */
+  /* kernel started by kexec_file_load() carries both facts: it is not   */
+  /* randomized and runs where the previous kernel loaded it.            */
   /* So this signal does NOT pin a value via virt_kaslr_disabled_pin.    */
   /* Consumed by: kasld_posture_of(), for the posture every format       */
   /* states, + the hardening report posture section (entropy downgrade — */

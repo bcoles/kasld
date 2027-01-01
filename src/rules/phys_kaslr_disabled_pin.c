@@ -39,7 +39,9 @@
 // identifies it. A real phys-text leak outranks the pin by confidence.
 //
 // Soundness backstops:
-//   1. Fires only on a positive SF_PHYS_KASLR_DISABLED signal.
+//   1. Fires only on a positive SF_PHYS_KASLR_DISABLED signal, and not beside
+//      SF_PHYS_KASLR_RANDOMIZATION_FAILED, which says that the base is not the
+//      default.
 //   2. Window-containment check: the value must lie within the current honest
 //      window — if not, it is dropped.
 //   3. Confidence: a real phys-text leak overrides the pin, and a value the

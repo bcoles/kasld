@@ -599,7 +599,7 @@ dmesg line:
 * [arm64_no_seed.c](../src/components/arm64_no_seed.c) — a device-tree-booted arm64 system with no `/chosen/kaslr-seed` and a CPU lacking `FEAT_RNG` (RNDR): virtual KASLR is off and the kernel sits at its link address plus the physical load address modulo 2 MiB
 * [riscv64_no_seed.c](../src/components/riscv64_no_seed.c) — a riscv64 boot with no `/chosen/kaslr-seed` and a CPU lacking the `zkr` ISA extension: no randomization, kernel at the compile-time default
 * [s390_kdump_nokaslr.c](../src/components/s390_kdump_nokaslr.c) — the `elfcorehdr=` cmdline parameter, which forces KASLR off on an s390 kdump crash kernel (detection only; does not leak an address)
-* [loongarch_kexec_file_nokaslr.c](../src/components/loongarch_kexec_file_nokaslr.c) — the `kexec_file` cmdline token, which loads the LoongArch kernel at its compile-time default with KASLR off (detection only)
+* [loongarch_kexec_file_nokaslr.c](../src/components/loongarch_kexec_file_nokaslr.c) — the `kexec_file` cmdline token: KASLR is off on LoongArch, and the kernel runs where the previous kernel loaded it, not at the compile-time default (detection only)
 
 ### Slide baseline
 

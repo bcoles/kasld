@@ -755,6 +755,11 @@ did. The same component emits the pair for a kernel built without
 `CONFIG_RELOCATABLE`, which cannot be randomized because it ignores the address
 the boot loader chose and decompresses to the one it was compiled for.
 
+KASLR can be off while the kernel is not at its default. On LoongArch a kernel
+started by `kexec_file_load(2)` runs where the previous kernel loaded it, so
+loongarch_kexec_file_nokaslr emits the randomization-failed pair as well, and the
+two pin rules state no base beside it.
+
 A clear flag proves less on an EFI boot. From v6.6 the EFI stub randomizes the
 image itself, and until v6.7 it left the flag clear; the 6.6 stable series still
 does. So the pair is emitted from a clear flag only where `boot_params` carries

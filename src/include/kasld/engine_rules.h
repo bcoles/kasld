@@ -506,6 +506,8 @@ static inline int kasld_image_link_base(const struct evidence_set *ev,
  *     guaranteed window. (Previously the default reached CONF_INFERRED; the
  *     window-containment check below only catches a default ABOVE a narrowed
  *     window, not a below-default build — hence the demotion.)
+ * No pin where the same axis carries its RANDOMIZATION_FAILED fact: the kernel
+ * was not randomized, and something other than the build chose its address.
  * The value must lie inside `q`'s current honest window (so a leak that already
  * narrowed past it wins). Mirrors s390_image_base_from_config, which pins its
  * learned config base. Returns 1 if a pin was emitted, 0 otherwise. */
@@ -531,6 +533,12 @@ static inline int kasld_emit_kaslr_disabled_pin(
     }
   }
   if (sig_id == 0)
+    return 0;
+  if (kasld_scalar_fact_value(ev,
+                              signal == SF_VIRT_KASLR_DISABLED
+                                  ? SF_VIRT_KASLR_RANDOMIZATION_FAILED
+                                  : SF_PHYS_KASLR_RANDOMIZATION_FAILED,
+                              NULL, NULL))
     return 0;
 
   unsigned long value;

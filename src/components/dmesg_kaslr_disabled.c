@@ -8,9 +8,8 @@
 //
 // (1) Definitive opt-out — kernel sits at KERNEL_VIRT_TEXT_DEFAULT.
 //     Triggers: user passed nokaslr (or kernel forced it off for an
-//     orthogonal reason like hibernation resume on x86, the kexec_file
-//     path on loongarch, etc.). The boot stub honoured the request and
-//     skipped relocation entirely.
+//     orthogonal reason like hibernation resume on x86). The boot stub
+//     honoured the request and skipped relocation entirely.
 //     Wire fact: SF_VIRT_KASLR_DISABLED.
 //     Engine effect: virt_/phys_kaslr_disabled_pin pins Q_VIRT_IMAGE_BASE (and
 //     on coupled arches, Q_PHYS_IMAGE_BASE) to the arch's compile-time default.

@@ -8674,6 +8674,44 @@ static void test_virt_kaslr_disabled_pin(void) {
 #endif
 }
 
+/* A kernel can have KASLR off and still not be at its default:
+ * kexec_file_load() puts one wherever it finds room. The RANDOMIZATION_FAILED
+ * fact of an axis says so, and stops the pin of that axis only. */
+static void test_kaslr_disabled_pin_yields_to_a_chosen_address(void) {
+  const rule_fn rules[] = {rule_virt_kaslr_disabled_pin,
+                           rule_phys_kaslr_disabled_pin};
+  const struct {
+    enum kasld_scalar_fact fact;
+    enum kasld_quantity stopped, kept;
+    int kept_pins;
+  } axes[] = {
+      {SF_VIRT_KASLR_RANDOMIZATION_FAILED, Q_VIRT_IMAGE_BASE, Q_PHYS_IMAGE_BASE,
+       KASLR_DISABLED_PINS_PHYS},
+      {SF_PHYS_KASLR_RANDOMIZATION_FAILED, Q_PHYS_IMAGE_BASE, Q_VIRT_IMAGE_BASE,
+       KASLR_DISABLED_PINS_VIRT_TEXT},
+  };
+
+  for (size_t i = 0; i < sizeof(axes) / sizeof(axes[0]); i++) {
+    static struct engine e;
+    int stopped = 0, kept = 0;
+    engine_init(&e);
+    struct observation f[] = {mk_scalar(SF_VIRT_KASLR_DISABLED, 1, CONF_PARSED),
+                              mk_scalar(SF_PHYS_KASLR_DISABLED, 1, CONF_PARSED),
+                              mk_scalar(axes[i].fact, 1, CONF_PARSED)};
+    for (size_t k = 0; k < sizeof(f) / sizeof(f[0]); k++)
+      evidence_add(&e.ev, &f[k]);
+    engine_run(&e, rules, 2);
+    for (int k = 0; k < e.n_constraints; k++) {
+      if (e.constraints[k].op != C_EQUALS)
+        continue;
+      stopped += e.constraints[k].q == axes[i].stopped;
+      kept += e.constraints[k].q == axes[i].kept;
+    }
+    TH_CHECK(stopped == 0);
+    TH_CHECK(kept == axes[i].kept_pins);
+  }
+}
+
 /* With a parsed CONFIG_PHYSICAL_START AND CONFIG_PHYSICAL_ALIGN the no-KASLR
  * base is a FACT (VIRT_TEXT_PLAUSIBLE_MIN + ALIGN(ps, align)), so the pin uses
  * the LEARNED value at CONF_INFERRED (guaranteed window) — correct for a
@@ -12539,6 +12577,7 @@ int main(void) {
   RUN(test_image_link_base);
   RUN(test_image_link_base_from_vmalloc);
   RUN(test_virt_kaslr_disabled_pin);
+  RUN(test_kaslr_disabled_pin_yields_to_a_chosen_address);
   RUN(test_virt_kaslr_disabled_pin_learned);
   RUN(test_virt_kaslr_disabled_pin_learned_unaligned);
   RUN(test_virt_kaslr_disabled_pin_learned_align_absent);

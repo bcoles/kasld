@@ -327,8 +327,8 @@ The four states are entered by different mechanisms:
   - Hibernation resume on x86 (the kernel must land at the same
     address as the snapshot, so KASLR is forced off — see
     `arch/x86/boot/compressed/kaslr.c`).
-  - The `kexec_file` token on LoongArch (kernel loaded by
-    `kexec_file_load(2)` honours the loader's chosen address).
+  - The `kexec_file` token on LoongArch. The kernel runs where
+    `kexec_file_load(2)` put it, which is not the compile-time default.
   - The `elfcorehdr=` kdump handoff path on s390 (the panic kernel
     must land at a known address).
   - No boot seed on arm64 or riscv64: the device tree has no

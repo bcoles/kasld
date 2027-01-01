@@ -38,7 +38,8 @@
 //
 // Soundness backstops:
 //   1. Fires only on a positive SF_VIRT_KASLR_DISABLED signal (no spurious
-//   pin).
+//      pin), and not beside SF_VIRT_KASLR_RANDOMIZATION_FAILED, which says that
+//      the base is not the default.
 //   2. Window-containment check: the value must lie within the CURRENT honest
 //      window — if other evidence already narrowed past it, it is dropped.
 //   3. Confidence: any real text leak (parsed/derived) outranks the pin; the
