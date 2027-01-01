@@ -73,6 +73,20 @@ typedef void (*kasld_posture_projector)(const char *const *exclude,
  * declares, and META_MAX_ENTRIES bounds what one can declare. */
 #define HR_SURFACE_MAX (MAX_COMPONENTS * META_MAX_ENTRIES)
 
+/* The levers of the two suggestions no gate stands behind: kernel lockdown is
+ * an LSM, and a log copy every account can read is a matter of file
+ * permissions. */
+#define HR_SURFACE_LOCKDOWN "lsm"
+#define HR_SURFACE_WORLD_LOG "file_permissions"
+
+/* A group this account reads a file through. `name` is NULL where nothing named
+ * the gid, as for a group served by a directory service rather than /etc/group,
+ * or a tree with no group database. */
+struct hr_group {
+  unsigned long gid;
+  const char *name;
+};
+
 /* What a gate's exemption was owed to: a privilege the account holds that the
  * gate's own check accepts, rather than the gate having been got around. */
 enum hr_exempt_kind {
@@ -102,15 +116,16 @@ struct hr_gate {
    * The reason is a property of the gate and the vantage rather than of any one
    * component, so it is settled once per gate and held here: `exempt_source`
    * names what was read where the gate has a source worth naming, `exempt_cap`
-   * the capability, `exempt_gid` the groups. Each gate carries its own because
-   * a vantage can be exempt from several through different privileges. */
+   * the capability, `exempt_group` the groups. Each gate carries its own
+   * because a vantage can be exempt from several through different privileges.
+   */
   const char *exempt_names[MAX_COMPONENTS];
   int exempt;
   enum hr_exempt_kind exempt_kind;
   const char *exempt_cap;
   const char *exempt_source;
-  unsigned long exempt_gid[KASLD_N_GROUPS + 1];
-  int n_exempt_gid;
+  struct hr_group exempt_group[KASLD_N_GROUPS + 1];
+  int n_exempt_group;
   /* Components enabling this gate would actually SILENCE: succeeded and gated
    * with no fallback source (a fallback-bypassing leak survives the sysctl).
    * The exclude set for the counterfactual posture projection. */
@@ -118,20 +133,29 @@ struct hr_gate {
   int n_silenced;
 };
 
+/* What one suggestion is worth, leave-one-out.
+ *
+ * `silences` is how many succeeded base-leaks it removes; 0 where what it
+ * governs leaks no base. skip_* is the guaranteed residual entropy with every
+ * suggestion applied EXCEPT this one, and forfeit_* the bits that leaves off
+ * the fully hardened posture, KASLD_POSTURE_BITS_UNKNOWN where either was
+ * uncounted: a difference from an unknown is unknown, not zero. Tested with `>
+ * 0`, an uncounted axis therefore reads as nothing shown to be forfeited.
+ * has_projection is 0 where no resolution could be run, and the figures after
+ * it then say nothing. */
+struct hr_worth {
+  int silences;
+  int has_projection;
+  int skip_vbits, skip_pbits;
+  int forfeit_vbits, forfeit_pbits;
+};
+
 struct hr_suggestion {
   const char *display;
   const char *surface; /* enforcement lever (see hr_gate.surface) */
   int threshold;
   int impact; /* components this gate governs (gated count) */
-  /* Projected posture, leave-one-out framing: skip_* is the guaranteed
-   * residual entropy with EVERY suggestion applied EXCEPT this one, so the bits
-   * forfeited by omitting it are (report.all_vbits - skip_vbits). silences is
-   * how many succeeded base-leaks this suggestion actually removes (0 => the
-   * gate governs components but none leak the base). has_projection is 0 when
-   * the engine is compiled out. */
-  int has_projection;
-  int silences;
-  int skip_vbits, skip_pbits;
+  struct hr_worth worth;
 };
 struct hr_vuln {
   const char *name, *cve, *patch;
@@ -196,35 +220,29 @@ struct hardening_report {
    * /var/log/dmesg. */
   enum hr_log_route log_route;
   const char *log_route_cap;
-  unsigned long log_route_gid[KASLD_N_GROUPS + 1];
-  int n_log_route_gid;
+  struct hr_group log_route_group[KASLD_N_GROUPS + 1];
+  int n_log_route_group;
 
-  /* Copies of the kernel log every account can read, as indices into
-   * kasld_oracles[]. dmesg_restrict governs only the ring buffer, so such a
-   * copy opens the records to every account whatever the sysctl says. It is
-   * flagged from any vantage; it silences only the leaks this run took
-   * through it. */
+  /* Copies of the kernel log every account can read, by the path each was read
+   * at. dmesg_restrict governs only the ring buffer, so such a copy opens the
+   * records to every account whatever the sysctl says. It is flagged from any
+   * vantage; it silences only the leaks this run took through it. */
   int suggest_world_log;
-  int world_log_copy[KASLD_N_ORACLES];
+  const char *world_log_copy[KASLD_N_ORACLES];
   int n_world_log_copies;
 
   /* Projected posture: current guaranteed residual entropy, and the
    * ceiling if ALL suggestions are applied together. has_projection is 0 when
-   * the engine is compiled out (projected rows are then suppressed). The
-   * lockdown and world-readable-log suggestions carry their own projected pair
-   * because they are not gate_suggestions[] entries. */
+   * the engine is compiled out (projected rows are then suppressed). */
   int has_projection;
   int cur_vbits, cur_pbits;
   int all_vbits, all_pbits;
   int all_impact; /* distinct components silenced by applying every suggestion
                    */
-  /* Leave-one-out for the lockdown and world-readable-log suggestions (they
-   * are not gate_suggestions[] entries). skip_* / silences mirror
-   * hr_suggestion. */
-  int lockdown_has_projection, lockdown_silences;
-  int lockdown_skip_vbits, lockdown_skip_pbits;
-  int world_log_has_projection, world_log_silences;
-  int world_log_skip_vbits, world_log_skip_pbits;
+  /* The lockdown and world-readable-log suggestions, which are not
+   * gate_suggestions[] entries. */
+  struct hr_worth lockdown_worth;
+  struct hr_worth world_log_worth;
 
   /* Vulnerability-based components that ran, split by what their outcome says
    * about the target. `vuln_quiet`: the technique ran against this kernel and

@@ -6,10 +6,10 @@
 //
 // The output modes themselves live in src/render/*.c:
 //   render/text.c      — default and verbose (-v) text, readout, layout maps
-//   render/json.c      — JSON output (--json / -j), plus json_print_escaped
+//   render/json.c      — JSON output (--json / -j)
 //   render/oneline.c   — one-line summary (--oneline / -1)
 //   render/markdown.c  — markdown table (--markdown / -m)
-//   render/hardening.c — hardening assessment (-H), text + JSON flavours
+//   render/hardening.c — hardening assessment (-H) for text and markdown
 //
 // Cross-file glue (shared helpers, per-mode entry points) is declared in
 // src/include/kasld/render_internal.h.

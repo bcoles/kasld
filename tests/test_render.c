@@ -8712,6 +8712,9 @@ static void test_hardening_dmesg_restrict_attribution(void) {
   g = hr_dmesg_gate(&rep);
   TH_CHECK(rep.log_route == HR_LOG_GROUP);
   TH_CHECK(g && g->exempt == 1 && g->bypassed == 2 && g->fallback == 0);
+  TH_CHECK(g && g->n_exempt_group == 1 && g->exempt_group[0].gid == 4 &&
+           g->exempt_group[0].name &&
+           strcmp(g->exempt_group[0].name, "adm") == 0);
   set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
   TH_CHECK(strstr(render_cap, "2 bypassed; 1 exempt: read /var/log/dmesg as a "
@@ -9004,7 +9007,8 @@ static void test_hardening_world_log_suggestion(void) {
   hr_set_reach(kl, ORACLE_ROUTE_SELF, 1, 0);
   stage_hardening_report(&rep);
   TH_CHECK(rep.suggest_world_log == 1 && rep.n_world_log_copies == 1 &&
-           rep.world_log_copy[0] == kl && rep.world_log_silences == 0);
+           strcmp(rep.world_log_copy[0], "/var/log/kern.log") == 0 &&
+           rep.world_log_worth.silences == 0);
   set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
   TH_CHECK(strstr(render_cap, "Remove world read from kernel log copies  "
@@ -9024,8 +9028,10 @@ static void test_hardening_world_log_suggestion(void) {
   hr_set_reach(dm, ORACLE_ROUTE_WORLD, 1, 0);
   hr_set_reach(jv, ORACLE_ROUTE_WORLD, 1, 0);
   stage_hardening_report(&rep);
-  TH_CHECK(rep.n_world_log_copies == 2 && rep.world_log_copy[0] == dm &&
-           rep.world_log_copy[1] == jv && rep.world_log_silences == 1);
+  TH_CHECK(rep.n_world_log_copies == 2 &&
+           strcmp(rep.world_log_copy[0], "/var/log/dmesg") == 0 &&
+           strcmp(rep.world_log_copy[1], "/var/log/journal") == 0 &&
+           rep.world_log_worth.silences == 1);
   set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
   TH_CHECK(strstr(render_cap, "readable by any account: /var/log/dmesg, "
@@ -9051,7 +9057,7 @@ static void test_hardening_world_log_suggestion(void) {
    * turning it on from closing anything. */
   kasld_env.hardening.dmesg_restrict = 0;
   stage_hardening_report(&rep);
-  TH_CHECK(rep.suggest_world_log == 1 && rep.world_log_silences == 0);
+  TH_CHECK(rep.suggest_world_log == 1 && rep.world_log_worth.silences == 0);
 
   set_render_mode(OUT_TEXT);
   hr_reset_state();
@@ -9207,18 +9213,18 @@ static void test_hardening_projection(void) {
   /* Current posture (stub: 4 + 0 excluded). Ceiling excludes the union of the
    * three size-1 silenced sets (stub: 4 + 3 = 7). Each suggestion's
    * leave-one-out excludes the union minus its own set = 2 (stub: 4 + 2 = 6),
-   * so each forfeits all_vbits - skip_vbits = 7 - 6 = 1 bit. */
+   * so each forfeits 7 - 6 = 1 bit. */
   TH_CHECK(rep.has_projection == 1);
   TH_CHECK(rep.cur_vbits == 4);
   TH_CHECK(rep.all_impact == 3 && rep.all_vbits == 7);
   TH_CHECK(rep.n_gate_suggestions == 1);
-  TH_CHECK(rep.gate_suggestions[0].has_projection == 1 &&
-           rep.gate_suggestions[0].silences == 1 &&
-           rep.gate_suggestions[0].skip_vbits == 6);
-  TH_CHECK(rep.suggest_lockdown && rep.lockdown_has_projection == 1 &&
-           rep.lockdown_silences == 1 && rep.lockdown_skip_vbits == 6);
-  TH_CHECK(rep.suggest_world_log && rep.world_log_has_projection == 1 &&
-           rep.world_log_silences == 1 && rep.world_log_skip_vbits == 6);
+  TH_CHECK(rep.suggest_lockdown && rep.suggest_world_log);
+  const struct hr_worth *const worths[] = {&rep.gate_suggestions[0].worth,
+                                           &rep.lockdown_worth,
+                                           &rep.world_log_worth};
+  for (size_t i = 0; i < sizeof worths / sizeof worths[0]; i++)
+    TH_CHECK(worths[i]->has_projection == 1 && worths[i]->silences == 1 &&
+             worths[i]->skip_vbits == 6 && worths[i]->forfeit_vbits == 1);
 
   /* Text: the current-vs-hardened anchor + a load-bearing verdict per
    * suggestion (each forfeits 1 bit). */
@@ -9252,8 +9258,8 @@ static void test_hardening_projection(void) {
    */
   test_projection = 0;
   stage_hardening_report(&rep);
-  TH_CHECK(rep.has_projection == 0 && rep.lockdown_has_projection == 0 &&
-           rep.world_log_has_projection == 0);
+  TH_CHECK(rep.has_projection == 0 && rep.lockdown_worth.has_projection == 0 &&
+           rep.world_log_worth.has_projection == 0);
   set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
   TH_CHECK(strstr(render_cap, "load-bearing") == NULL &&
@@ -9299,8 +9305,10 @@ static void test_hardening_projection_no_exposure(void) {
   /* Constant stub: current == ceiling == 9, so no recoverable exposure; the
    * lockdown suggestion silences its leak but forfeits nothing. */
   TH_CHECK(rep.has_projection && rep.cur_vbits == 9 && rep.all_vbits == 9);
-  TH_CHECK(rep.suggest_lockdown && rep.lockdown_has_projection &&
-           rep.lockdown_silences == 1 && rep.lockdown_skip_vbits == 9);
+  TH_CHECK(rep.suggest_lockdown && rep.lockdown_worth.has_projection &&
+           rep.lockdown_worth.silences == 1 &&
+           rep.lockdown_worth.skip_vbits == 9 &&
+           rep.lockdown_worth.forfeit_vbits == 0);
 
   set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
@@ -9380,9 +9388,11 @@ static void test_hardening_projection_redundant(void) {
   TH_CHECK(crit && redu);
   /* Critical gate: leave-one-out keeps c_critical in -> 0 bits -> forfeits 9.
    */
-  TH_CHECK(crit->silences == 1 && crit->skip_vbits == 0);
+  TH_CHECK(crit->worth.silences == 1 && crit->worth.skip_vbits == 0 &&
+           crit->worth.forfeit_vbits == 9);
   /* Redundant gate: leave-one-out still excludes c_critical -> 9 bits -> 0. */
-  TH_CHECK(redu->silences == 1 && redu->skip_vbits == 9);
+  TH_CHECK(redu->worth.silences == 1 && redu->worth.skip_vbits == 9 &&
+           redu->worth.forfeit_vbits == 0);
   /* Suggestions are ranked by forfeit, so the critical gate (forfeits 9) sorts
    * ahead of the redundant one (forfeits 0), regardless of gate-table order. */
   TH_CHECK(&rep.gate_suggestions[0] == crit);
@@ -9392,7 +9402,7 @@ static void test_hardening_projection_redundant(void) {
     if (strcmp(rep.gate_suggestions[i].display,
                "kernel.unprivileged_bpf_disabled") == 0)
       none = &rep.gate_suggestions[i];
-  TH_CHECK(none && none->silences == 0);
+  TH_CHECK(none && none->worth.silences == 0);
 
   set_render_mode(OUT_TEXT);
   capture_stdout(wrap_render_hardening_text, NULL);
@@ -9455,6 +9465,10 @@ static void test_hardening_projection_uncounted(void) {
   TH_CHECK(!KASLD_POSTURE_BITS_KNOWN(rep.cur_pbits));
   TH_CHECK(!KASLD_POSTURE_BITS_KNOWN(rep.all_vbits));
   TH_CHECK(!KASLD_POSTURE_BITS_KNOWN(rep.all_pbits));
+  /* What is left off an unknown is unknown. */
+  TH_CHECK(rep.lockdown_worth.has_projection &&
+           !KASLD_POSTURE_BITS_KNOWN(rep.lockdown_worth.forfeit_vbits) &&
+           !KASLD_POSTURE_BITS_KNOWN(rep.lockdown_worth.forfeit_pbits));
 
   /* Neither anchor is printed: an uncounted axis is withheld exactly as an
    * unavailable projection is, and in particular is never stated as 0 bits. */
@@ -9931,13 +9945,13 @@ static void test_hardening_projection_counts_a_leak_once(void) {
   stage_hardening_report(&rep);
   test_projection = 0;
   TH_CHECK(rep.n_gate_suggestions == N_SETTINGS);
-  TH_CHECK(rep.lockdown_silences == N + 1);
+  TH_CHECK(rep.lockdown_worth.silences == N + 1);
   TH_CHECK(rep.all_impact == N + 1);
   TH_CHECK(rep.all_vbits == 4 + N + 1);
   for (int i = 0; i < rep.n_gate_suggestions; i++)
-    TH_CHECK(rep.gate_suggestions[i].silences == N &&
-             rep.gate_suggestions[i].skip_vbits == 4 + 1);
-  TH_CHECK(rep.lockdown_skip_vbits == 4);
+    TH_CHECK(rep.gate_suggestions[i].worth.silences == N &&
+             rep.gate_suggestions[i].worth.skip_vbits == 4 + 1);
+  TH_CHECK(rep.lockdown_worth.skip_vbits == 4);
 
   kasld_env.hardening.unprivileged_bpf_disabled = bpf;
   hr_reset_state();

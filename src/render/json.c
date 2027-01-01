@@ -1,7 +1,6 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// JSON renderer (--json) for the finished report, plus the JSON
-// helper json_print_escaped() used by both this file and hardening.c.
+// JSON renderer (--json) for the finished report.
 //
 // Cross-file helpers (section_consensus, in_bounds, result_*, etc.) are
 // declared in include/kasld/render_internal.h and defined in render.c.
@@ -15,6 +14,7 @@
 #include "include/kasld/report_components.h"
 #include "include/kasld/report_discards.h"
 #include "include/kasld/report_environment.h"
+#include "include/kasld/report_hardening.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -80,7 +80,7 @@ static int utf8_len(const char *s) {
 /* A JSON document is UTF-8, and a parser may refuse all of it over one byte
  * that is not. Some strings here come from outside -- a host name, a line a
  * component echoed -- so a byte that is not UTF-8 is replaced with U+FFFD. */
-void json_print_escaped(const char *s) {
+static void json_print_escaped(const char *s) {
   putchar('"');
   for (; *s; s++) {
     switch (*s) {
@@ -519,6 +519,419 @@ static void render_envelope_json(const struct kasld_report *rep) {
       printf("null");
   }
   printf(",\n");
+}
+
+/* Kernel-text function ordering and what it means for symbol resolution, as the
+ * tokens a consumer switches on. */
+static const char *text_order_json_class(enum kasld_text_order o) {
+  switch (o) {
+  case TEXT_ORDER_CANONICAL:
+    return "canonical";
+  case TEXT_ORDER_STATIC:
+    return "reordered_static";
+  case TEXT_ORDER_DYNAMIC:
+    return "reordered_dynamic";
+  default:
+    return "unknown";
+  }
+}
+static const char *symbol_resolution_json(enum kasld_text_order o) {
+  switch (o) {
+  case TEXT_ORDER_CANONICAL:
+    return "generic_ok";
+  case TEXT_ORDER_STATIC:
+    return "exact_build_only";
+  case TEXT_ORDER_DYNAMIC:
+    return "none";
+  default:
+    return "unknown";
+  }
+}
+
+/* A bit figure the engine did not count prints as null, exactly as an unstated
+ * address edge does: a consumer keying on the number has to be able to tell an
+ * uncounted window from a base pinned at zero bits. */
+static void json_print_bits_value(int bits) {
+  if (KASLD_POSTURE_BITS_KNOWN(bits))
+    printf("%d", bits);
+  else
+    printf("null");
+}
+
+/* What a gate's exempt components went through, or null where none were, one
+ * shape per kind: {"kind": "capability", "capability": "CAP_SYSLOG"};
+ * {"kind": "group", "groups": [{"gid": 4, "name": "adm"}]}, `name` null where
+ * nothing named the gid; {"kind": "account"} for the account's own access. */
+static void json_print_exemption(const struct hr_gate *hg) {
+  switch (hg->exempt_kind) {
+  case HR_EXEMPT_CAPABILITY:
+    printf("{\"kind\": \"capability\", \"capability\": ");
+    json_print_escaped(hg->exempt_cap);
+    printf("}");
+    break;
+  case HR_EXEMPT_GROUP:
+    printf("{\"kind\": \"group\", \"groups\": [");
+    for (int k = 0; k < hg->n_exempt_group; k++) {
+      const struct hr_group *group = &hg->exempt_group[k];
+      printf("%s{\"gid\": %lu, \"name\": ", k ? ", " : "", group->gid);
+      if (group->name)
+        json_print_escaped(group->name);
+      else
+        printf("null");
+      printf("}");
+    }
+    printf("]}");
+    break;
+  case HR_EXEMPT_ACCOUNT:
+    printf("{\"kind\": \"account\"}");
+    break;
+  case HR_EXEMPT_NONE:
+    printf("null");
+    break;
+  }
+}
+
+/* Emit the "projected" object for one suggestion in the leave-one-out framing:
+ * the posture with every other suggestion applied, and the bits forfeited by
+ * omitting this one. Trailing content only, so the caller adds the preceding
+ * comma. */
+static void json_print_projected(const struct hr_worth *w) {
+  printf("        \"silences\": %d,\n", w->silences);
+  printf("        \"projected\": {\n");
+  printf("          \"virt_base_entropy_if_omitted_bits\": ");
+  json_print_bits_value(w->skip_vbits);
+  printf(",\n          \"virt_base_entropy_forfeited\": ");
+  json_print_bits_value(w->forfeit_vbits);
+  printf(",\n          \"phys_base_entropy_if_omitted_bits\": ");
+  json_print_bits_value(w->skip_pbits);
+  printf(",\n          \"phys_base_entropy_forfeited\": ");
+  json_print_bits_value(w->forfeit_pbits);
+  printf("\n");
+  printf("        }\n");
+}
+
+/* The hardening assessment (report_hardening.h). The document always carries
+ * it; -H asks for the prose. */
+static void render_hardening_json(const struct kasld_report *rep) {
+  const struct hardening_report *hr = rep->hardening;
+  const struct kasld_report_components *ran = rep->components;
+
+  printf("  \"hardening\": {\n");
+
+  /* Exposure summary */
+  printf("    \"exposure\": {\n");
+  printf("      \"succeeded\": %d,\n", hr->succeeded);
+  printf("      \"total\": %d,\n", hr->total);
+  printf("      \"note\": \"Detection-only components excluded\"\n");
+  printf("    },\n");
+
+  /* Confirmed active mitigations: controls a component observed to defeat its
+   * leak this run (mitigation dispositions). Runtime observation, distinct from
+   * the gates below (sysctl levers read from their values). */
+  printf("    \"confirmed_mitigations\": [");
+  for (int i = 0; i < hr->n_confirmed; i++) {
+    printf("%s\n      {\"gate\": ", i ? "," : "");
+    json_print_escaped(hr->confirmed[i].gate);
+    printf(", \"component\": ");
+    json_print_escaped(hr->confirmed[i].component);
+    if (hr->confirmed[i].message) {
+      printf(", \"message\": ");
+      json_print_escaped(hr->confirmed[i].message);
+    }
+    printf("}");
+  }
+  printf("%s],\n", hr->n_confirmed ? "\n    " : "");
+
+  /* Kernel-text function ordering — gates System.map symbol resolution. */
+  printf("    \"text_order\": {\n");
+  printf("      \"class\": \"%s\",\n", text_order_json_class(hr->text_order));
+  printf("      \"source\": \"%s\",\n",
+         hr->text_order ? text_order_source(hr->text_order_conf) : "none");
+  printf("      \"symbol_resolution\": \"%s\"\n",
+         symbol_resolution_json(hr->text_order));
+  printf("    },\n");
+
+  /* The report's KASLR state, as one value for a consumer to switch on. A
+   * likely-disabled kernel reads "active", because nothing proves it is not;
+   * the top-level `kaslr` object marks that state. detected_by lists those that
+   * saw randomization fail, whatever state the run settled on. */
+  const char *state = "active";
+  int entropy_zero = 1, at_link_time_default = 0;
+  switch (rep->posture) {
+  case RPOSTURE_UNSUPPORTED:
+    state = "unsupported";
+    break;
+  case RPOSTURE_DISABLED:
+    state = "disabled";
+    at_link_time_default = 1;
+    break;
+  case RPOSTURE_FAILED:
+    state = "randomization_failed";
+    break;
+  case RPOSTURE_RANDOMIZED:
+  case RPOSTURE_LIKELY_DISABLED:
+    entropy_zero = 0;
+    break;
+  }
+
+  printf("    \"kaslr_posture\": {\n");
+  printf("      \"state\": \"%s\",\n", state);
+  printf("      \"slot_entropy_zero\": %s,\n", entropy_zero ? "true" : "false");
+  printf("      \"kernel_at_link_time_default\": %s,\n",
+         at_link_time_default ? "true" : "false");
+  printf("      \"detected_by\": [");
+  for (int i = 0; i < ran->n_kaslr_failed_by; i++) {
+    if (i > 0)
+      printf(", ");
+    json_print_escaped(ran->kaslr_failed_by[i][0] ? ran->kaslr_failed_by[i]
+                                                  : "unknown");
+  }
+  printf("]\n");
+  printf("    },\n");
+
+  /* Active defenses */
+  printf("    \"active_defenses\": [\n");
+  int first_def = 1;
+  for (int gi = 0; gi < hr->n_gates; gi++) {
+    const struct hr_gate *hg = &hr->gates[gi];
+
+    if (!first_def)
+      printf(",\n");
+    first_def = 0;
+
+    printf("      {\n");
+    printf("        \"gate\": \"%s\",\n", hg->display);
+    printf("        \"surface\": \"%s\",\n", hg->surface ? hg->surface : "");
+    printf("        \"value\": %d,\n", hg->value);
+    printf("        \"threshold\": %d,\n", hg->threshold);
+    printf("        \"active\": %s,\n", hg->active ? "true" : "false");
+
+    printf("        \"components_gated\": [");
+    for (int i = 0; i < hg->gated; i++) {
+      if (i > 0)
+        printf(", ");
+      json_print_escaped(hg->gated_names[i]);
+    }
+    printf("],\n");
+
+    printf("        \"components_blocked\": [");
+    for (int i = 0; i < hg->blocked; i++) {
+      if (i > 0)
+        printf(", ");
+      json_print_escaped(hg->blocked_names[i]);
+    }
+    printf("],\n");
+
+    printf("        \"components_bypassed\": [");
+    for (int i = 0; i < hg->bypassed; i++) {
+      if (i > 0)
+        printf(", ");
+      json_print_escaped(hg->bypassed_names[i]);
+    }
+    printf("],\n");
+
+    printf("        \"components_exempt\": [");
+    for (int i = 0; i < hg->exempt; i++) {
+      if (i > 0)
+        printf(", ");
+      json_print_escaped(hg->exempt_names[i]);
+    }
+    printf("],\n");
+    printf("        \"exemption\": ");
+    json_print_exemption(hg);
+    printf("\n      }");
+  }
+  printf("\n    ],\n");
+
+  /* Lockdown */
+  const char *lockdown_str;
+  switch (hr->lockdown) {
+  case LOCKDOWN_INTEGRITY:
+    lockdown_str = "integrity";
+    break;
+  case LOCKDOWN_CONFIDENTIALITY:
+    lockdown_str = "confidentiality";
+    break;
+  case LOCKDOWN_NONE:
+    lockdown_str = "none";
+    break;
+  default:
+    lockdown_str = "unavailable";
+    break;
+  }
+  printf("    \"lockdown\": {\n");
+  printf("      \"mode\": \"%s\",\n", lockdown_str);
+  printf("      \"active\": %s\n",
+         hr->lockdown >= LOCKDOWN_INTEGRITY ? "true" : "false");
+  printf("    },\n");
+
+  /* Available hardening (all suggestions, incl. dmesg-fallback, for tooling) */
+  printf("    \"available_hardening\": [\n");
+  int first_sug = 1;
+  for (int i = 0; i < hr->n_gate_suggestions; i++) {
+    if (!first_sug)
+      printf(",\n");
+    first_sug = 0;
+    printf("      {\n");
+    printf("        \"action\": \"Set %s = %d\",\n",
+           hr->gate_suggestions[i].display, hr->gate_suggestions[i].threshold);
+    printf("        \"surface\": \"%s\",\n",
+           hr->gate_suggestions[i].surface ? hr->gate_suggestions[i].surface
+                                           : "");
+    printf("        \"impact\": %d,\n", hr->gate_suggestions[i].impact);
+    printf("        \"detail\": \"Blocks unprivileged access for %d "
+           "component%s\"%s\n",
+           hr->gate_suggestions[i].impact,
+           hr->gate_suggestions[i].impact == 1 ? "" : "s",
+           hr->gate_suggestions[i].worth.has_projection ? "," : "");
+    if (hr->gate_suggestions[i].worth.has_projection)
+      json_print_projected(&hr->gate_suggestions[i].worth);
+    printf("      }");
+  }
+
+  if (hr->suggest_lockdown) {
+    if (!first_sug)
+      printf(",\n");
+    first_sug = 0;
+    printf("      {\n");
+    printf("        \"action\": \"Enable kernel lockdown (%s mode)\",\n",
+           hr->lockdown_suggest_mode >= LOCKDOWN_CONFIDENTIALITY
+               ? "confidentiality"
+               : "integrity");
+    printf("        \"surface\": \"%s\",\n", HR_SURFACE_LOCKDOWN);
+    printf("        \"impact\": %d,\n", hr->lockdown_impact);
+    printf("        \"detail\": \"Blocks the kernel-memory interfaces these "
+           "leaks read\"%s\n",
+           hr->lockdown_worth.has_projection ? "," : "");
+    if (hr->lockdown_worth.has_projection)
+      json_print_projected(&hr->lockdown_worth);
+    printf("      }");
+  }
+
+  if (hr->suggest_world_log) {
+    if (!first_sug)
+      printf(",\n");
+    first_sug = 0;
+    printf("      {\n");
+    printf("        \"action\": \"%s\",\n", HR_ACTION_WORLD_LOG);
+    printf("        \"surface\": \"%s\",\n", HR_SURFACE_WORLD_LOG);
+    printf("        \"impact\": %d,\n", hr->world_log_worth.silences);
+    /* Composed whole and escaped like every other oracle path the document
+     * names. */
+    char detail[HR_WORLD_LOG_DETAIL_MAX];
+    hr_world_log_detail(detail, sizeof detail, hr, "");
+    printf("        \"detail\": ");
+    json_print_escaped(detail);
+    printf("%s\n", hr->world_log_worth.has_projection ? "," : "");
+    if (hr->world_log_worth.has_projection)
+      json_print_projected(&hr->world_log_worth);
+    printf("      }");
+  }
+  printf("\n    ],\n");
+
+  /* Projected posture: current guaranteed residual entropy and the ceiling with
+   * every suggestion applied. Omitted entirely when the engine is compiled out.
+   */
+  if (hr->has_projection) {
+    printf("    \"projected_posture\": {\n");
+    printf("      \"current\": { \"virt_base_entropy_bits\": ");
+    json_print_bits_value(hr->cur_vbits);
+    printf(", \"phys_base_entropy_bits\": ");
+    json_print_bits_value(hr->cur_pbits);
+    printf(" },\n");
+    printf("      \"all_suggestions_applied\": { \"virt_base_entropy_bits\": ");
+    json_print_bits_value(hr->all_vbits);
+    printf(", \"phys_base_entropy_bits\": ");
+    json_print_bits_value(hr->all_pbits);
+    printf(", \"components_silenced\": %d }\n", hr->all_impact);
+    printf("    },\n");
+  }
+
+  /* Patched vulnerabilities. The two counts and the entries of
+   * `possibly_unpatched`, which lists every component that succeeded, add up to
+   * `total`. */
+  printf("    \"patched_vulnerabilities\": {\n");
+  printf("      \"total\": %d,\n", hr->vuln_total);
+  printf("      \"likely_patched\": %d,\n", hr->vuln_quiet);
+  printf("      \"did_not_apply\": %d,\n", hr->vuln_na);
+  printf("      \"possibly_unpatched\": [\n");
+  for (int i = 0; i < hr->vuln_succeeded; i++) {
+    if (i > 0)
+      printf(",\n");
+    printf("        {\"component\": ");
+    json_print_escaped(hr->vulns[i].name);
+    if (hr->vulns[i].cve) {
+      printf(", \"cve\": ");
+      json_print_escaped(hr->vulns[i].cve);
+    }
+    if (hr->vulns[i].patch) {
+      printf(", \"patch\": ");
+      json_print_escaped(hr->vulns[i].patch);
+    }
+    printf("}");
+  }
+  printf("\n      ]\n");
+  printf("    },\n");
+
+  /* Compile-time surface */
+  printf("    \"compile_time_surface\": [\n");
+  for (int i = 0; i < hr->n_surface; i++) {
+    if (i > 0)
+      printf(",\n");
+    printf("      {\"component\": ");
+    json_print_escaped(hr->surface[i].name);
+    printf(", \"config\": ");
+    json_print_escaped(hr->surface[i].config);
+    printf(", \"discloses\": ");
+    if (hr->surface[i].discloses)
+      json_print_escaped(hr->surface[i].discloses);
+    else
+      printf("null");
+    printf("}");
+  }
+  printf("\n    ],\n");
+
+  /* Hardware side-channels: microarchitectural leaks (prefetch, EntryBleed,
+   * etc.). succeeded marks the ones that fired on this CPU; the rest are gated
+   * by an active CPU mitigation or an inapplicable attack. */
+  printf("    \"hardware_side_channels\": [\n");
+  for (int i = 0; i < hr->n_hw; i++) {
+    if (i > 0)
+      printf(",\n");
+    printf("      {\"component\": ");
+    json_print_escaped(hr->hw[i].name);
+    printf(", \"hardware\": ");
+    json_print_escaped(hr->hw[i].hardware);
+    printf(", \"discloses\": ");
+    if (hr->hw[i].discloses)
+      json_print_escaped(hr->hw[i].discloses);
+    else
+      printf("null");
+    printf(", \"succeeded\": %s}", hr->hw[i].succeeded ? "true" : "false");
+  }
+  printf("\n    ],\n");
+
+  /* No mitigation */
+  printf("    \"no_mitigation\": [\n");
+  for (int i = 0; i < hr->n_nomit; i++) {
+    if (i > 0)
+      printf(",\n");
+    printf("      {\"component\": ");
+    json_print_escaped(hr->nomit[i].name);
+    /* Always present, so a consumer reads the disclosure rather than inferring
+     * it from a key's absence. `null` where the component disclosed nothing --
+     * which OUTCOME_SUCCESS makes unreachable for this list, but the schema
+     * should not depend on that holding. */
+    printf(", \"discloses\": ");
+    if (hr->nomit[i].discloses)
+      json_print_escaped(hr->nomit[i].discloses);
+    else
+      printf("null");
+    printf("}");
+  }
+  printf("\n    ]\n");
+
+  printf("  }\n");
 }
 
 void render_json(const struct kasld_report *rep,

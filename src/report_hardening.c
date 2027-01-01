@@ -48,6 +48,15 @@ static int hr_oracle_index(const char *path) {
   return -1;
 }
 
+/* The name the vantage resolved for `gid`, or NULL where nothing named it. */
+static const char *hr_group_name(const struct kasld_vantage *v,
+                                 unsigned long gid) {
+  for (int i = 0; i < v->ngroups; i++)
+    if (v->groups[i] == gid)
+      return kasld_group_name(v, i);
+  return NULL;
+}
+
 /* Settle how the dmesg components read the log past an active dmesg_restrict.
  *
  * A capability that exempts the account settles it outright: the components
@@ -74,9 +83,11 @@ static void hr_settle_log_route(const struct kasld_vantage *v,
       r->log_route = HR_LOG_WORLD;
     } else if (rc->route == ORACLE_ROUTE_GROUP) {
       r->log_route = HR_LOG_GROUP;
-      memcpy(r->log_route_gid, rc->grant,
-             sizeof rc->grant[0] * (size_t)rc->ngrant);
-      r->n_log_route_gid = rc->ngrant;
+      for (int k = 0; k < rc->ngrant; k++) {
+        r->log_route_group[k].gid = rc->grant[k];
+        r->log_route_group[k].name = hr_group_name(v, rc->grant[k]);
+      }
+      r->n_log_route_group = rc->ngrant;
     } else if (rc->route == ORACLE_ROUTE_SELF) {
       r->log_route = HR_LOG_SELF;
     }
@@ -271,9 +282,8 @@ static int hr_gate_exempt(const struct kasld_vantage *v,
         hg->exempt_kind = HR_EXEMPT_ACCOUNT;
       } else {
         hg->exempt_kind = HR_EXEMPT_GROUP;
-        memcpy(hg->exempt_gid, r->log_route_gid,
-               sizeof r->log_route_gid[0] * (size_t)r->n_log_route_gid);
-        hg->n_exempt_gid = r->n_log_route_gid;
+        memcpy(hg->exempt_group, r->log_route_group, sizeof hg->exempt_group);
+        hg->n_exempt_group = r->n_log_route_group;
       }
       return 1;
     default:
@@ -484,14 +494,23 @@ static void add_distinct(const char **list, int *n, const char *name) {
   list[(*n)++] = name;
 }
 
+/* What one omission leaves off the fully hardened posture, on one axis. */
+static int posture_forfeit(int all, int skip) {
+  if (!KASLD_POSTURE_BITS_KNOWN(all) || !KASLD_POSTURE_BITS_KNOWN(skip))
+    return KASLD_POSTURE_BITS_UNKNOWN;
+  return all - skip;
+}
+
 /* Leave-one-out projection: re-resolve the guaranteed window with every
  * suggestion's silenced leaks removed EXCEPT this one's (i.e. exclude the full
- * hardened union `all` minus this suggestion's set `sub`). The bits forfeited
- * by omitting the suggestion are then (all_vbits - out->vbits). */
-static void project_skipping(kasld_posture_projector project,
-                             const char *const *all, int nall,
-                             const char *const *sub, int nsub,
-                             struct projected_posture *out) {
+ * hardened union `all` minus this suggestion's set `sub`), and record on the
+ * suggestion what that leaves and what it forfeits. */
+static void project_worth(const struct hardening_report *r,
+                          kasld_posture_projector project,
+                          const char *const *all, int nall,
+                          const char *const *sub, int nsub,
+                          struct hr_worth *w) {
+  struct projected_posture pp;
   const char *ex[MAX_COMPONENTS];
   int n = 0;
   for (int i = 0; i < nall; i++) {
@@ -504,7 +523,14 @@ static void project_skipping(kasld_posture_projector project,
     if (!in_sub)
       ex[n++] = all[i];
   }
-  project(ex, n, out);
+  project(ex, n, &pp);
+  if (!pp.available)
+    return;
+  w->has_projection = 1;
+  w->skip_vbits = pp.vbits;
+  w->skip_pbits = pp.pbits;
+  w->forfeit_vbits = posture_forfeit(r->all_vbits, pp.vbits);
+  w->forfeit_pbits = posture_forfeit(r->all_pbits, pp.pbits);
 }
 
 /* Walk the report's components and the sysctl gates once. Every list keeps the
@@ -663,9 +689,9 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
    * Projected posture uses a leave-one-out framing: first resolve the
    * current posture and the fully-hardened ceiling (every suggestion's leaks
    * removed), then re-resolve for each suggestion with all-but-itself removed.
-   * The bits it is worth are (all_vbits - skip_vbits) — how much of the fully-
-   * hardened entropy is forfeited by omitting it. This exposes leaks that are
-   * masked by another (a marginal-from-current delta would read them as 0). */
+   * What it is worth is how much of the fully-hardened entropy is forfeited by
+   * omitting it. This exposes leaks that are masked by another (a
+   * marginal-from-current delta would read them as 0). */
   {
     struct projected_posture cur;
     project(NULL, 0, &cur);
@@ -699,7 +725,7 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
       sg->surface = r->gates[i].surface;
       sg->threshold = r->gates[i].threshold;
       sg->impact = r->gates[i].gated;
-      sg->silences = r->gates[i].n_silenced;
+      sg->worth.silences = r->gates[i].n_silenced;
     }
     for (int k = 0; k < r->gates[i].n_silenced; k++)
       add_distinct(all, &nall, r->gates[i].silenced_names[k]);
@@ -731,7 +757,7 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
       r->suggest_lockdown = 1;
       r->lockdown_suggest_mode = suggest_mode;
       r->lockdown_impact = lockdown_gated;
-      r->lockdown_silences = n_ld;
+      r->lockdown_worth.silences = n_ld;
       for (int k = 0; k < n_ld; k++)
         add_distinct(all, &nall, ld_sil[k]);
     }
@@ -745,7 +771,7 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
    * forfeits nothing by it, and says so by carrying no projection. */
   for (int i = 0; i < KASLD_N_ORACLES; i++)
     if (kasld_oracles[i].kernel_log && env->vantage.oracle_reach[i].world)
-      r->world_log_copy[r->n_world_log_copies++] = i;
+      r->world_log_copy[r->n_world_log_copies++] = vant->oracle_path[i];
   if (r->n_world_log_copies > 0) {
     r->suggest_world_log = 1;
     if (env->hardening.dmesg_restrict >= 1 && r->log_route == HR_LOG_WORLD) {
@@ -761,7 +787,7 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
         dm_sil[n_dm++] = logs[i].name;
       }
     }
-    r->world_log_silences = n_dm;
+    r->world_log_worth.silences = n_dm;
     for (int k = 0; k < n_dm; k++)
       add_distinct(all, &nall, dm_sil[k]);
   }
@@ -779,53 +805,31 @@ void kasld_report_hardening_build(const struct kasld_report *rep,
   }
 
   /* Leave-one-out pass: for each suggestion, the posture with all OTHER
-   * suggestions applied. skip_vbits < all_vbits means this suggestion is
-   * load-bearing (its leaks are not fully covered by the rest). */
+   * suggestions applied. Bits forfeited mean this suggestion is load-bearing
+   * (its leaks are not fully covered by the rest). */
   if (r->has_projection) {
     int k = 0; /* gate_suggestions[] are the inactive gates, in order */
     for (int i = 0; i < r->n_gates && k < r->n_gate_suggestions; i++) {
       if (r->gates[i].active)
         continue;
-      struct hr_suggestion *sg = &r->gate_suggestions[k++];
-      struct projected_posture pp;
-      project_skipping(project, all, nall, r->gates[i].silenced_names,
-                       r->gates[i].n_silenced, &pp);
-      if (pp.available) {
-        sg->has_projection = 1;
-        sg->skip_vbits = pp.vbits;
-        sg->skip_pbits = pp.pbits;
-      }
+      project_worth(r, project, all, nall, r->gates[i].silenced_names,
+                    r->gates[i].n_silenced, &r->gate_suggestions[k++].worth);
     }
-    if (r->suggest_lockdown) {
-      struct projected_posture pp;
-      project_skipping(project, all, nall, ld_sil, n_ld, &pp);
-      if (pp.available) {
-        r->lockdown_has_projection = 1;
-        r->lockdown_skip_vbits = pp.vbits;
-        r->lockdown_skip_pbits = pp.pbits;
-      }
-    }
-    if (r->suggest_world_log && n_dm > 0) {
-      struct projected_posture pp;
-      project_skipping(project, all, nall, dm_sil, n_dm, &pp);
-      if (pp.available) {
-        r->world_log_has_projection = 1;
-        r->world_log_skip_vbits = pp.vbits;
-        r->world_log_skip_pbits = pp.pbits;
-      }
-    }
+    if (r->suggest_lockdown)
+      project_worth(r, project, all, nall, ld_sil, n_ld, &r->lockdown_worth);
+    if (r->suggest_world_log && n_dm > 0)
+      project_worth(r, project, all, nall, dm_sil, n_dm, &r->world_log_worth);
 
-    /* Rank the gate suggestions by their leave-one-out forfeit (all_vbits -
-     * skip_vbits) so Available hardening reads as a prioritised plan — the most
-     * load-bearing fix first. Effort is uniform across the sysctl gates (all
-     * runtime), so bits alone order them. Stable insertion sort (equal forfeits
-     * keep gate-table order); n <= HR_SUGG_MAX. */
+    /* Rank the gate suggestions by the virtual bits each forfeits, so Available
+     * hardening reads as a prioritised plan — the most load-bearing fix first.
+     * Effort is uniform across the sysctl gates (all runtime), so bits alone
+     * order them. Stable insertion sort (equal forfeits keep gate-table order);
+     * n <= HR_SUGG_MAX. */
     for (int i = 1; i < r->n_gate_suggestions; i++) {
       struct hr_suggestion key = r->gate_suggestions[i];
-      int key_forfeit = r->all_vbits - key.skip_vbits;
       int j = i - 1;
-      while (j >= 0 &&
-             r->all_vbits - r->gate_suggestions[j].skip_vbits < key_forfeit) {
+      while (j >= 0 && r->gate_suggestions[j].worth.forfeit_vbits <
+                           key.worth.forfeit_vbits) {
         r->gate_suggestions[j + 1] = r->gate_suggestions[j];
         j--;
       }

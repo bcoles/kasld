@@ -50,9 +50,6 @@ const char *section_display_name(enum kasld_addr_type type,
 const char *group_display_name(enum kasld_addr_type type, const char *section,
                                enum kasld_region region);
 
-/* JSON string escaper — used by json.c and hardening.c. */
-void json_print_escaped(const char *s);
-
 /* The component tally as one unstyled phrase: "Components: 9 total, 3
  * succeeded, ...". An outcome nothing ended in is left out. */
 struct component_stats;
@@ -223,13 +220,28 @@ int layout_has_resolved(void);
 void print_memory_map(const struct kasld_report *rep,
                       const struct kasld_style *style);
 
-/* The hardening assessment, one per format that carries it: text and markdown
- * append it under -H, JSON always embeds it. Defined in
- * src/render/hardening.c. */
+/* The hardening assessment, which text and markdown append under -H. Defined in
+ * src/render/hardening.c, with the wording JSON states too. */
 void render_hardening_text(const struct kasld_report *rep,
                            const struct kasld_style *st);
-void render_hardening_json(const struct kasld_report *rep);
 void render_hardening_markdown(const struct kasld_report *rep,
                                const struct kasld_style *st);
+
+/* What the kernel-text ordering was read from, off the confidence it was
+ * resolved at: the config is definitive, and the kallsyms heuristic is what
+ * answers where the config cannot be read. */
+const char *text_order_source(enum kasld_confidence c);
+
+/* The world-readable-log suggestion: the action, and its detail as one string
+ * -- the copies, each wrapped in `quote`, why they matter, and how many of this
+ * run's leaks went through them. */
+#define HR_ACTION_WORLD_LOG "Remove world read from kernel log copies"
+struct hardening_report;
+void hr_world_log_detail(char *out, size_t sz, const struct hardening_report *r,
+                         const char *quote);
+/* Room for that detail: fixed wording plus every kernel log row's path,
+ * quoted. */
+#define HR_WORLD_LOG_DETAIL_MAX                                                \
+  (256 + KASLD_N_ORACLES * (KASLD_ORACLE_PATH_MAX + 4))
 
 #endif /* KASLD_RENDER_INTERNAL_H */

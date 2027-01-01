@@ -1018,8 +1018,7 @@ makes each restrictive answer sound, in the header, next to the answer.
 `-j` is a published contract. [`docs/kasld.schema.json`](docs/kasld.schema.json)
 describes it, consumers validate against it and generate types from it, and
 `tests/check-json-schema` fails the build if the schema and the emitter drift
-apart — so a key added to `src/render/json.c` or `src/render/hardening.c` is
-three edits, not one.
+apart — so a key added to `src/render/json.c` is three edits, not one.
 
 **Declare the key in the schema.** An emitted key the schema does not name
 fails the guard. Every object is `additionalProperties: false`, which is what

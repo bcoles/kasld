@@ -1,11 +1,12 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Hardening assessment renderer (--hardening / -H), in its text, JSON and
-// markdown flavours. All three draw the report's one assessment
-// (report_hardening.h), so they live together rather than be split across the
-// mode files.
+// Hardening assessment (--hardening / -H), as the block that text and markdown
+// each include. The two say the same things in nearly the same words, so they
+// share their wording here. JSON states the assessment as data, in
+// render/json.c.
 //
-// json_print_escaped() and the cross-file helpers are declared in
+// Everything stated is decided in the report's assessment
+// (report_hardening.h). The cross-file helpers are declared in
 // include/kasld/render_internal.h.
 // ---
 // <bcoles@gmail.com>
@@ -14,48 +15,26 @@
 #include "include/kasld/render_internal.h"
 #include "include/kasld/report.h"
 #include "include/kasld/report_components.h"
-#include "include/kasld/report_environment.h"
 #include "include/kasld/report_hardening.h"
 
 #include <stdio.h>
 #include <string.h>
 
-/* Enforcement surfaces for the two suggestions that are not gate_suggestions[]
- * entries (those carry their own .surface): kernel lockdown is an LSM, and a
- * kernel log copy every account can read is a filesystem-permissions fix.
- * Named once here so the text, JSON, and markdown renderers agree on the
- * label. */
-#define HR_SURFACE_LOCKDOWN "lsm"
-#define HR_SURFACE_WORLD_LOG "file_permissions"
-#define HR_ACTION_WORLD_LOG "Remove world read from kernel log copies"
 /* Why such a copy matters whatever dmesg_restrict is set to, said the same way
  * in every format. */
 #define HR_WORLD_LOG_WHY "dmesg_restrict does not govern log files"
 
-/* The name the vantage resolved for `gid`, or NULL where nothing named it --
- * as for a group served by a directory service rather than /etc/group, or a
- * tree with no group database. */
-static const char *hr_group_name(const struct kasld_vantage *v,
-                                 unsigned long gid) {
-  for (int i = 0; i < v->ngroups; i++)
-    if (v->groups[i] == gid)
-      return kasld_group_name(v, i);
-  return NULL;
-}
-
-/* Append "adm", "adm and wheel" or "adm, wheel and gid 1234" for these gids:
- * each by the name the vantage resolved for it, by number where nothing named
- * it. */
-static void hr_append_groups(const struct kasld_vantage *v, char *out,
-                             size_t sz, const unsigned long *gid, int n) {
+/* Append "adm", "adm and wheel" or "adm, wheel and gid 1234" for these groups:
+ * each by its name, by number where nothing named it. */
+static void hr_append_groups(char *out, size_t sz, const struct hr_group *group,
+                             int n) {
   for (int k = 0; k < n; k++) {
-    const char *name = hr_group_name(v, gid[k]);
     size_t len = strlen(out);
     const char *sep = k == 0 ? "" : k == n - 1 ? " and " : ", ";
-    if (name)
-      snprintf(out + len, sz - len, "%s%s", sep, name);
+    if (group[k].name)
+      snprintf(out + len, sz - len, "%s%s", sep, group[k].name);
     else
-      snprintf(out + len, sz - len, "%sgid %lu", sep, gid[k]);
+      snprintf(out + len, sz - len, "%sgid %lu", sep, group[k].gid);
   }
 }
 
@@ -91,8 +70,7 @@ static void hr_print_bypassed(const struct hardening_report *r, int bypassed,
 /* Why a gate exempted the components it did: "read the ring buffer with
  * CAP_SYSLOG", "read /var/log/dmesg as a member of adm", "this account holds
  * CAP_PERFMON". */
-static void hr_exemption_text(const struct kasld_vantage *v,
-                              const struct hr_gate *hg, char *out, size_t sz) {
+static void hr_exemption_text(const struct hr_gate *hg, char *out, size_t sz) {
   out[0] = '\0';
   switch (hg->exempt_kind) {
   case HR_EXEMPT_CAPABILITY:
@@ -103,7 +81,7 @@ static void hr_exemption_text(const struct kasld_vantage *v,
     break;
   case HR_EXEMPT_GROUP:
     snprintf(out, sz, "read %s as a member of ", hg->exempt_source);
-    hr_append_groups(v, out, sz, hg->exempt_gid, hg->n_exempt_gid);
+    hr_append_groups(out, sz, hg->exempt_group, hg->n_exempt_group);
     break;
   case HR_EXEMPT_ACCOUNT:
     snprintf(out, sz, "read %s by this account's own access",
@@ -125,7 +103,7 @@ static int disclosure_eq(const char *a, const char *b) {
   return strcmp(a, b) == 0;
 }
 
-/* Kernel-text function-ordering labels (shared by the text/json renderers). */
+/* Kernel-text function ordering, in words. */
 static const char *text_order_label(enum kasld_text_order o) {
   switch (o) {
   case TEXT_ORDER_CANONICAL:
@@ -152,46 +130,9 @@ static const char *symbol_resolution_label(enum kasld_text_order o) {
     return "unknown";
   }
 }
-/* Provenance from the resolved confidence: config is definitive, the kallsyms
- * heuristic is the config-locked fallback. */
-static const char *text_order_source(enum kasld_confidence c) {
-  return c == CONF_HEURISTIC ? "kallsyms heuristic" : "config";
-}
-/* JSON-token forms of the two facts (machine consumers / extra/ksymoff). */
-static const char *text_order_json_class(enum kasld_text_order o) {
-  switch (o) {
-  case TEXT_ORDER_CANONICAL:
-    return "canonical";
-  case TEXT_ORDER_STATIC:
-    return "reordered_static";
-  case TEXT_ORDER_DYNAMIC:
-    return "reordered_dynamic";
-  default:
-    return "unknown";
-  }
-}
-static const char *symbol_resolution_json(enum kasld_text_order o) {
-  switch (o) {
-  case TEXT_ORDER_CANONICAL:
-    return "generic_ok";
-  case TEXT_ORDER_STATIC:
-    return "exact_build_only";
-  case TEXT_ORDER_DYNAMIC:
-    return "none";
-  default:
-    return "unknown";
-  }
-}
 
-/* The entropy one omission forfeits on a single axis, or
- * KASLD_POSTURE_BITS_UNKNOWN where either posture was uncounted: a delta
- * against an unknown is unknown, not zero. Callers test it with `> 0`, so an
- * uncounted axis reads as "nothing shown to be forfeited" rather than as a
- * load-bearing leak. */
-static int posture_forfeit(int all, int skip) {
-  if (!KASLD_POSTURE_BITS_KNOWN(all) || !KASLD_POSTURE_BITS_KNOWN(skip))
-    return KASLD_POSTURE_BITS_UNKNOWN;
-  return all - skip;
+const char *text_order_source(enum kasld_confidence c) {
+  return c == CONF_HEURISTIC ? "kallsyms heuristic" : "config";
 }
 
 /* Hardening recovers guaranteed bits on an axis only where both postures were
@@ -203,27 +144,14 @@ static int posture_exposes(int all, int cur) {
          all > cur;
 }
 
-/* A bit figure the engine did not count prints as null, exactly as an unstated
- * address edge does: a consumer keying on the number has to be able to tell an
- * uncounted window from a base pinned at zero bits. */
-static void json_print_bits_value(int bits) {
-  if (KASLD_POSTURE_BITS_KNOWN(bits))
-    printf("%d", bits);
-  else
-    printf("null");
-}
-
-/* One suggestion's leave-one-out verdict row, indented under it. `silences` is
- * how many base-leaks it removes; skip_* is the posture with every OTHER
- * suggestion applied, so all_* - skip_* is the entropy forfeited by omitting
- * it. `exposure` is set when the guaranteed base is recoverable at all (all_*
- * beats the current posture) — when it is not, a forfeit of 0 means the
+/* One suggestion's leave-one-out verdict row, indented under it. `exposure` is
+ * set when the guaranteed base is recoverable at all (the fully hardened
+ * posture beats the current one) — when it is not, a forfeit of 0 means the
  * silenced leaks are speculative-window only, not that another change covers
  * them. */
-static void print_necessity(int silences, int exposure, int all_v, int skip_v,
-                            int all_p, int skip_p) {
-  int fv = posture_forfeit(all_v, skip_v), fp = posture_forfeit(all_p, skip_p);
-  if (silences == 0) {
+static void print_necessity(const struct hr_worth *w, int exposure) {
+  const int fv = w->forfeit_vbits, fp = w->forfeit_pbits;
+  if (w->silences == 0) {
     printf("    no base-leak behind this - recovers nothing\n");
   } else if (fv > 0 || fp > 0) {
     if (fp > 0 && fv > 0)
@@ -236,66 +164,12 @@ static void print_necessity(int silences, int exposure, int all_v, int skip_v,
   } else if (!exposure) {
     printf("    silences %d leak%s - speculative window only, no guaranteed "
            "bits\n",
-           silences, silences == 1 ? "" : "s");
+           w->silences, w->silences == 1 ? "" : "s");
   } else {
     printf("    silences %d leak%s but 0 guaranteed bits - not required (the "
            "rest reach the same posture)\n",
-           silences, silences == 1 ? "" : "s");
+           w->silences, w->silences == 1 ? "" : "s");
   }
-}
-
-/* What a gate's exempt components went through, or null where none were, one
- * shape per kind: {"kind": "capability", "capability": "CAP_SYSLOG"};
- * {"kind": "group", "groups": [{"gid": 4, "name": "adm"}]}, `name` null where
- * nothing named the gid; {"kind": "account"} for the account's own access. */
-static void json_print_exemption(const struct kasld_vantage *v,
-                                 const struct hr_gate *hg) {
-  switch (hg->exempt_kind) {
-  case HR_EXEMPT_CAPABILITY:
-    printf("{\"kind\": \"capability\", \"capability\": ");
-    json_print_escaped(hg->exempt_cap);
-    printf("}");
-    break;
-  case HR_EXEMPT_GROUP:
-    printf("{\"kind\": \"group\", \"groups\": [");
-    for (int k = 0; k < hg->n_exempt_gid; k++) {
-      const char *name = hr_group_name(v, hg->exempt_gid[k]);
-      printf("%s{\"gid\": %lu, \"name\": ", k ? ", " : "", hg->exempt_gid[k]);
-      if (name)
-        json_print_escaped(name);
-      else
-        printf("null");
-      printf("}");
-    }
-    printf("]}");
-    break;
-  case HR_EXEMPT_ACCOUNT:
-    printf("{\"kind\": \"account\"}");
-    break;
-  case HR_EXEMPT_NONE:
-    printf("null");
-    break;
-  }
-}
-
-/* Emit the JSON "projected" object for one suggestion in the leave-one-out
- * framing: the posture with every other suggestion applied (skip_*), and the
- * bits forfeited by omitting this one (all_* - skip_*). Trailing content only,
- * so the caller adds the preceding comma. */
-static void json_print_projected(int silences, int all_v, int skip_v, int all_p,
-                                 int skip_p) {
-  printf("        \"silences\": %d,\n", silences);
-  printf("        \"projected\": {\n");
-  printf("          \"virt_base_entropy_if_omitted_bits\": ");
-  json_print_bits_value(skip_v);
-  printf(",\n          \"virt_base_entropy_forfeited\": ");
-  json_print_bits_value(posture_forfeit(all_v, skip_v));
-  printf(",\n          \"phys_base_entropy_if_omitted_bits\": ");
-  json_print_bits_value(skip_p);
-  printf(",\n          \"phys_base_entropy_forfeited\": ");
-  json_print_bits_value(posture_forfeit(all_p, skip_p));
-  printf("\n");
-  printf("        }\n");
 }
 
 static int hr_has_suggestions(const struct hardening_report *r) {
@@ -322,10 +196,9 @@ static void print_no_suggestions(const struct hardening_report *r,
 /* Markdown single-line leave-one-out verdict clause appended to a suggestion
  * bullet (no leading separator for the "recovers nothing" case, which reads as
  * a dash continuation). */
-static void md_print_necessity(int silences, int exposure, int all_v,
-                               int skip_v, int all_p, int skip_p) {
-  int fv = posture_forfeit(all_v, skip_v), fp = posture_forfeit(all_p, skip_p);
-  if (silences == 0)
+static void md_print_necessity(const struct hr_worth *w, int exposure) {
+  const int fv = w->forfeit_vbits, fp = w->forfeit_pbits;
+  if (w->silences == 0)
     printf(" - recovers nothing (no base-leak behind it)");
   else if (fv > 0 || fp > 0)
     printf("; load-bearing - omitting forfeits %d %s bits", fv > 0 ? fv : fp,
@@ -384,14 +257,13 @@ static void print_surface_configs(const struct hardening_report *rep, int i,
  * lead and wrapped under the first rather than truncated, for the reason the
  * config listing wraps -- a copy dropped for width is one the reader leaves
  * open. */
-static void print_world_log_copies(const struct kasld_vantage *v,
-                                   const struct hardening_report *r) {
+static void print_world_log_copies(const struct hardening_report *r) {
   static const char lead[] = "    readable by any account: ";
   const int indent = (int)sizeof lead - 1;
   int col = indent;
   printf("%s", lead);
   for (int k = 0; k < r->n_world_log_copies; k++) {
-    const char *p = v->oracle_path[r->world_log_copy[k]];
+    const char *p = r->world_log_copy[k];
     int w = (int)strlen(p) + (k ? 2 : 0);
     if (k && col + w > KASLD_READOUT_COLS) {
       printf(",\n%*s%s", indent, "", p);
@@ -406,42 +278,33 @@ static void print_world_log_copies(const struct kasld_vantage *v,
 
 /* The same copies as one run of prose, for the formats that carry the
  * suggestion's detail as a single string, each path wrapped in `quote`. */
-static void append_world_log_copies(const struct kasld_vantage *v, char *out,
-                                    size_t sz, const struct hardening_report *r,
+static void append_world_log_copies(char *out, size_t sz,
+                                    const struct hardening_report *r,
                                     const char *quote) {
   for (int k = 0; k < r->n_world_log_copies; k++) {
     size_t len = strlen(out);
     snprintf(out + len, sz - len, "%s%s%s%s", k ? ", " : "", quote,
-             v->oracle_path[r->world_log_copy[k]], quote);
+             r->world_log_copy[k], quote);
   }
 }
 
-/* Room for the world-readable-log detail: fixed wording plus every kernel log
- * row's path, quoted. */
-#define HR_WORLD_LOG_DETAIL_MAX                                                \
-  (256 + KASLD_N_ORACLES * (KASLD_ORACLE_PATH_MAX + 4))
-
-/* The world-readable-log detail as one string, the same in every format that
- * carries it as one: the copies, why they matter, and how many of this run's
- * leaks went through them. */
-static void hr_world_log_detail(const struct kasld_vantage *v, char *out,
-                                size_t sz, const struct hardening_report *r,
-                                const char *quote) {
+void hr_world_log_detail(char *out, size_t sz, const struct hardening_report *r,
+                         const char *quote) {
   snprintf(out, sz, "readable by any account: ");
-  append_world_log_copies(v, out, sz, r, quote);
+  append_world_log_copies(out, sz, r, quote);
   size_t len = strlen(out);
   snprintf(out + len, sz - len, "; %s", HR_WORLD_LOG_WHY);
-  if (r->world_log_silences > 0) {
+  if (r->world_log_worth.silences > 0) {
     len = strlen(out);
     snprintf(out + len, sz - len,
              "; %d dmesg component%s read the log through it",
-             r->world_log_silences, r->world_log_silences == 1 ? "" : "s");
+             r->world_log_worth.silences,
+             r->world_log_worth.silences == 1 ? "" : "s");
   }
 }
 
 void render_hardening_text(const struct kasld_report *rep,
                            const struct kasld_style *st) {
-  const struct kasld_vantage *vant = &rep->environment->vantage;
   const struct hardening_report *hr = rep->hardening;
 
   printf("\n%s========================================%s\n",
@@ -585,7 +448,7 @@ void render_hardening_text(const struct kasld_report *rep,
       }
       if (hg->exempt > 0) {
         char why[HR_GROUPS_TEXT_MAX + 64];
-        hr_exemption_text(vant, hg, why, sizeof why);
+        hr_exemption_text(hg, why, sizeof why);
         printf("%s%d exempt: %s", blocked > 0 || bypassed > 0 ? "; " : "",
                hg->exempt, why);
       }
@@ -686,10 +549,8 @@ void render_hardening_text(const struct kasld_report *rep,
     printf("\n");
     printf("    affects %d component%s\n", hr->gate_suggestions[i].impact,
            hr->gate_suggestions[i].impact == 1 ? "" : "s");
-    if (hr->gate_suggestions[i].has_projection)
-      print_necessity(hr->gate_suggestions[i].silences, exposure, hr->all_vbits,
-                      hr->gate_suggestions[i].skip_vbits, hr->all_pbits,
-                      hr->gate_suggestions[i].skip_pbits);
+    if (hr->gate_suggestions[i].worth.has_projection)
+      print_necessity(&hr->gate_suggestions[i].worth, exposure);
   }
 
   if (hr->suggest_lockdown) {
@@ -700,25 +561,22 @@ void render_hardening_text(const struct kasld_report *rep,
                : "integrity",
            HR_SURFACE_LOCKDOWN);
     printf("    blocks the kernel-memory interfaces these leaks read\n");
-    if (hr->lockdown_has_projection)
-      print_necessity(hr->lockdown_silences, exposure, hr->all_vbits,
-                      hr->lockdown_skip_vbits, hr->all_pbits,
-                      hr->lockdown_skip_pbits);
+    if (hr->lockdown_worth.has_projection)
+      print_necessity(&hr->lockdown_worth, exposure);
   }
 
   if (hr->suggest_world_log) {
     printf("  %s%s%s %s  [%s]\n", style_color(st, C_CYAN), STYLE_ARROW(st),
            style_color(st, C_RESET), HR_ACTION_WORLD_LOG, HR_SURFACE_WORLD_LOG);
-    print_world_log_copies(vant, hr);
+    print_world_log_copies(hr);
     printf("    %s; set each mode where the file is written\n",
            HR_WORLD_LOG_WHY);
-    if (hr->world_log_silences > 0)
+    if (hr->world_log_worth.silences > 0)
       printf("    %d dmesg component%s read the log through it\n",
-             hr->world_log_silences, hr->world_log_silences == 1 ? "" : "s");
-    if (hr->world_log_has_projection)
-      print_necessity(hr->world_log_silences, exposure, hr->all_vbits,
-                      hr->world_log_skip_vbits, hr->all_pbits,
-                      hr->world_log_skip_pbits);
+             hr->world_log_worth.silences,
+             hr->world_log_worth.silences == 1 ? "" : "s");
+    if (hr->world_log_worth.has_projection)
+      print_necessity(&hr->world_log_worth, exposure);
   }
 
   if (!hr_has_suggestions(hr))
@@ -908,343 +766,11 @@ void render_hardening_text(const struct kasld_report *rep,
   printf("\n");
 }
 
-void render_hardening_json(const struct kasld_report *rep) {
-  const struct kasld_vantage *vant = &rep->environment->vantage;
-
-  printf("  \"hardening\": {\n");
-
-  const struct hardening_report *hr = rep->hardening;
-  const struct kasld_report_components *ran = rep->components;
-
-  /* Exposure summary */
-  printf("    \"exposure\": {\n");
-  printf("      \"succeeded\": %d,\n", hr->succeeded);
-  printf("      \"total\": %d,\n", hr->total);
-  printf("      \"note\": \"Detection-only components excluded\"\n");
-  printf("    },\n");
-
-  /* Confirmed active mitigations: controls a component observed to defeat its
-   * leak this run (mitigation dispositions). Runtime observation, distinct from
-   * the gates below (sysctl levers read from their values). */
-  printf("    \"confirmed_mitigations\": [");
-  for (int i = 0; i < hr->n_confirmed; i++) {
-    printf("%s\n      {\"gate\": ", i ? "," : "");
-    json_print_escaped(hr->confirmed[i].gate);
-    printf(", \"component\": ");
-    json_print_escaped(hr->confirmed[i].component);
-    if (hr->confirmed[i].message) {
-      printf(", \"message\": ");
-      json_print_escaped(hr->confirmed[i].message);
-    }
-    printf("}");
-  }
-  printf("%s],\n", hr->n_confirmed ? "\n    " : "");
-
-  /* Kernel-text function ordering — gates System.map symbol resolution. */
-  printf("    \"text_order\": {\n");
-  printf("      \"class\": \"%s\",\n", text_order_json_class(hr->text_order));
-  printf("      \"source\": \"%s\",\n",
-         hr->text_order ? text_order_source(hr->text_order_conf) : "none");
-  printf("      \"symbol_resolution\": \"%s\"\n",
-         symbol_resolution_json(hr->text_order));
-  printf("    },\n");
-
-  /* The report's KASLR state, as one value for a consumer to switch on. A
-   * likely-disabled kernel reads "active", because nothing proves it is not;
-   * the top-level `kaslr` object marks that state. detected_by lists those that
-   * saw randomization fail, whatever state the run settled on. */
-  const char *state = "active";
-  int entropy_zero = 1, at_link_time_default = 0;
-  switch (rep->posture) {
-  case RPOSTURE_UNSUPPORTED:
-    state = "unsupported";
-    break;
-  case RPOSTURE_DISABLED:
-    state = "disabled";
-    at_link_time_default = 1;
-    break;
-  case RPOSTURE_FAILED:
-    state = "randomization_failed";
-    break;
-  case RPOSTURE_RANDOMIZED:
-  case RPOSTURE_LIKELY_DISABLED:
-    entropy_zero = 0;
-    break;
-  }
-
-  printf("    \"kaslr_posture\": {\n");
-  printf("      \"state\": \"%s\",\n", state);
-  printf("      \"slot_entropy_zero\": %s,\n", entropy_zero ? "true" : "false");
-  printf("      \"kernel_at_link_time_default\": %s,\n",
-         at_link_time_default ? "true" : "false");
-  printf("      \"detected_by\": [");
-  for (int i = 0; i < ran->n_kaslr_failed_by; i++) {
-    if (i > 0)
-      printf(", ");
-    json_print_escaped(ran->kaslr_failed_by[i][0] ? ran->kaslr_failed_by[i]
-                                                  : "unknown");
-  }
-  printf("]\n");
-  printf("    },\n");
-
-  /* Active defenses */
-  printf("    \"active_defenses\": [\n");
-  int first_def = 1;
-  for (int gi = 0; gi < hr->n_gates; gi++) {
-    const struct hr_gate *hg = &hr->gates[gi];
-
-    if (!first_def)
-      printf(",\n");
-    first_def = 0;
-
-    printf("      {\n");
-    printf("        \"gate\": \"%s\",\n", hg->display);
-    printf("        \"surface\": \"%s\",\n", hg->surface ? hg->surface : "");
-    printf("        \"value\": %d,\n", hg->value);
-    printf("        \"threshold\": %d,\n", hg->threshold);
-    printf("        \"active\": %s,\n", hg->active ? "true" : "false");
-
-    printf("        \"components_gated\": [");
-    for (int i = 0; i < hg->gated; i++) {
-      if (i > 0)
-        printf(", ");
-      json_print_escaped(hg->gated_names[i]);
-    }
-    printf("],\n");
-
-    printf("        \"components_blocked\": [");
-    for (int i = 0; i < hg->blocked; i++) {
-      if (i > 0)
-        printf(", ");
-      json_print_escaped(hg->blocked_names[i]);
-    }
-    printf("],\n");
-
-    printf("        \"components_bypassed\": [");
-    for (int i = 0; i < hg->bypassed; i++) {
-      if (i > 0)
-        printf(", ");
-      json_print_escaped(hg->bypassed_names[i]);
-    }
-    printf("],\n");
-
-    printf("        \"components_exempt\": [");
-    for (int i = 0; i < hg->exempt; i++) {
-      if (i > 0)
-        printf(", ");
-      json_print_escaped(hg->exempt_names[i]);
-    }
-    printf("],\n");
-    printf("        \"exemption\": ");
-    json_print_exemption(vant, hg);
-    printf("\n      }");
-  }
-  printf("\n    ],\n");
-
-  /* Lockdown */
-  const char *lockdown_str;
-  switch (hr->lockdown) {
-  case LOCKDOWN_INTEGRITY:
-    lockdown_str = "integrity";
-    break;
-  case LOCKDOWN_CONFIDENTIALITY:
-    lockdown_str = "confidentiality";
-    break;
-  case LOCKDOWN_NONE:
-    lockdown_str = "none";
-    break;
-  default:
-    lockdown_str = "unavailable";
-    break;
-  }
-  printf("    \"lockdown\": {\n");
-  printf("      \"mode\": \"%s\",\n", lockdown_str);
-  printf("      \"active\": %s\n",
-         hr->lockdown >= LOCKDOWN_INTEGRITY ? "true" : "false");
-  printf("    },\n");
-
-  /* Available hardening (all suggestions, incl. dmesg-fallback, for tooling) */
-  printf("    \"available_hardening\": [\n");
-  int first_sug = 1;
-  for (int i = 0; i < hr->n_gate_suggestions; i++) {
-    if (!first_sug)
-      printf(",\n");
-    first_sug = 0;
-    printf("      {\n");
-    printf("        \"action\": \"Set %s = %d\",\n",
-           hr->gate_suggestions[i].display, hr->gate_suggestions[i].threshold);
-    printf("        \"surface\": \"%s\",\n",
-           hr->gate_suggestions[i].surface ? hr->gate_suggestions[i].surface
-                                           : "");
-    printf("        \"impact\": %d,\n", hr->gate_suggestions[i].impact);
-    printf("        \"detail\": \"Blocks unprivileged access for %d "
-           "component%s\"%s\n",
-           hr->gate_suggestions[i].impact,
-           hr->gate_suggestions[i].impact == 1 ? "" : "s",
-           hr->gate_suggestions[i].has_projection ? "," : "");
-    if (hr->gate_suggestions[i].has_projection)
-      json_print_projected(hr->gate_suggestions[i].silences, hr->all_vbits,
-                           hr->gate_suggestions[i].skip_vbits, hr->all_pbits,
-                           hr->gate_suggestions[i].skip_pbits);
-    printf("      }");
-  }
-
-  if (hr->suggest_lockdown) {
-    if (!first_sug)
-      printf(",\n");
-    first_sug = 0;
-    printf("      {\n");
-    printf("        \"action\": \"Enable kernel lockdown (%s mode)\",\n",
-           hr->lockdown_suggest_mode >= LOCKDOWN_CONFIDENTIALITY
-               ? "confidentiality"
-               : "integrity");
-    printf("        \"surface\": \"%s\",\n", HR_SURFACE_LOCKDOWN);
-    printf("        \"impact\": %d,\n", hr->lockdown_impact);
-    printf("        \"detail\": \"Blocks the kernel-memory interfaces these "
-           "leaks read\"%s\n",
-           hr->lockdown_has_projection ? "," : "");
-    if (hr->lockdown_has_projection)
-      json_print_projected(hr->lockdown_silences, hr->all_vbits,
-                           hr->lockdown_skip_vbits, hr->all_pbits,
-                           hr->lockdown_skip_pbits);
-    printf("      }");
-  }
-
-  if (hr->suggest_world_log) {
-    if (!first_sug)
-      printf(",\n");
-    first_sug = 0;
-    printf("      {\n");
-    printf("        \"action\": \"%s\",\n", HR_ACTION_WORLD_LOG);
-    printf("        \"surface\": \"%s\",\n", HR_SURFACE_WORLD_LOG);
-    printf("        \"impact\": %d,\n", hr->world_log_silences);
-    /* Composed whole and escaped like every other oracle path the document
-     * names. */
-    char detail[HR_WORLD_LOG_DETAIL_MAX];
-    hr_world_log_detail(vant, detail, sizeof detail, hr, "");
-    printf("        \"detail\": ");
-    json_print_escaped(detail);
-    printf("%s\n", hr->world_log_has_projection ? "," : "");
-    if (hr->world_log_has_projection)
-      json_print_projected(hr->world_log_silences, hr->all_vbits,
-                           hr->world_log_skip_vbits, hr->all_pbits,
-                           hr->world_log_skip_pbits);
-    printf("      }");
-  }
-  printf("\n    ],\n");
-
-  /* Projected posture: current guaranteed residual entropy and the ceiling with
-   * every suggestion applied. Omitted entirely when the engine is compiled out.
-   */
-  if (hr->has_projection) {
-    printf("    \"projected_posture\": {\n");
-    printf("      \"current\": { \"virt_base_entropy_bits\": ");
-    json_print_bits_value(hr->cur_vbits);
-    printf(", \"phys_base_entropy_bits\": ");
-    json_print_bits_value(hr->cur_pbits);
-    printf(" },\n");
-    printf("      \"all_suggestions_applied\": { \"virt_base_entropy_bits\": ");
-    json_print_bits_value(hr->all_vbits);
-    printf(", \"phys_base_entropy_bits\": ");
-    json_print_bits_value(hr->all_pbits);
-    printf(", \"components_silenced\": %d }\n", hr->all_impact);
-    printf("    },\n");
-  }
-
-  /* Patched vulnerabilities. The two counts and the entries of
-   * `possibly_unpatched`, which lists every component that succeeded, add up to
-   * `total`. */
-  printf("    \"patched_vulnerabilities\": {\n");
-  printf("      \"total\": %d,\n", hr->vuln_total);
-  printf("      \"likely_patched\": %d,\n", hr->vuln_quiet);
-  printf("      \"did_not_apply\": %d,\n", hr->vuln_na);
-  printf("      \"possibly_unpatched\": [\n");
-  for (int i = 0; i < hr->vuln_succeeded; i++) {
-    if (i > 0)
-      printf(",\n");
-    printf("        {\"component\": ");
-    json_print_escaped(hr->vulns[i].name);
-    if (hr->vulns[i].cve) {
-      printf(", \"cve\": ");
-      json_print_escaped(hr->vulns[i].cve);
-    }
-    if (hr->vulns[i].patch) {
-      printf(", \"patch\": ");
-      json_print_escaped(hr->vulns[i].patch);
-    }
-    printf("}");
-  }
-  printf("\n      ]\n");
-  printf("    },\n");
-
-  /* Compile-time surface */
-  printf("    \"compile_time_surface\": [\n");
-  for (int i = 0; i < hr->n_surface; i++) {
-    if (i > 0)
-      printf(",\n");
-    printf("      {\"component\": ");
-    json_print_escaped(hr->surface[i].name);
-    printf(", \"config\": ");
-    json_print_escaped(hr->surface[i].config);
-    printf(", \"discloses\": ");
-    if (hr->surface[i].discloses)
-      json_print_escaped(hr->surface[i].discloses);
-    else
-      printf("null");
-    printf("}");
-  }
-  printf("\n    ],\n");
-
-  /* Hardware side-channels: microarchitectural leaks (prefetch, EntryBleed,
-   * etc.). succeeded marks the ones that fired on this CPU; the rest are gated
-   * by an active CPU mitigation or an inapplicable attack. */
-  printf("    \"hardware_side_channels\": [\n");
-  for (int i = 0; i < hr->n_hw; i++) {
-    if (i > 0)
-      printf(",\n");
-    printf("      {\"component\": ");
-    json_print_escaped(hr->hw[i].name);
-    printf(", \"hardware\": ");
-    json_print_escaped(hr->hw[i].hardware);
-    printf(", \"discloses\": ");
-    if (hr->hw[i].discloses)
-      json_print_escaped(hr->hw[i].discloses);
-    else
-      printf("null");
-    printf(", \"succeeded\": %s}", hr->hw[i].succeeded ? "true" : "false");
-  }
-  printf("\n    ],\n");
-
-  /* No mitigation */
-  printf("    \"no_mitigation\": [\n");
-  for (int i = 0; i < hr->n_nomit; i++) {
-    if (i > 0)
-      printf(",\n");
-    printf("      {\"component\": ");
-    json_print_escaped(hr->nomit[i].name);
-    /* Always present, so a consumer reads the disclosure rather than inferring
-     * it from a key's absence. `null` where the component disclosed nothing --
-     * which OUTCOME_SUCCESS makes unreachable for this list, but the schema
-     * should not depend on that holding. */
-    printf(", \"discloses\": ");
-    if (hr->nomit[i].discloses)
-      json_print_escaped(hr->nomit[i].discloses);
-    else
-      printf("null");
-    printf("}");
-  }
-  printf("\n    ]\n");
-
-  printf("  }\n");
-}
-
-/* Markdown flavour of the hardening assessment (-H -m). Consumes the same
- * model as the text/json renderers; presents each section as a markdown
- * heading with a table or list. No ANSI colour (markdown is plain text);
- * status uses ✓ / ⚠ / ✗ glyphs as the text renderer does. */
+/* Markdown flavour of the hardening assessment (-H -m). Presents each section
+ * as a markdown heading with a table or list. No ANSI colour (markdown is plain
+ * text); status uses ✓ / ⚠ / ✗ glyphs as the text renderer does. */
 void render_hardening_markdown(const struct kasld_report *rep,
                                const struct kasld_style *st) {
-  const struct kasld_vantage *vant = &rep->environment->vantage;
   const struct hardening_report *hr = rep->hardening;
 
   printf("## Hardening Assessment\n\n");
@@ -1331,7 +857,7 @@ void render_hardening_markdown(const struct kasld_report *rep,
       }
       if (hg->exempt > 0) {
         char why[HR_GROUPS_TEXT_MAX + 64];
-        hr_exemption_text(vant, hg, why, sizeof why);
+        hr_exemption_text(hg, why, sizeof why);
         printf("%s%d exempt: %s", wrote ? "; " : "", hg->exempt, why);
         wrote = 1;
       }
@@ -1392,10 +918,8 @@ void render_hardening_markdown(const struct kasld_report *rep,
            hr->gate_suggestions[i].display, hr->gate_suggestions[i].threshold,
            hr->gate_suggestions[i].impact,
            hr->gate_suggestions[i].impact == 1 ? "" : "s");
-    if (hr->gate_suggestions[i].has_projection)
-      md_print_necessity(hr->gate_suggestions[i].silences, exposure,
-                         hr->all_vbits, hr->gate_suggestions[i].skip_vbits,
-                         hr->all_pbits, hr->gate_suggestions[i].skip_pbits);
+    if (hr->gate_suggestions[i].worth.has_projection)
+      md_print_necessity(&hr->gate_suggestions[i].worth, exposure);
     /* Enforcement surface — the lever this change lives on, so a report can
      * route it to the team that owns it (a `sysctl` differs from a
      * `file_permissions` chmod even when both close a leak). */
@@ -1409,21 +933,17 @@ void render_hardening_markdown(const struct kasld_report *rep,
            hr->lockdown_suggest_mode >= LOCKDOWN_CONFIDENTIALITY
                ? "confidentiality"
                : "integrity");
-    if (hr->lockdown_has_projection)
-      md_print_necessity(hr->lockdown_silences, exposure, hr->all_vbits,
-                         hr->lockdown_skip_vbits, hr->all_pbits,
-                         hr->lockdown_skip_pbits);
+    if (hr->lockdown_worth.has_projection)
+      md_print_necessity(&hr->lockdown_worth, exposure);
     printf(" [`%s`]", HR_SURFACE_LOCKDOWN);
     printf("\n");
   }
   if (hr->suggest_world_log) {
     char detail[HR_WORLD_LOG_DETAIL_MAX];
-    hr_world_log_detail(vant, detail, sizeof detail, hr, "`");
+    hr_world_log_detail(detail, sizeof detail, hr, "`");
     printf("- %s - %s", HR_ACTION_WORLD_LOG, detail);
-    if (hr->world_log_has_projection)
-      md_print_necessity(hr->world_log_silences, exposure, hr->all_vbits,
-                         hr->world_log_skip_vbits, hr->all_pbits,
-                         hr->world_log_skip_pbits);
+    if (hr->world_log_worth.has_projection)
+      md_print_necessity(&hr->world_log_worth, exposure);
     printf(" [`%s`]", HR_SURFACE_WORLD_LOG);
     printf("\n");
   }
