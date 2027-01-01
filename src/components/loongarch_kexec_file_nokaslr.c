@@ -6,8 +6,8 @@
 //   Purpose: arch/loongarch/kernel/relocate.c kaslr_disabled() returns true
 //   when the bare token "kexec_file" appears on the cmdline (word-boundary
 //   match identical to the kernel's own strstr-based check). The kernel then
-//   runs where it was loaded, which is the first free 2 MiB-aligned hole that
-//   the previous kernel found and not the compile-time VMLINUX_LOAD_ADDRESS.
+//   runs where it was loaded, which is the first free hole that the previous
+//   kernel found and not the compile-time VMLINUX_LOAD_ADDRESS.
 //   The token is inserted by the previous kernel on the kexec_file_load(2)
 //   path, so its presence reliably signals "this boot has KASLR off."
 //
