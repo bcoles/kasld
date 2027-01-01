@@ -15,6 +15,7 @@
 #include "include/kasld/render_internal.h"
 #include "include/kasld/report.h"
 #include "include/kasld/report_components.h"
+#include "include/kasld/report_environment.h"
 #include "include/kasld/report_hardening.h"
 
 #include <stdio.h>
@@ -303,6 +304,29 @@ void hr_world_log_detail(char *out, size_t sz, const struct hardening_report *r,
   }
 }
 
+/* A warning that names the privileges the run held: root, or the capabilities
+ * that open a source. A replay prints none, having read a capture. */
+static void print_privilege_warning(const struct kasld_report *rep,
+                                    const struct kasld_style *st) {
+  const struct kasld_vantage *v = &rep->environment->vantage;
+  const struct kasld_cap_leak *caps[KASLD_N_CAP_LEAKS];
+  const int n_caps = kasld_vantage_cap_leaks(v, caps);
+  const int root =
+      v->have_ids && v->euid == 0 && v->userns != KASLD_USERNS_NESTED;
+
+  if (rep->replay || (!root && n_caps == 0))
+    return;
+  printf("%sWarning: running with elevated privileges (",
+         style_color(st, C_YELLOW));
+  if (root)
+    printf("root");
+  else
+    for (int i = 0; i < n_caps; i++)
+      printf("%s%s", i > 0 ? ", " : "", caps[i]->cap);
+  printf("). Run as a normal user for accurate results.%s\n\n",
+         style_color(st, C_RESET));
+}
+
 void render_hardening_text(const struct kasld_report *rep,
                            const struct kasld_style *st) {
   const struct hardening_report *hr = rep->hardening;
@@ -313,6 +337,7 @@ void render_hardening_text(const struct kasld_report *rep,
          style_color(st, C_RESET));
   printf("%s========================================%s\n\n",
          style_color(st, C_BOLD), style_color(st, C_RESET));
+  print_privilege_warning(rep, st);
 
   /* A leak taken through the account's own privilege did not get past a
    * defense, so where there are any the headline says how many rather than
@@ -774,6 +799,7 @@ void render_hardening_markdown(const struct kasld_report *rep,
   const struct hardening_report *hr = rep->hardening;
 
   printf("## Hardening Assessment\n\n");
+  print_privilege_warning(rep, st);
   printf("**%d of %d** leak techniques succeeded", hr->succeeded, hr->total);
   if (hr->exempt > 0)
     printf(", %d of them through this account's own privileges.\n\n",

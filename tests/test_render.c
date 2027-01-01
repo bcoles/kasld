@@ -8237,6 +8237,55 @@ static void hr_stage_vantage(int have_caps, unsigned long long cap_eff) {
              kasld_oracles[i].path);
 }
 
+/* The hardening report opens with a warning where the run was privileged, and
+ * names what it held. */
+static void test_hardening_warns_of_a_privileged_run(void) {
+  const unsigned long long syslog = 1ull << 34, bpf = 1ull << 39,
+                           net_raw = 1ull << 13;
+  const struct {
+    unsigned long euid;
+    unsigned long long caps;
+    enum kasld_userns userns;
+    int replay;
+    const char *held; /* NULL: no warning */
+  } cases[] = {
+      {0, ~0ull, KASLD_USERNS_INITIAL, 0, "root"},
+      {0, 0, KASLD_USERNS_UNKNOWN, 0, "root"},
+      {1000, syslog, KASLD_USERNS_INITIAL, 0, "CAP_SYSLOG"},
+      {1000, syslog | bpf, KASLD_USERNS_INITIAL, 0, "CAP_SYSLOG, CAP_BPF"},
+      {1000, 0, KASLD_USERNS_INITIAL, 0, NULL},
+      /* A capability that opens no source changes no result. */
+      {1000, net_raw, KASLD_USERNS_INITIAL, 0, NULL},
+      /* Root in a nested namespace is a normal user outside it. */
+      {0, ~0ull, KASLD_USERNS_NESTED, 0, NULL},
+      {0, ~0ull, KASLD_USERNS_INITIAL, 1, NULL},
+  };
+  void (*const fmt[])(void *) = {wrap_render_hardening_text,
+                                 wrap_render_hardening_markdown};
+
+  hr_reset_state();
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    hr_stage_vantage(1, cases[i].caps);
+    kasld_env.vantage.euid = cases[i].euid;
+    kasld_env.vantage.userns = cases[i].userns;
+    wrap_render_rep.replay = cases[i].replay;
+    for (size_t f = 0; f < sizeof(fmt) / sizeof(fmt[0]); f++) {
+      char want[160];
+      capture_stdout(fmt[f], NULL);
+      if (!cases[i].held) {
+        TH_CHECK(strstr(render_cap, "Warning:") == NULL);
+        continue;
+      }
+      snprintf(want, sizeof want,
+               "Warning: running with elevated privileges (%s). Run as a "
+               "normal user for accurate results.",
+               cases[i].held);
+      TH_CHECK(strstr(render_cap, want) != NULL);
+    }
+  }
+  wrap_render_rep.replay = 0;
+}
+
 /* A held capability opens a source only where it is effective in the initial
  * user namespace. Anywhere else, or where the set was never read, it opens
  * none. */
@@ -10293,6 +10342,7 @@ int main(void) {
   RUN(test_hardening_mac_blocked_predicate);
   RUN(test_hardening_holds_every_defense_row);
   RUN(test_hardening_lists_hold_every_component);
+  RUN(test_hardening_warns_of_a_privileged_run);
   RUN(test_hardening_projection_counts_a_leak_once);
   RUN(test_hardening_reads_every_declared_setting);
   RUN(test_render_hardening_text_rand_failed_surfaces);

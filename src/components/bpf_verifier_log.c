@@ -227,8 +227,8 @@ int main(int argc, char **argv) {
                 "CAP_BPF)");
       return KASLD_EXIT_NOPERM;
     }
-    kasld_err("no kernel pointer in the verifier log (masked: patched kernel, "
-              "or CAP_PERFMON grants ptr access so nothing is withheld)");
+    kasld_err("no kernel pointer in the verifier log (masked: patched "
+              "kernel)");
     return 0;
   }
 
