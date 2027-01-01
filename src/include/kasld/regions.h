@@ -129,7 +129,9 @@ enum kasld_forbidden_reason {
   /* Reserved from FREE RAM after the image is already placed: crashkernel,
    * SWIOTLB, and the memblock reserved-memory pools come from
    * memblock_phys_alloc_range over free memblock (the image's pages are
-   * already reserved), so they cannot overlap it.
+   * already reserved), so they cannot overlap it. The kernel may leave an end
+   * of its image out of what it reserves, and there they can: see
+   * IMAGE_HEAD_UNRESERVED_MAX and IMAGE_TAIL_UNRESERVED_MAX.
    *
    * "Allocated over free memblock" is the whole of the argument, and it is a
    * property of HOW the region came to be, not of when or of who reported it.

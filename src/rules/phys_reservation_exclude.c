@@ -10,15 +10,19 @@
 //     not E820_TYPE_RAM, and KASLR places the image only in RAM;
 //   - reserved from free RAM after the image is placed: crashkernel, SWIOTLB,
 //     reserved-memory pools (memblock_phys_alloc over free memblock) cannot
-//     overlap the already-loaded image.
+//     overlap the part of the image the kernel has reserved.
 //
 // A leaked extent [lo, hi] of any such region therefore forbids the physical
 // base from the band whose image would overlap it:
 //
-//   base forbidden in [lo - kernel_size + 1, hi]
+//   base forbidden in [lo - (kernel_size - tail) + 1, hi - head]
 //
-// Both edges are tight: a base at lo - kernel_size ends flush below the region
-// without touching it, and a base at hi starts on the region's last byte.
+// `head` and `tail` are 0 for a region that is never RAM, and both edges are
+// then tight: a base at lo - kernel_size ends flush below the region without
+// touching it, and a base at hi starts on the region's last byte. For a region
+// reserved from free RAM they are the ends of the image the kernel may have
+// left free (IMAGE_HEAD_UNRESERVED_MAX, IMAGE_TAIL_UNRESERVED_MAX), which such
+// a region can cover.
 //
 // A machine has far more such regions than a rule may emit constraints: a
 // device tree or a PCI bus lists every device window. Each band is wider than
@@ -34,10 +38,9 @@
 // lowest.
 //
 // Soundness:
-//   * kernel_size is evidence_image_size_min() (the larger of the /boot
-//     estimate and the exact boot_params init_size; both <= the true
-//     footprint), so the low-edge widening can only under-exclude — never drop
-//     a valid base.
+//   * kernel_size is evidence_image_size_min(), which is never above the true
+//     footprint, so the low-edge widening can only under-exclude — never drop a
+//     valid base.
 //   * each forbidden extent is disjoint from the image individually, so no
 //     authoritative-whole-map precondition is needed (unlike the RAM-gap rule).
 //   * joining bands adds no address: a joined band is exactly their union, at
@@ -76,8 +79,16 @@ static int forbidden_band_of(const struct observation *o, unsigned long ksize,
     return 0;
   if (!is_phys_kernel_forbidden_region(o->region))
     return 0;
-  band->lo = kasld_image_hole_lo(o->lo, ksize);
-  band->hi = o->hi;
+
+  unsigned long head = 0, tail = 0;
+  if (phys_kernel_forbidden_reason(o->region) == FORBIDDEN_RESERVED_FROM_RAM) {
+    head = IMAGE_HEAD_UNRESERVED_MAX;
+    tail = IMAGE_TAIL_UNRESERVED_MAX;
+  }
+  if (ksize <= head + tail || o->hi < head)
+    return 0;
+  band->lo = kasld_image_hole_lo(o->lo, ksize - tail);
+  band->hi = o->hi - head;
   band->conf = (kconf < o->conf) ? kconf : o->conf;
   return 1;
 }

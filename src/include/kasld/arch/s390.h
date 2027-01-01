@@ -127,6 +127,10 @@
 #define LINK_BASE_PHYS 0x100000ul
 #define DIRECTMAP_STATIC 0
 #define TEXT_TRACKS_DIRECTMAP 0
+// The kernel reserves [_stext, _end), and _stext is _text.
+// arch/s390/kernel/setup.c reserve_kernel(); arch/s390/kernel/vmlinux.lds.S
+#define IMAGE_HEAD_UNRESERVED_MAX 0ul
+#define IMAGE_TAIL_UNRESERVED_MAX 0ul
 
 // Kernel VAS: entire address space up to the ASCE limit.
 // 3-level paging: _REGION2_SIZE = 1 << 42 = 0x40000000000   (4 TiB)

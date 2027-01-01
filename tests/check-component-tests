@@ -73,7 +73,6 @@ dmesg_driver_component_ops
 dmesg_early_init_dt_add_memory_arch
 dmesg_fake_numa_init
 dmesg_free_area_init_node
-dmesg_last_pfn
 dmesg_mmu_idmap
 dmesg_node_data
 dmesg_ramdisk

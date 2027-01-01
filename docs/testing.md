@@ -988,7 +988,8 @@ Compiles forty-one suites — `test_engine`, `test_engine_integration`,
 `test_perf_code_address`, `test_zfs_dbgmsg`, `test_proc_stat_wchan`,
 `test_proc_net_sock_ptr`, `test_proc_timer_list`,
 `test_tracefs_available_filter_addrs`, `test_dmesg_ex_handler_msr`,
-`test_proc_cpuinfo`, `test_mmap_va_bits` and `test_cmdline_memmap` — with
+`test_dmesg_last_pfn`, `test_proc_cpuinfo`, `test_mmap_va_bits` and
+`test_cmdline_memmap` — with
 each cross toolchain and runs them under qemu-user, so arch-gated rule bodies
 (`#if defined(__aarch64__)` …) execute on their own architecture instead of
 compiling to no-ops on the host. The engine tests are pure, syscall-free C, so

@@ -9,7 +9,7 @@
 //   phys_image_base + image_size <= initrd_start
 //
 // emitted as a C_UPPER_BOUND on Q_PHYS_IMAGE_BASE. This is a CONVENTION, not an
-// architectural law: physical KASLR (x86 CONFIG_RANDOMIZE_BASE) picks a random
+// architectural law: physical KASLR (CONFIG_RANDOMIZE_BASE) picks a random
 // slot that merely AVOIDS OVERLAPPING the initrd and may land the kernel ABOVE
 // it — a placement this strict "entirely below" bound would wrongly exclude. So
 // the bound is CONF_HEURISTIC and shapes the speculative LIKELY window only,
@@ -32,7 +32,11 @@
 // 64 MiB-indexed slot in [0, min(RAM, 512 MiB)), so it lands above the
 // fixed-position initrd on most boots — the "kernel below initrd" convention is
 // systematically false there, undershooting the likely window. (BookS ppc32 has
-// no text KASLR and sits at the fixed low base, so it loses nothing.)
+// no text KASLR and sits at the fixed low base, so it loses nothing.) x86_64 is
+// excluded too: its boot loaders keep the initrd below 2 GiB (the setup
+// header's initrd_addr_max), while physical KASLR draws the base from all of
+// RAM, so on a machine with more memory than that the kernel mostly lands above
+// it.
 // ---
 // <bcoles@gmail.com>
 
@@ -46,8 +50,8 @@ int rule_initrd_above_kernel(const struct evidence_set *ev,
                              const struct estimate *est, struct constraint *out,
                              int out_max) {
   (void)est;
-#if defined(__s390__) || defined(__s390x__) ||                                 \
-    (defined(__powerpc__) && !defined(__powerpc64__))
+#if defined(__s390__) || defined(__s390x__) || defined(__x86_64__) ||          \
+    defined(__amd64__) || (defined(__powerpc__) && !defined(__powerpc64__))
   (void)ev;
   (void)out;
   (void)out_max;

@@ -121,6 +121,10 @@
    0xffffffd600000000ul}
 #define DIRECTMAP_STATIC 0
 #define TEXT_TRACKS_DIRECTMAP 0
+// The kernel reserves [_start, _end), and _start is not above _text.
+// arch/riscv/mm/init.c setup_bootmem()
+#define IMAGE_HEAD_UNRESERVED_MAX 0ul
+#define IMAGE_TAIL_UNRESERVED_MAX 0ul
 
 /* Q_VA_BITS candidate set: SV39, SV48, SV57 (pgtable_l4_enabled /
  * pgtable_l5_enabled at boot select one). mmap_riscv64_va_bits measures the

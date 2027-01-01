@@ -23,12 +23,17 @@
 // an x86 kernel built with CONFIG_RELOCATABLE runs from the address the boot
 // loader chose and treats LOAD_PHYSICAL_ADDR as a minimum (arch/x86/Kconfig,
 // RELOCATABLE). Loaders prefer that address and need not use it:
-// kexec_file_load searches from the top of RAM down, and UEFI firmware loads an
-// image wherever it has room. Only a kernel built WITHOUT the option moves
-// itself there regardless. So the learned value reaches CONF_INFERRED only
-// beside SF_KERNEL_NONRELOCATABLE, and is otherwise pinned at CONF_HEURISTIC
-// (likely window only), as the assumed default always is; the guaranteed window
-// keeps the lower bound that physical_start_lower_bound can state for the boot.
+// kexec_file_load searches from the top of RAM down. On an EFI boot it is not
+// even the address to expect, and nothing is pinned: the firmware loads the
+// image wherever it has room, and the EFI stub either leaves it there or takes
+// the lowest free slot above LOAD_PHYSICAL_ADDR. The loongarch64 stub does ask
+// for its link address, so the pin holds there.
+//
+// Only a kernel built WITHOUT the option moves itself there regardless. So the
+// learned value reaches CONF_INFERRED only beside SF_KERNEL_NONRELOCATABLE, and
+// is otherwise pinned at CONF_HEURISTIC (likely window only), as the assumed
+// default always is; the guaranteed window keeps the lower bound that
+// physical_start_lower_bound can state for the boot.
 // A PVH boot of an uncompressed vmlinux is excluded even then, because the
 // decompressor that does the moving never runs; SF_BOOT_HEADER_SYNTHESIZED
 // identifies it. A real phys-text leak outranks the pin by confidence.
@@ -76,6 +81,10 @@ int rule_phys_kaslr_disabled_pin(const struct evidence_set *ev,
       kasld_scalar_fact_value(ev, SF_KERNEL_NONRELOCATABLE, &fixed_conf,
                               &fixed_src) != 0 &&
       !kasld_scalar_fact_value(ev, SF_BOOT_HEADER_SYNTHESIZED, NULL, NULL);
+#if defined(__x86_64__) || defined(__amd64__)
+  if (!entailed && kasld_scalar_fact_value(ev, SF_EFI_PRESENT, NULL, NULL))
+    return 0;
+#endif
   enum kasld_confidence learned_ceiling =
       kasld_conf_min(conf, entailed ? kasld_conf_min(CONF_INFERRED, fixed_conf)
                                     : CONF_HEURISTIC);

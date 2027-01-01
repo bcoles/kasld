@@ -597,6 +597,25 @@ __extension__ _Static_assert(
 #error                                                                         \
     "arch header must define PHYS_ADDR_TOP (widest physical address any configuration can produce) when TEXT_TRACKS_DIRECTMAP is 0"
 #endif
+/* IMAGE_HEAD_UNRESERVED_MAX, IMAGE_TAIL_UNRESERVED_MAX -- the most bytes at the
+ * start and at the end of the image that the kernel leaves in free memory while
+ * it makes its boot-time reservations. Both ends are 0 where it reserves the
+ * whole of [_text, _end).
+ *
+ * A region allocated from free memory (FORBIDDEN_RESERVED_FROM_RAM) can cover
+ * those bytes, so it rules out only the bases that put the rest of the image
+ * under it. An answer too small excludes the true base; one too large costs a
+ * slot or two per region. That makes 0 the claim that needs checking, so it is
+ * not a default.
+ *
+ * Required on the same architectures as PHYS_ADDR_TOP, and for the same
+ * reason. */
+#if defined(TEXT_TRACKS_DIRECTMAP) && !TEXT_TRACKS_DIRECTMAP &&                \
+    (!defined(IMAGE_HEAD_UNRESERVED_MAX) ||                                    \
+     !defined(IMAGE_TAIL_UNRESERVED_MAX))
+#error                                                                         \
+    "arch header must define IMAGE_HEAD_UNRESERVED_MAX / IMAGE_TAIL_UNRESERVED_MAX (bytes at each end of the image the kernel leaves free) when TEXT_TRACKS_DIRECTMAP is 0"
+#endif
 #ifndef LINEAR_MAP_ANCHOR
 #error                                                                         \
     "arch header must define LINEAR_MAP_ANCHOR (LM_ANCHOR_PHYS_OFFSET / _DRAM_BASE / _LOAD_ADDR / _UNKNOWABLE)"

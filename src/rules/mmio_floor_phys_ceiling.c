@@ -6,8 +6,11 @@
 // kernel sits below the first MMIO window above DRAM the whole image lies
 // below that window, and its physical base sits at least an image beneath it:
 //
-//   phys_image_base <= (lowest MMIO lo strictly above the highest DRAM lo)
+//   phys_image_base <= (lowest MMIO lo above every known DRAM address)
 //                      - image_size
+//
+// A window with DRAM on both sides, such as the PCI hole below 4 GiB on a
+// machine with more memory than fits under it, bounds nothing.
 //
 // SOUNDNESS: this holds only when the observed DRAM map is COMPLETE up to that
 // MMIO window. A partial map — e.g. a single NUMA/DRAM landmark plus an MMIO
@@ -40,9 +43,9 @@ int rule_mmio_floor_phys_ceiling(const struct evidence_set *ev,
   if (out_max < 1)
     return 0;
 
-  /* Highest DRAM lo: the lowest address that is definitely DRAM must be at
-   * least this high for an MMIO window to count as "above DRAM". */
-  unsigned long dram_floor = 0;
+  /* The highest address known to be DRAM, whichever field of a record holds it:
+   * an MMIO window counts as "above DRAM" only past it. */
+  unsigned long dram_top = 0;
   int have_dram = 0;
   uint32_t dram_src = 0;
   for (int i = 0; i < ev->n_obs; i++) {
@@ -51,10 +54,9 @@ int rule_mmio_floor_phys_ceiling(const struct evidence_set *ev,
       continue;
     if (o->type != KASLD_TYPE_PHYS || !is_phys_dram_region(o->region))
       continue;
-    if (!HAS_LO(o))
-      continue;
-    if (!have_dram || o->lo > dram_floor) {
-      dram_floor = o->lo;
+    const unsigned long top = HAS_HI(o) ? o->hi : obs_anchor(o);
+    if (!have_dram || top > dram_top) {
+      dram_top = top;
       have_dram = 1;
       dram_src = o->id;
     }
@@ -62,7 +64,7 @@ int rule_mmio_floor_phys_ceiling(const struct evidence_set *ev,
   if (!have_dram)
     return 0;
 
-  /* Lowest MMIO lo strictly above dram_floor. */
+  /* Lowest MMIO lo above dram_top. */
   unsigned long mmio_floor = ULONG_MAX;
   int have_mmio = 0;
   uint32_t mmio_src = 0;
@@ -72,7 +74,7 @@ int rule_mmio_floor_phys_ceiling(const struct evidence_set *ev,
       continue;
     if (o->type != KASLD_TYPE_PHYS || !is_mmio_region(o->region))
       continue;
-    if (!HAS_LO(o) || o->lo <= dram_floor)
+    if (!HAS_LO(o) || o->lo <= dram_top)
       continue;
     if (!have_mmio || o->lo < mmio_floor) {
       mmio_floor = o->lo;

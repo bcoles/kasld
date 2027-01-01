@@ -13,8 +13,8 @@
 //   - EFI/PE Image header: image_size, which is _end - _text on arm64 and so
 //     exact, and _end - _start on riscv, where _text lies above _start and the
 //     figure is an upper bound only.
-//   - x86 bzImage setup header: exact init_size (no privilege; not
-//   boot_params).
+//   - x86 bzImage setup header: init_size, an upper bound only (no privilege;
+//     not boot_params).
 //   - ELF vmlinux (ppc, mips, ...): _end - _text from its own symbol table.
 //     Exact where both of those symbols are present, a lower bound otherwise.
 //   - System.map (any arch): the same pair, read from the map instead.

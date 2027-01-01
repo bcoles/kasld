@@ -83,6 +83,14 @@
 #define UNSLID_RUNS_AT_LINK_BASE 1
 #define DIRECTMAP_STATIC 0
 #define TEXT_TRACKS_DIRECTMAP 0
+// The kernel reserves its image from _text to the end of .bss, and of .brk,
+// which follows up to _end, only what it has used. The section is 64 KiB of
+// alignment slop and the RESERVE_BRK() areas: 64 KiB for DMI, at most 64 KiB of
+// page tables and, on older kernels, 20 KiB for Xen. That is under 256 KiB.
+// arch/x86/kernel/setup.c reserve_brk(); arch/x86/kernel/vmlinux.lds.S;
+// arch/x86/mm/init.c INIT_PGT_BUF_SIZE
+#define IMAGE_HEAD_UNRESERVED_MAX 0ul
+#define IMAGE_TAIL_UNRESERVED_MAX 0x40000ul
 // PHYS_OFFSET is unconditionally 0 on x86_64 (__pa(x) = x - PAGE_OFFSET, no
 // physical-base randomization), so directmap_va - __pa(directmap_va) recovers
 // page_offset_base exactly even though the directmap VA base itself randomizes.

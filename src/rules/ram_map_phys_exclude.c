@@ -43,10 +43,9 @@
 //   * Requires the COMPLETE map. Coverings are emitted only by whole-map
 //     readers (the pos=extent contract), never partial leaks. Every extent is
 //     read: a dropped middle one would synthesize a false gap.
-//   * kernel_size is evidence_image_size_min() (the larger of the /boot
-//   estimate
-//     and the exact boot_params init_size; both <= the true footprint), so the
-//     low-edge widening can only under-exclude, never drop a valid base.
+//   * kernel_size is evidence_image_size_min(), which is never above the true
+//     footprint, so the low-edge widening can only under-exclude, never drop a
+//     valid base.
 //   * Overlapping / adjacent extents are merged (running max); RAM extents are
 //     inclusive [lo, hi].
 //

@@ -802,7 +802,7 @@ that address where it can, but `kexec_file_load` searches from the top of RAM
 down, and UEFI firmware loads an image wherever it has room. The pin therefore
 reaches the guaranteed window only where the setup header states the kernel is
 not relocatable (`SF_KERNEL_NONRELOCATABLE`), and shapes the likely window
-otherwise.
+otherwise. On an x86 EFI boot of a relocatable kernel there is no pin at all.
 
 **Unsupported.** "KASLR not supported" (compile-time `KASLR_SUPPORTED=0` — arm32,
 ppc64, riscv32) is synthesized by the orchestrator as both facts with origin

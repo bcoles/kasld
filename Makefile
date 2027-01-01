@@ -1165,6 +1165,13 @@ $(TEST_EXMSR_BIN): $(TEST_DIR)/test_dmesg_ex_handler_msr.c $(SRC_DIR)/components
 	$(call ccv,CCLD,$@)
 	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_dmesg_ex_handler_msr.c -o $@
 
+# dmesg_last_pfn: the component is #included (main renamed) and driven over a
+# staged KASLD_SYSROOT /var/log/dmesg.
+TEST_LASTPFN_BIN := $(TEST_OBJ_DIR)/test_dmesg_last_pfn
+$(TEST_LASTPFN_BIN): $(TEST_DIR)/test_dmesg_last_pfn.c $(SRC_DIR)/components/dmesg_last_pfn.c $(HDRS) | $(TEST_OBJ_DIR)
+	$(call ccv,CCLD,$@)
+	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_dmesg_last_pfn.c -o $@
+
 # cmdline_memmap: the component is #included (main renamed) and driven over a
 # staged KASLD_SYSROOT /proc/cmdline.
 TEST_CMDMEMMAP_BIN := $(TEST_OBJ_DIR)/test_cmdline_memmap
@@ -1436,6 +1443,7 @@ TEST_ALL_BINS := $(TEST_BIN) \
   $(TEST_WCHAN_BIN) \
   $(TEST_MMAPVA_BIN) \
   $(TEST_EXMSR_BIN) \
+  $(TEST_LASTPFN_BIN) \
   $(TEST_CMDMEMMAP_BIN) \
   $(TEST_FWMEMMAP_BIN) \
   $(TEST_ZONEINFO_BIN) \

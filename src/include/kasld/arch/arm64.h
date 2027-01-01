@@ -192,6 +192,14 @@ static inline int arm64_module_bracket_proven(unsigned long witness,
 #define IMAGE_LINK_BASE LINK_BASE_VMALLOC_START
 #define DIRECTMAP_STATIC 0
 #define TEXT_TRACKS_DIRECTMAP 0
+// The kernel reserves its image up to _end, and from _stext rather than _text
+// in the releases between e2a073dde921 "arm64: omit [_text, _stext) from
+// permanent kernel mapping", 2020-11-17, and 5973a62efa34 "arm64: map [_text,
+// _stext) virtual address range non-executable+read-only", 2025-09-19. The head
+// is then free memory, and is SEGMENT_ALIGN long, 64 KiB, in all of them.
+// arch/arm64/mm/init.c arm64_memblock_init(); arch/arm64/kernel/vmlinux.lds.S
+#define IMAGE_HEAD_UNRESERVED_MAX 0x10000ul
+#define IMAGE_TAIL_UNRESERVED_MAX 0ul
 
 #define KERNEL_VIRT_VAS_START PAGE_OFFSET
 #define KERNEL_VIRT_VAS_END 0xfffffffffffffffful

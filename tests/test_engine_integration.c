@@ -1518,22 +1518,21 @@ static void test_full_engine_ppc_memory_limit_caps_dram(void) {
 #endif
 }
 
-/* The kernel-below-initrd ordering is a bootloader CONVENTION, not a fact:
- * physical KASLR (x86) can place the kernel above a low-loaded initrd. So
+/* The kernel-below-initrd ordering is a boot loader CONVENTION, not a fact:
+ * physical KASLR can place the kernel above a low-loaded initrd. So
  * initrd_above_kernel's bound (phys_text_base + image_size <= initrd_start) is
- * CONF_HEURISTIC — it must shape the LIKELY window but NOT the guaranteed one.
+ * CONF_HEURISTIC: where the convention holds it shapes the LIKELY window, and
+ * never the guaranteed one. On x86_64 it shapes neither: the initrd stays below
+ * 2 GiB there and the kernel is placed anywhere in RAM.
  *
- * Plant a high SF_IMAGE_SIZE_MIN and a tight initrd_start on an x86_64 layout
- * with a DRAM extent but no kernel leak (initrd_above_kernel is the only rule
- * that produces the bound). Assert: the all-signals run applies it
- * (hi <= initrd_start - image_size), the sound-floor run does NOT (the bound is
- * below CONF_INFERRED, so the DRAM ceiling — not the convention — binds, and
- * the true base may legitimately sit above initrd_start). (Gated to x86_64
- * since this is where the integration harness compiles by default.) */
+ * The staged layout has a DRAM extent, an initrd and an image size but no
+ * kernel leak, so no other rule produces the bound. */
 static void test_full_engine_initrd_above_kernel_upper_bound(void) {
-#if defined(__x86_64__)
-  const unsigned long istart = 0x40000000ul; /*  1 GiB */
-  const unsigned long ksize = 0x01000000ul;  /* 16 MiB */
+#if defined(__x86_64__) || defined(__aarch64__) ||                             \
+    (defined(__riscv) && __riscv_xlen == 64)
+  const unsigned long ram = (unsigned long)PHYS_OFFSET;
+  const unsigned long istart = ram + 0x40000000ul; /* 1 GiB into RAM */
+  const unsigned long ksize = 0x01000000ul;        /* 16 MiB */
   int nr = 0, nv = 0;
   const rule_fn *rules = engine_rules(&nr);
   const verdict_fn *vrules = engine_verdict_rules(&nv);
@@ -1544,23 +1543,81 @@ static void test_full_engine_initrd_above_kernel_upper_bound(void) {
   engine_init(&e);
   add_scalar(&e, SF_IMAGE_SIZE_MIN, ksize);
   add_addr(&e, KASLD_TYPE_PHYS, REGION_INITRD, istart, 0, NULL);
-  add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, 0x0ul, 0x7ffffffful, NULL);
+  add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, ram, ram + 0x7ffffffful, NULL);
 
-  /* LIKELY (all signals): the convention bound applies. */
   engine_run_full(&e, rules, nr, vrules, nv);
   TH_CHECK(!estimate_is_bottom(&e.est[Q_PHYS_IMAGE_BASE],
                                &quantities[Q_PHYS_IMAGE_BASE]));
+#if defined(__x86_64__)
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi > istart);
+#else
   TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi <= istart - ksize);
+#endif
 
-  /* GUARANTEED (sound floor): the convention bound is out of scope, so it does
-   * NOT cap the base below initrd_start - image_size — a kernel physical KASLR
-   * placed above the initrd stays inside the window. The DRAM ceiling binds. */
+  /* A kernel that physical KASLR placed above the initrd stays inside the
+   * guaranteed window: the DRAM ceiling binds. */
   e.ev.n_verdicts =
       0; /* clear curation between runs, as the orchestrator does */
   engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
   TH_CHECK(!estimate_is_bottom(&e.est[Q_PHYS_IMAGE_BASE],
                                &quantities[Q_PHYS_IMAGE_BASE]));
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi > istart - ksize);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi > istart);
+#endif
+}
+
+#if defined(__x86_64__)
+/* A record holding one address inside its region, and no edge of it. */
+static void add_phys_sample(struct engine *e, enum kasld_region region,
+                            unsigned long sample) {
+  struct observation o;
+  memset(&o, 0, sizeof(o));
+  o.value_kind = OBS_ADDRESS;
+  o.type = KASLD_TYPE_PHYS;
+  o.region = region;
+  o.sample = sample;
+  o.set_mask = SAMPLE_SET;
+  o.pos = POS_INTERIOR;
+  o.conf = CONF_PARSED;
+  evidence_add(&e->ev, &o);
+}
+#endif
+
+/* An x86_64 machine with 8 GiB of RAM, 2 GiB of it below the PCI hole and the
+ * rest above 4 GiB, where the kernel was placed. The device windows, the initrd
+ * and the DMA buffer are all below it, and none of them may bound it: the
+ * kernel is inside both windows. */
+static void test_full_engine_x86_64_kernel_above_4g(void) {
+#if defined(__x86_64__)
+  const unsigned long base = 0x11d200000ul;
+  const unsigned long ram_last = 0x27ffffffful;
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+
+  struct engine e;
+  engine_init(&e);
+  add_scalar(&e, SF_IMAGE_SIZE_MIN, 0x207f400ul);
+  add_scalar(&e, SF_PHYS_MEMTOTAL, 0x1f0e4b000ul);
+  add_scalar(&e, SF_PHYSICAL_START, 0x1000000ul);
+  add_addr(&e, KASLD_TYPE_PHYS, REGION_RAM, 0x100000ul, ram_last, NULL);
+  add_phys_sample(&e, REGION_NUMA_NODE, ram_last);
+  add_addr(&e, KASLD_TYPE_PHYS, REGION_INITRD, 0x7eb48000ul, 0x7ffcffa4ul,
+           NULL);
+  add_addr(&e, KASLD_TYPE_PHYS, REGION_SWIOTLB, 0x7ab48000ul, 0x7eb47ffful,
+           NULL);
+  add_addr(&e, KASLD_TYPE_PHYS, REGION_PCI_MMIO, 0xfd000000ul, 0xfdfffffful,
+           NULL);
+
+  engine_run_full(&e, rules, nr, vrules, nv);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo <= base);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi >= base);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi <= ram_last);
+
+  e.ev.n_verdicts = 0;
+  engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo <= base);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi >= base);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi <= ram_last);
 #endif
 }
 
@@ -4982,6 +5039,7 @@ int main(void) {
   RUN(test_full_engine_ppc_kernel_end_tightens);
   RUN(test_full_engine_ppc_memory_limit_caps_dram);
   RUN(test_full_engine_initrd_above_kernel_upper_bound);
+  RUN(test_full_engine_x86_64_kernel_above_4g);
 
   return TEST_DONE();
 }

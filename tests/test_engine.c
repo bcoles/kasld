@@ -2428,13 +2428,12 @@ static void test_phys_reservation_exclude(void) {
   crash.conf = CONF_PARSED;
   evidence_add(&e.ev, &crash);
   engine_run(&e, rules, 1);
-  /* Both edges tight, for the same reason as the initrd band: a base at
-   * rstart - ksize ends flush below the reservation without touching it, and a
-   * base at rend starts on the reservation's last byte. */
+  /* Both edges tight, as the initrd band's are, except for the ends of the
+   * image the kernel may have left free: a reservation can cover those. */
   const struct constraint *hole = find_phys_exclude(&e);
   TH_CHECK(hole);
-  TH_CHECK(hole->value == rstart - ksize + 1);
-  TH_CHECK(hole->value2 == rend);
+  TH_CHECK(hole->value == rstart - (ksize - IMAGE_TAIL_UNRESERVED_MAX) + 1);
+  TH_CHECK(hole->value2 == rend - IMAGE_HEAD_UNRESERVED_MAX);
   const struct estimate *est = &e.est[Q_PHYS_IMAGE_BASE];
   TH_CHECK(quantity_slots(Q_PHYS_IMAGE_BASE, est, CONF_BRUTE, e.constraints,
                           e.n_constraints, KASLR_PHYS_ALIGN) <
@@ -2513,13 +2512,29 @@ static void resv_add(struct evidence_set *ev, enum kasld_region region,
   evidence_add(ev, &o);
 }
 
+/* The bytes a region may cover at each end of an image. */
+static void resv_ends(enum kasld_region region, unsigned long *head,
+                      unsigned long *tail) {
+  *head = *tail = 0;
+  if (region == REGION_CRASHKERNEL || region == REGION_SWIOTLB ||
+      region == REGION_RESERVED_MEM) {
+    *head = IMAGE_HEAD_UNRESERVED_MAX;
+    *tail = IMAGE_TAIL_UNRESERVED_MAX;
+  }
+}
+
 /* Is `base` ruled out at `floor` by a region taken on its own? */
 static int resv_forbids(const struct evidence_set *ev, unsigned long base,
                         enum kasld_confidence floor) {
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
-    if (o->value_kind == OBS_ADDRESS && o->conf >= floor && base <= o->hi &&
-        (base >= o->lo || o->lo - base < RESV_IMAGE))
+    if (o->value_kind != OBS_ADDRESS || o->conf < floor)
+      continue;
+    unsigned long head, tail;
+    resv_ends(o->region, &head, &tail);
+    const unsigned long first = base + head;
+    const unsigned long last = base + RESV_IMAGE - tail - 1;
+    if (first <= o->hi && last >= o->lo)
       return 1;
   }
   return 0;
@@ -2571,9 +2586,11 @@ static void test_phys_reservation_joined_bands_are_exact(void) {
       const struct observation *o = &ev.obs[i];
       if (o->value_kind != OBS_ADDRESS)
         continue;
-      const unsigned long first = kasld_image_hole_lo(o->lo, RESV_IMAGE);
-      const unsigned long at[] = {first ? first - 1 : 0, first, o->hi,
-                                  o->hi + 1};
+      unsigned long head, tail;
+      resv_ends(o->region, &head, &tail);
+      const unsigned long first = kasld_image_hole_lo(o->lo, RESV_IMAGE - tail);
+      const unsigned long at[] = {first ? first - 1 : 0, first, o->hi - head,
+                                  o->hi - head + 1};
       for (size_t a = 0; a < sizeof(at) / sizeof(at[0]); a++)
         for (size_t f = 0; f < sizeof(confs) / sizeof(confs[0]); f++)
           TH_CHECK(resv_excludes(out, n, at[a], confs[f]) ==
@@ -2592,6 +2609,62 @@ static void test_phys_reservation_joined_bands_are_exact(void) {
   }
 #undef DRAW
   TH_CHECK(fewer > 0 && several > 0);
+#endif
+}
+
+/* A region allocated from free memory can cover the ends of the image that the
+ * kernel left free, and no byte further in. One that is never RAM can cover
+ * nothing. */
+static void test_phys_reservation_image_ends(void) {
+#if !TEXT_TRACKS_DIRECTMAP
+  static const enum kasld_region regions[] = {
+      REGION_CRASHKERNEL, REGION_SWIOTLB, REGION_RESERVED_MEM, REGION_MMIO};
+  const unsigned long base = 64 * RESV_UNIT, end = base + RESV_IMAGE;
+  static struct evidence_set ev;
+  struct constraint out[1];
+
+  for (size_t r = 0; r < sizeof(regions) / sizeof(regions[0]); r++) {
+    const enum kasld_region region = regions[r];
+    unsigned long head, tail;
+    resv_ends(region, &head, &tail);
+    for (unsigned long in = 0; in < 2; in++) {
+      resv_init(&ev);
+      resv_add(&ev, region, base - 8 * RESV_UNIT, base + head - 1 + in,
+               CONF_PARSED);
+      TH_CHECK(rule_phys_reservation_exclude(&ev, NULL, out, 1) == 1);
+      TH_CHECK(resv_excludes(out, 1, base, CONF_PARSED) == (int)in);
+
+      resv_init(&ev);
+      resv_add(&ev, region, end - tail - in, end + 8 * RESV_UNIT, CONF_PARSED);
+      TH_CHECK(rule_phys_reservation_exclude(&ev, NULL, out, 1) == 1);
+      TH_CHECK(resv_excludes(out, 1, base, CONF_PARSED) == (int)in);
+    }
+  }
+
+  /* A region below the head has no base to rule out, and an image no larger
+   * than its free ends rules out none. */
+  evidence_init(&ev);
+  struct observation size = mk_scalar(
+      SF_IMAGE_SIZE_MIN, IMAGE_HEAD_UNRESERVED_MAX + IMAGE_TAIL_UNRESERVED_MAX,
+      CONF_PARSED);
+  evidence_add(&ev, &size);
+  resv_add(&ev, REGION_SWIOTLB, base, end, CONF_PARSED);
+  TH_CHECK(rule_phys_reservation_exclude(&ev, NULL, out, 1) == 0);
+#if IMAGE_HEAD_UNRESERVED_MAX
+  resv_init(&ev);
+  resv_add(&ev, REGION_SWIOTLB, 0, IMAGE_HEAD_UNRESERVED_MAX - 1, CONF_PARSED);
+  TH_CHECK(rule_phys_reservation_exclude(&ev, NULL, out, 1) == 0);
+#endif
+
+#if defined(__aarch64__)
+  /* Addresses from a UEFI boot of a 6.6 kernel: the bounce buffer ends 64 KiB
+   * into the image. */
+  resv_init(&ev);
+  resv_add(&ev, REGION_SWIOTLB, 0x6e610000ul, 0x7260fffful, CONF_PARSED);
+  TH_CHECK(rule_phys_reservation_exclude(&ev, NULL, out, 1) == 1);
+  TH_CHECK(!resv_excludes(out, 1, 0x72600000ul, CONF_PARSED));
+  TH_CHECK(resv_excludes(out, 1, 0x725f0000ul, CONF_PARSED));
+#endif
 #endif
 }
 
@@ -3274,7 +3347,7 @@ static void test_phys_exclude_keeps_flush_base_zero(void) {
   check_flush_base_zero(rule_cmdline_phys_exclude, REGION_CMDLINE);
   check_flush_base_zero(rule_cmdline_memmap_phys_exclude,
                         REGION_CMDLINE_MEMMAP);
-  check_flush_base_zero(rule_phys_reservation_exclude, REGION_CRASHKERNEL);
+  check_flush_base_zero(rule_phys_reservation_exclude, REGION_MMIO);
 #endif
 #if PHYS_IMAGE_BASE_INDEPENDENT
   /* The same for a gap in the RAM map: the image fills the first extent. */
@@ -8979,6 +9052,37 @@ static void test_phys_kaslr_disabled_pin_learned_unaligned(void) {
 #endif
 }
 
+/* With KASLR off, UEFI firmware and the x86 EFI stub put a relocatable kernel
+ * wherever there is room, so no address is expected of it. One that cannot be
+ * relocated still moves itself to LOAD_PHYSICAL_ADDR, and the loongarch64 stub
+ * asks for the link address. */
+static void test_phys_kaslr_disabled_pin_efi_boot(void) {
+#if KASLR_DISABLED_PINS_PHYS
+  const rule_fn rules[] = {rule_phys_kaslr_disabled_pin};
+  static struct engine e;
+  for (int efi = 0; efi < 2; efi++)
+    for (int fixed = 0; fixed < 2; fixed++)
+      for (int known = 0; known < 2; known++) {
+        engine_init(&e);
+        struct observation o[] = {
+            mk_scalar(SF_PHYS_KASLR_DISABLED, 1, CONF_PARSED),
+            mk_scalar(SF_EFI_PRESENT, (unsigned long)efi, CONF_PARSED),
+            mk_scalar(SF_KERNEL_NONRELOCATABLE, (unsigned long)fixed,
+                      CONF_PARSED),
+            mk_scalar(SF_PHYSICAL_START, 0x1000000ul, CONF_PARSED),
+            mk_scalar(SF_PHYS_KERNEL_ALIGN, 0x200000ul, CONF_PARSED)};
+        for (int i = 0; i < (known ? 5 : 3); i++)
+          evidence_add(&e.ev, &o[i]);
+        engine_run(&e, rules, 1);
+#if defined(__x86_64__) || defined(__amd64__)
+        TH_CHECK(e.n_constraints == (efi && !fixed ? 0 : 1));
+#else
+        TH_CHECK(e.n_constraints == 1);
+#endif
+      }
+#endif
+}
+
 /* The same constants without SF_KERNEL_NONRELOCATABLE. With KASLR off a
  * relocatable kernel runs from the address its boot loader chose, so
  * LOAD_PHYSICAL_ADDR is where to expect it and not where it has to be. The pin
@@ -9213,6 +9317,31 @@ static void test_mmio_floor_phys_ceiling(void) {
 #else
   (void)e;
 #endif
+}
+
+/* An MMIO window with DRAM above it lies in a hole, not past the end of DRAM,
+ * and bounds nothing: whether the DRAM above is known from an extent's far edge
+ * or from an address inside it. */
+static void test_mmio_floor_below_dram(void) {
+  struct engine e;
+  unsigned long P = (unsigned long)PHYS_OFFSET;
+  const rule_fn rules[] = {rule_mmio_floor_phys_ceiling};
+
+  for (int sampled = 0; sampled <= 1; sampled++) {
+    engine_init(&e);
+    const unsigned long before = e.est[Q_PHYS_IMAGE_BASE].hi;
+    add_phys_extent(&e, REGION_RAM, P + 0x1000000ul,
+                    P + (sampled ? 0x2000000ul : 0x50000000ul));
+    add_phys_extent(&e, REGION_PCI_MMIO, P + 0x30000000ul, P + 0x30fffffful);
+    if (sampled) {
+      struct observation o =
+          mk_obs(KASLD_TYPE_PHYS, REGION_NUMA_NODE, P + 0x50000000ul,
+                 SAMPLE_SET, POS_INTERIOR, CONF_PARSED);
+      evidence_add(&e.ev, &o);
+    }
+    engine_run(&e, rules, 1);
+    TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == before);
+  }
 }
 
 static void test_phys_hole_filter(void) {
@@ -12308,6 +12437,7 @@ int main(void) {
   RUN(test_dram_ceiling);
   RUN(test_dram_ceiling_no_highmem_wrap);
   RUN(test_mmio_floor_phys_ceiling);
+  RUN(test_mmio_floor_below_dram);
   RUN(test_phys_hole_filter);
   RUN(test_phys_hole_filter_ignores_reservations);
   RUN(test_kernel_image_phys_bound);
@@ -12366,6 +12496,7 @@ int main(void) {
   BEGIN_CATEGORY("Cmdline rules (mem= / memmap= / initrd / nokaslr)");
   RUN(test_initrd_phys_exclude);
   RUN(test_phys_reservation_exclude);
+  RUN(test_phys_reservation_image_ends);
   RUN(test_phys_reservation_joined_bands_are_exact);
   RUN(test_phys_reservation_many_regions);
   RUN(test_ram_map_phys_exclude);
@@ -12415,6 +12546,7 @@ int main(void) {
   RUN(test_phys_kaslr_disabled_pin);
   RUN(test_phys_kaslr_disabled_pin_learned_unaligned);
   RUN(test_phys_kaslr_disabled_pin_relocatable_is_a_guess);
+  RUN(test_phys_kaslr_disabled_pin_efi_boot);
   RUN(test_phys_kaslr_disabled_pin_synthesized_header_is_a_guess);
   RUN(test_phys_kaslr_disabled_pin_synthesized_header_floor_is_stable);
   RUN(test_phys_kaslr_disabled_pin_defers_to_real_leak);

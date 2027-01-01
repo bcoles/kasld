@@ -1125,6 +1125,14 @@ separate question: a permissive answer to one does not license the others.
 | `IMAGE_BASE_RESIDUE_FIXED` | 0 / 1 | Whether `_text`'s residue modulo `KASLR_VIRT_ALIGN` is an architectural constant rather than config-dependent |
 | `IMAGE_LINK_BASE` | `LINK_BASE_CONSTANT` / `LINK_BASE_LOAD_PHYSICAL_ADDR` / `LINK_BASE_VMALLOC_START` / `LINK_BASE_VARIES` | Where the address the image was linked at, which a slide is measured from, comes from |
 
+Where `TEXT_TRACKS_DIRECTMAP` is 0 the image has a physical base of its own, and
+the header must also state `PHYS_ADDR_TOP`, the widest physical address any
+configuration can produce, and `IMAGE_HEAD_UNRESERVED_MAX` /
+`IMAGE_TAIL_UNRESERVED_MAX`, the most bytes at each end of the image that the
+kernel leaves in free memory while it makes its boot-time reservations. A buffer
+allocated there overlaps the image, so an answer too small excludes the true
+base.
+
 A larger set of arch axes is *optional*: `vocabulary.h` supplies a default when
 the header omits one, and every default is the conservative answer — the weakest
 module-band level, "the projection is not exact", a zero head gap. Omitting one
