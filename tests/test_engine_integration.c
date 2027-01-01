@@ -4053,14 +4053,9 @@ static void test_full_engine_property_mips32(void) {
  * itself — there is no truth to state without reading the target's own
  * MODULES_VADDR.
  *
- * What this arch does NOT do is collapse the virtual base to a point the way
- * mips64 does. With no head-gap ceiling the _stext witness gives an upper edge
- * only, and the physical witness projects across the coupling with an
- * IMAGE_BASE_OFFSET safety margin — 2 MiB here — so the resolved window is
- * about that wide rather than exact. That is the arch behaving as declared, and
- * it is worth knowing when reading a failure: a truth perturbed by less than
- * the margin still lies inside the window, so only a larger perturbation
- * demonstrates this property can fail. */
+ * With no head-gap ceiling the _stext witness gives an upper edge only. The
+ * physical witness is exact and fixes both bases, so a truth perturbed by any
+ * amount fails this property in the iterations that drew one. */
 static void test_full_engine_property_loongarch64(void) {
 #if defined(__loongarch64) ||                                                  \
     (defined(__loongarch__) && __loongarch_grlen == 64)

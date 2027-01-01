@@ -5,7 +5,7 @@
 // On TEXT_TRACKS_DIRECTMAP arches the kernel image is mapped at a fixed
 // offset above its physical load, so:
 //
-//   virt_image_base ≈ virt_page_offset + (phys_image_base - anchor)
+//   virt_image_base = virt_page_offset + (phys_image_base - anchor)
 //
 // where the anchor is the physical address the linear map sends to
 // virt_page_offset (LINEAR_MAP_ANCHOR in vocabulary.h).
@@ -27,8 +27,8 @@
 // pin, by image-size ceilings, by module-relative bounds, by DRAM bounds,
 // or by upstream coupling — is now propagated symmetrically. The
 // dominant win is on a coupled arch with only a virt leak (kallsyms but
-// no iomem): Q_PHYS_IMAGE_BASE collapses from its honest top to a small
-// window around the implied phys base.
+// no iomem): Q_PHYS_IMAGE_BASE collapses from its honest top to the implied
+// phys base.
 //
 // Soundness:
 //   * Requires Q_PAGE_OFFSET narrowed to a single value. On
@@ -36,11 +36,10 @@
 //     paired directmap+DRAM leaks) or page_offset_invariant_pin (on the
 //     architecturally-fixed subset). Without that pin nothing can project
 //     symbols across the boundary.
-//   * The IMAGE_BASE_OFFSET safety margin (added as text_off) accounts for the
-//     slack between the linker-defined _text base and what components actually
-//     observe. It is IMAGE_BASE_OFFSET, which is 2 MiB on LoongArch — not the
-//     128 KiB STEXT_OFFSET head gap (_text->_stext), which is normalized
-//     separately. Same convention as kernel_image_phys_bound.
+//   * Both quantities are the address of _text, one as the kernel maps it and
+//     one as it was loaded, so the relation is exact and the projection carries
+//     no margin. Neither IMAGE_BASE_OFFSET (the gap below _text) nor
+//     STEXT_OFFSET (the gap above it) enters into it.
 //   * Emitted at the confidence of the EDGE it projects, capped at
 //     CONF_DERIVED (below CONF_PARSED); any contradicting witness from a
 //     direct observation wins the engine's conflict resolution rather than
@@ -110,34 +109,26 @@ int rule_text_base_coupling_synth(const struct evidence_set *ev,
    * cased. */
 #define COUPLING_CONF(edge_conf)                                               \
   ((edge_conf) < CONF_DERIVED ? (edge_conf) : CONF_DERIVED)
-  const unsigned long text_off = (unsigned long)IMAGE_BASE_OFFSET;
   /* virt_to_phys delta. Positive on every TEXT_TRACKS_DIRECTMAP arch (kernel
    * virt > kernel phys). */
   const unsigned long v_minus_p = virt_page_offset - anchor;
 
   int n = 0;
 
-  /* Two-stage overflow guards on the (v_minus_p + text_off) sub-expression.
-   * Realistic kernel constants are far below ULONG_MAX so this is purely
-   * defensive — protects against a port-day arch with unusual offsets where
-   * the inner addition could otherwise wrap and let the outer subtraction /
-   * addition silently produce nonsense bounds. */
-  int vplus_off_safe = (v_minus_p <= ULONG_MAX - text_off);
-
-  /* virt → phys: phys ∈ [vt.lo - v_minus_p - IMAGE_BASE_OFFSET,  vt.hi -
-   * v_minus_p]
-   */
-  if (vplus_off_safe && vt->lo > v_minus_p + text_off && n < out_max) {
+  /* virt → phys: phys ∈ [vt.lo - v_minus_p,  vt.hi - v_minus_p]. A physical
+   * floor of 0 says nothing and is left out; a ceiling of 0 is the whole
+   * answer on an architecture that loads the kernel there (ppc64). */
+  if (vt->lo > v_minus_p && n < out_max) {
     struct constraint *c = &out[n++];
     memset(c, 0, sizeof(*c));
     c->q = Q_PHYS_IMAGE_BASE;
     c->op = C_LOWER_BOUND;
-    c->value = vt->lo - v_minus_p - text_off;
+    c->value = vt->lo - v_minus_p;
     c->conf = COUPLING_CONF(vt->lo_conf);
     c->lineage_count = 0;
     snprintf(c->origin, ORIGIN_LEN, "text_base_coupling_synth");
   }
-  if (vt->hi > v_minus_p && n < out_max) {
+  if (vt->hi >= v_minus_p && n < out_max) {
     struct constraint *c = &out[n++];
     memset(c, 0, sizeof(*c));
     c->q = Q_PHYS_IMAGE_BASE;
@@ -148,9 +139,8 @@ int rule_text_base_coupling_synth(const struct evidence_set *ev,
     snprintf(c->origin, ORIGIN_LEN, "text_base_coupling_synth");
   }
 
-  /* phys → virt: virt ∈ [pt.lo + v_minus_p,  pt.hi + v_minus_p +
-   * IMAGE_BASE_OFFSET]
-   */
+  /* phys → virt: virt ∈ [pt.lo + v_minus_p,  pt.hi + v_minus_p]. A physical
+   * edge that projects past the top of the address space gives no bound. */
   if (pt->lo <= ULONG_MAX - v_minus_p && n < out_max) {
     struct constraint *c = &out[n++];
     memset(c, 0, sizeof(*c));
@@ -161,13 +151,12 @@ int rule_text_base_coupling_synth(const struct evidence_set *ev,
     c->lineage_count = 0;
     snprintf(c->origin, ORIGIN_LEN, "text_base_coupling_synth");
   }
-  if (vplus_off_safe && pt->hi <= ULONG_MAX - v_minus_p - text_off &&
-      n < out_max) {
+  if (pt->hi <= ULONG_MAX - v_minus_p && n < out_max) {
     struct constraint *c = &out[n++];
     memset(c, 0, sizeof(*c));
     c->q = Q_VIRT_IMAGE_BASE;
     c->op = C_UPPER_BOUND;
-    c->value = pt->hi + v_minus_p + text_off;
+    c->value = pt->hi + v_minus_p;
     c->conf = COUPLING_CONF(pt->hi_conf);
     c->lineage_count = 0;
     snprintf(c->origin, ORIGIN_LEN, "text_base_coupling_synth");

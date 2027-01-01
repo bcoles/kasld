@@ -11805,9 +11805,13 @@ static void test_text_base_coupling_synth_virt_to_phys(void) {
                            rule_text_base_coupling_synth};
   engine_run(&e, rules, 3);
 #if COUPLING_PROJECTS
-  /* Coupling fires. The phys estimate must have narrowed from its top. */
-  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo > ptop.lo ||
-           e.est[Q_PHYS_IMAGE_BASE].hi < ptop.hi);
+  /* The physical window is the virtual one moved by the map's offset, whatever
+   * width the witness left the virtual one. */
+  const unsigned long delta =
+      po_lo(&e.est[Q_PAGE_OFFSET]) - (unsigned long)PHYS_OFFSET;
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == e.est[Q_VIRT_IMAGE_BASE].lo - delta);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == e.est[Q_VIRT_IMAGE_BASE].hi - delta);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi < ptop.hi);
 #else
   /* Inert on decoupled or non-invariant-PAGE_OFFSET arches, and where the
    * linear map is anchored at the image's own load address.
@@ -11838,11 +11842,44 @@ static void test_text_base_coupling_synth_phys_to_virt(void) {
                            rule_text_base_coupling_synth};
   engine_run(&e, rules, 3);
 #if COUPLING_PROJECTS
-  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo > vtop.lo ||
-           e.est[Q_VIRT_IMAGE_BASE].hi < vtop.hi);
+  const unsigned long delta =
+      po_lo(&e.est[Q_PAGE_OFFSET]) - (unsigned long)PHYS_OFFSET;
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo == e.est[Q_PHYS_IMAGE_BASE].lo + delta);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == e.est[Q_PHYS_IMAGE_BASE].hi + delta);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi < vtop.hi);
 #else
   TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo == vtop.lo);
   TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == vtop.hi);
+#endif
+}
+
+/* A _text known in one address space is known in the other, to the byte. Stated
+ * with each kernel's own default addresses rather than the header's macros. */
+static void test_text_base_coupling_synth_exact(void) {
+#if defined(__powerpc64__) || defined(__loongarch64) ||                        \
+    (defined(__loongarch__) && __loongarch_grlen == 64)
+#if defined(__powerpc64__)
+  /* Loaded at the bottom of memory: physical 0 is an answer, not an absence. */
+  const unsigned long vtext = 0xc000000000000000ul, ptext = 0ul;
+#else
+  const unsigned long vtext = 0x9000000000200000ul, ptext = 0x200000ul;
+#endif
+  const rule_fn rules[] = {rule_page_offset_invariant_pin,
+                           rule_text_pin_from_observation,
+                           rule_text_base_coupling_synth};
+  for (int from_virt = 0; from_virt <= 1; from_virt++) {
+    struct engine e;
+    engine_init(&e);
+    struct observation o = mk_obs(
+        from_virt ? KASLD_TYPE_VIRT : KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE,
+        from_virt ? vtext : ptext, LO_SET, POS_BASE, CONF_PARSED);
+    evidence_add(&e.ev, &o);
+    engine_run(&e, rules, 3);
+    TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo == vtext);
+    TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == vtext);
+    TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo == ptext);
+    TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi == ptext);
+  }
 #endif
 }
 
@@ -12640,6 +12677,7 @@ int main(void) {
   BEGIN_CATEGORY("Text-base coupling synth (phys↔virt)");
   RUN(test_text_base_coupling_synth_virt_to_phys);
   RUN(test_text_base_coupling_synth_phys_to_virt);
+  RUN(test_text_base_coupling_synth_exact);
   RUN(test_text_base_coupling_synth_no_page_offset_pin_inert);
   RUN(test_text_base_coupling_synth_no_obs_soundness);
 

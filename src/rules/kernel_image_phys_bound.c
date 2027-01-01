@@ -24,10 +24,7 @@
 // All output is on Q_PHYS_IMAGE_BASE regardless of arch — the symmetric
 // text_base_coupling_synth rule projects these bounds onto Q_VIRT_IMAGE_BASE
 // on TEXT_TRACKS_DIRECTMAP arches when Q_PAGE_OFFSET is pinned. The
-// phys↔virt coupling math lives in one rule so the projection formula
-// (and its IMAGE_BASE_OFFSET header-slack safety margin) is applied
-// consistently; the IMAGE_BASE_OFFSET headroom belongs to the upper bound only
-// and is not added to the lower bound's direction.
+// phys↔virt coupling math lives in that one rule.
 //
 // Reads leaked PHYS (kernel-locating) + VIRT (text/data, for the BSS-gap
 // refinement) observations. Inert when no such observation is present.
