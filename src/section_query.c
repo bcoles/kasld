@@ -4,8 +4,9 @@
 // whether it is in bounds, and what a (type, section, region) group of them
 // says about where a region is and how far it reaches.
 //
-// Neither a model nor a renderer. Both the address-space model and every output
-// format ask these, and an answer worked out twice is one that can differ.
+// Part of the report model, which holds the answers as functions rather than as
+// fields: the address-space map and every output format ask these, and an
+// answer worked out twice is one that can differ.
 // ---
 // <bcoles@gmail.com>
 

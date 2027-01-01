@@ -832,8 +832,9 @@ the configuration they read is not keyed to the running release or the kernel
 provides its own in `/proc/config.gz`, shapes the likely window and never the
 guaranteed one, and is reported as *likely disabled*: `kaslr.disabled` stays
 *false* and `kaslr.likely_disabled` is set. Any proven
-state outranks it. `kasld_kaslr_claim()` is the one reader of the facts, for the
-state the report gives and for the names each format prints beside it.
+state outranks it. `kaslr_claim()` in `src/report_components.c` is the one reader
+of the facts, for the state the report gives and for the names each format prints
+beside it.
 
 ---
 

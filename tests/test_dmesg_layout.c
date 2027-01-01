@@ -186,10 +186,7 @@ static void test_ppc64_vmalloc_start(void) {
 /* "lowmem" starts at PAGE_OFFSET, in the spelling of arm and x86_32 and in that
  * of riscv, and is stated as both. */
 static void test_lowmem_states_page_offset(void) {
-  static const char *const forms[] = {
-      "    lowmem  : 0x%lx - 0x%lx   ( 768 MB)",
-      "      lowmem : 0x%lx - 0x%lx   ( 768 MB)",
-  };
+  static const char *const forms[] = {"    lowmem  : ", "      lowmem : "};
   unsigned long lo = (unsigned long)KERNEL_VIRT_TEXT_DEFAULT;
   char line[256], want[160];
   snprintf(want, sizeof(want),
@@ -197,7 +194,8 @@ static void test_lowmem_states_page_offset(void) {
            "V virt_page_offset pos=base conf=parsed lo=0x%lx\n",
            lo, lo);
   for (size_t i = 0; i < sizeof(forms) / sizeof(forms[0]); i++) {
-    snprintf(line, sizeof(line), forms[i], lo, lo + 0x30000000ul);
+    snprintf(line, sizeof(line), "%s0x%lx - 0x%lx   ( 768 MB)", forms[i], lo,
+             lo + 0x30000000ul);
     parse_capture(line, cap, sizeof(cap));
     TH_CHECK(strcmp(cap, want) == 0);
   }

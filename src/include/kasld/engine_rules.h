@@ -768,8 +768,8 @@ R(arm64_va_bits_from_user_width);
 R(riscv64_va_bits_from_vmalloc);
 R(x86_64_va_bits_from_vmalloc);
 R(arm64_page_offset_from_va_bits);
-R(arm64_text_phys_residue);
-R(arm64_phys_text_residue);
+R(arm64_text_residue_to_virt);
+R(arm64_text_residue_to_phys);
 
 /* arm32-specific rules */
 R(arm32_text_residue);

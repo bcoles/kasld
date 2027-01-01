@@ -66,13 +66,13 @@ HEADERS=$ROOT/src/include/kasld
 #                                 leaked one, or the only one the evidence leaves,
 #                                 and the residue carries its confidence. An _stext
 #                                 witness is skipped, since the head gap is a range
-#   arm64_phys_text_residue       computed: the image base's residue mod the 2 MiB
+#   arm64_text_residue_to_phys    computed: the image base's residue mod the 2 MiB
 #                                 mapping granule. An _stext witness is skipped
 #                                 where the head gap is a range -- normalising it
 #                                 would need the exact gap, and the error survives
 #                                 the modulus. Same two sources for the base as
 #                                 arm32_text_residue
-#   arm64_text_phys_residue       the phys -> virt direction of the same pair,
+#   arm64_text_residue_to_virt    the phys -> virt direction of the same pair,
 #                                 same skip
 #   arm64_va_bits_from_directmap  computed: the linear map's VA_BITS bucket.
 #                                 _PAGE_OFFSET(va)/_PAGE_END(va) are disjoint and
@@ -324,8 +324,8 @@ riscv64_va_bits_from_vmalloc
 x86_64_va_bits_from_vmalloc
 arm64_page_offset_from_va_bits
 arm64_text_base
-arm64_phys_text_residue
-arm64_text_phys_residue
+arm64_text_residue_to_phys
+arm64_text_residue_to_virt
 arm64_va_bits_from_directmap
 va_bits_from_scalar
 arm64_va_bits_from_vmemmap

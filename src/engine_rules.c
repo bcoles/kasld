@@ -109,8 +109,8 @@ static const rule_fn k_rules[] = {
     rule_arm64_page_offset_from_va_bits,
     rule_va_bits_from_scalar,
     rule_arm64_va_bits_from_user_width,
-    rule_arm64_text_phys_residue,
-    rule_arm64_phys_text_residue,
+    rule_arm64_text_residue_to_virt,
+    rule_arm64_text_residue_to_phys,
 
     /* arm32-specific */
     rule_arm32_text_residue,

@@ -263,7 +263,7 @@ void render_markdown(const struct kasld_report *rep,
   /* Built before the posture branches for the same reason the text readout
    * does it: the row model decides which quantities a format presents, and a
    * branch that returns before building it decides again for itself. */
-  layout_build();
+  layout_build(rep);
 
   /* No slide in either: the image is where the build or the firmware put it. */
   const int static_base =
@@ -304,7 +304,7 @@ void render_markdown(const struct kasld_report *rep,
    * kernel that randomized nothing is still the answer. */
   {
     unsigned long base;
-    switch (render_base_verdict(&base)) {
+    switch (render_base_verdict(rep, &base)) {
     case VERDICT_GUARANTEED:
       printf("> **Kernel image base** `0x%lx` (%s)\n\n", base,
              GRADE_GUARANTEED);
@@ -334,7 +334,7 @@ void render_markdown(const struct kasld_report *rep,
     /* The same five columns as the text readout, from the same rows: a
      * representation difference between the two views is fine, a difference in
      * what they say is the bug this layer has had corrected twice. */
-    layout_build();
+    layout_build(rep);
     printf("|");
     for (int col = 0; col < LAYOUT_COLS; col++)
       printf(" %s |", layout_hdr[col]);

@@ -468,12 +468,9 @@ static int evidence_sources(const char *cap, const char *label,
   return -1;
 }
 
-/* The report outlives the call deliberately. render_summary() parks the pointer
- * in a file-scope slot that layout_build() reads for the format modules, so a
- * report built on this frame would be dangling the moment the call returned --
- * harmless only for as long as nothing read it afterwards, which is not a
- * property a test should rely on. Static storage makes the lifetime match the
- * one the renderer assumes. */
+/* The report a test renders, and the sections it points at. Static because the
+ * staging and the rendering are separate functions, and some tests read the
+ * report after it is drawn. */
 static struct kasld_report wrap_render_rep;
 static struct kasld_report_components wrap_render_components;
 static struct kasld_report_discards wrap_render_discards;
@@ -2292,14 +2289,13 @@ static void check_static_base_case(int posture_disabled, unsigned long lo,
    * which right-aligns addresses without zero-filling, so one expected string
    * serves all three. A per-format width here would only re-assert that the
    * formats spell a value differently, which is the thing they no longer do. */
-  const char *afmt = "0x%lx";
   char abuf[40];
   if (lo) {
-    snprintf(abuf, sizeof(abuf), afmt, lo);
+    snprintf(abuf, sizeof(abuf), "0x%lx", lo);
     TH_CHECK(strstr(render_cap, abuf) != NULL);
   }
   if (hi) {
-    snprintf(abuf, sizeof(abuf), afmt, hi);
+    snprintf(abuf, sizeof(abuf), "0x%lx", hi);
     TH_CHECK(strstr(render_cap, abuf) != NULL);
   }
 
@@ -2317,7 +2313,7 @@ static void check_static_base_case(int posture_disabled, unsigned long lo,
   /* The verdict, the default, and no grade word: the remark is a sentence
    * about a constant, never a row on the confidence ladder. */
   TH_CHECK(strstr(line, want_verdict) != NULL);
-  snprintf(abuf, sizeof(abuf), afmt, dflt);
+  snprintf(abuf, sizeof(abuf), "0x%lx", dflt);
   TH_CHECK(strstr(line, abuf) != NULL);
   TH_CHECK(strstr(line, GRADE_GUARANTEED) == NULL);
   TH_CHECK(strstr(line, GRADE_LIKELY) == NULL);
@@ -5015,7 +5011,6 @@ static void test_render_markdown_evidence(void) {
  * limit is dropped without a word, and the quantities listed last go first. */
 static void test_layout_holds_every_quantity_at_both_grades(void) {
   static struct kasld_report rep;
-  const struct kasld_report *saved = g_render_report;
 
   memset(&rep, 0, sizeof(rep));
   for (int q = 0; q < Q__COUNT; q++) {
@@ -5024,9 +5019,7 @@ static void test_layout_holds_every_quantity_at_both_grades(void) {
                    0x80000ul, 8, 8, 0x10000ul);
     stage_window(&it->likely, 0x10000ul, 0x20000ul, 2);
   }
-  g_render_report = &rep;
-  layout_build();
-  g_render_report = saved;
+  layout_build(&rep);
   TH_CHECK(n_layout_rows == 2 * Q__COUNT);
   TH_CHECK(strcmp(layout_rows[n_layout_rows - 1].cell[0],
                   quantities[Q__COUNT - 1].name) == 0);

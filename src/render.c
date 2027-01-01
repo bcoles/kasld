@@ -211,17 +211,10 @@ int window_names_one(const struct kasld_report_window *w) {
   return w && w->present && w->has_lo && w->has_hi && w->lo == w->hi;
 }
 
-/* The report model for the run being rendered.
- *
- * Held here for the duration of a render rather than threaded through every
- * format, because layout_build() is called from five places inside the format
- * modules and none of them should have to carry it. One pointer to the
- * finished model, rather than four separate globals each read on its own. */
-static const struct kasld_report *g_render_report;
-
-enum base_verdict render_base_verdict(unsigned long *out) {
+enum base_verdict render_base_verdict(const struct kasld_report *rep,
+                                      unsigned long *out) {
   const struct kasld_report_quantity *q =
-      kasld_report_find(g_render_report, Q_VIRT_IMAGE_BASE);
+      kasld_report_find(rep, Q_VIRT_IMAGE_BASE);
   unsigned long v;
 
   if (!kasld_report_value(q, &v))
@@ -649,14 +642,10 @@ static void layout_add_set(const char *quantity, const char *basis,
  * proven window. A row is a presentation of a grade; the item carries both
  * grades, and which of them becomes a row is decided here rather than stored.
  */
-void layout_build(void) {
-  const struct kasld_report *rep = g_render_report;
+void layout_build(const struct kasld_report *rep) {
   char note[48];
 
   n_layout_rows = 0;
-  if (!rep)
-    return;
-
   for (int i = 0; i < rep->n_quantities; i++) {
     const struct kasld_report_quantity *it = &rep->quantities[i];
     const struct kasld_report_window *g = &it->guaranteed;
@@ -827,7 +816,6 @@ void render_likely_off_by(const struct kasld_report_components *ran) {
  */
 int render_summary(const struct kasld_report *rep,
                    const struct kasld_view *view) {
-  g_render_report = rep;
   switch (view->format) {
   case OUT_JSON:
     render_json(rep, view);

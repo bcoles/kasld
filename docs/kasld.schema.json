@@ -235,17 +235,38 @@
           "description": "Where the direct map would sit un-randomized, for the paging level the engine resolved. virt_page_offset minus this is the RANDOMIZE_MEMORY slide, which a consumer cannot otherwise recover. null where the level is unresolved or the architecture randomizes no region bases.",
           "$ref": "#/$defs/addressOrNull"
         },
-        "virt_image_base_min": { "$ref": "#/$defs/address" },
-        "virt_image_base_max": { "$ref": "#/$defs/address" },
-        "image_align": { "$ref": "#/$defs/address" },
+        "virt_image_base_min": {
+          "description": "The lowest address the virtual image base (`_text`) can have: the bottom of its proven window. Equal to virt_image_base_max where the base is proven.",
+          "$ref": "#/$defs/address"
+        },
+        "virt_image_base_max": {
+          "description": "The highest address the virtual image base can have: the top of its proven window.",
+          "$ref": "#/$defs/address"
+        },
+        "image_align": {
+          "description": "The smallest step between two places the virtual image base can take on this architecture. A build constant: a coarser step proven for this machine does not change it.",
+          "$ref": "#/$defs/address"
+        },
         "virt_image_base_default": {
           "description": "Where a kernel of this architecture's default configuration runs absent any relocation. A build constant, not a finding, and not what `slide_bytes` is measured from: containment in the resolved window is not corroboration, so that comparison is the consumer's to make.",
           "$ref": "#/$defs/address"
         },
-        "phys_image_base_default": { "$ref": "#/$defs/addressOrNull" },
-        "phys_kaslr_text_min": { "$ref": "#/$defs/addressOrNull" },
-        "phys_kaslr_text_max": { "$ref": "#/$defs/addressOrNull" },
-        "phys_kaslr_align": { "$ref": "#/$defs/addressOrNull" },
+        "phys_image_base_default": {
+          "description": "The physical address a kernel of this architecture is built to load at absent any relocation. A build constant, not a finding. null where the architecture defines none.",
+          "$ref": "#/$defs/addressOrNull"
+        },
+        "phys_kaslr_text_min": {
+          "description": "The lowest physical address the image base can have: the bottom of its proven window. null where nothing bounds it from below.",
+          "$ref": "#/$defs/addressOrNull"
+        },
+        "phys_kaslr_text_max": {
+          "description": "The highest physical address the image base can have: the top of its proven window. null where nothing bounds it from above.",
+          "$ref": "#/$defs/addressOrNull"
+        },
+        "phys_kaslr_align": {
+          "description": "The step between two places the physical image base can take, as far as this run proves it. The true step can be coarser, never finer. null where the run has no physical image base to state.",
+          "$ref": "#/$defs/addressOrNull"
+        },
         "modules_start": {
           "description": "The bottom of the band covering every address a module may occupy, as the address-space map draws it. It is not the span of the module addresses observed: those are listed with the results.",
           "$ref": "#/$defs/address"

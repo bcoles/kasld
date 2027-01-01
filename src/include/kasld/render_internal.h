@@ -157,7 +157,8 @@ enum base_verdict {
   VERDICT_GUARANTEED,
   VERDICT_LIKELY,
 };
-enum base_verdict render_base_verdict(unsigned long *out);
+enum base_verdict render_base_verdict(const struct kasld_report *rep,
+                                      unsigned long *out);
 
 /* The Layout table's rows, built once in render.c and rendered per format. */
 #define LAYOUT_COLS 5
@@ -208,7 +209,7 @@ struct layout_row {
 extern struct layout_row layout_rows[LAYOUT_MAX_ROWS];
 extern int n_layout_rows;
 extern const char *const layout_hdr[LAYOUT_COLS];
-void layout_build(void);
+void layout_build(const struct kasld_report *rep);
 /* True when any row carries a bound -- the model's own answer to "is there a
  * table to draw", which every format asks instead of inferring it from the
  * summary's slot counts. */

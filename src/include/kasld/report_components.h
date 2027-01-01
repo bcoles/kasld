@@ -60,24 +60,7 @@ struct kasld_report_components {
   int n_kaslr_failed_by;
 };
 
-/* What one fact claims about virtual KASLR, weighed against the others. */
-enum kasld_kaslr_claim {
-  KASLR_CLAIM_NONE = 0,   /* nothing, or nothing that stands */
-  KASLR_CLAIM_OFF,        /* it is off */
-  KASLR_CLAIM_LIKELY_OFF, /* it is off, on evidence below the sound floor */
-  KASLR_CLAIM_FAILED      /* the boot stub had no randomness to place with */
-};
-
-/* The claim fact `i` of `n` makes.
- *
- * The one reader of the KASLR state, so the state a report gives and the names
- * beside it cannot disagree. It rules as the engine does: a claim that KASLR is
- * off falls to an equally trusted record that the image was randomized
- * (kaslr_randomized_conflict). */
-enum kasld_kaslr_claim kasld_kaslr_claim(const struct scalar_fact_record *facts,
-                                         int n, int i);
-
-/* The one state those claims leave the run in, or that the architecture has no
+/* The one state the facts leave the run in, or that the architecture has no
  * KASLR where `supported` is 0.
  *
  * It is a statement about the virtual image. A fact about the physical one

@@ -1,0 +1,36 @@
+#!/bin/sh
+# This file is part of KASLD - https://github.com/bcoles/kasld
+#
+# check-layout-const — the address-space constants a build fixes are declared
+# `const`, so nothing a run resolves can be stored in them and the report model
+# stays the only place a renderer can take a resolved value from
+#
+# -- end of published summary (docs/testing.md) --
+#
+# The renderers read `layout` beside the report model, which is right only while
+# it holds what the build fixed. An assignment to it fails to compile, and that
+# protection is the qualifier's alone: a declaration without it compiles just as
+# well.
+# ---
+# <bcoles@gmail.com>
+
+set -u
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT" || exit 1
+
+if [ -t 1 ] || [ -n "${KASLD_COLOR:-}" ]; then
+  RED=$(printf '\033[31m'); GREEN=$(printf '\033[32m'); RESET=$(printf '\033[0m')
+else
+  RED=; GREEN=; RESET=
+fi
+
+LAYOUT_H=src/include/kasld/region_info.h
+if ! grep -q '^extern const struct kasld_layout layout;' "$LAYOUT_H"; then
+  printf '  FAIL: %s does not declare the layout as\n' "$LAYOUT_H"
+  printf '        extern const struct kasld_layout layout;\n'
+  printf '        A resolved value belongs in the report model, not in it.\n'
+  printf '%scheck-layout-const: the address-space constants can be written to%s\n' \
+    "$RED" "$RESET" >&2
+  exit 1
+fi
+printf '%scheck-layout-const: OK%s\n' "$GREEN" "$RESET"

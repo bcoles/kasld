@@ -1,6 +1,8 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Rule: arm64 virt-phys text residue coupling.
+// Rule: arm64 text residue coupling, phys -> virt: the physical image base
+// gives the virtual one's residue. arm64_text_residue_to_phys is the other
+// direction.
 //
 // On arm64 the kernel image is mapped so that its virtual-to-physical offset
 // (kimage_voffset = virt_text - phys_text) is aligned to MIN_KIMG_ALIGN (2
@@ -29,10 +31,9 @@
 //     kasld_image_base_from — a KERNEL_TEXT witness is _stext and is shifted
 //     down by STEXT_OFFSET (64 KiB on arm64), which the 2 MiB modulus does NOT
 //     absorb.
-//   * A real phys _text is IMAGE_ALIGN-aligned, so its residue is too; a
-//   residue
-//     that is not IMAGE_ALIGN-aligned signals a bad anchor and is skipped
-//     rather than emitted (an unaligned residue would leave no
+//   * A real phys _text is IMAGE_ALIGN-aligned, so its residue is too. A
+//     residue that is not IMAGE_ALIGN-aligned signals a bad anchor and is
+//     skipped rather than emitted (an unaligned residue would leave no
 //     IMAGE_ALIGN-aligned base in the class and force bottom).
 //   * Confidence inherits the source's: the observation's, or that of the less
 //     trusted edge of the settled base.
@@ -50,14 +51,14 @@
              /* kernel-image virt-phys offset is aligned */
              /* to, so virt and phys _text share low bits */
 
-int rule_arm64_text_phys_residue(const struct evidence_set *ev,
-                                 const struct estimate *est,
-                                 struct constraint *out, int out_max) {
+int rule_arm64_text_residue_to_virt(const struct evidence_set *ev,
+                                    const struct estimate *est,
+                                    struct constraint *out, int out_max) {
 #if defined(__aarch64__)
   /* PHYS kernel-image base → Q_VIRT_IMAGE_BASE residue (mod 2 MiB). */
   return kasld_emit_text_residue(ev, est, out, out_max, Q_PHYS_IMAGE_BASE,
                                  Q_VIRT_IMAGE_BASE, ARM64_KIMG_ALIGN,
-                                 "arm64_text_phys_residue");
+                                 "arm64_text_residue_to_virt");
 #else
   (void)ev;
   (void)est;

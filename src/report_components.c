@@ -36,8 +36,22 @@ static void count_outcome(struct component_stats *st,
   }
 }
 
-enum kasld_kaslr_claim kasld_kaslr_claim(const struct scalar_fact_record *facts,
-                                         int n, int i) {
+/* What one fact claims about virtual KASLR, weighed against the others. */
+enum kaslr_claim {
+  KASLR_CLAIM_NONE = 0,   /* nothing, or nothing that stands */
+  KASLR_CLAIM_OFF,        /* it is off */
+  KASLR_CLAIM_LIKELY_OFF, /* it is off, on evidence below the sound floor */
+  KASLR_CLAIM_FAILED      /* the boot stub had no randomness to place with */
+};
+
+/* The claim fact `i` of `n` makes.
+ *
+ * The one reader of the KASLR state, so the state a report gives and the names
+ * beside it cannot disagree. It rules as the engine does: a claim that KASLR is
+ * off falls to an equally trusted record that the image was randomized
+ * (kaslr_randomized_conflict). */
+static enum kaslr_claim kaslr_claim(const struct scalar_fact_record *facts,
+                                    int n, int i) {
   const struct scalar_fact_record *f = &facts[i];
   if (!f->value)
     return KASLR_CLAIM_NONE;
@@ -62,7 +76,7 @@ enum kasld_posture kasld_posture_of(const struct scalar_fact_record *facts,
   if (!supported)
     return RPOSTURE_UNSUPPORTED;
   for (int i = 0; i < n; i++) {
-    switch (kasld_kaslr_claim(facts, n, i)) {
+    switch (kaslr_claim(facts, n, i)) {
     case KASLR_CLAIM_OFF:
       off = 1;
       break;
@@ -105,7 +119,7 @@ void kasld_report_components_build(const struct component_log *logs, int n,
   }
   for (int i = 0; i < n_facts; i++) {
     const char *by = kasld_report_component_name(out, facts[i].origin);
-    switch (kasld_kaslr_claim(facts, n_facts, i)) {
+    switch (kaslr_claim(facts, n_facts, i)) {
     case KASLR_CLAIM_OFF:
       out->kaslr_off_by[out->n_kaslr_off_by++] = by;
       break;

@@ -1,7 +1,8 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Rule: arm64 phys-virt text residue coupling (reverse of
-// arm64_text_phys_residue).
+// Rule: arm64 text residue coupling, virt -> phys: the virtual image base gives
+// the physical one's residue. arm64_text_residue_to_virt is the other
+// direction.
 //
 // On arm64 the kernel image's virtual-to-physical offset (kimage_voffset =
 // virt_text - phys_text) is MIN_KIMG_ALIGN (2 MiB)-aligned: the low
@@ -11,14 +12,14 @@
 //
 //     phys_text ≡ virt_text    (mod MIN_KIMG_ALIGN = 2 MiB)
 //
-// (the same coupling arm64_text_phys_residue uses in the phys → virt
+// (the same coupling arm64_text_residue_to_virt uses in the phys → virt
 // direction). A VIRT KERNEL_IMAGE / KERNEL_TEXT base leak (e.g. /proc/kallsyms
 // _text) therefore pins Q_PHYS_IMAGE_BASE's residue mod 2 MiB. Because the
 // physical text base is only IMAGE_ALIGN (EFI_KIMG_ALIGN, 64 KiB)-granular —
 // not 2 MiB-aligned — this collapses log2(2 MiB / IMAGE_ALIGN) = up to 5 bits
 // of the physical base's residual entropy.
 //
-// This is additive over arm64_text_phys_residue (phys → virt): it helps the
+// This is additive over arm64_text_residue_to_virt (phys → virt): it helps the
 // physical window when the virtual base is leaked but the physical base is not
 // pinned — e.g. /proc/kallsyms is readable (kptr_restrict = 0) but /proc/iomem
 // "Kernel code" needs CAP_SYS_ADMIN. On arm64 kernel text and the linear map
@@ -38,14 +39,13 @@
 //     absorb. That shift is exact only where the head gap has a single value;
 //     where it is a range the witness is skipped, since a residue admits no
 //     weaker form than an equality on the low bits.
-//   * A real virt _text is IMAGE_ALIGN-aligned, so its residue is too; a
-//   residue
-//     not on the IMAGE_ALIGN grid signals a bad anchor and is skipped rather
-//     than emitted (an unaligned residue would leave no IMAGE_ALIGN-aligned
-//     base in the class and force bottom). The guaranteed physical window is
-//     IMAGE_ALIGN-granular (Q_PHYS_KASLR_ALIGN starts at IMAGE_ALIGN, and any
-//     coarser 2 MiB phys bound is CONF_HEURISTIC / likely-only), so the residue
-//     class composes without contradicting it.
+//   * A real virt _text is IMAGE_ALIGN-aligned, so its residue is too. A
+//     residue not on the IMAGE_ALIGN grid signals a bad anchor and is skipped
+//     rather than emitted (an unaligned residue would leave no
+//     IMAGE_ALIGN-aligned base in the class and force bottom). The guaranteed
+//     physical window is IMAGE_ALIGN-granular (Q_PHYS_KASLR_ALIGN starts at
+//     IMAGE_ALIGN, and any coarser 2 MiB phys bound is CONF_HEURISTIC /
+//     likely-only), so the residue class composes without contradicting it.
 //   * Confidence inherits the source's: the observation's, or that of the less
 //     trusted edge of the settled base.
 //
@@ -61,14 +61,14 @@
              /* kernel-image virt-phys offset is aligned */
              /* to, so virt and phys _text share low bits */
 
-int rule_arm64_phys_text_residue(const struct evidence_set *ev,
-                                 const struct estimate *est,
-                                 struct constraint *out, int out_max) {
+int rule_arm64_text_residue_to_phys(const struct evidence_set *ev,
+                                    const struct estimate *est,
+                                    struct constraint *out, int out_max) {
 #if defined(__aarch64__)
   /* VIRT kernel-image base → Q_PHYS_IMAGE_BASE residue (mod 2 MiB). */
   return kasld_emit_text_residue(ev, est, out, out_max, Q_VIRT_IMAGE_BASE,
                                  Q_PHYS_IMAGE_BASE, ARM64_KIMG_ALIGN,
-                                 "arm64_phys_text_residue");
+                                 "arm64_text_residue_to_phys");
 #else
   (void)ev;
   (void)est;

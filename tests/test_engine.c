@@ -4540,10 +4540,10 @@ static void test_s390_text_segment_mod_unaligned_skipped(void) {
   TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].stride == 0); /* skipped on every arch */
 }
 
-/* arm64_text_phys_residue: a PHYS KERNEL_IMAGE base pins Q_VIRT_IMAGE_BASE's
+/* arm64_text_residue_to_virt: a PHYS KERNEL_IMAGE base pins Q_VIRT_IMAGE_BASE's
  * stride class to (phys_text mod 2 MiB) — the arm64 virt/phys text coupling. */
 
-static void test_arm64_text_phys_residue_image_base(void) {
+static void test_arm64_text_residue_to_virt_image_base(void) {
   struct engine e;
   engine_init(&e);
   /* A real EFI placement: phys _text off the 2 MiB grid, on the 64 KiB grid. */
@@ -4552,7 +4552,7 @@ static void test_arm64_text_phys_residue_image_base(void) {
       mk_obs(KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, phys_text,
              LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
   evidence_add(&e.ev, &img);
-  const rule_fn rules[] = {rule_arm64_text_phys_residue};
+  const rule_fn rules[] = {rule_arm64_text_residue_to_virt};
   engine_run(&e, rules, 1);
 #if defined(__aarch64__)
   TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].stride == 0x200000ul);
@@ -4576,7 +4576,7 @@ static void test_arm64_text_phys_residue_image_base(void) {
  * from a guessed gap need not contain the truth. A residue is an equality on
  * the low bits and has no weaker form, so the witness is skipped: no stride.
  * The image-base witness above is what still yields one. */
-static void test_arm64_text_phys_residue_stext_declined(void) {
+static void test_arm64_text_residue_to_virt_stext_declined(void) {
   struct engine e;
   engine_init(&e);
   unsigned long phys_text = 0xa2b10000ul;           /* mod 2 MiB = 0x110000 */
@@ -4584,7 +4584,7 @@ static void test_arm64_text_phys_residue_stext_declined(void) {
   struct observation t = mk_obs(KASLD_TYPE_PHYS, REGION_KERNEL_TEXT, phys_stext,
                                 LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
   evidence_add(&e.ev, &t);
-  const rule_fn rules[] = {rule_arm64_text_phys_residue};
+  const rule_fn rules[] = {rule_arm64_text_residue_to_virt};
   engine_run(&e, rules, 1);
   (void)phys_text;
   TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].stride == 0);
@@ -4593,31 +4593,31 @@ static void test_arm64_text_phys_residue_stext_declined(void) {
 /* A phys anchor NOT on the image-alignment (64 KiB) grid is a bad witness; the
  * rule skips it rather than emit a stride that (combined with the base align)
  * would leave no candidate and force bottom. */
-static void test_arm64_text_phys_residue_unaligned_skipped(void) {
+static void test_arm64_text_residue_to_virt_unaligned_skipped(void) {
   struct engine e;
   engine_init(&e);
   unsigned long bad = 0xa2b11000ul; /* 4 KiB-aligned, not 64 KiB */
   struct observation o = mk_obs(KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, bad,
                                 LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
   evidence_add(&e.ev, &o);
-  const rule_fn rules[] = {rule_arm64_text_phys_residue};
+  const rule_fn rules[] = {rule_arm64_text_residue_to_virt};
   engine_run(&e, rules, 1);
   TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].stride == 0); /* skipped on every arch */
 }
 
-static void test_arm64_text_phys_residue_no_anchor(void) {
+static void test_arm64_text_residue_to_virt_no_anchor(void) {
   struct engine e;
   engine_init(&e);
-  const rule_fn rules[] = {rule_arm64_text_phys_residue};
+  const rule_fn rules[] = {rule_arm64_text_residue_to_virt};
   engine_run(&e, rules, 1);
   TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].stride == 0);
 }
 
-/* arm64_phys_text_residue: a VIRT KERNEL_IMAGE base pins Q_PHYS_IMAGE_BASE's
+/* arm64_text_residue_to_phys: a VIRT KERNEL_IMAGE base pins Q_PHYS_IMAGE_BASE's
  * stride class to (virt_text mod 2 MiB) — the reverse of
- * arm64_text_phys_residue and the arm64 mirror of s390_phys_segment_mod. */
+ * arm64_text_residue_to_virt and the arm64 mirror of s390_phys_segment_mod. */
 
-static void test_arm64_phys_text_residue_image_base(void) {
+static void test_arm64_text_residue_to_phys_image_base(void) {
   struct engine e;
   engine_init(&e);
   /* A real arm64 placement: virt _text off the 2 MiB grid, on the 64 KiB grid.
@@ -4627,7 +4627,7 @@ static void test_arm64_phys_text_residue_image_base(void) {
       mk_obs(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, virt_text,
              LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
   evidence_add(&e.ev, &img);
-  const rule_fn rules[] = {rule_arm64_phys_text_residue};
+  const rule_fn rules[] = {rule_arm64_text_residue_to_phys};
   engine_run(&e, rules, 1);
 #if defined(__aarch64__)
   TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].stride == 0x200000ul);
@@ -4646,7 +4646,7 @@ static void test_arm64_phys_text_residue_image_base(void) {
 /* The virt -> phys mirror of the _stext case above: the head gap is a range on
  * arm64, so an _stext witness cannot be normalized to the image base and the
  * rule emits no residue rather than one that may exclude the truth. */
-static void test_arm64_phys_text_residue_stext_declined(void) {
+static void test_arm64_text_residue_to_phys_stext_declined(void) {
   struct engine e;
   engine_init(&e);
   unsigned long virt_text = 0xffff9ea2fd110000ul;   /* mod 2 MiB = 0x110000 */
@@ -4654,7 +4654,7 @@ static void test_arm64_phys_text_residue_stext_declined(void) {
   struct observation t = mk_obs(KASLD_TYPE_VIRT, REGION_KERNEL_TEXT, virt_stext,
                                 LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
   evidence_add(&e.ev, &t);
-  const rule_fn rules[] = {rule_arm64_phys_text_residue};
+  const rule_fn rules[] = {rule_arm64_text_residue_to_phys};
   engine_run(&e, rules, 1);
   (void)virt_text;
   TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].stride == 0);
@@ -4662,22 +4662,22 @@ static void test_arm64_phys_text_residue_stext_declined(void) {
 
 /* A virt anchor NOT on the image-alignment (64 KiB) grid is a bad witness; the
  * rule skips it rather than emit a stride that would force bottom. */
-static void test_arm64_phys_text_residue_unaligned_skipped(void) {
+static void test_arm64_text_residue_to_phys_unaligned_skipped(void) {
   struct engine e;
   engine_init(&e);
   unsigned long bad = 0xffff9ea2fd111000ul; /* 4 KiB-aligned, not 64 KiB */
   struct observation o = mk_obs(KASLD_TYPE_VIRT, REGION_KERNEL_IMAGE, bad,
                                 LO_SET | SAMPLE_SET, POS_BASE, CONF_PARSED);
   evidence_add(&e.ev, &o);
-  const rule_fn rules[] = {rule_arm64_phys_text_residue};
+  const rule_fn rules[] = {rule_arm64_text_residue_to_phys};
   engine_run(&e, rules, 1);
   TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].stride == 0); /* skipped on every arch */
 }
 
-static void test_arm64_phys_text_residue_no_anchor(void) {
+static void test_arm64_text_residue_to_phys_no_anchor(void) {
   struct engine e;
   engine_init(&e);
-  const rule_fn rules[] = {rule_arm64_phys_text_residue};
+  const rule_fn rules[] = {rule_arm64_text_residue_to_phys};
   engine_run(&e, rules, 1);
   TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].stride == 0);
 }
@@ -5210,7 +5210,8 @@ static void test_s390_identity_coupling_self_edge_sound(void) {
 #define RESIDUE_PHYS 0x12374000ul
 #define RESIDUE_MODULUS 0x100000ul
 #elif defined(__aarch64__)
-#define RESIDUE_RULES rule_arm64_phys_text_residue, rule_arm64_text_phys_residue
+#define RESIDUE_RULES                                                          \
+  rule_arm64_text_residue_to_phys, rule_arm64_text_residue_to_virt
 #define RESIDUE_VIRT 0xffff800080230000ul
 #define RESIDUE_PHYS 0x40630000ul
 #define RESIDUE_MODULUS 0x200000ul
@@ -12695,14 +12696,14 @@ int main(void) {
   RUN(test_s390_text_segment_mod_no_anchor);
   RUN(test_s390_text_segment_mod_interior_skipped);
   RUN(test_s390_text_segment_mod_unaligned_skipped);
-  RUN(test_arm64_text_phys_residue_image_base);
-  RUN(test_arm64_text_phys_residue_stext_declined);
-  RUN(test_arm64_text_phys_residue_unaligned_skipped);
-  RUN(test_arm64_text_phys_residue_no_anchor);
-  RUN(test_arm64_phys_text_residue_image_base);
-  RUN(test_arm64_phys_text_residue_stext_declined);
-  RUN(test_arm64_phys_text_residue_unaligned_skipped);
-  RUN(test_arm64_phys_text_residue_no_anchor);
+  RUN(test_arm64_text_residue_to_virt_image_base);
+  RUN(test_arm64_text_residue_to_virt_stext_declined);
+  RUN(test_arm64_text_residue_to_virt_unaligned_skipped);
+  RUN(test_arm64_text_residue_to_virt_no_anchor);
+  RUN(test_arm64_text_residue_to_phys_image_base);
+  RUN(test_arm64_text_residue_to_phys_stext_declined);
+  RUN(test_arm64_text_residue_to_phys_unaligned_skipped);
+  RUN(test_arm64_text_residue_to_phys_no_anchor);
   RUN(test_s390_phys_segment_mod_fires);
   RUN(test_s390_phys_segment_mod_unaligned_skipped);
   RUN(test_s390_phys_segment_mod_no_anchor);

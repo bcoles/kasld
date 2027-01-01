@@ -255,7 +255,9 @@ kasld_image_size_from_header(const char *release,
 
   /* Prefixes rather than formats: a format reaching snprintf through an array
    * cannot be checked against its argument, while one literal with the varying
-   * part passed as an argument is checked in full. */
+   * part passed as an argument is checked in full. Image first: that name is
+   * the bare image, which starts with the header, while a vmlinuz may be
+   * compressed and then has none. */
   static const char *const prefix[] = {"/boot/Image-", "/boot/vmlinuz-"};
   char path[256];
   uint8_t hdr[64];
@@ -850,7 +852,8 @@ kasld_image_size_from_gzip(const char *release, enum kasld_image_bound *bound) {
 
   /* Prefixes rather than formats: a format reaching snprintf through an array
    * cannot be checked against its argument, while one literal with the varying
-   * part passed as an argument is checked in full. */
+   * part passed as an argument is checked in full. vmlinuz first: that is the
+   * name a compressed kernel is installed under. */
   static const char *const prefix[] = {"/boot/vmlinuz-", "/boot/Image-"};
   char path[256];
   uint8_t hdr[56];

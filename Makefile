@@ -53,11 +53,13 @@ CFLAGS = -g -O2 -Wall -Wextra -pedantic
 # and one that needs gcc 12 (-Wuse-after-free) while the same list is handed to
 # clang and to an 11.x cross toolchain.
 #
-# -Wformat-signedness is not free-standing: -Werror=format below promotes it, so
-# a conversion taking the wrong signedness is an error rather than a warning.
-# That is deliberate -- a wrong specifier is undefined behaviour, and a
-# component whose compile fails is REMOVED by its recipe and reported by
-# check-components-built rather than silently shipped.
+# -Werror=format implies -Wformat=1, so it comes before -Wformat=2: in the other
+# order it takes the level back to 1 and a format string that is not a literal
+# passes unreported. It also promotes -Wformat-signedness, so a conversion
+# taking the wrong signedness is an error rather than a warning. That is
+# deliberate -- a wrong specifier is undefined behaviour, and a component whose
+# compile fails is REMOVED by its recipe and reported by check-components-built
+# rather than silently shipped.
 #
 # Two more were measured and rejected. -Wswitch-enum fires on every switch
 # carrying a default (5128 diagnostics) and -Wswitch-default demands the default
@@ -82,7 +84,7 @@ KASLD_WARN_FLAGS_WANTED := \
     -Wshadow -Wstrict-prototypes -Wmissing-prototypes \
     -Wmissing-declarations -Wpointer-arith -Wcast-align \
     -Wcast-qual -Wwrite-strings -Wundef \
-    -Wold-style-definition -Wredundant-decls -Wformat=2 \
+    -Wold-style-definition -Wredundant-decls \
     -Wbad-function-cast -Wfloat-equal -Wnested-externs \
     -Wnull-dereference -Wlogical-op -Wduplicated-cond \
     -Wduplicated-branches -Wrestrict -Wvla -Walloca \
@@ -91,14 +93,13 @@ KASLD_WARN_FLAGS_WANTED := \
     -Wstrict-overflow=2 -Wdouble-promotion -Wmissing-include-dirs \
     -Wsuggest-attribute=format -Warray-bounds=2 \
     -Wstringop-overflow=4 -Wuse-after-free=3 -Wtrampolines \
-    -Wformat-signedness \
     -Wno-c11-extensions \
     -Werror=switch \
     -Werror=implicit-function-declaration \
     -Werror=incompatible-pointer-types \
     -Werror=return-type \
     -Werror=format-security \
-    -Werror=format \
+    -Werror=format -Wformat=2 -Wformat-signedness \
     -Werror=frame-larger-than=2097152
 KASLD_HARDEN_FLAGS_WANTED := -fstack-protector-strong -D_FORTIFY_SOURCE=2
 
@@ -1581,7 +1582,7 @@ lint :
 	    $(TEST_DIR)/check-suite-registry \
 	    $(TEST_DIR)/check-layers \
 	    $(TEST_DIR)/check-headers-alone \
-	    $(TEST_DIR)/check-render-model-only \
+	    $(TEST_DIR)/check-layout-const \
 	    $(TEST_DIR)/check-render-no-acquire \
 	    $(TEST_DIR)/check-property-arches \
 	    $(TEST_DIR)/check-baseline \

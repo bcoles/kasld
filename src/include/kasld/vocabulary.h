@@ -6,6 +6,16 @@
 // confidences, scalar facts, dispositions and exit codes -- with the token each
 // has on the wire.
 //
+// The file is in two parts:
+//
+//   1. The address-space model: the address type, the contract every arch
+//      header meets with the guards that enforce it, page-frame conversion, and
+//      the helpers that classify and round an address. It starts at the heading
+//      "kasld_addr_t".
+//   2. The vocabulary of a record: types, regions, positions, confidences,
+//      scalar facts, dispositions and exit codes, each with its wire token. It
+//      starts at the heading "Result model".
+//
 // A component writes these words and capture reads them, so one table serves
 // both. Nothing here prints, reads a file or runs before main(): what only a
 // component does is in kasld/api.h, which a component includes instead of this.

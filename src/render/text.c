@@ -263,11 +263,12 @@ static void readout_excluded(const char *label,
  * repeated here is a second copy free to disagree with the first. Emphasis is
  * the table's own ranking applied to the same value, so the line and its row
  * cannot grade one base two ways. */
-static void print_base_verdict(const struct kasld_style *st) {
+static void print_base_verdict(const struct kasld_report *rep,
+                               const struct kasld_style *st) {
   char ab[40];
   unsigned long base;
 
-  switch (render_base_verdict(&base)) {
+  switch (render_base_verdict(rep, &base)) {
   case VERDICT_GUARANTEED:
     printf("Kernel image base: %s%s%s%s  (%s)\n\n", style_color(st, C_BOLD),
            style_color(st, C_GREEN), readout_addr(base, 0, ab, sizeof(ab)),
@@ -290,7 +291,7 @@ static void render_kaslr_text(const struct kasld_report *rep,
   /* Verbose renders this table instead of the readout, so it builds the rows
    * itself: render_readout() is the !verbose path and never runs here. Built
    * before the guard below, which reads the model it produces. */
-  layout_build();
+  layout_build(rep);
 
   /* Drawn in every posture, from the shared row model. A posture that renders
    * its own shape also ends up choosing its own rows, and each one that did
@@ -307,7 +308,7 @@ static void render_kaslr_text(const struct kasld_report *rep,
          "----------------------------------------", style_color(st, C_RESET));
   printf("%sKASLR analysis:%s\n", style_color(st, C_BOLD),
          style_color(st, C_RESET));
-  print_base_verdict(st);
+  print_base_verdict(rep, st);
   layout_render(st);
   printf("\n");
 
@@ -898,7 +899,7 @@ static void render_readout(const struct kasld_report *rep,
    * presents, and a posture that returns before building it has to decide again
    * for itself -- which is how the static postures came to show only the image
    * base while JSON reported every quantity the engine had resolved. */
-  layout_build();
+  layout_build(rep);
 
   /* The posture, stated in words, above one table drawn the same way in every
    * posture.
@@ -944,7 +945,7 @@ static void render_readout(const struct kasld_report *rep,
 
   /* Then where the kernel is, which is a different question from which kind of
    * system this is. */
-  print_base_verdict(st);
+  print_base_verdict(rep, st);
 
   /* Regular KASLR path: the Layout table, the coupling note, then the leaks.
    * Every quantity the architecture randomizes gets a row whether or not the
@@ -1115,7 +1116,7 @@ void render_text(const struct kasld_report *rep,
 
   /* Verbose has its own static-posture blocks below and never reaches
    * render_readout(), so it builds the rows they read. */
-  layout_build();
+  layout_build(rep);
 
   if (rep->posture == RPOSTURE_UNSUPPORTED) {
     printf("%s** KASLR is not supported on this architecture **%s\n\n",
