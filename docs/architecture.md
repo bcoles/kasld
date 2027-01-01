@@ -629,7 +629,8 @@ Key rules for cross-region derivation:
   may emit constraints.
 - **`page_offset_from_landmark`** / **`page_offset_from_config`** — pin
   `Q_PAGE_OFFSET` from a `pageoffset` landmark or `CONFIG_PAGE_OFFSET`; this is
-  how a runtime vmsplit propagates on coupled architectures.
+  how a runtime vmsplit propagates on coupled architectures. On s390 the config
+  pins it to 0 where `CONFIG_RANDOMIZE_IDENTITY_BASE` is not set.
 - **`directmap_kaslr_disabled_pin`** (x86_64) — when `CONFIG_KASAN=y`
   (`SF_KASAN_ENABLED`), KASLR is off (`SF_VIRT_KASLR_DISABLED`) or the flag that
   `kaslr_enabled()` reads is clear (`SF_KASLR_FLAG_CLEAR`) the direct-map
@@ -679,9 +680,10 @@ would have been derivable on a coupled system.
 
 s390 before v6.10 is an exception: the kernel runs at the physical address it was
 loaded at, so its two bases are the same number. `s390_identity_coupling` carries
-the bounds on each over to the other. It needs the evidence to show that layout
-first: a kernel config without `CONFIG_KERNEL_IMAGE_BASE`, or a virtual base known
-to be below 512 GiB, where newer kernels never place it.
+the bounds on each over to the other, and pins the direct-map base to 0. It needs
+the evidence to show that layout first: a kernel config without
+`CONFIG_KERNEL_IMAGE_BASE`, or a virtual base known to be below 512 GiB, where
+newer kernels never place it.
 
 On arm64 and s390 the two bases also share their low bits (modulo 2 MiB and
 1 MiB), which lets the kernel map the image with large blocks. arm32 shares them

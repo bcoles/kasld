@@ -50,6 +50,8 @@
 // https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/arch/s390/include/asm/page.h
 // #define PAGE_OFFSET __identity_base
 #define PAGE_OFFSET 0ul
+// "# CONFIG_RANDOMIZE_IDENTITY_BASE is not set" fixes __identity_base at 0.
+#define PAGE_OFFSET_FROM_CONFIG 1
 
 // Continuous: __identity_base shifts at boot, so only the window is known.
 // Admissible kernel address-space widths. s390x sets the ASCE limit to exactly

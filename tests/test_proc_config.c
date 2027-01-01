@@ -103,6 +103,69 @@ static void test_riscv64_without_page_offset_option(void) {
   }
 }
 
+/* An arm64 config that names the 52-bit option is from a kernel with the newer
+ * layout, whichever width was chosen. The older option of a like name is not
+ * it.
+ */
+static void test_arm64_names_52_bit_option(void) {
+  static const struct {
+    const char *config;
+    int names;
+  } c[] = {
+      {"CONFIG_ARM64_VA_BITS_52=y\nCONFIG_ARM64_VA_BITS=52\n", 1},
+      {"CONFIG_ARM64_VA_BITS_48=y\n# CONFIG_ARM64_VA_BITS_52 is not set\n", 1},
+      {"CONFIG_ARM64_VA_BITS_48=y\nCONFIG_ARM64_VA_BITS=48\n", 0},
+      {"CONFIG_ARM64_USER_VA_BITS_52=y\nCONFIG_ARM64_VA_BITS=48\n", 0},
+      {"# CONFIG_ARM64_USER_VA_BITS_52 is not set\n", 0},
+  };
+  for (size_t i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+    state_capture(c[i].config);
+    TH_CHECK(strstr(cap, "kasan_enabled") != NULL);
+    TH_CHECK((strstr(cap, "config_names_va_bits_52 conf=parsed value=0x1") !=
+              NULL) == c[i].names);
+  }
+}
+
+/* An s390 config that turns the option off keeps the identity mapping at 0. One
+ * without the option says nothing: v6.10 had none and moved the mapping. */
+static void test_s390_identity_mapping_base(void) {
+#define S390_HEAD "CONFIG_S390=y\nCONFIG_RANDOMIZE_BASE=y\n"
+#define S390_TAIL "CONFIG_KERNEL_IMAGE_BASE=0x3FFE0000000\nCONFIG_CCW=y\n"
+  state_capture(S390_HEAD
+                "# CONFIG_RANDOMIZE_IDENTITY_BASE is not set\n" S390_TAIL);
+  TH_CHECK(strstr(cap, "virt_config_page_offset conf=parsed value=0x0\n") !=
+           NULL);
+
+  state_capture(S390_HEAD "CONFIG_RANDOMIZE_IDENTITY_BASE=y\n" S390_TAIL);
+  TH_CHECK(strstr(cap, "virt_kernel_image_base") != NULL);
+  TH_CHECK(strstr(cap, "virt_config_page_offset") == NULL);
+
+  state_capture(S390_HEAD S390_TAIL);
+  TH_CHECK(strstr(cap, "virt_kernel_image_base") != NULL);
+  TH_CHECK(strstr(cap, "virt_config_page_offset") == NULL);
+}
+
+/* An s390 config without the image-base option is from a kernel that runs where
+ * it was loaded, but only where the file was read past the option's place. */
+static void test_s390_image_base_option(void) {
+  state_capture(S390_HEAD "CONFIG_KERNEL_IMAGE_BASE=0x100000\n"
+                          "CONFIG_CCW=y\n");
+  TH_CHECK(strstr(cap, "virt_kernel_image_base conf=parsed value=0x100000\n") !=
+           NULL);
+
+  state_capture(S390_HEAD "CONFIG_CCW=y\n");
+  TH_CHECK(strstr(cap, "virt_kernel_image_base conf=parsed value=0x0\n") !=
+           NULL);
+
+  /* Cut short, and another architecture. */
+  state_capture(S390_HEAD);
+  TH_CHECK(strstr(cap, "kasan_enabled") != NULL);
+  TH_CHECK(strstr(cap, "virt_kernel_image_base") == NULL);
+  state_capture("CONFIG_X86=y\nCONFIG_CCW=y\n");
+  TH_CHECK(strstr(cap, "kasan_enabled") != NULL);
+  TH_CHECK(strstr(cap, "virt_kernel_image_base") == NULL);
+}
+
 static void test_randomize_base_is_proven_both_ways(void) {
   state_capture("CONFIG_RANDOMIZE_BASE=y\n");
   TH_CHECK(strstr(cap, "kaslr_compiled_in conf=parsed") != NULL);
@@ -128,6 +191,9 @@ int main(void) {
   BEGIN_CATEGORY("the kernel's own config -> facts");
   RUN(test_states_what_bootconfig_facts_does);
   RUN(test_riscv64_without_page_offset_option);
+  RUN(test_arm64_names_52_bit_option);
+  RUN(test_s390_identity_mapping_base);
+  RUN(test_s390_image_base_option);
   RUN(test_randomize_base_is_proven_both_ways);
   return TEST_DONE();
 }

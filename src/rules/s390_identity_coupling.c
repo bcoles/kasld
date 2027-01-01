@@ -11,7 +11,8 @@
 //
 // and whatever bounds one base bounds the other. /proc/kallsyms gives the
 // physical base without /proc/iomem, and a physical leak gives the virtual
-// base, which otherwise keeps a window spanning both layouts.
+// base, which otherwise keeps a window spanning both layouts. The direct map
+// starts at 0 for the same reason.
 //
 // An uncoupled kernel places the two independently, sharing only the low 20
 // bits (s390_text_segment_mod, s390_phys_segment_mod), so the layout is
@@ -100,8 +101,20 @@ int rule_s390_identity_coupling(const struct evidence_set *ev,
   if (lic.conf == CONF_UNKNOWN)
     return 0;
 
-  /* An edge with no binding is the quantity's honest top and says nothing. */
   int n = 0;
+  if (n < out_max) {
+    struct constraint *c = &out[n++];
+    memset(c, 0, sizeof(*c));
+    c->q = Q_PAGE_OFFSET;
+    c->op = C_EQUALS;
+    c->value = 0;
+    c->conf = kasld_conf_min(lic.conf, CONF_DERIVED);
+    if (lic.id != 0)
+      c->derived_from[c->lineage_count++] = lic.id;
+    snprintf(c->origin, ORIGIN_LEN, "s390_identity_coupling");
+  }
+
+  /* An edge with no binding is the quantity's honest top and says nothing. */
   if (vt->hi_binding != 0 && vt->hi < pt->hi && n < out_max) {
     copy_edge(&out[n], C_UPPER_BOUND, vt->hi, vt->hi_conf, vt->hi_binding,
               &lic);

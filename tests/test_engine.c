@@ -4166,6 +4166,21 @@ static void test_arm64_va47_modern_floor(void) {
   evidence_add(&e.ev, &o);
   n = rule_arm64_va47_modern_floor(&e.ev, e.est, out, 4);
   TH_CHECK(n == 0);
+
+  /* Case 4: a config that names the 52-bit option proves the layout as well,
+   * and the floor is trusted no further than the config. */
+  static const enum kasld_confidence given[] = {CONF_PARSED, CONF_HEURISTIC};
+  static const enum kasld_confidence want[] = {CONF_INFERRED, CONF_HEURISTIC};
+  for (int i = 0; i < 2; i++) {
+    engine_init(&e);
+    e.est[Q_PAGE_OFFSET].kind = LK_INTERVAL;
+    po_set(&e.est[Q_PAGE_OFFSET], ambiguous_po, ambiguous_po);
+    o = mk_scalar(SF_CONFIG_NAMES_VA_BITS_52, 1ul, given[i]);
+    evidence_add(&e.ev, &o);
+    n = rule_arm64_va47_modern_floor(&e.ev, e.est, out, 4);
+    TH_CHECK(n == 1);
+    TH_CHECK(out[0].value == modern_floor && out[0].conf == want[i]);
+  }
 #else
   /* Inert off arm64. */
   struct engine e;
@@ -5062,6 +5077,8 @@ static void test_s390_identity_coupling_virt_to_phys(void) {
   /* Below a direct observation, so that one of the physical base wins. */
   TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].lo_conf == CONF_DERIVED);
   TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].hi_conf == CONF_DERIVED);
+  TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == 0);
+  TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == 0);
 #endif
 }
 
@@ -5083,8 +5100,10 @@ static void test_s390_identity_coupling_phys_to_virt(void) {
     if (with_config) {
       TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo == text);
       TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == text);
+      TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == 0);
     } else {
       TH_CHECK(identity_untouched(&e, Q_VIRT_IMAGE_BASE));
+      TH_CHECK(identity_untouched(&e, Q_PAGE_OFFSET));
     }
   }
 #endif
@@ -5105,6 +5124,7 @@ static void test_s390_identity_coupling_uncoupled_inert(void) {
     }
     identity_run(&e, CONF_INFERRED);
     TH_CHECK(identity_untouched(&e, Q_PHYS_IMAGE_BASE));
+    TH_CHECK(identity_untouched(&e, Q_PAGE_OFFSET));
   }
 #endif
 }
@@ -5141,6 +5161,7 @@ static void test_s390_identity_coupling_weak_licence(void) {
   TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi_conf == CONF_HEURISTIC);
   identity_run(&e, CONF_INFERRED);
   TH_CHECK(identity_untouched(&e, Q_VIRT_IMAGE_BASE));
+  TH_CHECK(identity_untouched(&e, Q_PAGE_OFFSET));
 #endif
 }
 
@@ -5190,7 +5211,9 @@ static void test_s390_identity_coupling_self_edge_sound(void) {
     int n = rule_s390_identity_coupling(&e.ev, e.est, out, 8);
     emitted += n;
     for (int i = 0; i < n; i++) {
-      if (out[i].op == C_UPPER_BOUND)
+      if (out[i].q == Q_PAGE_OFFSET)
+        TH_CHECK(out[i].op == C_EQUALS && out[i].value == 0);
+      else if (out[i].op == C_UPPER_BOUND)
         TH_CHECK(out[i].value >= text);
       else
         TH_CHECK(out[i].op == C_LOWER_BOUND && out[i].value <= text);
@@ -6899,6 +6922,43 @@ static void test_arm64_va_bits_user_width_52_off_64k_pins(void) {
   }
 }
 
+/* A config that names the kernel's own 52-bit option is from a kernel without
+ * the split one, so it settles a 52 at every page size. One that may belong to
+ * another kernel settles it in the likely window only, and so does a page size
+ * known no better. */
+static void test_arm64_va_bits_user_width_52_config_pins(void) {
+  const struct quantity_def *qd = &quantities[Q_VA_BITS];
+  const struct {
+    struct observation witness;
+    int guaranteed;
+  } c[] = {
+      {mk_scalar(SF_CONFIG_NAMES_VA_BITS_52, 1ul, CONF_PARSED), 1},
+      {mk_scalar(SF_CONFIG_NAMES_VA_BITS_52, 1ul, CONF_HEURISTIC), 0},
+      {mk_scalar(SF_PAGE_SIZE, 4096ul, CONF_HEURISTIC), 0},
+  };
+  const rule_fn rules[] = {rule_arm64_va_bits_from_user_width};
+  for (size_t i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+    struct engine e;
+    engine_init(&e);
+    struct observation o =
+        mk_scalar(SF_USER_VIRT_ADDR_BITS, TH_SPLIT_USER_WIDTH, CONF_INFERRED);
+    evidence_add(&e.ev, &o);
+    struct observation w = c[i].witness;
+    evidence_add(&e.ev, &w);
+
+    unsigned long v = 0;
+    engine_run_full_floored(&e, CONF_BRUTE, rules, 1, NULL, 0);
+    TH_CHECK(estimate_finset_value(qd, &e.est[Q_VA_BITS], &v));
+    TH_CHECK(v == TH_SPLIT_USER_WIDTH);
+
+    engine_run_full_floored(&e, CONF_INFERRED, rules, 1, NULL, 0);
+    TH_CHECK(
+        quantity_admits(Q_VA_BITS, &e.est[Q_VA_BITS], TH_SPLIT_USER_WIDTH));
+    TH_CHECK(quantity_admits(Q_VA_BITS, &e.est[Q_VA_BITS],
+                             TH_SPLIT_KERNEL_WIDTH) == !c[i].guaranteed);
+  }
+}
+
 /* An unobserved page size is NOT 64K by elimination. It leaves the split
  * admissible, which is the wide answer and the safe one. */
 static void test_arm64_va_bits_user_width_52_unknown_page_size_is_wide(void) {
@@ -6940,6 +7000,7 @@ static void test_arm64_va_bits_user_width_52_on_64k_leaves_pair(void) {
   TH_CHECK(1);
 }
 static void test_arm64_va_bits_user_width_52_off_64k_pins(void) { TH_CHECK(1); }
+static void test_arm64_va_bits_user_width_52_config_pins(void) { TH_CHECK(1); }
 static void test_arm64_va_bits_user_width_52_unknown_page_size_is_wide(void) {
   TH_CHECK(1);
 }
@@ -7522,6 +7583,38 @@ static void test_arm64_page_offset_from_va_bits(void) {
   TH_CHECK(n == 2);
   for (int i = 0; i < n; i++)
     TH_CHECK(out[i].value == po52 && out[i].conf == CONF_INFERRED);
+
+  /* A config that names the kernel's own 52-bit option settles the layout at
+   * every width, the 64K-page user-52 case included. */
+  for (int i = 0; i < quantities[Q_VA_BITS].n_candidates; i++) {
+    const unsigned long va = quantities[Q_VA_BITS].candidates[i];
+    engine_init(&e);
+    resolve_finset(&e.est[Q_VA_BITS], va);
+    struct observation named =
+        mk_scalar(SF_CONFIG_NAMES_VA_BITS_52, 1ul, CONF_PARSED);
+    evidence_add(&e.ev, &named);
+    n = rule_arm64_page_offset_from_va_bits(&e.ev, e.est, out, 4);
+    TH_CHECK(n == 2);
+    for (int k = 0; k < n; k++)
+      TH_CHECK(out[k].value == -(1ul << va) && out[k].conf == CONF_INFERRED);
+  }
+
+  /* SOUNDNESS: one that may belong to another kernel gives the likely base and
+   * leaves both in the guaranteed window. */
+  const rule_fn rules[] = {rule_arm64_va_bits_from_user_width,
+                           rule_arm64_page_offset_from_va_bits};
+  engine_init(&e);
+  struct observation width =
+      mk_scalar(SF_USER_VIRT_ADDR_BITS, 48ul, CONF_INFERRED);
+  struct observation weak =
+      mk_scalar(SF_CONFIG_NAMES_VA_BITS_52, 1ul, CONF_HEURISTIC);
+  evidence_add(&e.ev, &width);
+  evidence_add(&e.ev, &weak);
+  engine_run_full_floored(&e, CONF_BRUTE, rules, 2, NULL, 0);
+  TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == -(1ul << 48));
+  engine_run_full_floored(&e, CONF_INFERRED, rules, 2, NULL, 0);
+  TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == -(1ul << 48));
+  TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == -(1ul << 47));
 #else
   TH_CHECK(n == 0); /* inert off arm64 */
 #endif
@@ -8419,6 +8512,18 @@ static void test_page_offset_from_config(void) {
   TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == cfg);
   TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) ==
            cfg); /* pinned to the config value */
+
+  /* SOUNDNESS: a config that may belong to another kernel shapes the likely
+   * window only. */
+  engine_init(&e);
+  o = mk_scalar(SF_VIRT_CONFIG_PAGE_OFFSET, cfg, CONF_HEURISTIC);
+  evidence_add(&e.ev, &o);
+  engine_run_full_floored(&e, CONF_BRUTE, rules, 1, NULL, 0);
+  TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == cfg);
+  TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == cfg);
+  engine_run_full_floored(&e, CONF_INFERRED, rules, 1, NULL, 0);
+  TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == po_lo(&top));
+  TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == po_hi(&top));
 #else
   TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) ==
            po_lo(&top)); /* inert: honest window kept */
@@ -12703,6 +12808,7 @@ int main(void) {
   RUN(test_arm64_va_bits_user_width_below_split_pins);
   RUN(test_arm64_va_bits_user_width_52_on_64k_leaves_pair);
   RUN(test_arm64_va_bits_user_width_52_off_64k_pins);
+  RUN(test_arm64_va_bits_user_width_52_config_pins);
   RUN(test_arm64_va_bits_user_width_52_unknown_page_size_is_wide);
   RUN(test_arm64_va_bits_user_width_rejects_inadmissible);
   RUN(test_arm64_va_bits_from_vmalloc_preflip);

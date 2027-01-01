@@ -21,9 +21,12 @@
 //
 // So the sound floor gets both candidates, with the span between them carved
 // out; the modern value is named below the floor, where being wrong on an older
-// kernel costs a worse guess rather than an unsound window. A directmap or
-// vmemmap observation pins the base outright on either layout, and the meet
-// collapses this pair to that pin, so nothing is lost where a leak exists.
+// kernel costs a worse guess rather than an unsound window. The kernel config
+// can settle the layout: CONFIG_ARM64_VA_BITS_52 was added on top of the flip,
+// so a config that names it, set or not, leaves the modern value alone. A
+// directmap or vmemmap observation pins the base outright on either layout, and
+// the meet collapses this pair to that pin, so nothing is lost where a leak
+// exists.
 //
 // arm64_va_bits_from_directmap / arm64_va_bits_from_vmemmap already pin
 // virt_page_offset as a side effect of a DIRECTMAP or VMEMMAP leak. This rule
@@ -86,12 +89,16 @@ int rule_arm64_page_offset_from_va_bits(const struct evidence_set *ev,
    *
    * Hence the page size, observed, decides it. Unobserved is not 64K-by-
    * elimination: an unknown page size leaves both layouts admissible, which is
-   * the wide answer and the safe one. */
-  enum kasld_confidence ps_conf = CONF_UNKNOWN;
-  uint32_t ps_src = 0;
-  int one_layout = 0;
-  if (va_bits == 52ul) {
-    const unsigned long ps = kasld_page_size_observed(ev, &ps_conf, &ps_src);
+   * the wide answer and the safe one.
+   *
+   * At any width, a config that names the kernel's own 52-bit option proves the
+   * flipped layout. */
+  enum kasld_confidence one_conf = CONF_UNKNOWN;
+  uint32_t one_src = 0;
+  int one_layout = kasld_scalar_fact_value(ev, SF_CONFIG_NAMES_VA_BITS_52,
+                                           &one_conf, &one_src) != 0;
+  if (!one_layout && va_bits == 52ul) {
+    const unsigned long ps = kasld_page_size_observed(ev, &one_conf, &one_src);
     one_layout = (ps != 0 && ps != 64ul * 1024);
   }
 
@@ -114,14 +121,13 @@ int rule_arm64_page_offset_from_va_bits(const struct evidence_set *ev,
     c->op = C_UPPER_BOUND;
     c->value = one_layout ? po : po_old;
     /* This edge is what collapses the pair to a pin, and where it does so it
-     * rests on the page size as well as the width -- so it is no better than
-     * the weaker of the two. The lower edge below needs no such cap: po is the
-     * lowest base either layout admits, so it holds whatever the page size
-     * turns out to be. */
+     * rests on what proved the layout as well as the width -- so it is no
+     * better than the weaker of the two. The lower edge needs no such cap: po
+     * is the lowest base either layout admits. */
     c->conf =
-        one_layout ? kasld_conf_min(CONF_INFERRED, ps_conf) : CONF_INFERRED;
-    if (one_layout && ps_src) {
-      c->derived_from[0] = ps_src;
+        one_layout ? kasld_conf_min(CONF_INFERRED, one_conf) : CONF_INFERRED;
+    if (one_layout && one_src) {
+      c->derived_from[0] = one_src;
       c->lineage_count = 1;
     }
     snprintf(c->origin, ORIGIN_LEN, "arm64_page_offset_from_va_bits");

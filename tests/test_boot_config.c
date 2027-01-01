@@ -343,6 +343,34 @@ static void test_riscv64_without_page_offset_option(void) {
   TH_CHECK(strstr(cap, "conf=parsed") == NULL);
 }
 
+/* The same for the options that settle the direct map of an arm64 and an s390
+ * kernel. */
+static void test_options_that_settle_the_direct_map(void) {
+  static const struct {
+    const char *config, *parsed, *heuristic;
+  } c[] = {
+      {"CONFIG_ARM64=y\n# CONFIG_ARM64_VA_BITS_52 is not set\n",
+       "config_names_va_bits_52 conf=parsed value=0x1",
+       "config_names_va_bits_52 conf=heuristic value=0x1"},
+      {"CONFIG_S390=y\n# CONFIG_RANDOMIZE_IDENTITY_BASE is not set\n",
+       "virt_config_page_offset conf=parsed value=0x0",
+       "virt_config_page_offset conf=heuristic value=0x0"},
+  };
+  const char *keyed = "/boot/config-" STAGED_RELEASE;
+  for (size_t i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+    stage_identity();
+    write_file(keyed, c[i].config);
+    run_capture();
+    rm_file(keyed);
+    TH_CHECK(strstr(cap, c[i].parsed) != NULL);
+
+    write_file("/boot/config", c[i].config);
+    run_capture();
+    rm_file("/boot/config");
+    TH_CHECK(strstr(cap, c[i].heuristic) != NULL);
+  }
+}
+
 /* Whether the stub's record of this boot is read on the architecture built. */
 #if defined(__x86_64__) || defined(__i386__)
 #define READS_BOOT_RECORD 1
@@ -469,6 +497,7 @@ int main(void) {
   RUN(test_text_offset_from_the_debug_option);
   RUN(test_enabled_config_states_the_option);
   RUN(test_riscv64_without_page_offset_option);
+  RUN(test_options_that_settle_the_direct_map);
   RUN(test_contradicted_config_is_passed_over);
   RUN(test_config_behind_a_contradicted_one_is_read);
   RUN(test_opened_config_is_at_its_start);

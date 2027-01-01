@@ -1,6 +1,6 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Rule: pin virt_page_offset from CONFIG_PAGE_OFFSET on VMSPLIT arches.
+// Rule: pin virt_page_offset from the kernel config.
 //
 // On x86_32, arm32 and ppc32 the user/kernel split (CONFIG_PAGE_OFFSET /
 // VMSPLIT, or ppc32's free hex field) is a pure compile-time constant: the
@@ -9,6 +9,14 @@
 // pinning Q_PAGE_OFFSET to it is sound — unlike the compile-time DEFAULT, which
 // only guesses the common split.
 //
+// s390 has no such option. From v6.11 its config says whether the identity
+// mapping is moved at boot (CONFIG_RANDOMIZE_IDENTITY_BASE), and where it is
+// not the base is 0. The same fact carries that, so a base of 0 is a value here
+// and not an absence. v6.10 always moved the mapping and has no option to say
+// so; its config states nothing.
+//
+// https://elixir.bootlin.com/linux/v6.12/source/arch/s390/boot/startup.c#L341
+//
 // Gated on PAGE_OFFSET_FROM_CONFIG, NOT a raw arch check: the macro encodes the
 // soundness property "CONFIG_PAGE_OFFSET is authoritative here". It is
 // deliberately 0 on riscv64 (CONFIG_PAGE_OFFSET reflects the built SATP mode
@@ -16,11 +24,11 @@
 // SV48 if the CPU does not support 5-level paging) and arm64 (VA_BITS), where
 // only the runtime probe is sound.
 //
-// C_EQUALS at CONF_PARSED (a parsed, authoritative config value). The engine's
-// monotone meet drops it if it would fall outside the current window. Once
-// virt_page_offset pins, the coupled-arch cross-quantity ceilings
-// (highmem_32bit_- bound, virt_ceiling_from_memtotal, ...) fire on the next
-// pass.
+// C_EQUALS at the confidence of the fact: a config that may belong to another
+// kernel shapes the likely window only. The engine's monotone meet drops it if
+// it would fall outside the current window. Once virt_page_offset pins, the
+// coupled-arch cross-quantity ceilings (highmem_32bit_bound,
+// virt_ceiling_from_memtotal, ...) fire on the next pass.
 // ---
 // <bcoles@gmail.com>
 
@@ -36,18 +44,11 @@ int rule_page_offset_from_config(const struct evidence_set *ev,
   if (out_max < 1)
     return 0;
 
-  unsigned long po = 0;
-  uint32_t src = 0;
-  for (int i = 0; i < ev->n_obs; i++) {
-    const struct observation *o = &ev->obs[i];
-    if (o->valid && o->value_kind == OBS_SCALAR &&
-        o->scalar_fact == SF_VIRT_CONFIG_PAGE_OFFSET) {
-      po = o->scalar_value;
-      src = o->id;
-      break;
-    }
-  }
-  if (po == 0)
+  unsigned long po;
+  enum kasld_confidence conf;
+  uint32_t src;
+  if (!kasld_scalar_fact_present(ev, SF_VIRT_CONFIG_PAGE_OFFSET, &po, &conf,
+                                 &src))
     return 0;
 
   struct constraint *c = &out[0];
@@ -55,9 +56,9 @@ int rule_page_offset_from_config(const struct evidence_set *ev,
   c->q = Q_PAGE_OFFSET;
   c->op = C_EQUALS;
   c->value = po;
-  c->conf = CONF_PARSED;
+  c->conf = conf;
   c->derived_from[0] = src;
-  c->lineage_count = src ? 1 : 0;
+  c->lineage_count = 1;
   snprintf(c->origin, ORIGIN_LEN, "page_offset_from_config");
   return 1;
 #else

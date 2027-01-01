@@ -26,12 +26,16 @@
 // module region); emit that as a lower bound — it admits any real modern VA47
 // _text.
 //
-// WHY VMEMMAP ONLY. A text/image observation would also prove modern, but it is
-// redundant: when one exists the base is already bounded directly (an interior
-// sample gives base in [T-image_size, T]), and in the no-leak case where this
-// floor matters there is no text observation. VMALLOC's position relative to
-// the modern linear map is not established here, so it is not trusted. Only
-// VMEMMAP — provably high on modern, low on old — is used as the witness.
+// The kernel config proves it too, where it names CONFIG_ARM64_VA_BITS_52, set
+// or not: that option was added on top of the flip.
+//
+// WHY NO OTHER ADDRESS. A text/image observation would also prove modern, but
+// it is redundant: when one exists the base is already bounded directly (an
+// interior sample gives base in [T-image_size, T]), and in the no-leak case
+// where this floor matters there is no text observation. VMALLOC's position
+// relative to the modern linear map is not established here, so it is not
+// trusted. Of the regions, only VMEMMAP — provably high on modern, low on old —
+// is used.
 //
 // COMPOSITION. This rule only ADDS a lower bound (raised into the window by the
 // engine's meet). It does NOT touch arm64_text_base's "no floor for va==47"
@@ -40,18 +44,13 @@
 // witness's confidence, so a low-confidence (guessed) vmemmap shapes only the
 // likely window, never the guaranteed one.
 //
-// CURRENTLY DORMANT. The only source of a VIRT/VMEMMAP observation in the tree
+// The VMEMMAP half is dormant. The only source of that observation in the tree
 // is the dmesg "Virtual kernel memory layout" parser (components/
 // dmesg_mem_init_kernel_layout.c), and that block is no longer printed by
-// modern arm64 kernels (and requires unrestricted dmesg regardless). So no
-// current witness source fires on a modern arm64 target: this rule is correct
-// and inert today, and activates automatically if a vmemmap-leaking source is
-// ever added. It is retained because it is sound and cost-free when dormant,
-// and closes the VA47 gap the moment such a source exists.
+// modern arm64 kernels (and requires unrestricted dmesg regardless).
 //
 // arm64 only; inert elsewhere. Inert when PAGE_OFFSET is unresolved, resolves
-// to any value other than the VA47 collision, or no qualifying VMEMMAP witness
-// is present.
+// to any value other than the VA47 collision, or nothing proves the layout.
 // ---
 // <bcoles@gmail.com>
 
@@ -76,18 +75,21 @@ int rule_arm64_va47_modern_floor(const struct evidence_set *ev,
   if (po_pin != arm64_page_offset_for(47ul))
     return 0;
 
-  /* Witness: a VIRT/VMEMMAP observation strictly above the linear-map base.
-   * Impossible on any pre-v5.4 layout (everything but the linear map is below
-   * PAGE_OFFSET there), so it proves the modern layout. */
+  /* Witness: a config that names the 52-bit option, or a VIRT/VMEMMAP
+   * observation strictly above the linear-map base. The second is impossible on
+   * any pre-v5.4 layout (everything but the linear map is below PAGE_OFFSET
+   * there), so it proves the modern layout. */
   uint32_t witness_id = 0;
   enum kasld_confidence witness_conf = CONF_UNKNOWN;
+  kasld_scalar_fact_value(ev, SF_CONFIG_NAMES_VA_BITS_52, &witness_conf,
+                          &witness_id);
   for (int i = 0; i < ev->n_obs; i++) {
     const struct observation *o = &ev->obs[i];
     if (!o->valid || o->value_kind != OBS_ADDRESS ||
         o->type != KASLD_TYPE_VIRT || o->region != REGION_VMEMMAP)
       continue;
     unsigned long a = obs_anchor(o);
-    if (a > po_pin) {
+    if (a > po_pin && o->conf > witness_conf) {
       witness_id = o->id;
       witness_conf = o->conf;
       break;

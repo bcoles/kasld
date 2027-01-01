@@ -114,7 +114,9 @@ HEADERS=$ROOT/src/include/kasld
 #                                 (CONFIG_ARM64_USER_VA_BITS_52, which depends
 #                                 on ARM64_64K_PAGES). So the pin is at-floor
 #                                 only once an OBSERVED page size rules that
-#                                 configuration out; unobserved keeps the pair,
+#                                 configuration out, or a config that names the
+#                                 kernel's own 52-bit option rules the older
+#                                 layout out; unobserved keeps the pair,
 #                                 and the pre-flip partner of a measured 52 is
 #                                 the 48-bit base, never a 52-bit one
 #   arm64_text_base               carves ONE span, and only under a no-KASLR
@@ -212,7 +214,8 @@ HEADERS=$ROOT/src/include/kasld
 #                                 in every kernel; hash has several, so its mode
 #                                 and page size bound rather than pin. Book3E and
 #                                 unmodelled modes decline rather than guess
-#   page_offset_from_config       read: parsed CONFIG_PAGE_OFFSET
+#   page_offset_from_config       read: the base as the kernel config settles
+#                                 it, at the confidence of that config
 #   page_offset_from_landmark     read: the direct-map base as a component states
 #                                 it, at the component's own confidence, with no
 #                                 arithmetic in between. A window becomes its two
@@ -292,6 +295,10 @@ HEADERS=$ROOT/src/include/kasld
 #                                 total would emit nothing either: it pins only
 #                                 on a unique match. The widths are separated by
 #                                 terabytes, not by rounding
+#   s390_identity_coupling        gated on a proof that the kernel runs in the
+#                                 identity mapping, where the direct map starts
+#                                 at 0; only kernels before v6.10 do, and their
+#                                 PAGE_OFFSET is the constant 0
 #   s390_image_base_from_config   parsed CONFIG_KERNEL_IMAGE_BASE on KASLR-off
 #   s390_va_bits_from_config      reproduces the boot code's own choice of ASCE
 #                                 limit from parsed config facts. Derived, not
@@ -352,6 +359,7 @@ ram_map_phys_exclude
 randomize_memory_page_offset
 riscv64_non_efi_phys_base
 riscv64_text_base
+s390_identity_coupling
 s390_image_base_from_config
 s390_phys_segment_mod
 s390_va_bits_from_config

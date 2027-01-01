@@ -39,6 +39,10 @@
 // page size unobserved: unknown is not 64K-by-elimination, and treating it as
 // anything else would pin from a fact not in evidence.
 //
+// THE KERNEL CONFIG SEPARATES THEM TOO. The change that gave arm64 a 52-bit
+// kernel width removed the split option, so a config that names
+// CONFIG_ARM64_VA_BITS_52, set or not, is from a kernel without it.
+//
 // Where it stays ambiguous the rule states the bound that holds under either
 // kernel -- the width is at least 48 -- which on a finite set trims the
 // candidates below and leaves the pair. A later observation of a KERNEL address
@@ -48,11 +52,11 @@
 // selects, from the same Kconfig dependency and the same page-size accessor.
 //
 // Soundness: the constraint is emitted at the observation's own confidence,
-// which is where the probe put it. Nothing is capped and nothing is widened --
-// the pin case is as strong as it ever was, and the ambiguous case states a
-// weaker fact rather than a wrong one. A value the architecture does not admit
-// is dropped before any constraint is built, so a hostile or garbled reading
-// falls through to no constraint rather than to one the meet must discard.
+// which is where the probe put it, or at that of the page size or config that
+// settled a 52, where that is lower. The ambiguous case states a weaker fact
+// rather than a wrong one. A value the architecture does not admit is dropped
+// before any constraint is built, so a hostile or garbled reading falls through
+// to no constraint rather than to one the meet must discard.
 //
 // arm64 only; inert elsewhere. Other architectures publish the kernel width
 // directly, which is correct for them: where a userspace width determines the
@@ -116,13 +120,21 @@ int rule_arm64_va_bits_from_user_width(const struct evidence_set *ev,
     if (!admissible)
       continue;
 
-    /* A page size the architecture admits and that is not 64K rules the split
-     * arrangement out. Unobserved (0) leaves it in, which is the wide answer
-     * and the safe one. */
+    /* The split arrangement is ruled out by a config that names the kernel's
+     * own 52-bit option, or by a page size the architecture admits that is not
+     * 64K. Unobserved (0) leaves it in, which is the wide answer and the safe
+     * one. */
     int ambiguous = 0;
+    enum kasld_confidence conf = o->conf;
+    uint32_t src = 0;
     if (v == split_user_width) {
-      const unsigned long ps = kasld_page_size_observed(ev, NULL, NULL);
-      ambiguous = (ps == 0 || ps == 64ul * 1024);
+      enum kasld_confidence by = CONF_UNKNOWN;
+      if (!kasld_scalar_fact_value(ev, SF_CONFIG_NAMES_VA_BITS_52, &by, &src)) {
+        const unsigned long ps = kasld_page_size_observed(ev, &by, &src);
+        ambiguous = (ps == 0 || ps == 64ul * 1024);
+      }
+      if (!ambiguous)
+        conf = kasld_conf_min(conf, by);
     }
 
     struct constraint *c = &out[0];
@@ -135,9 +147,11 @@ int rule_arm64_va_bits_from_user_width(const struct evidence_set *ev,
       c->op = C_EQUALS;
       c->value = v;
     }
-    c->conf = o->conf;
+    c->conf = conf;
     c->derived_from[0] = o->id;
     c->lineage_count = 1;
+    if (!ambiguous && src)
+      c->derived_from[c->lineage_count++] = src;
     snprintf(c->origin, ORIGIN_LEN, "arm64_va_bits_from_user_width");
     return 1;
   }

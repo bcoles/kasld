@@ -1501,7 +1501,8 @@ static inline unsigned long kasld__pfn_to_phys(unsigned long pfn) {
 /* 1 iff CONFIG_PAGE_OFFSET is the AUTHORITATIVE runtime virt_page_offset on
  * this arch — i.e. virt_page_offset is a pure compile-time constant set by the
  * config/VMSPLIT and cannot be overridden at boot. True on x86_32/arm32/ppc32
- * (user/kernel split is fixed at build). NOT true on riscv64
+ * (user/kernel split is fixed at build), and on s390, whose config can say that
+ * the identity mapping starts at 0. NOT true on riscv64
  * (CONFIG_PAGE_OFFSET reflects the built SATP mode but the kernel may boot a
  * narrower mode) or arm64 (VA_BITS), so those must use the runtime probe, not
  * the config. Defaults to 0. */
@@ -2388,10 +2389,15 @@ enum kasld_scalar_fact {
   SF_VIRT_RANDOMIZE_MAX_OFFSET, /* CONFIG_RANDOMIZE_BASE_MAX_OFFSET
                               (MIPS/LoongArch)*/
   SF_VIRT_CONFIG_PAGE_OFFSET,   /* CONFIG_PAGE_OFFSET (VMSPLIT; authoritative
-                                   arches)*/
+                                   arches). On s390, 0 where the config keeps
+                                   the identity mapping at 0 */
   SF_CONFIG_NO_PAGE_OFFSET,     /* 1 where a whole riscv64 config does not name
                                    that option. Never 0: a config that names it,
                                    or is cut short, states nothing */
+  SF_CONFIG_NAMES_VA_BITS_52,   /* 1 where an arm64 config names
+                                   CONFIG_ARM64_VA_BITS_52, set or not. Never 0:
+                                   a kernel with 4K or 16K pages can postdate
+                                   the option and not offer it */
   SF_EFI_PRESENT,         /* 1 on an EFI boot, 0 on any other                 */
   SF_VIRT_KASLR_DISABLED, /* 1 if a detector observed VIRTUAL KASLR off       */
                           /* (nokaslr cmdline, !CONFIG_RANDOMIZE_BASE, riscv64*/
@@ -2613,6 +2619,7 @@ static const char *const kasld_scalar_fact_wire_table[SF__COUNT] = {
     [SF_VIRT_RANDOMIZE_MAX_OFFSET] = "virt_randomize_max_offset",
     [SF_VIRT_CONFIG_PAGE_OFFSET] = "virt_config_page_offset",
     [SF_CONFIG_NO_PAGE_OFFSET] = "config_no_page_offset",
+    [SF_CONFIG_NAMES_VA_BITS_52] = "config_names_va_bits_52",
     [SF_EFI_PRESENT] = "efi_present",
     [SF_VIRT_KASLR_DISABLED] = "virt_kaslr_disabled",
     [SF_PHYS_KASLR_DISABLED] = "phys_kaslr_disabled",

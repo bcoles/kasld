@@ -291,6 +291,20 @@ static void state_config(FILE *fp) {
     kasld_emit_scalar(SF_CONFIG_NO_PAGE_OFFSET, 1, CONF_PARSED);
   }
 
+  /* An arm64 kernel that offers 52-bit addresses, chosen or not, has its direct
+   * map at the bottom of the kernel's half. */
+  if (kconfig_bool(fp, "CONFIG_ARM64_VA_BITS_52") >= 0) {
+    kasld_info("arm64 config names CONFIG_ARM64_VA_BITS_52");
+    kasld_emit_scalar(SF_CONFIG_NAMES_VA_BITS_52, 1, CONF_PARSED);
+  }
+
+  /* An s390 kernel that could move its identity mapping and was not built to
+   * keeps it at 0. */
+  if (kconfig_bool(fp, "CONFIG_RANDOMIZE_IDENTITY_BASE") == 0) {
+    kasld_info("s390 identity mapping starts at 0");
+    kasld_emit_scalar(SF_VIRT_CONFIG_PAGE_OFFSET, 0, CONF_PARSED);
+  }
+
   emit_randomize_base(fp);
 
   /* CONFIG_KASAN=y forces the direct-map randomization off at runtime —
@@ -325,8 +339,8 @@ static void state_config(FILE *fp) {
    * pre-v6.10 identity-mapped layout (knob absent → kernel text in low RAM,
    * emitted as value 0). s390_image_base_from_config consumes this to recover a
    * tight image-base window without trusting version numbers. */
-  if (is_kconfig_set(fp, "CONFIG_S390")) {
-    unsigned long s390_image_base = get_kconfig_kernel_image_base(fp);
+  unsigned long s390_image_base;
+  if (kconfig_s390_image_base(fp, &s390_image_base)) {
     kasld_info("CONFIG_KERNEL_IMAGE_BASE: %#lx%s", s390_image_base,
                s390_image_base ? "" : " (absent: identity-mapped layout)");
     kasld_emit_scalar(SF_VIRT_KERNEL_IMAGE_BASE, s390_image_base, CONF_PARSED);

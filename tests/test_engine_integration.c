@@ -2025,6 +2025,38 @@ static void test_full_engine_arm64_va48_kaslr_window(void) {
 #endif
 }
 
+/* At every width, a config that names the kernel's own 52-bit option gives one
+ * direct-map base and the newer layout's image band, and no more than that:
+ * both ends of the band stay admitted. The 47-bit base is also what an older
+ * 48-bit kernel used, so there the floor comes from the config alone. */
+static void test_full_engine_arm64_config_names_52_bit_option(void) {
+#if defined(__aarch64__)
+  static const unsigned long widths[] = VA_BITS_CANDIDATES;
+  int nr = 0, nv = 0;
+  const rule_fn *rules = engine_rules(&nr);
+  const verdict_fn *vrules = engine_verdict_rules(&nv);
+  for (size_t i = 0; i < sizeof(widths) / sizeof(widths[0]); i++) {
+    const unsigned long va = widths[i], va_min = va < 48ul ? va : 48ul;
+    struct engine e;
+    engine_init(&e);
+    add_scalar(&e, SF_EFI_PRESENT, 0x0);
+    add_scalar(&e, SF_USER_VIRT_ADDR_BITS, va);
+    add_scalar(&e, SF_CONFIG_NAMES_VA_BITS_52, 1ul);
+    engine_run_full_floored(&e, CONF_INFERRED, rules, nr, vrules, nv);
+
+    TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == -(1ul << va));
+    TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == -(1ul << va));
+    /* The image starts 128 MiB to 2 GiB above the end of the linear map, and
+     * the slide adds up to 3/8 of half the address space. */
+    const unsigned long end = -(1ul << (va_min - 1));
+    const struct estimate *vt = &e.est[Q_VIRT_IMAGE_BASE];
+    TH_CHECK(vt->lo == end + 0x8000000ul);
+    TH_CHECK(vt->hi >= end + 0x80000000ul + (1ul << (va_min - 3)) +
+                           (1ul << (va_min - 2)));
+  }
+#endif
+}
+
 /* A sub-48 (39-bit) KASLR-on kernel resolves to its own text band — floor at
  * the smallest-region KIMAGE_VADDR(39) (_PAGE_END(39)+128M), ceiling at the
  * largest-region base plus the max KASLR offset — narrower than and disjoint
@@ -3173,6 +3205,14 @@ static void test_full_engine_property_s390(void) {
     if (prop_coin(&r))
       add_scalar(&e, SF_VIRT_KERNEL_IMAGE_BASE, identity ? 0 : 0x3ffe0000000ul);
 
+    /* The direct map: at 0 on the identity-mapped kernel, and on the other one
+     * either kept there, which its config can say, or moved by whole 2 GiB. */
+    unsigned long po = 0;
+    if (!identity && prop_coin(&r))
+      po = (1ul + prop_rand(&r) % 1024ul) * 0x80000000ul;
+    else if (!identity && prop_coin(&r))
+      add_scalar(&e, SF_VIRT_CONFIG_PAGE_OFFSET, 0);
+
     unsigned long mbase;
     if (identity) {
       /* The region is the last 2 GiB below the 3-level or 4-level limit. */
@@ -3195,6 +3235,7 @@ static void test_full_engine_property_s390(void) {
         {Q_VIRT_IMAGE_BASE, virt},
         {Q_PHYS_IMAGE_BASE, phys},
         {Q_MODULE_BASE, mbase},
+        {Q_PAGE_OFFSET, po},
     };
     prop_check_containment(&e, rules, nr, vrules, nv, chk,
                            (int)(sizeof(chk) / sizeof(chk[0])), "s390", seed);
@@ -5019,6 +5060,7 @@ int main(void) {
   RUN(test_full_engine_arm64_va39_no_kaslr);
   RUN(test_full_engine_arm64_va48_no_kaslr);
   RUN(test_full_engine_arm64_va48_kaslr_window);
+  RUN(test_full_engine_arm64_config_names_52_bit_option);
   RUN(test_full_engine_arm64_va39_kaslr_window);
   RUN(test_full_engine_arm64_old_layout_sound);
   RUN(test_full_engine_arm64_pre_v46_layout_sound);

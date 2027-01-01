@@ -41,6 +41,23 @@ __attribute__((unused)) static int is_kconfig_set(FILE *fp,
   return 0;
 }
 
+/* What a config says of a yes/no option: 1 for "=y", 0 for "is not set", and -1
+ * where neither line is in it. */
+__attribute__((unused)) static int kconfig_bool(FILE *fp, const char *option) {
+  const size_t len = strlen(option);
+  char buf[BUFSIZ];
+
+  rewind(fp);
+  while (fgets(buf, sizeof(buf), fp) != NULL) {
+    if (strncmp(buf, option, len) == 0 && strncmp(buf + len, "=y", 2) == 0)
+      return 1;
+    if (strncmp(buf, "# ", 2) == 0 && strncmp(buf + 2, option, len) == 0 &&
+        strncmp(buf + 2 + len, " is not set", 11) == 0)
+      return 0;
+  }
+  return -1;
+}
+
 /* Value of a "CONFIG_<KEY>=<number>" option (strtoul base 0, so decimal or
  * 0x-hex), or 0 if the option is absent or malformed. `key` must include the
  * trailing '=' (e.g. "CONFIG_PAGE_OFFSET="). */
@@ -144,24 +161,35 @@ get_kconfig_physical_align(FILE *fp) {
   return 0;
 }
 
-/* Search for CONFIG_KERNEL_IMAGE_BASE=0x... in the kernel config — the s390
- * image-base relocation floor (introduced ~v6.10 with the high separate kernel
- * mapping). Its PRESENCE distinguishes the modern high-kernel layout from the
- * pre-v6.10 identity-mapped layout (where kernel text sits in low RAM). s390
- * only. Returns the value, or 0 if not found. */
-static unsigned long __attribute__((unused))
-get_kconfig_kernel_image_base(FILE *fp) {
-  const char *key = "CONFIG_KERNEL_IMAGE_BASE=";
-  size_t keylen = strlen(key);
+/* CONFIG_KERNEL_IMAGE_BASE on s390, as far as a kernel config settles it.
+ * Returns 1 and writes the address, or 0 where the config does not say.
+ *
+ * The option came in v6.10 with the separate kernel mapping, and a kernel
+ * without it runs in the identity mapping, at the address it was loaded at. For
+ * that one the address written is 0 -- if the file is whole. CONFIG_CCW is set
+ * in every s390 kernel and comes after the option, so its line shows the file
+ * was read past the place. */
+static int __attribute__((unused))
+kconfig_s390_image_base(FILE *fp, unsigned long *base) {
+  static const char key[] = "CONFIG_KERNEL_IMAGE_BASE=";
+  static const char later[] = "CONFIG_CCW=y";
   char buf[BUFSIZ];
+  int past = 0;
+
+  *base = 0;
+  if (!is_kconfig_set(fp, "CONFIG_S390"))
+    return 0;
 
   rewind(fp);
-
   while (fgets(buf, sizeof(buf), fp) != NULL) {
-    if (strncmp(buf, key, keylen) == 0)
-      return strtoul(buf + keylen, NULL, 0);
+    if (strncmp(buf, key, sizeof(key) - 1) == 0) {
+      *base = strtoul(buf + sizeof(key) - 1, NULL, 0);
+      return 1;
+    }
+    if (strncmp(buf, later, sizeof(later) - 1) == 0)
+      past = 1;
   }
-  return 0;
+  return past;
 }
 
 /* The virtual address a kernel config says the image was linked at, or 0 where
@@ -306,17 +334,7 @@ static int __attribute__((unused)) kconfig_riscv64_no_page_offset(FILE *fp) {
  * caller treats a non-zero return (1 or -1) as "not off" and asserts disabled
  * only on 0. */
 __attribute__((unused)) static int kconfig_has_kaslr(FILE *fp) {
-  static const char yes[] = "CONFIG_RANDOMIZE_BASE=y";
-  static const char no[] = "# CONFIG_RANDOMIZE_BASE is not set";
-  char buf[BUFSIZ];
-  rewind(fp);
-  while (fgets(buf, sizeof(buf), fp) != NULL) {
-    if (strncmp(buf, yes, sizeof(yes) - 1) == 0)
-      return 1;
-    if (strncmp(buf, no, sizeof(no) - 1) == 0)
-      return 0;
-  }
-  return -1;
+  return kconfig_bool(fp, "CONFIG_RANDOMIZE_BASE");
 }
 
 #endif /* KASLD_KCONFIG_H */
