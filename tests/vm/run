@@ -28,7 +28,7 @@
 #                                #       dmesg-open | bpf-open |
 #                                #       tracefs-open | hardened |
 #                                #       nokaslr | no5lvl | no4lvl | la57 |
-#                                #       uefi
+#                                #       uefi | bigmem
 #   tests/vm/run all <mode>      # every arch in a given mode
 #   tests/vm/run table           # render the results matrix (markdown) from the
 #                                # boot LEDGER, followed by the speculative-
@@ -88,6 +88,12 @@
 #               kernel itself. For x86_64, i686, aarch64, armv7 and riscv64;
 #               loongarch64 boots through UEFI in every mode, and the rest have
 #               no UEFI kernel. Skipped where no firmware is found.
+#   bigmem      changes QEMU too: gives the guest 8 GiB of memory, or 6 GiB on
+#               riscv32, where every other mode gives it 1 GiB at most. RAM then
+#               continues above 4 GiB, on x86_64 past a hole, and physical KASLR
+#               can place the image there; a 32-bit kernel is handed more than it
+#               can address. For every architecture but MIPS, whose board takes
+#               2 GiB at most.
 #
 # `no5lvl` and `no4lvl` are kernel parameters, not init tokens: the paging mode
 # is chosen at boot, so it needs no separate cell the way a VMSPLIT does. Every
@@ -103,8 +109,9 @@
 #                   QEMU gives it: edk2-<arch>-code.fd and its -vars.fd
 #   TIMEOUT         per-boot timeout seconds (default: 600)
 #   JOBS            cells booted at once for `all` (default: online CPUs minus
-#                   one, capped at 4; 1 is a sequential sweep). One named cell is
-#                   always sequential, so its output is not buffered.
+#                   one, capped at 4, or at 2 in `bigmem`; 1 is a sequential
+#                   sweep). One named cell is always sequential, so its output is
+#                   not buffered.
 #   VM_MAP          1 = also run the human-readable `--map` pass on every
 #                   profile, 0 = on none. Default: only on `default`, which
 #                   exercises the layout renderer once per cell.
@@ -1369,8 +1376,14 @@ EOF
   aarch=$(trim "$aarch"); flavor=$(trim "$flavor"); prefix=$(trim "$prefix")
   qsuf=$(trim "$qsuf"); machine=$(trim "$machine"); console=$(trim "$console")
 
-  # Guest RAM. Default 1 GiB; the qemu malta board (mips) caps at 256 MiB.
+  # Guest RAM. Default 1 GiB; the mips cells keep to the 256 MiB the malta board
+  # maps below its I/O hole.
   mem=1024; case "$name" in mips | mipsel | mips64 | mips64el) mem=256 ;; ppc32*) mem=512 ;; esac
+  # Not 8 GiB on riscv32: older kernels keep only the low 32 bits of the size,
+  # so a multiple of 4 GiB reads as no memory and the boot stops in silence.
+  if [ "$mode" = bigmem ]; then
+    case "$name" in riscv32*) mem=6144 ;; *) mem=8192 ;; esac
+  fi
 
   echo "=================== $name ($mode) ==================="
   tc=$(resolve_target "$prefix")
@@ -1549,6 +1562,11 @@ EOF
       # RISC-V machines are described by a device tree, which this firmware passes
       # on only with ACPI off.
       [ "${name%%-*}" != riscv64 ] || bios="$bios -machine acpi=off"
+      ;;
+    bigmem)
+      case "${name%%-*}" in
+        mips*) echo "  SKIP  the board of ${name%%-*} takes 2 GiB at most"; return 3 ;;
+      esac
       ;;
     capture)     append="$append capture" ;;
     *) echo "  unknown mode: $mode"; return 2 ;;
@@ -2023,7 +2041,7 @@ EOF
     arch_disp=${a%%-*}
     variant=$(printf '%s' "$a" | cut -d- -f4-)
     for scen in default kptr-hidden perf-open dmesg-open bpf-open hardened tracefs-open nokaslr \
-      no5lvl no4lvl la57 uefi; do
+      no5lvl no4lvl la57 uefi bigmem; do
       line=$(printf '%s\n' "$agg" | awk -F'\t' -v c="$a" -v p="$scen" '$1==c && $2==p {print; exit}')
       [ -n "$line" ] || continue
       # Which scenarios earn a row. All of them are gate-checked above; this
@@ -2042,6 +2060,7 @@ EOF
       no4lvl) [ "$arch_disp" = riscv64 ] || continue ;;
       la57) [ "$arch_disp" = x86_64 ] || continue ;;
       uefi) case "$arch_disp" in x86_64 | i686 | aarch64 | armv7 | riscv64) ;; *) continue ;; esac ;;
+      bigmem) case "$arch_disp" in mips*) continue ;; esac ;;
       esac
       shown_boots="${shown_boots}$(printf '%s' "$line" | cut -f8)${nl}"
       rel=$(printf '%s' "$line" | cut -f3)
@@ -2473,7 +2492,7 @@ arches=$(echo "$TABLE" | awk -F'|' 'NF>1{gsub(/ /,"",$1); print $1}' |
 cmd_summary() {
   _sm=$(mktemp) || return 1
   cmd_table >"$_sm" || { rm -f "$_sm"; return 1; }
-  awk -F'|' -v scens="default kptr-hidden perf-open dmesg-open bpf-open hardened tracefs-open nokaslr no5lvl no4lvl la57 uefi" '
+  awk -F'|' -v scens="default kptr-hidden perf-open dmesg-open bpf-open hardened tracefs-open nokaslr no5lvl no4lvl la57 uefi bigmem" '
     BEGIN { n = split(scens, a, " "); for (i = 1; i <= n; i++) ok[a[i]] = 1
       print "| arch | release | source | KASLR | default (virt / phys) | perf-open (virt / phys) |"
       print "|------|---------|--------|-------|-----------------------|-------------------------|" }
@@ -2513,7 +2532,7 @@ matrix_rows() { # markdown-file -> key<TAB>virt<TAB>phys
   # overwrites the real rows under identical keys. The two headers differ --
   # this one names KASLR, that one names `guaranteed` -- so the opening is what
   # distinguishes them, not the rows.
-  awk -F'|' -v scens="default kptr-hidden perf-open dmesg-open bpf-open hardened tracefs-open nokaslr no5lvl no4lvl la57 uefi" '
+  awk -F'|' -v scens="default kptr-hidden perf-open dmesg-open bpf-open hardened tracefs-open nokaslr no5lvl no4lvl la57 uefi bigmem" '
     BEGIN { n = split(scens, a, " "); for (i = 1; i <= n; i++) ok[a[i]] = 1 }
     /^\| arch \| release \| source \| scenario \| KASLR \|/ { inmx = 1; next }
     /^Every cell was booted/ { inmx = 0 }
@@ -2579,7 +2598,7 @@ cmd_table_diff() { # published-document
 # append a command-line token only x86_64 and riscv64 parse, and `la57` changes
 # only the accelerator, so on any other cell they boot exactly as `default`
 # would and record it under a profile naming a configuration the guest never
-# had. `uefi` is narrowed to the architectures it applies to.
+# had. `uefi` and `bigmem` are narrowed to the architectures they apply to.
 #
 # SWEEP stamps both passes, so a pair deepened in pass 2 carries its pass-1
 # boots too and the matrix spans all of them.
@@ -2599,6 +2618,7 @@ cmd_sweep() {
   _rv=$(printf '%s\n' "$arches" | grep '^riscv64-' | tr '\n' ' ')
   _efi=$(printf '%s\n' "$arches" |
     grep -E '^(x86_64|i686|aarch64|armv7|riscv64)-' | tr '\n' ' ')
+  _big=$(printf '%s\n' "$arches" | grep -v '^mips' | tr '\n' ' ')
   echo "[*] sweep $_sw: pass 1 at $_probe boots, pass 2 at $_deep where boots disagree"
 
   for _m in default kptr-hidden perf-open dmesg-open bpf-open hardened \
@@ -2610,6 +2630,7 @@ cmd_sweep() {
     sweep_pass "$_rv" no4lvl "$_probe" "$_sw" || return 1
     sweep_pass "$_x86" la57 "$_probe" "$_sw" || return 1
     sweep_pass "$_efi" uefi "$_probe" "$_sw" || return 1
+    sweep_pass "$_big" bigmem "$_probe" "$_sw" || return 1
   fi
 
   # A pair whose boots disagree on either axis. Read from the ledger rather than
@@ -2626,7 +2647,7 @@ cmd_sweep() {
   [ "$_n" -gt 0 ] || return 0
 
   for _m in default kptr-hidden perf-open dmesg-open bpf-open hardened \
-    tracefs-open nokaslr no5lvl no4lvl la57 uefi; do
+    tracefs-open nokaslr no5lvl no4lvl la57 uefi bigmem; do
     _cells=$(printf '%s\n' "$_vary" | awk -F'\t' -v m="$_m" '$2 == m { printf "%s ", $1 }')
     sweep_pass "$_cells" "$_m" "$_deep" "$_sw" || return 1
   done
@@ -2678,7 +2699,8 @@ prepare_builds $list || exit 2
 # though the cross compiler were at fault.
 #
 # Capped rather than one per core: each guest holds up to 1 GiB, and a host that
-# has to swap loses more than the concurrency gains. One core is left for the
+# has to swap loses more than the concurrency gains. A `bigmem` guest can hold
+# half as much again, so fewer of them run together. One core is left for the
 # harness and the host. JOBS=1 restores a strictly sequential sweep, which is also
 # what a capture takes: it reconstructs a fixture under tests/fixtures, where two
 # cells can resolve to one destination.
@@ -2686,7 +2708,9 @@ JOBS=${JOBS:-}
 if [ -z "$JOBS" ]; then
   JOBS=$(( $(vm_cpus) - 1 ))
   [ "$JOBS" -ge 1 ] || JOBS=1
-  [ "$JOBS" -le 4 ] || JOBS=4
+  _cap=4
+  [ "$mode" != bigmem ] || _cap=2
+  [ "$JOBS" -le "$_cap" ] || JOBS=$_cap
 fi
 [ "$mode" = capture ] && JOBS=1
 # One named cell is someone watching one boot, where buffering its output until

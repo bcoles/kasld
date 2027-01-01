@@ -155,6 +155,7 @@ kernel the base comes from inference, not the symbol table.
 | `no4lvl`      | `no4lvl` on the cmdline (riscv64) | a third paging level from one image — a distinct `PAGE_OFFSET` |
 | `la57`        | `-cpu max` under `-accel tcg` (x86_64) | 5-level paging emulated where the host lacks `la57`; varies QEMU, not the cmdline — slow (TCG) |
 | `uefi`        | UEFI firmware (x86_64, i686, aarch64, armv7, riscv64) | the EFI stub placing the image, where every other mode has QEMU load the kernel; varies QEMU, not the cmdline |
+| `bigmem`      | 8 GiB of guest memory, 6 GiB on `riscv32` (every architecture but MIPS) | RAM above 4 GiB, where every other mode stops at 1 GiB; varies QEMU, not the cmdline |
 
 `no5lvl`/`no4lvl`/`la57` resolve a different `PAGE_OFFSET` from the *same* kernel
 image by changing the paging level, so one build exercises several linear-map
@@ -170,6 +171,16 @@ under the names QEMU gives it (`edk2-<arch>-code.fd` and its `-vars.fd`), looked
 for next to the qemu binary (`pc-bios/`), then in `/usr/share/qemu`, then where
 distributions put their own builds. `UEFI_DIR` names one directory to use
 instead.
+
+`bigmem` is the shape of most real machines: RAM continues above 4 GiB, and on
+`x86_64` it is in two pieces with the device windows between them. The physical
+base can then be above all of the low memory, and sources that each describe part
+of RAM no longer agree by accident. 32-bit kernels are handed more memory than
+they can address. `riscv32` gets 6 GiB, because its older kernels keep only the
+low 32 bits of the size and find no memory at all in exactly 8 GiB. The MIPS
+board takes 2 GiB at most, so those cells are skipped. The guest touches little
+of what it is given, but the host has to grant all of it: with Linux's default
+overcommit policy that takes 8 GiB of memory and swap together.
 
 ## Architectures
 
@@ -314,13 +325,14 @@ The mainline cells are built on request, never part of the default gap set.
   (`/usr/lib/riscv32-linux-gnu/opensbi/generic/fw_dynamic.bin`), or set via
   `RISCV32_BIOS`.
 - A sweep over `all` boots several cells at once — online CPUs minus one, capped
-  at four, since each guest holds up to 1 GiB. `JOBS` overrides it and `JOBS=1`
-  makes the sweep sequential; one named cell is always sequential so its progress
-  prints as it happens rather than after it finishes. Each cell is held by a lock
-  directory for the duration of its run, because two runs of one cell share its
-  boot log and staging directory and produce a verdict that reads as a guest
-  exporting no symbols rather than as a collision. A run killed outright leaves
-  the lock behind, and the message names the path to remove.
+  at four, since each guest holds up to 1 GiB, or at two in `bigmem`, where one
+  can hold half as much again. `JOBS` overrides it and `JOBS=1` makes the sweep
+  sequential; one named cell is always sequential so its progress prints as it
+  happens rather than after it finishes. Each cell is held by a lock directory
+  for the duration of its run, because two runs of one cell share its boot log
+  and staging directory and produce a verdict that reads as a guest exporting no
+  symbols rather than as a collision. A run killed outright leaves the lock
+  behind, and the message names the path to remove.
 - Each boot runs the analysis once, for the `-j` document every verdict and table
   is built from. The second, human-readable `--map` pass covers the layout
   renderer on an architecture the host is not, which is a property of the cell
