@@ -9,13 +9,17 @@
 // or 57 states the base, with the confidence of the width.
 //
 // An SV39 kernel can be of either kind, and which one decides where its text
-// can be (riscv64_text_base). Three things tell them apart, none of them a
+// can be (riscv64_text_base). Four things tell them apart, none of them a
 // version number:
 //
 //   CONFIG_PAGE_OFFSET. A value at or above RISCV_LEGACY_PAGE_OFFSET is the
 //     base itself. A lower one is the base of the widest paging mode, so the
 //     running base is at or above it and at or below
-//     RISCV_RUNTIME_PAGE_OFFSET_MAX. Kernels from v6.15 have no such option.
+//     RISCV_RUNTIME_PAGE_OFFSET_MAX.
+//
+//   A config without that option. It was removed in v6.15, after the SV39 base
+//     moved down to RISCV_SV39_PAGE_OFFSET_MIN in v6.11, and no mode has had a
+//     higher one since. With the mode known to be SV39 this is the base itself.
 //
 //   CONFIG_RANDOMIZE_BASE. The slide is applied to the image's own mapping in
 //     setup_vm(), in kernels that already choose the base at boot.
@@ -31,7 +35,8 @@
 //
 // ASSUMPTION: a kernel with riscv64 KASLR also chooses its base at boot. KASLR
 // came later than that change. A tree that carried KASLR back without it would
-// have its base cut off by the upper bound.
+// have its base cut off by the upper bound. So would one that dropped the
+// option and kept the SV39 base from before v6.11.
 //
 // arch/riscv/Kconfig; arch/riscv/include/asm/pgtable.h; arch/riscv/mm/init.c
 //
@@ -91,6 +96,11 @@ int rule_riscv64_page_offset_layout(const struct evidence_set *ev,
       n += state(&out[n], C_UPPER_BOUND, RISCV_RUNTIME_PAGE_OFFSET_MAX, conf,
                  src);
   }
+
+  if (kasld_scalar_fact_value(ev, SF_CONFIG_NO_PAGE_OFFSET, &conf, &src) &&
+      n < out_max)
+    n += state(&out[n], C_UPPER_BOUND, RISCV_SV39_PAGE_OFFSET_MIN,
+               kasld_conf_min(conf, CONF_INFERRED), src);
 
   if (kasld_scalar_fact_value(ev, SF_KASLR_COMPILED_IN, &conf, &src) &&
       n < out_max)

@@ -284,6 +284,13 @@ static void state_config(FILE *fp) {
     kasld_emit_scalar(SF_TEXT_OFFSET, text_offset, CONF_PARSED);
   }
 
+  /* A riscv64 kernel without CONFIG_PAGE_OFFSET has its direct map at one of
+   * the bases used since the option went. */
+  if (kconfig_riscv64_no_page_offset(fp)) {
+    kasld_info("riscv64 config without CONFIG_PAGE_OFFSET");
+    kasld_emit_scalar(SF_CONFIG_NO_PAGE_OFFSET, 1, CONF_PARSED);
+  }
+
   emit_randomize_base(fp);
 
   /* CONFIG_KASAN=y forces the direct-map randomization off at runtime —

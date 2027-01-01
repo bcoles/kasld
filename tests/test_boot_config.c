@@ -324,6 +324,25 @@ static void test_enabled_config_states_the_option(void) {
   TH_CHECK(strstr(cap, "conf=parsed") == NULL);
 }
 
+/* The same for a riscv64 config without CONFIG_PAGE_OFFSET. */
+static void test_riscv64_without_page_offset_option(void) {
+  static const char *config =
+      "CONFIG_64BIT=y\nCONFIG_RISCV=y\nCONFIG_MMU=y\n"
+      "CONFIG_PGTABLE_LEVELS=5\nCONFIG_RANDOMIZE_BASE=y\n";
+  const char *keyed = "/boot/config-" STAGED_RELEASE;
+  stage_identity();
+  write_file(keyed, config);
+  run_capture();
+  rm_file(keyed);
+  TH_CHECK(strstr(cap, "config_no_page_offset conf=parsed value=0x1") != NULL);
+
+  write_file("/boot/config", config);
+  run_capture();
+  rm_file("/boot/config");
+  TH_CHECK(strstr(cap, "config_no_page_offset conf=heuristic") != NULL);
+  TH_CHECK(strstr(cap, "conf=parsed") == NULL);
+}
+
 /* Whether the stub's record of this boot is read on the architecture built. */
 #if defined(__x86_64__) || defined(__i386__)
 #define READS_BOOT_RECORD 1
@@ -449,6 +468,7 @@ int main(void) {
   RUN(test_mips_link_address);
   RUN(test_text_offset_from_the_debug_option);
   RUN(test_enabled_config_states_the_option);
+  RUN(test_riscv64_without_page_offset_option);
   RUN(test_contradicted_config_is_passed_over);
   RUN(test_config_behind_a_contradicted_one_is_read);
   RUN(test_opened_config_is_at_its_start);

@@ -250,6 +250,35 @@ kconfig_arm64_text_offset(FILE *fp, unsigned long *offset) {
   return past;
 }
 
+/* Whether a config is from a riscv64 kernel that has no CONFIG_PAGE_OFFSET.
+ *
+ * Up to v6.14 the option had a value in every riscv config, so a whole file
+ * that does not name it is from a later kernel. It stood between CONFIG_MMU and
+ * CONFIG_PGTABLE_LEVELS, which every one of these configs names, so a file with
+ * both was read past the place. A kernel without an MMU has no direct map to
+ * place. */
+static int __attribute__((unused)) kconfig_riscv64_no_page_offset(FILE *fp) {
+  static const char mmu[] = "CONFIG_MMU=y";
+  static const char levels[] = "CONFIG_PGTABLE_LEVELS=";
+  char buf[BUFSIZ];
+  int seen_mmu = 0, past = 0;
+
+  if (!is_kconfig_set(fp, "CONFIG_RISCV") ||
+      !is_kconfig_set(fp, "CONFIG_64BIT"))
+    return 0;
+
+  rewind(fp);
+  while (fgets(buf, sizeof(buf), fp) != NULL) {
+    if (strstr(buf, "CONFIG_PAGE_OFFSET") != NULL)
+      return 0;
+    if (strncmp(buf, mmu, sizeof(mmu) - 1) == 0)
+      seen_mmu = 1;
+    else if (seen_mmu && strncmp(buf, levels, sizeof(levels) - 1) == 0)
+      past = 1;
+  }
+  return past;
+}
+
 /* Check if the kernel was compiled with KASLR support
  * (CONFIG_RANDOMIZE_BASE=y).
  *

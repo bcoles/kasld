@@ -12264,6 +12264,11 @@ __attribute__((unused)) static void test_riscv64_page_offset_layout(void) {
       /* A no-MMU kernel's physical address. */
       {SF_VIRT_CONFIG_PAGE_OFFSET, 0x80000000ul, CONF_PARSED, 0, C_EQUALS, 0,
        CONF_UNKNOWN},
+      /* The option went after SV39 moved down, and no mode is above that. */
+      {SF_CONFIG_NO_PAGE_OFFSET, 1ul, CONF_PARSED, 1, C_UPPER_BOUND,
+       0xffffffd600000000ul, CONF_INFERRED},
+      {SF_CONFIG_NO_PAGE_OFFSET, 1ul, CONF_HEURISTIC, 1, C_UPPER_BOUND,
+       0xffffffd600000000ul, CONF_HEURISTIC},
       /* The slide needs the layout that chooses its base at boot. */
       {SF_KASLR_COMPILED_IN, 1ul, CONF_PARSED, 1, C_UPPER_BOUND, top,
        CONF_INFERRED},

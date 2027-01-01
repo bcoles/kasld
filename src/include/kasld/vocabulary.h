@@ -2389,6 +2389,9 @@ enum kasld_scalar_fact {
                               (MIPS/LoongArch)*/
   SF_VIRT_CONFIG_PAGE_OFFSET,   /* CONFIG_PAGE_OFFSET (VMSPLIT; authoritative
                                    arches)*/
+  SF_CONFIG_NO_PAGE_OFFSET,     /* 1 where a whole riscv64 config does not name
+                                   that option. Never 0: a config that names it,
+                                   or is cut short, states nothing */
   SF_EFI_PRESENT,         /* 1 on an EFI boot, 0 on any other                 */
   SF_VIRT_KASLR_DISABLED, /* 1 if a detector observed VIRTUAL KASLR off       */
                           /* (nokaslr cmdline, !CONFIG_RANDOMIZE_BASE, riscv64*/
@@ -2609,6 +2612,7 @@ static const char *const kasld_scalar_fact_wire_table[SF__COUNT] = {
     [SF_PAGE_SIZE] = "page_size",
     [SF_VIRT_RANDOMIZE_MAX_OFFSET] = "virt_randomize_max_offset",
     [SF_VIRT_CONFIG_PAGE_OFFSET] = "virt_config_page_offset",
+    [SF_CONFIG_NO_PAGE_OFFSET] = "config_no_page_offset",
     [SF_EFI_PRESENT] = "efi_present",
     [SF_VIRT_KASLR_DISABLED] = "virt_kaslr_disabled",
     [SF_PHYS_KASLR_DISABLED] = "phys_kaslr_disabled",

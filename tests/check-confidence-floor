@@ -248,6 +248,8 @@ HEADERS=$ROOT/src/include/kasld
 #                                 as is, at the config's own confidence. The same
 #                                 value computed from VmallocTotal is capped below
 #                                 the sound floor: meminfo is container-fakeable.
+#                                 A config without the option gives a ceiling,
+#                                 no more trusted than inferred.
 #                                 For SV48 and SV57 the base follows from the
 #                                 resolved width: each has had one, and it is
 #                                 stated at the width's own confidence

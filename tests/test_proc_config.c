@@ -75,6 +75,34 @@ static void test_states_what_bootconfig_facts_does(void) {
   TH_CHECK(strstr(cap, "virt_randomize_max_offset") == NULL);
 }
 
+/* A riscv64 config that does not name CONFIG_PAGE_OFFSET is from a kernel
+ * without the option, but only where the file was read past the place it had.
+ */
+static void test_riscv64_without_page_offset_option(void) {
+#define RISCV_HEAD "CONFIG_64BIT=y\nCONFIG_RISCV=y\n"
+#define RISCV_TAIL "CONFIG_PGTABLE_LEVELS=5\nCONFIG_HZ=250\n"
+  state_capture(RISCV_HEAD "CONFIG_MMU=y\n" RISCV_TAIL);
+  TH_CHECK(strstr(cap, "config_no_page_offset conf=parsed value=0x1") != NULL);
+
+  static const char *const others[] = {
+      /* It has the option. */
+      RISCV_HEAD
+      "CONFIG_MMU=y\nCONFIG_PAGE_OFFSET=0xff60000000000000\n" RISCV_TAIL,
+      /* Cut short just before it. */
+      RISCV_HEAD "CONFIG_MMU=y\n",
+      /* No MMU, so no direct map. */
+      RISCV_HEAD "# CONFIG_MMU is not set\n" RISCV_TAIL,
+      /* 32-bit, and another architecture. */
+      "CONFIG_32BIT=y\nCONFIG_RISCV=y\nCONFIG_MMU=y\n" RISCV_TAIL,
+      "CONFIG_64BIT=y\nCONFIG_X86=y\nCONFIG_MMU=y\n" RISCV_TAIL,
+  };
+  for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++) {
+    state_capture(others[i]);
+    TH_CHECK(strstr(cap, "kasan_enabled") != NULL);
+    TH_CHECK(strstr(cap, "config_no_page_offset") == NULL);
+  }
+}
+
 static void test_randomize_base_is_proven_both_ways(void) {
   state_capture("CONFIG_RANDOMIZE_BASE=y\n");
   TH_CHECK(strstr(cap, "kaslr_compiled_in conf=parsed") != NULL);
@@ -99,6 +127,7 @@ int main(void) {
   TEST_SUITE("test_proc_config");
   BEGIN_CATEGORY("the kernel's own config -> facts");
   RUN(test_states_what_bootconfig_facts_does);
+  RUN(test_riscv64_without_page_offset_option);
   RUN(test_randomize_base_is_proven_both_ways);
   return TEST_DONE();
 }

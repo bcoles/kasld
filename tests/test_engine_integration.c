@@ -1811,6 +1811,8 @@ static void test_full_engine_riscv64_kernels_sound(void) {
         }
         if (config && k[i].config_po)
           add_scalar(&e, SF_VIRT_CONFIG_PAGE_OFFSET, k[i].config_po);
+        if (config && !k[i].config_po)
+          add_scalar(&e, SF_CONFIG_NO_PAGE_OFFSET, 1ul);
         if (config && k[i].kaslr)
           add_scalar(&e, SF_KASLR_COMPILED_IN, 1ul);
         if (meminfo)
@@ -1852,8 +1854,7 @@ static void test_full_engine_riscv64_kernels_sound(void) {
          * the newer ones run. meminfo, which a container can substitute, is
          * enough for the likely window only. */
         const int newer = k[i].po < (unsigned long)RISCV_LEGACY_PAGE_OFFSET;
-        const int known = (config && (k[i].config_po || k[i].kaslr)) ||
-                          (meminfo && likely) || k[i].line == 57 ||
+        const int known = config || (meminfo && likely) || k[i].line == 57 ||
                           (probe && k[i].bits != 39);
         const int po_exact = po_lo(po) == k[i].po && po_hi(po) == k[i].po;
         if (newer && off)
@@ -1861,8 +1862,12 @@ static void test_full_engine_riscv64_kernels_sound(void) {
         /* Otherwise the 1 GiB the slide covers, and not the linear map. */
         if (newer)
           TH_CHECK((vt->lo >= (unsigned long)KERNEL_LINK_ADDR) == known);
+        /* A newer SV39 kernel has one of two bases. Only a config without
+         * CONFIG_PAGE_OFFSET settles which. */
         if (!newer || k[i].bits != 39)
           TH_CHECK(po_exact == known);
+        else
+          TH_CHECK(po_exact == (config && !k[i].config_po));
       }
 #endif
 }

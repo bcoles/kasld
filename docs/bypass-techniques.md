@@ -303,7 +303,7 @@ enabled, the `PAGE_OFFSET` (vmsplit), and other layout-relevant settings.
 
 The following KASLD components read boot configuration:
 
-* [boot_config.c](../src/components/boot_config.c) — reads `/boot/config-*` for `CONFIG_RELOCATABLE`, `CONFIG_RANDOMIZE_BASE`, and `CONFIG_PAGE_OFFSET`
+* [boot_config.c](../src/components/boot_config.c) — reads `/boot/config-*` for `CONFIG_RELOCATABLE`, `CONFIG_RANDOMIZE_BASE`, and `CONFIG_PAGE_OFFSET`. A riscv64 config without `CONFIG_PAGE_OFFSET` bounds the direct-map base
 * [proc_config.c](../src/components/proc_config.c) — reads `/proc/config.gz` for the same configuration options
 * [proc_cmdline.c](../src/components/proc_cmdline.c) — reads `/proc/cmdline` to check for `nokaslr`
 * [cmdline_region.c](../src/components/cmdline_region.c) — the physical extent of the command line itself, from `boot_params` (x86): the boot-time placement code refuses to position the kernel image overlapping it, so the span is excluded as a physical base

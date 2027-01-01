@@ -40,7 +40,7 @@
 
 // PAGE_OFFSET is runtime-determined on v5.10+. Use the SV57 value
 // (PAGE_OFFSET_L5, broadest), matching the approach used for x86_64 5-level
-// paging. CONFIG_PAGE_OFFSET Kconfig entry removed in v6.17; the value is
+// paging. CONFIG_PAGE_OFFSET Kconfig entry removed in v6.15; the value is
 // now hardcoded as PAGE_OFFSET_L5 in arch/riscv/include/asm/page.h.
 // https://elixir.bootlin.com/linux/v6.12/source/arch/riscv/include/asm/page.h
 #define PAGE_OFFSET 0xff60000000000000ul
