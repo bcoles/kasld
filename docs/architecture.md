@@ -788,7 +788,7 @@ universally. The orchestrator reads
 `SF_VIRT_KASLR_DISABLED` to set the report's `kaslr.disabled` flag (driving the
 "kernel sits at default text base" banner). The
 engine's `virt_kaslr_disabled_pin` pins `Q_VIRT_IMAGE_BASE` on arches that set
-`KASLR_DISABLED_PINS_VIRT_TEXT` (x86_64, loongarch64), gated by a
+`KASLR_DISABLED_PINS_VIRT_TEXT` (x86_64, loongarch64, ppc64), gated by a
 window-containment soundness check. Which value it pins, and how far that pin
 reaches, depends on whether the base was read or assumed. With both
 `CONFIG_PHYSICAL_START` and `CONFIG_PHYSICAL_ALIGN` parsed, the base follows

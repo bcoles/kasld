@@ -4,9 +4,9 @@
 //
 // A component reads or measures the running kernel's virtual address width and
 // publishes it as SF_VIRT_ADDR_BITS -- on x86_64 and riscv64 from /proc/cpuinfo
-// and from an mmap boundary probe, on arm64 from TLB fault timing. This turns
-// that observation into a pin on Q_VA_BITS, which the page_offset and text-base
-// rules then read.
+// and from an mmap boundary probe, on arm64 from the kernel config and from TLB
+// fault timing. This turns that observation into a pin on Q_VA_BITS, which the
+// page_offset and text-base rules then read.
 //
 // The width is accepted only if it is one the architecture admits, per its
 // VA_BITS_CANDIDATES set. That is the same list the quantity's finite-set

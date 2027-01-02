@@ -170,8 +170,8 @@ int rule_s390_image_base_from_config(const struct evidence_set *ev,
   if (page_size == 0)
     page_size = (unsigned long)PAGE_SIZE_MIN;
   unsigned long ram_top = 0;
-  if (max_pfn > 0 && max_pfn < (~0ul / page_size)) {
-    ram_top = (max_pfn + 1ul) * page_size; /* last RAM byte < this */
+  if (max_pfn > 0 && max_pfn <= ~0ul / page_size) {
+    ram_top = max_pfn * page_size; /* last RAM byte < this */
   } else if (memtotal > 0) {
     /* MemTotal fallback: /proc/meminfo is container-fakeable (lxcfs reports the
      * cgroup limit, not host RAM), so a faked-small value would drop this

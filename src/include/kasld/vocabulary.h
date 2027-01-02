@@ -1521,12 +1521,12 @@ static inline unsigned long kasld__pfn_to_phys(unsigned long pfn) {
  *
  * MUST stay 0 (default) where pinning to a single compile-time default would be
  * wrong: arches whose bootloader can relocate the image even without KASLR
- * (CONFIG_RELOCATABLE in practice — x86_32, arm32, ppc, mips), and arches whose
- * no-KASLR base is layout-dependent and resolved by a bespoke rule instead
- * (riscv64: linear-map vs KERNEL_LINK_ADDR text — see rule_riscv64_text_base).
- * An arch that sets this explicitly, either way, states why beside the define:
- * raising it, or declining to raise it despite having a KASLR-off signal to act
- * on. */
+ * (CONFIG_RELOCATABLE in practice — x86_32, arm32, ppc32, mips), and arches
+ * whose no-KASLR base is layout-dependent and resolved by a bespoke rule
+ * instead (riscv64: linear-map vs KERNEL_LINK_ADDR text — see
+ * rule_riscv64_text_base). An arch that sets this explicitly, either way,
+ * states why beside the define: raising it, or declining to raise it despite
+ * having a KASLR-off signal to act on. */
 #ifndef KASLR_DISABLED_PINS_VIRT_TEXT
 #define KASLR_DISABLED_PINS_VIRT_TEXT 0
 #endif
@@ -2379,7 +2379,8 @@ enum kasld_scalar_fact {
   /* Pages of RAM below ZONE_DMA_END that the kernel has not handed to its page
    * allocator (/proc/zoneinfo, x86_64) */
   SF_PHYS_DMA_UNMANAGED_PAGES,
-  SF_PHYS_MAX_PFN,      /* highest spanned PFN (/proc/zoneinfo)             */
+  SF_PHYS_MAX_PFN,      /* one past the highest spanned PFN                 */
+                        /* (/proc/zoneinfo)                                 */
   SF_PHYS_MIN_PFN,      /* lowest spanned PFN, from the same file. Zero is  */
                         /* an ordinary answer: RAM starts there on many     */
                         /* machines, so test for the fact, not its value    */

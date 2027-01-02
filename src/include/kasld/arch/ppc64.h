@@ -139,6 +139,17 @@
 // PPC64 does not have mainline KASLR.
 #define KASLR_SUPPORTED 0
 
+// A 64-bit kernel copies itself down to physical 0 as it starts, wherever it
+// was loaded, unless __run_at_load is 1. kexec sets that for a crash kernel,
+// and CONFIG_RELOCATABLE_TEST builds it in. So the default below is where
+// nearly every kernel runs, and never more than likely.
+// arch/powerpc/kernel/head_64.S; arch/powerpc/kexec/file_load_64.c
+#define KASLR_DISABLED_PINS_VIRT_TEXT 1
+#define KASLD_ARCH_DEFAULT_TEXT_BASE_DEFINED 1
+static inline unsigned long arch_default_text_base(void) {
+  return KERNEL_VIRT_TEXT_DEFAULT;
+}
+
 // Residue 0, and no KASLR modelled here -- the base is the compile-time
 // default, so the residue is right by definition either way.
 #define IMAGE_BASE_RESIDUE_FIXED 1

@@ -47,7 +47,7 @@
 // term is added unconditionally rather than read from a fact.
 //
 // THE ONE TERM THAT IS AN ASSUMPTION, AND IT IS DELIBERATE. identity_size
-// comes from SF_PHYS_MAX_PFN, which is the highest ONLINE spanned frame from
+// comes from SF_PHYS_MAX_PFN, which is the end of the ONLINE spanned frames in
 // /proc/zoneinfo. The kernel's ident_map_size derives from max_physmem_end --
 // memory DETECTED, not memory online. A machine holding memory above the last
 // online zone therefore has a larger ident_map_size than this rule can see,
@@ -266,10 +266,10 @@ int rule_s390_va_bits_from_config(const struct evidence_set *ev,
       page_size = kasld_page_size_observed(ev, NULL, NULL);
       if (page_size == 0)
         page_size = (unsigned long)PAGE_SIZE_MIN;
-      if (max_pfn >= (~0ul / page_size) - 1ul)
+      if (max_pfn > ~0ul / page_size)
         return 0; /* implausible frame count; refuse rather than wrap */
 
-      ident = (max_pfn + 1ul) * page_size;
+      ident = max_pfn * page_size;
       mappable = ident > (unsigned long)S390_MAX_DCSS_ADDR
                      ? ident
                      : (unsigned long)S390_MAX_DCSS_ADDR;

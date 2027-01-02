@@ -147,6 +147,18 @@ int main(void) {
     kasld_emit_scalar(SF_TEXT_OFFSET, text_offset, cfg_conf);
   }
 
+  unsigned long page_size = kconfig_page_size(fp);
+  if (page_size) {
+    kasld_info("page size: %lu", page_size);
+    kasld_emit_scalar(SF_PAGE_SIZE, page_size, cfg_conf);
+  }
+
+  unsigned long arm64_va_bits = kconfig_arm64_va_bits(fp);
+  if (arm64_va_bits) {
+    kasld_info("CONFIG_ARM64_VA_BITS: %lu", arm64_va_bits);
+    kasld_emit_scalar(SF_VIRT_ADDR_BITS, arm64_va_bits, cfg_conf);
+  }
+
   /* A riscv64 kernel without CONFIG_PAGE_OFFSET has its direct map at one of
    * the bases used since the option went. */
   if (kconfig_riscv64_no_page_offset(fp)) {

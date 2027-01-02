@@ -43,9 +43,9 @@ int rule_dram_ceiling(const struct evidence_set *ev, const struct estimate *est,
     return 0; /* virt_page_offset not yet pinned */
 
   enum kasld_confidence kconf = CONF_UNKNOWN, tconf = CONF_UNKNOWN;
-  uint32_t ksrc = 0, tsrc = 0;
+  uint32_t ksrc = 0, tsrc[2] = {0, 0};
   unsigned long kernel_size = evidence_image_size_min(ev, &kconf, &ksrc);
-  const unsigned long dram_top = evidence_dram_top(ev, &tconf, &tsrc);
+  const unsigned long dram_top = kasld_ram_top(ev, &tconf, tsrc);
 
   if (kernel_size == 0 || kernel_size < KASLD_MIN_IMAGE_SIZE || dram_top == 0)
     return 0;
@@ -76,10 +76,9 @@ int rule_dram_ceiling(const struct evidence_set *ev, const struct estimate *est,
   c->conf = (kconf < tconf) ? kconf : tconf;
   c->derived_from[0] = ksrc;
   c->lineage_count = 1;
-  if (tsrc) {
-    c->derived_from[1] = tsrc;
-    c->lineage_count = 2;
-  }
+  for (int i = 0; i < 2; i++)
+    if (tsrc[i])
+      c->derived_from[c->lineage_count++] = tsrc[i];
   snprintf(c->origin, ORIGIN_LEN, "dram_ceiling");
   return 1;
 #endif

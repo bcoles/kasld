@@ -278,6 +278,33 @@ kconfig_arm64_text_offset(FILE *fp, unsigned long *offset) {
   return past;
 }
 
+/* The page size a kernel config names, in bytes, or 0 where it names none.
+ *
+ * Each size a kernel can be built with is an option of its own. arm64 and
+ * powerpc have their own spelling, and the others share one. */
+static unsigned long __attribute__((unused)) kconfig_page_size(FILE *fp) {
+  char buf[BUFSIZ];
+
+  rewind(fp);
+  while (fgets(buf, sizeof(buf), fp) != NULL) {
+    unsigned long kib = 0;
+    char set = 0;
+    if ((sscanf(buf, "CONFIG_PAGE_SIZE_%luKB=%c", &kib, &set) == 2 ||
+         sscanf(buf, "CONFIG_ARM64_%luK_PAGES=%c", &kib, &set) == 2 ||
+         sscanf(buf, "CONFIG_PPC_%luK_PAGES=%c", &kib, &set) == 2) &&
+        set == 'y')
+      return kib * 1024;
+  }
+  return 0;
+}
+
+/* The width of an arm64 kernel's own addresses, or 0 where its config does not
+ * settle it. A kernel built for 52 bits uses fewer on a CPU without them. */
+static unsigned long __attribute__((unused)) kconfig_arm64_va_bits(FILE *fp) {
+  const unsigned long bits = kconfig_get_ulong(fp, "CONFIG_ARM64_VA_BITS=");
+  return bits == 52 ? 0 : bits;
+}
+
 /* Whether a config is from a riscv64 kernel that has no CONFIG_PAGE_OFFSET.
  *
  * Up to v6.14 the option had a value in every riscv config, so a whole file

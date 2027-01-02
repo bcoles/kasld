@@ -233,7 +233,7 @@ prop_ram_end(struct prop_rng *r, unsigned long image_end, unsigned long page,
   return end;
 }
 
-/* Offer the top frame of RAM with the size of the pages it counts. Together
+/* Offer the frame RAM ends at with the size of the pages it counts. Together
  * they state the amount of RAM at the sound floor. MemTotal does not: a
  * container can fake it. */
 __attribute__((unused)) static void prop_top_frame(struct prop_rng *r,
@@ -242,7 +242,7 @@ __attribute__((unused)) static void prop_top_frame(struct prop_rng *r,
                                                    unsigned long page) {
   if (!prop_coin(r))
     return;
-  add_scalar(e, SF_PHYS_MAX_PFN, ram_end / page - 1ul);
+  add_scalar(e, SF_PHYS_MAX_PFN, ram_end / page);
   add_scalar(e, SF_PAGE_SIZE, page);
 }
 

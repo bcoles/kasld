@@ -42,8 +42,8 @@ int main(void) {
   /* PAGE SIZE. Not read directly, because the direct reader asks the running
    * process and so describes whoever is doing the analysis -- it is a live
    * probe and a staged tree correctly suppresses it. That leaves a replayed
-   * capture with no page size at all, on exactly the input the rules needing
-   * one exist to read.
+   * capture with no page size, unless its kernel config names one, on exactly
+   * the input the rules needing one exist to read.
    *
    * Two derivations, tried in order of how much a container can disturb them.
    *

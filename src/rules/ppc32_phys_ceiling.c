@@ -136,8 +136,8 @@ int rule_ppc32_phys_ceiling(const struct evidence_set *ev,
   unsigned long ram = 0;
   uint32_t src = 0;
   int from_max_pfn = 0;
-  if (page_size > 0 && max_pfn > 0 && max_pfn < (~0ul / page_size)) {
-    ram = (max_pfn + 1ul) * page_size;
+  if (page_size > 0 && max_pfn > 0 && max_pfn <= ~0ul / page_size) {
+    ram = max_pfn * page_size;
     src = pfn_src;
     from_max_pfn = 1;
   } else if (mem > 0) {

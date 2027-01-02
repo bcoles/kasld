@@ -96,7 +96,7 @@ HEADERS=$ROOT/src/include/kasld
 #                                 this rule exists to prevent. Observed, never
 #                                 computed or defaulted; an inadmissible width
 #                                 yields no constraint at all
-#   va_bits_from_scalar           read: the cpuinfo/probe width itself, filtered
+#   va_bits_from_scalar           read: the cpuinfo, probe or config width, filtered
 #                                 to the arch's own VA_BITS_CANDIDATES. The
 #                                 value is observed, never computed or
 #                                 defaulted, and a width the architecture does

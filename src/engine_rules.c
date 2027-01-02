@@ -111,6 +111,7 @@ static const rule_fn k_rules[] = {
     rule_arm64_va_bits_from_user_width,
     rule_arm64_text_residue_to_virt,
     rule_arm64_text_residue_to_phys,
+    rule_arm64_module_floor_from_va_bits,
 
     /* arm32-specific */
     rule_arm32_text_low_bits,

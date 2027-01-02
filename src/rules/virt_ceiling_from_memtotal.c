@@ -68,10 +68,10 @@ int rule_virt_ceiling_from_memtotal(const struct evidence_set *ev,
 
   const unsigned long min_image = evidence_image_size_min_or_floor(ev);
   unsigned long ceiling;
-  uint32_t src_a = 0, src_b = 0;
+  uint32_t src[2] = {0, 0};
   enum kasld_confidence cconf;
 
-  const unsigned long dram_top = evidence_dram_top(ev, &cconf, &src_a);
+  const unsigned long dram_top = kasld_ram_top(ev, &cconf, src);
   if (dram_top != 0) {
     /* Preferred: the spanned DRAM extent (host-true zoneinfo), mapped through
      * the resolved page_offset. Sound regardless of reserved regions inside
@@ -102,12 +102,12 @@ int rule_virt_ceiling_from_memtotal(const struct evidence_set *ev,
      * window only, never the guaranteed one. */
     enum kasld_confidence mconf = CONF_UNKNOWN, fconf = CONF_PARSED;
     const unsigned long memtotal =
-        kasld_scalar_fact_value(ev, SF_PHYS_MEMTOTAL, &mconf, &src_a);
+        kasld_scalar_fact_value(ev, SF_PHYS_MEMTOTAL, &mconf, &src[0]);
     const unsigned long span = kasld_image_ceiling_excl(memtotal, min_image);
     if (span == 0)
       return 0;
     unsigned long phys_floor;
-    if (!evidence_lowest_address_in_dram(ev, &phys_floor, &fconf, &src_b))
+    if (!evidence_lowest_address_in_dram(ev, &phys_floor, &fconf, &src[1]))
       phys_floor = PHYS_OFFSET;
     unsigned long phys_floor_offset =
         (phys_floor > PHYS_OFFSET) ? (phys_floor - PHYS_OFFSET) : 0;
@@ -137,10 +137,10 @@ int rule_virt_ceiling_from_memtotal(const struct evidence_set *ev,
   c->op = C_UPPER_BOUND;
   c->value = ceiling;
   c->conf = cconf;
-  c->derived_from[0] = src_a;
+  c->derived_from[0] = src[0];
   c->lineage_count = 1;
-  if (src_b) {
-    c->derived_from[1] = src_b;
+  if (src[1]) {
+    c->derived_from[1] = src[1];
     c->lineage_count = 2;
   }
   snprintf(c->origin, ORIGIN_LEN, "virt_ceiling_from_memtotal");

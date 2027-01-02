@@ -10,7 +10,8 @@
 //
 // where dram_top is the highest spanned-RAM physical address observed
 // from the system's memory map (REGION_RAM POS_TOP — emitted by
-// proc_zoneinfo from zone start_pfn + spanned, etc.).
+// proc_zoneinfo from zone start_pfn + spanned, etc.), or the end of the highest
+// zone where only the zones' page numbers and the page size are known.
 //
 // Fallback to MemTotal when no REGION_RAM extent is observed:
 //
@@ -56,10 +57,10 @@ int rule_phys_ceiling_from_memtotal(const struct evidence_set *ev,
 #else
   const unsigned long min_image = evidence_image_size_min_or_floor(ev);
   unsigned long ceiling;
-  uint32_t src_a = 0, src_b = 0;
+  uint32_t src[2] = {0, 0};
   enum kasld_confidence cconf;
 
-  const unsigned long dram_top = evidence_dram_top(ev, &cconf, &src_a);
+  const unsigned long dram_top = kasld_ram_top(ev, &cconf, src);
   if (dram_top != 0) {
     /* Preferred path: spanned DRAM extent. Sound regardless of reserved
      * regions inside DRAM (kernel can be placed anywhere up to dram_top
@@ -78,12 +79,12 @@ int rule_phys_ceiling_from_memtotal(const struct evidence_set *ev,
      * dram_top path above keeps observation confidence). */
     enum kasld_confidence mconf = CONF_UNKNOWN, fconf = CONF_PARSED;
     const unsigned long memtotal =
-        kasld_scalar_fact_value(ev, SF_PHYS_MEMTOTAL, &mconf, &src_a);
+        kasld_scalar_fact_value(ev, SF_PHYS_MEMTOTAL, &mconf, &src[0]);
     const unsigned long span = kasld_image_ceiling_excl(memtotal, min_image);
     if (span == 0)
       return 0;
     unsigned long phys_floor;
-    if (!evidence_lowest_address_in_dram(ev, &phys_floor, &fconf, &src_b)) {
+    if (!evidence_lowest_address_in_dram(ev, &phys_floor, &fconf, &src[1])) {
 #if LINEAR_MAP_ANCHOR == LM_ANCHOR_LOAD_ADDR
       return 0; /* no observed DRAM, and the board decides where it starts */
 #else
@@ -114,10 +115,10 @@ int rule_phys_ceiling_from_memtotal(const struct evidence_set *ev,
   c->op = C_UPPER_BOUND;
   c->value = ceiling;
   c->conf = cconf;
-  c->derived_from[0] = src_a;
+  c->derived_from[0] = src[0];
   c->lineage_count = 1;
-  if (src_b) {
-    c->derived_from[1] = src_b;
+  if (src[1]) {
+    c->derived_from[1] = src[1];
     c->lineage_count = 2;
   }
   snprintf(c->origin, ORIGIN_LEN, "phys_ceiling_from_memtotal");

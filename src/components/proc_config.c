@@ -49,7 +49,8 @@ KASLD_EXPLAIN(
     "whether KASLR is compiled in (CONFIG_RANDOMIZE_BASE) and to extract "
     "layout-constraining config values: the 32-bit user/kernel split "
     "(CONFIG_PAGE_OFFSET), CONFIG_PHYSICAL_START, CONFIG_PHYSICAL_ALIGN, "
-    "CONFIG_KASAN, kernel-text function ordering, and (on s390) "
+    "CONFIG_KASAN, the page size, the arm64 address width, kernel-text "
+    "function ordering, and (on s390) "
     "CONFIG_KERNEL_IMAGE_BASE.");
 
 KASLD_META("method:detection\n"
@@ -282,6 +283,18 @@ static void state_config(FILE *fp) {
   if (kconfig_arm64_text_offset(fp, &text_offset)) {
     kasld_info("arm64 TEXT_OFFSET: %#lx", text_offset);
     kasld_emit_scalar(SF_TEXT_OFFSET, text_offset, CONF_PARSED);
+  }
+
+  unsigned long page_size = kconfig_page_size(fp);
+  if (page_size) {
+    kasld_info("page size: %lu", page_size);
+    kasld_emit_scalar(SF_PAGE_SIZE, page_size, CONF_PARSED);
+  }
+
+  unsigned long arm64_va_bits = kconfig_arm64_va_bits(fp);
+  if (arm64_va_bits) {
+    kasld_info("CONFIG_ARM64_VA_BITS: %lu", arm64_va_bits);
+    kasld_emit_scalar(SF_VIRT_ADDR_BITS, arm64_va_bits, CONF_PARSED);
   }
 
   /* A riscv64 kernel without CONFIG_PAGE_OFFSET has its direct map at one of

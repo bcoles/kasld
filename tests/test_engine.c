@@ -1475,6 +1475,133 @@ static void test_phys_ceiling_dram_top_stays_guaranteed(void) {
 #endif
 }
 
+/* One observation of RAM up to and including `hi`, as proc_zoneinfo states it.
+ */
+static struct observation mk_ram_end(unsigned long hi) {
+  struct observation o;
+  memset(&o, 0, sizeof(o));
+  o.type = KASLD_TYPE_PHYS;
+  o.region = REGION_RAM;
+  o.hi = hi;
+  o.set_mask = HI_SET;
+  o.pos = POS_TOP;
+  o.conf = CONF_PARSED;
+  return o;
+}
+
+/* kasld_ram_top: a stated end of RAM is taken as it is. Without one the zones'
+ * end answers, if the page size is known to turn it into an address. */
+static void test_ram_top(void) {
+  const unsigned long ps = (unsigned long)PAGE_SIZE_MAX;
+  const unsigned long end_pfn = 0x2000ul;
+  const struct observation pfn =
+      mk_scalar(SF_PHYS_MAX_PFN, end_pfn, CONF_PARSED);
+  const struct {
+    struct observation obs[3];
+    int n;
+    unsigned long want;
+    enum kasld_confidence conf;
+    uint32_t src[2];
+  } c[] = {
+      {{pfn}, 1, 0, CONF_UNKNOWN, {0, 0}},
+      {{mk_scalar(SF_PAGE_SIZE, ps, CONF_PARSED)}, 1, 0, CONF_UNKNOWN, {0, 0}},
+      {{pfn, mk_scalar(SF_PAGE_SIZE, 3000ul, CONF_PARSED)},
+       2,
+       0,
+       CONF_UNKNOWN,
+       {0, 0}},
+      {{pfn, mk_scalar(SF_PAGE_SIZE, ps, CONF_PARSED)},
+       2,
+       end_pfn * ps - 1,
+       CONF_PARSED,
+       {1, 2}},
+      {{pfn, mk_scalar(SF_PAGE_SIZE, ps, CONF_HEURISTIC)},
+       2,
+       end_pfn * ps - 1,
+       CONF_HEURISTIC,
+       {1, 2}},
+      /* More RAM than the word can address. */
+      {{mk_scalar(SF_PHYS_MAX_PFN, ULONG_MAX / ps + 1, CONF_PARSED),
+        mk_scalar(SF_PAGE_SIZE, ps, CONF_PARSED)},
+       2,
+       ULONG_MAX,
+       CONF_PARSED,
+       {1, 2}},
+      /* A stated end wins, higher or lower. */
+      {{pfn, mk_scalar(SF_PAGE_SIZE, ps, CONF_PARSED), mk_ram_end(0xfffful)},
+       3,
+       0xfffful,
+       CONF_PARSED,
+       {3, 0}},
+  };
+  for (size_t i = 0; i < sizeof(c) / sizeof(c[0]); i++) {
+    static struct engine e;
+    enum kasld_confidence conf = CONF_UNKNOWN;
+    uint32_t src[2] = {9, 9};
+    engine_init(&e);
+    for (int k = 0; k < c[i].n; k++)
+      evidence_add(&e.ev, &c[i].obs[k]);
+    TH_CHECK(kasld_ram_top(&e.ev, &conf, src) == c[i].want);
+    TH_CHECK(conf == c[i].conf);
+    TH_CHECK(src[0] == c[i].src[0] && src[1] == c[i].src[1]);
+  }
+
+#if PAGE_SIZE_MIN != PAGE_SIZE_MAX
+  /* Two sizes: the better known one, and neither where they are as good. */
+  for (int tie = 0; tie < 2; tie++) {
+    static struct engine e;
+    enum kasld_confidence conf = CONF_UNKNOWN;
+    uint32_t src[2];
+    const struct observation small =
+        mk_scalar(SF_PAGE_SIZE, (unsigned long)PAGE_SIZE_MIN,
+                  tie ? CONF_PARSED : CONF_HEURISTIC);
+    const struct observation big = mk_scalar(SF_PAGE_SIZE, ps, CONF_PARSED);
+    engine_init(&e);
+    evidence_add(&e.ev, &pfn);
+    evidence_add(&e.ev, &small);
+    evidence_add(&e.ev, &big);
+    TH_CHECK(kasld_ram_top(&e.ev, &conf, src) == (tie ? 0 : end_pfn * ps - 1));
+  }
+#endif
+}
+
+/* The zones' end bounds the image as the same end stated outright does, and as
+ * firmly as the page size is known. */
+static void test_image_ceiling_from_the_zones(void) {
+  const rule_fn rules[] = {rule_page_offset_from_landmark,
+                           rule_phys_ceiling_from_memtotal,
+                           rule_virt_ceiling_from_memtotal};
+  const enum kasld_quantity q =
+      TEXT_TRACKS_DIRECTMAP ? Q_VIRT_IMAGE_BASE : Q_PHYS_IMAGE_BASE;
+  const unsigned long ps = (unsigned long)PAGE_SIZE_MAX;
+  const unsigned long end = (unsigned long)PHYS_OFFSET + 0x10000000ul;
+  struct estimate top;
+  quantities[q].init_top(&top);
+
+  enum { STATED, PROVEN_SIZE, LIKELY_SIZE, N };
+  unsigned long hi[N];
+  for (int i = 0; i < N; i++) {
+    static struct engine e;
+    engine_init(&e);
+    struct observation f[] = {
+        mk_obs(KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, po_admissible(0), LO_SET,
+               POS_BASE, CONF_PARSED),
+        mk_scalar(SF_PHYS_MAX_PFN, end / ps, CONF_PARSED),
+        mk_scalar(SF_PAGE_SIZE, ps,
+                  i == LIKELY_SIZE ? CONF_HEURISTIC : CONF_PARSED),
+    };
+    if (i == STATED)
+      f[1] = mk_ram_end(end - 1);
+    for (size_t k = 0; k < sizeof(f) / sizeof(f[0]); k++)
+      evidence_add(&e.ev, &f[k]);
+    engine_run_full_floored(&e, CONF_INFERRED, rules, 3, NULL, 0);
+    hi[i] = e.est[q].hi;
+  }
+  TH_CHECK(hi[PROVEN_SIZE] == hi[STATED]);
+  TH_CHECK(hi[PROVEN_SIZE] < top.hi);
+  TH_CHECK(hi[LIKELY_SIZE] == top.hi);
+}
+
 /* No DRAM observation: phys_floor falls back to PHYS_OFFSET and the ceiling
  * still resolves (proves the fallback path), except where the board alone
  * decides where RAM starts and the constant says nothing about it. */
@@ -4403,7 +4530,7 @@ static void test_struct_page_bytes_changes_the_answer(void) {
     struct observation facts[] = {
         mk_scalar(SF_VIRT_KERNEL_IMAGE_BASE, 0x3FFE0000000ul, CONF_PARSED),
         mk_scalar(SF_KASAN_ENABLED, 0ul, CONF_PARSED),
-        mk_scalar(SF_PHYS_MAX_PFN, (3400ul << 18) - 1, CONF_PARSED),
+        mk_scalar(SF_PHYS_MAX_PFN, 3400ul << 18, CONF_PARSED),
         mk_scalar(SF_PAGE_SIZE, 4096ul, CONF_PARSED),
         mk_scalar(SF_CMDLINE_VMALLOC, 0ul, CONF_PARSED),
         mk_scalar(SF_STRUCT_PAGE_BYTES, cases[i].stated, CONF_PARSED)};
@@ -4907,7 +5034,7 @@ static void test_s390_image_base_from_config_identity_ceiling(void) {
 
   const rule_fn rules[] = {rule_s390_image_base_from_config};
   engine_run(&e, rules, 1);
-  const unsigned long ram_top = (0x80000ul + 1ul) * 0x1000ul;
+  const unsigned long ram_top = 0x80000ul * 0x1000ul;
   /* The top is one past the last RAM byte and the image has to fit below it,
    * so the cap comes down by the image size; with none observed that is the
    * conservative floor. Admitting the top itself is what costs a whole bit on
@@ -8831,10 +8958,10 @@ static void test_image_link_base_from_vmalloc(void) {
 
 /* virt_kaslr_disabled_pin: SF_VIRT_KASLR_DISABLED + the arch's compile-time
  * default text base pins Q_VIRT_IMAGE_BASE on arches where
- * KASLR_DISABLED_PINS_VIRT_TEXT==1 (x86_64, loongarch64); inert elsewhere
- * (arm64/riscv64/s390 own their layout-dependent no-KASLR base in a bespoke
- * rule). The window-containment check guards against a computed default outside
- * the honest top. */
+ * KASLR_DISABLED_PINS_VIRT_TEXT==1 (x86_64, loongarch64, ppc64); inert
+ * elsewhere (arm64/riscv64/s390 own their layout-dependent no-KASLR base in a
+ * bespoke rule). The window-containment check guards against a computed default
+ * outside the honest top. */
 
 static void test_virt_kaslr_disabled_pin(void) {
   struct engine e;
@@ -8849,6 +8976,16 @@ static void test_virt_kaslr_disabled_pin(void) {
   const rule_fn rules[] = {rule_virt_kaslr_disabled_pin};
   engine_run(&e, rules, 1);
 
+#if defined(__powerpc64__)
+  /* The kernel moves itself to the start of RAM unless a loader tells it to
+   * stay, so that is the likely base and no more than that. */
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo == 0xc000000000000000ul);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == 0xc000000000000000ul);
+  engine_run_full_floored(&e, CONF_INFERRED, rules, 1, NULL, 0);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].lo == top.lo);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].hi == top.hi);
+  engine_run(&e, rules, 1);
+#endif
 #if KASLR_DISABLED_PINS_VIRT_TEXT
   /* Pinned to the per-arch default if it lies in the honest window. */
   if (def >= top.lo && def <= top.hi) {
@@ -11323,6 +11460,87 @@ static void test_module_base_from_text_bracket_unproven_is_below_floor(void) {
 #endif
 }
 
+/* The module region starts inside the kernel's half of the address space, so
+ * the widest width still possible floors it, whichever layout booted. */
+#if defined(__aarch64__)
+/* Leaves 36 and 42 bits possible. */
+static int rule_va_bits_36_or_42(const struct evidence_set *ev,
+                                 const struct estimate *est,
+                                 struct constraint *out, int out_max) {
+  static const unsigned long widths[] = VA_BITS_CANDIDATES;
+  int n = 0;
+  (void)ev;
+  (void)est;
+  for (size_t i = 0; i < sizeof(widths) / sizeof(widths[0]); i++) {
+    if (widths[i] == 36 || widths[i] == 42 || n >= out_max)
+      continue;
+    struct constraint *c = &out[n++];
+    memset(c, 0, sizeof(*c));
+    c->q = Q_VA_BITS;
+    c->op = C_EXCLUDE;
+    c->value = c->value2 = widths[i];
+    c->conf = CONF_PARSED;
+    snprintf(c->origin, ORIGIN_LEN, "va_bits_36_or_42");
+  }
+  return n;
+}
+#endif
+
+static void test_arm64_module_floor_from_va_bits(void) {
+#if defined(__aarch64__)
+  const rule_fn rules[] = {rule_va_bits_from_scalar,
+                           rule_arm64_module_floor_from_va_bits};
+  static const unsigned long widths[] = VA_BITS_CANDIDATES;
+  struct estimate top;
+  quantities[Q_MODULE_BASE].init_top(&top);
+
+  for (size_t i = 0; i < sizeof(widths) / sizeof(widths[0]); i++) {
+    const unsigned long w = widths[i];
+    const unsigned long start = arm64_page_offset_for(w);
+    /* A 52-bit kernel places the region for 48 bits. */
+    const unsigned long half = arm64_page_offset_for((w == 52 ? 48 : w) - 1);
+    static struct engine e;
+    engine_init(&e);
+    struct observation v = mk_scalar(SF_VIRT_ADDR_BITS, w, CONF_PARSED);
+    evidence_add(&e.ev, &v);
+    engine_run_full_floored(&e, CONF_INFERRED, rules, 2, NULL, 0);
+    const unsigned long lo = e.est[Q_MODULE_BASE].lo;
+    /* Below the band's own floor it has nothing to add. */
+    TH_CHECK(lo == (start > (unsigned long)MODULES_START ? start : top.lo));
+    /* Every place kernels have started it: 64 MiB below the linear map, at
+     * the bottom of the half, and at its middle. */
+    TH_CHECK(lo <= half - 0x4000000ul);
+    TH_CHECK(w == 52 || lo <= start);
+    TH_CHECK(lo <= half);
+
+    /* A width that is only likely leaves the guaranteed floor alone. */
+    engine_init(&e);
+    v.conf = CONF_HEURISTIC;
+    evidence_add(&e.ev, &v);
+    engine_run_full_floored(&e, CONF_INFERRED, rules, 2, NULL, 0);
+    TH_CHECK(e.est[Q_MODULE_BASE].lo == top.lo);
+    engine_run(&e, rules, 2);
+    TH_CHECK(e.est[Q_MODULE_BASE].lo == lo);
+    for (int k = 0; k < e.n_constraints; k++)
+      TH_CHECK(e.constraints[k].q != Q_MODULE_BASE ||
+               e.constraints[k].conf == CONF_HEURISTIC);
+  }
+
+  /* Two widths left: the wider one decides. */
+  const rule_fn two[] = {rule_va_bits_36_or_42,
+                         rule_arm64_module_floor_from_va_bits};
+  static struct engine e;
+  engine_init(&e);
+  engine_run_full_floored(&e, CONF_INFERRED, two, 2, NULL, 0);
+  TH_CHECK(e.est[Q_MODULE_BASE].lo == arm64_page_offset_for(42ul));
+
+  /* No width known: nothing to say. */
+  engine_init(&e);
+  engine_run(&e, &rules[1], 1);
+  TH_CHECK(e.est[Q_MODULE_BASE].lo == top.lo);
+#endif
+}
+
 /* module_text_bound must not take a range-classified address. This rule moves
  * Q_VIRT_IMAGE_BASE at the sound floor, and on BOTH arches it runs on the
  * module band contains the whole kernel-text range — so a kernel address that
@@ -12195,7 +12413,7 @@ static void test_ppc32_ram_bounds_are_not_placement_limits(void) {
     struct engine e;
     engine_init(&e);
     struct observation pfn =
-        mk_scalar(SF_PHYS_MAX_PFN, cases[i].ram / 0x1000ul - 1ul, CONF_PARSED);
+        mk_scalar(SF_PHYS_MAX_PFN, cases[i].ram / 0x1000ul, CONF_PARSED);
     struct observation page = mk_scalar(SF_PAGE_SIZE, 0x1000ul, CONF_PARSED);
     evidence_add(&e.ev, &pfn);
     evidence_add(&e.ev, &page);
@@ -12731,6 +12949,8 @@ int main(void) {
   RUN(test_ceiling_no_evidence);
   RUN(test_ceiling_oversized_image);
   RUN(test_phys_ceiling_from_memtotal);
+  RUN(test_ram_top);
+  RUN(test_image_ceiling_from_the_zones);
   RUN(test_phys_ceiling_memtotal_fallback_likely_only);
   RUN(test_phys_ceiling_dram_top_stays_guaranteed);
   RUN(test_phys_ceiling_prefers_dram_top_over_memtotal);
@@ -12983,6 +13203,7 @@ int main(void) {
   RUN(test_va_bits_arm64_unambiguous_va48_pins);
   RUN(test_emit_one_of);
   RUN(test_arm64_page_offset_from_va_bits);
+  RUN(test_arm64_module_floor_from_va_bits);
   RUN(test_arm64_page_offset_admits_preflip_base);
   RUN(test_arm64_text_band_union_admits_both_layouts);
   RUN(test_riscv64_va_bits_from_cpuinfo);

@@ -299,6 +299,34 @@ static void test_text_offset_from_the_debug_option(void) {
   rm_file("/boot/config");
 }
 
+/* The page size and the arm64 address width carry the provenance of the file
+ * they came from. */
+static void test_page_size_and_address_width(void) {
+  static const char cfg[] = "CONFIG_ARM64_16K_PAGES=y\n"
+                            "CONFIG_ARM64_VA_BITS=47\n";
+  char keyed[300];
+  stage_identity();
+  snprintf(keyed, sizeof(keyed), "/boot/config-%s", STAGED_RELEASE);
+  write_file(keyed, cfg);
+  run_capture();
+  rm_file(keyed);
+  TH_CHECK(strstr(cap, "page_size conf=parsed value=0x4000\n") != NULL);
+  TH_CHECK(strstr(cap, "virt_addr_bits conf=parsed value=0x2f\n") != NULL);
+
+  write_file("/boot/config", cfg);
+  run_capture();
+  rm_file("/boot/config");
+  TH_CHECK(strstr(cap, "page_size conf=heuristic value=0x4000\n") != NULL);
+  TH_CHECK(strstr(cap, "virt_addr_bits conf=heuristic value=0x2f\n") != NULL);
+
+  /* A kernel built for 52 bits runs with fewer on a CPU without them. */
+  write_file(keyed, "CONFIG_ARM64_64K_PAGES=y\nCONFIG_ARM64_VA_BITS=52\n");
+  run_capture();
+  rm_file(keyed);
+  TH_CHECK(strstr(cap, "page_size conf=parsed value=0x10000\n") != NULL);
+  TH_CHECK(strstr(cap, "virt_addr_bits") == NULL);
+}
+
 /* CONFIG_RANDOMIZE_BASE=y is stated in its own right rather than inferred from
  * the absence of the disabled signal, and carries the provenance of the file it
  * came from -- an unkeyed config is not bound to the running kernel, so its
@@ -495,6 +523,7 @@ int main(void) {
   RUN(test_kernel_start_is_the_link_address);
   RUN(test_mips_link_address);
   RUN(test_text_offset_from_the_debug_option);
+  RUN(test_page_size_and_address_width);
   RUN(test_enabled_config_states_the_option);
   RUN(test_riscv64_without_page_offset_option);
   RUN(test_options_that_settle_the_direct_map);

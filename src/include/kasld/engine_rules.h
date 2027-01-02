@@ -276,6 +276,9 @@ kasld_module_anchor_proven(const struct evidence_set *ev, unsigned long vt_lo,
  * The bracket is the arch's own PAGE_SIZE_MIN / PAGE_SIZE_MAX axis rather than
  * a round number, so it tightens wherever an arch states a narrower range.
  *
+ * Two sources trusted alike that name different sizes give none: one of them is
+ * a config that is not the running kernel's.
+ *
  * Returning 0 means "unknown", never "assume the usual": a rule that converts
  * a page-frame number with a guessed size understates a physical address by up
  * to 64x on the architectures that admit several, and a bound derived from an
@@ -285,8 +288,11 @@ kasld_module_anchor_proven(const struct evidence_set *ev, unsigned long vt_lo,
 static inline unsigned long
 kasld_page_size_observed(const struct evidence_set *ev,
                          enum kasld_confidence *conf, uint32_t *src) {
-  unsigned long ps = kasld_scalar_fact_value(ev, SF_PAGE_SIZE, conf, src);
+  enum kasld_confidence c = CONF_UNKNOWN;
+  unsigned long ps = kasld_scalar_fact_agreed(ev, SF_PAGE_SIZE, &c, src);
 
+  if (conf)
+    *conf = c;
   if (ps && (ps & (ps - 1)) == 0 && ps >= (unsigned long)PAGE_SIZE_MIN &&
       ps <= (unsigned long)PAGE_SIZE_MAX)
     return ps;
@@ -298,6 +304,35 @@ kasld_page_size_observed(const struct evidence_set *ev,
   if (src)
     *src = 0;
   return 0;
+}
+
+/* The last address of physical RAM, or 0 where nothing gives one. *conf takes
+ * how well it is known, and src the observations it came from, 0 for none.
+ *
+ * The highest end a source states. Where none does, the end of the highest
+ * memory zone: a page number, which an observed page size makes an address.
+ * That is how a captured tree answers on an architecture with several page
+ * sizes, where the component that reads the zones cannot tell which one they
+ * are counted in. */
+static inline unsigned long kasld_ram_top(const struct evidence_set *ev,
+                                          enum kasld_confidence *conf,
+                                          uint32_t src[2]) {
+  src[1] = 0;
+  const unsigned long stated = evidence_dram_top(ev, conf, &src[0]);
+  if (stated)
+    return stated;
+
+  enum kasld_confidence pfn_conf = CONF_UNKNOWN, ps_conf = CONF_UNKNOWN;
+  uint32_t pfn_src = 0, ps_src = 0;
+  const unsigned long end_pfn =
+      kasld_scalar_fact_value(ev, SF_PHYS_MAX_PFN, &pfn_conf, &pfn_src);
+  const unsigned long ps = kasld_page_size_observed(ev, &ps_conf, &ps_src);
+  if (!end_pfn || !ps)
+    return 0;
+  *conf = kasld_conf_min(pfn_conf, ps_conf);
+  src[0] = pfn_src;
+  src[1] = ps_src;
+  return end_pfn > ULONG_MAX / ps ? ULONG_MAX : end_pfn * ps - 1;
 }
 
 /* The observed sizeof(struct page), or 0 when none is trustworthy: like the
@@ -814,6 +849,7 @@ R(x86_64_va_bits_from_vmalloc);
 R(arm64_page_offset_from_va_bits);
 R(arm64_text_residue_to_virt);
 R(arm64_text_residue_to_phys);
+R(arm64_module_floor_from_va_bits);
 
 /* arm32-specific rules */
 R(arm32_text_low_bits);
