@@ -41,6 +41,14 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+/* The probe maps anonymous memory, and MAP_ANONYMOUS is not in C99. A libc
+ * header reached before this one has already fixed the set of names on offer,
+ * so defining the feature macro here would come too late to have any effect;
+ * the including source has to ask for it. */
+#ifndef MAP_ANONYMOUS
+#error "define _GNU_SOURCE before the first include to get MAP_ANONYMOUS"
+#endif
+
 #ifndef MAP_FIXED_NOREPLACE
 #define MAP_FIXED_NOREPLACE 0x100000
 #endif

@@ -13,6 +13,7 @@
 // ---
 // <bcoles@gmail.com>
 
+#define _GNU_SOURCE /* task_size.h uses MAP_ANONYMOUS */
 #include "include/kasld/task_size.h"
 #include "test_harness.h"
 

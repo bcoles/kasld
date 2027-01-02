@@ -67,6 +67,7 @@
 // ---
 // <bcoles@gmail.com>
 
+#define _GNU_SOURCE /* kernel_floor.h uses MAP_ANONYMOUS */
 #include "include/kasld/api.h"
 #include "include/kasld/cli.h"
 #include "include/kasld/iomem.h"
