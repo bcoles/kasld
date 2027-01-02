@@ -43,6 +43,15 @@
 #define PAGE_OFFSET_MIN 0x40000000ul
 #define PAGE_OFFSET_MAX 0xc0000000ul
 
+// User space ends 16 MiB below the linear map, where the module area starts:
+// arch/arm/include/asm/memory.h defines TASK_SIZE as CONFIG_PAGE_OFFSET -
+// SZ_16M. A KASAN kernel ends it at the shadow memory instead (0xb6e00000 under
+// the 3G split), and some vendor kernels leave 24 or 64 MiB for modules. 16 MiB
+// above any of those is not a multiple of 256 MiB, which every split is, so
+// kasld_page_offset_of_task_size() takes no base from them.
+// https://elixir.bootlin.com/linux/v7.0/source/arch/arm/include/asm/memory.h#L44
+#define TASK_SIZE_GAP 0x01000000ul
+
 // The runtime PAGE_OFFSET is one of the VMSPLIT boundaries (arch/arm/Kconfig:
 // VMSPLIT_3G / 3G_OPT / 2G / 1G), listed high→low for snap-down. arm32 has no
 // KASLR, so the kernel image sits at PAGE_OFFSET + IMAGE_BASE_OFFSET: any

@@ -119,9 +119,10 @@ static inline unsigned long kasld_kernel_pointer_floor(void) {
  * REGION_KERNEL_TEXT bound floors at THIS value, not at the boundary, or a
  * leaked module address forms a bound its region does not support.
  *
- * Recovered from the boundary by snapping up to the nearest VMSPLIT base the
- * arch admits, so it tracks the target's split rather than this build's — among
- * the splits PAGE_OFFSET_CANDIDATES names. That qualifier is the whole caveat,
+ * Read from the boundary where that names the base. Otherwise recovered by
+ * snapping up to the nearest VMSPLIT base the arch admits, so it tracks the
+ * target's split rather than this build's — among the splits
+ * PAGE_OFFSET_CANDIDATES names. That qualifier is the whole caveat,
  * and it is a completeness assumption of the kind the engine deliberately
  * refuses to make: the list mirrors a Kconfig choice a vendor can extend, and
  * completeness cannot be established from inside this repo, which is why
@@ -154,21 +155,16 @@ static inline unsigned long kasld_page_offset_floor(void) {
   {
     unsigned long ts = 0;
     if (kasld__ts_cached(&ts) == KASLD_TS_EXACT) {
-#if TASK_SIZE_IS_PAGE_OFFSET
-      /* The boundary IS the linear-map base on this architecture, so the
-       * measurement answers directly and the candidate list is not consulted:
-       * exact on any split, including one the list does not name. Accepted only
-       * within the admissible band, mirroring the `found` test below — a
-       * boundary outside it did not come from a kernel this header describes,
-       * and the compile-time PAGE_OFFSET is the safer answer. */
-      if (ts >= (unsigned long)PAGE_OFFSET_MIN &&
-          ts <= (unsigned long)PAGE_OFFSET_MAX)
-        cached = ts;
-#else
       static const unsigned long cands[] = PAGE_OFFSET_CANDIDATES;
-      unsigned long best = 0;
+      unsigned long best = kasld_page_offset_of_task_size(ts);
       int found = 0;
       unsigned int i;
+      /* Where the boundary names the base, the candidate list is not consulted:
+       * exact on any split, including one the list does not name. */
+      if (best) {
+        cached = best;
+        return cached;
+      }
       /* The lowest listed base at or above the boundary. */
       for (i = 0; i < sizeof(cands) / sizeof(cands[0]); i++)
         if (cands[i] >= ts && (!found || cands[i] < best)) {
@@ -184,7 +180,6 @@ static inline unsigned long kasld_page_offset_floor(void) {
        * candidate is the unsafe direction. */
       if (found)
         cached = best;
-#endif /* TASK_SIZE_IS_PAGE_OFFSET */
     }
   }
 #endif

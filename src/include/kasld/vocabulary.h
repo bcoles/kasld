@@ -1490,13 +1490,12 @@ static inline unsigned long kasld__pfn_to_phys(unsigned long pfn) {
 #define PAGE_OFFSET_INVARIANT 0
 #endif
 
-/* 1 where the mmap user/kernel split (TASK_SIZE) equals PAGE_OFFSET exactly, so
- * a TASK_SIZE measurement (mmap_brute_vmsplit) bounds PAGE_OFFSET soundly. Set
- * only on x86_32 (page_32_types.h: TASK_SIZE == __PAGE_OFFSET). Defaults to 0 —
- * notably arm32, where TASK_SIZE = PAGE_OFFSET - 16 MiB sits a gap below it. */
-#ifndef TASK_SIZE_IS_PAGE_OFFSET
-#define TASK_SIZE_IS_PAGE_OFFSET 0
-#endif
+/* TASK_SIZE_GAP (optional): the distance from TASK_SIZE up to PAGE_OFFSET, on
+ * an architecture with several possible bases whose kernel fixes that distance.
+ * A measured TASK_SIZE then names the base (kasld_page_offset_of_task_size() in
+ * task_size.h). Left undefined where the distance is a build option of its own
+ * (ppc32 CONFIG_TASK_SIZE) or where the base is known already: there a
+ * measurement is a lower bound on PAGE_OFFSET and nothing more. */
 
 /* 1 iff CONFIG_PAGE_OFFSET is the AUTHORITATIVE runtime virt_page_offset on
  * this arch — i.e. virt_page_offset is a pure compile-time constant set by the

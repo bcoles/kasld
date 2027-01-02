@@ -726,8 +726,8 @@ static void test_merge_samples_conflict_kept_separate(void) {
  * tightest edge from any contributor and the strongest confidence across all of
  * them; without conf_edge_conflict the two come from different contributors and
  * the merged record publishes a heuristic edge at the inferred tier, where the
- * engine's sound floor admits it. This is the shape mmap_brute_vmsplit emits on
- * every arch where TASK_SIZE is not PAGE_OFFSET: a measured bound plus a
+ * engine's sound floor admits it. This is the shape mmap_brute_vmsplit emits
+ * where TASK_SIZE does not name PAGE_OFFSET: a measured bound plus a
  * stride-rounded guess strictly inside it. */
 static void test_merge_weaker_tightening_edge_kept_separate(void) {
   reset_results();

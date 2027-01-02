@@ -12,13 +12,13 @@
 // TASK_SIZE is not PAGE_OFFSET on every architecture, so what is emitted
 // depends on the relation the architecture fixes:
 //
-//   TASK_SIZE == PAGE_OFFSET (x86_32) — the measurement IS the linear-map base,
-//     emitted as an exact value.
-//   TASK_SIZE < PAGE_OFFSET (arm32 leaves a 16 MiB module band, ppc32 a smaller
-//     gap, riscv32 the whole fixmap/PCI-IO/vmemmap stack) — the measurement is
-//     a LOWER bound on PAGE_OFFSET, emitted as the window it proves. Where the
-//     split is also a build-time choice, the boundary rounded up to the VMSPLIT
-//     stride is added as a best guess at the likely tier.
+//   A fixed distance below PAGE_OFFSET (x86_32: none, arm32: 16 MiB) — the
+//     measurement names the linear-map base, emitted as an exact value.
+//   Any other distance (ppc32, where it is a build option; riscv32 leaves the
+//     whole fixmap/PCI-IO/vmemmap stack; an arm32 kernel with KASAN) — the
+//     measurement is a LOWER bound on PAGE_OFFSET, emitted as the window it
+//     proves. Where the split is also a build-time choice, the boundary rounded
+//     up to the VMSPLIT stride is added as a best guess at the likely tier.
 //
 // Usually the split is at 3 GiB (0xc0000000); embedded and 2G/2G distribution
 // kernels use a lower one.
@@ -63,11 +63,10 @@
 KASLD_EXPLAIN(
     "Binary-searches the 32-bit address space for the lowest page that mmap "
     "refuses, which is the kernel/user virtual address split (TASK_SIZE). On "
-    "x86_32 that address is CONFIG_PAGE_OFFSET exactly; elsewhere it is a "
-    "lower "
-    "bound on it, and the boundary rounded up to the VMSPLIT stride is the "
-    "best "
-    "guess. Uses MAP_FIXED_NOREPLACE so an occupied address is reported rather "
+    "x86_32 that address is CONFIG_PAGE_OFFSET exactly, and on arm32 it is 16 "
+    "MiB below it; elsewhere it is a lower bound on it, and the boundary "
+    "rounded up to the VMSPLIT stride is the best guess. "
+    "Uses MAP_FIXED_NOREPLACE so an occupied address is reported rather "
     "than overwritten, and runs the search in a forked child so no probe can "
     "disturb the address space it reports from; falls back to a coarse sweep "
     "for the best guess alone where the kernel does not honour the flag "
@@ -157,40 +156,36 @@ int main(void) {
    * hint-placed or gap-derived boundary might be wrong, and a bound that might
    * be wrong has no business in the guaranteed window. */
   if (exact) {
-#if TASK_SIZE_IS_PAGE_OFFSET
-    /* Where the mmap user/kernel split IS PAGE_OFFSET (x86_32: TASK_SIZE ==
-     * __PAGE_OFFSET, no gap), the located boundary is the linear-map base
-     * itself, with no alignment assumption: nothing maps at or above it and the
-     * page below it does, so PAGE_OFFSET is that address.
-     * page_offset_from_landmark pins Q_PAGE_OFFSET from it, moving the x86_32
-     * (no-KASLR) page offset into the GUARANTEED window. */
-    kasld_result_base(KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, addr, NULL,
-                      CONF_INFERRED);
-#else
-    /* Everywhere else the split sits BELOW PAGE_OFFSET by a distance the
-     * architecture fixes and this probe cannot see (arm32 reserves 16 MiB for
-     * modules, ppc32 a smaller gap, riscv32 the fixmap, PCI-IO and vmemmap
-     * regions). So the measurement is a pure LOWER BOUND on the base. Emit it
-     * on the constraint channel rather than as a positional range: the value
-     * sits below the linear-map region, which the anchor and coupling rules
-     * (reading a page-offset witness as a located address) would misread; a
-     * constraint is not an address, so they never see it. The range form's
-     * upper edge was PAGE_OFFSET_MAX, which is exactly Q_PAGE_OFFSET's own top,
-     * so stating only the lower bound loses nothing. Sound (gated on `exact`),
-     * hence CONF_INFERRED: it holds in the guaranteed window. */
+    /* A fixed distance above the boundary, the base is known and there is
+     * nothing left to guess. page_offset_from_landmark pins Q_PAGE_OFFSET from
+     * it in the guaranteed window. */
+    const unsigned long base = kasld_page_offset_of_task_size(addr);
+    if (base) {
+      kasld_result_base(KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, base, NULL,
+                        CONF_INFERRED);
+      return 0;
+    }
+
+    /* Everywhere else the split sits BELOW PAGE_OFFSET by a distance this probe
+     * cannot see (ppc32 has an option for it, riscv32 leaves the fixmap, PCI-IO
+     * and vmemmap regions, arm32 the KASAN shadow memory). So the measurement
+     * is a pure LOWER BOUND on the base. Emit it on the constraint channel
+     * rather than as a positional range: the value sits below the linear-map
+     * region, which the anchor and coupling rules (reading a page-offset
+     * witness as a located address) would misread; a constraint is not an
+     * address, so they never see it. The range form's upper edge was
+     * PAGE_OFFSET_MAX, which is exactly Q_PAGE_OFFSET's own top, so stating
+     * only the lower bound loses nothing. Sound (gated on `exact`), hence
+     * CONF_INFERRED: it holds in the guaranteed window. */
     kasld_emit_constraint(Q_PAGE_OFFSET, C_LOWER_BOUND, addr, CONF_INFERRED);
-#endif
   }
 
 #if PAGE_OFFSET_MIN != PAGE_OFFSET_MAX
   /* The split is a build-time choice this binary cannot read, so the rounded
-   * boundary is worth a best guess at the likely tier — unless the tier above
-   * already resolved the base, where a rounded value could only contradict a
-   * measured one. Where the architecture admits a single base there is nothing
-   * to guess. */
-  if (!(exact && TASK_SIZE_IS_PAGE_OFFSET))
-    kasld_result_base(KASLD_TYPE_VIRT, REGION_PAGE_OFFSET,
-                      round_to_stride(addr), NULL, CONF_HEURISTIC);
+   * boundary is worth a best guess at the likely tier. Where the architecture
+   * admits a single base there is nothing to guess. */
+  kasld_result_base(KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, round_to_stride(addr),
+                    NULL, CONF_HEURISTIC);
 #endif
 
   return 0;

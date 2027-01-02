@@ -19,7 +19,8 @@
 // TASK_SIZE is not PAGE_OFFSET. It equals it only where the architecture leaves
 // no gap (x86_32); elsewhere the linear map starts above it, by 16 MiB on arm32
 // and by the whole fixmap/PCI-IO/vmemmap stack on riscv32. Callers that want
-// the linear-map base must apply their architecture's relation themselves.
+// the linear-map base ask kasld_page_offset_of_task_size(), which answers only
+// where the architecture fixes that distance.
 //
 // The search is 32-bit only. On 64-bit the two halves of the address space are
 // astronomically far apart and the top page is not past any boundary, but the
@@ -47,6 +48,27 @@
 /* The granularity every VMSPLIT boundary in mainline is a multiple of, and so
  * the step the coarse fallback sweeps in. */
 #define KASLD_VMSPLIT_STRIDE 0x10000000ul
+
+/* The linear-map base that a boundary located exactly (KASLD_TS_EXACT) names,
+ * or 0 if it names none.
+ *
+ * Where the gap is not zero, the sum has to land on a VMSPLIT boundary. A
+ * kernel that ends user space somewhere else leaves another gap, and the sum is
+ * then not a base. */
+static inline unsigned long kasld_page_offset_of_task_size(unsigned long ts) {
+#ifdef TASK_SIZE_GAP
+  const unsigned long gap = TASK_SIZE_GAP;
+  if (ts < (unsigned long)PAGE_OFFSET_MIN - gap ||
+      ts > (unsigned long)PAGE_OFFSET_MAX - gap)
+    return 0;
+  if (gap != 0 && (ts + gap) % KASLD_VMSPLIT_STRIDE != 0)
+    return 0;
+  return ts + gap;
+#else
+  (void)ts;
+  return 0;
+#endif
+}
 
 /* Steps of the check that nothing maps above the located boundary; each step
  * samples at two scales. */

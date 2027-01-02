@@ -8,7 +8,8 @@
 // search is 32-bit only and exercised by tests/vm boots; these cover the paths
 // a boot cannot reach on a normal kernel (a porous layout, a probe that returns
 // untrusted mid-search) and pin exact convergence rather than a containing
-// window. Standalone -- task_size.h is header-only, so this links nothing.
+// window. What a located boundary says about the linear-map base is covered
+// too. Standalone -- task_size.h is header-only, so this links nothing.
 // ---
 // <bcoles@gmail.com>
 
@@ -117,6 +118,48 @@ static void test_nothing_above_untrusted(void) {
            -1);
 }
 
+/* ========================================================================
+ * Which linear-map base a boundary names
+ * ======================================================================== */
+static void test_boundary_names_the_base(void) {
+#if defined(__arm__) && !defined(__aarch64__)
+  static const unsigned long splits[] = PAGE_OFFSET_CANDIDATES;
+  for (size_t i = 0; i < sizeof(splits) / sizeof(splits[0]); i++)
+    TH_CHECK(kasld_page_offset_of_task_size(splits[i] - 0x1000000ul) ==
+             splits[i]);
+  /* A split that mainline does not offer. */
+  TH_CHECK(kasld_page_offset_of_task_size(0x8f000000ul) == 0x90000000ul);
+#elif defined(__i386__)
+  static const unsigned long splits[] = PAGE_OFFSET_CANDIDATES;
+  for (size_t i = 0; i < sizeof(splits) / sizeof(splits[0]); i++)
+    TH_CHECK(kasld_page_offset_of_task_size(splits[i]) == splits[i]);
+#else
+  /* No other architecture fixes the distance, so no boundary names a base. */
+  TH_CHECK(kasld_page_offset_of_task_size((unsigned long)PAGE_OFFSET) == 0);
+  TH_CHECK(kasld_page_offset_of_task_size((unsigned long)PAGE_OFFSET -
+                                          0x1000000ul) == 0);
+#endif
+}
+
+static void test_boundary_names_no_base(void) {
+  TH_CHECK(kasld_page_offset_of_task_size(0) == 0);
+  /* Above every base: a 32-bit process on a 64-bit kernel. */
+  TH_CHECK(kasld_page_offset_of_task_size(0xfffff000ul) == 0);
+#if defined(__arm__) && !defined(__aarch64__)
+  static const unsigned long limits[] = {
+      /* KASAN shadow memory under 3G, 3G_OPT, 2G and 1G */
+      0xb6e00000ul, 0xa4e00000ul, 0x6ee00000ul, 0x26e00000ul,
+      /* vendor module areas of 24 and 64 MiB, under 3G and 2G */
+      0xbe800000ul, 0xbc000000ul, 0x7e800000ul, 0x7c000000ul,
+      /* vendor KASAN below a base of 0xd0000000 */
+      0xb8000000ul,
+      /* the bases themselves, and one page off the right place */
+      0xc0000000ul, 0x80000000ul, 0xbf001000ul, 0xbefff000ul};
+  for (size_t i = 0; i < sizeof(limits) / sizeof(limits[0]); i++)
+    TH_CHECK(kasld_page_offset_of_task_size(limits[i]) == 0);
+#endif
+}
+
 int main(void) {
   TEST_SUITE("test_task_size");
 
@@ -129,6 +172,10 @@ int main(void) {
   RUN(test_nothing_above_detects_gap);
   RUN(test_nothing_above_narrow_gap_found);
   RUN(test_nothing_above_untrusted);
+
+  BEGIN_CATEGORY("From the boundary to the base");
+  RUN(test_boundary_names_the_base);
+  RUN(test_boundary_names_no_base);
 
   return TEST_DONE();
 }

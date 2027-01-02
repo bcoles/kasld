@@ -527,7 +527,7 @@ space directly, without reading any files or exploiting vulnerabilities.
 
 The following KASLD components use brute-force probing:
 
-* [mmap_brute_vmsplit.c](../src/components/mmap_brute_vmsplit.c) — locates the user/kernel split (`TASK_SIZE`) on 32-bit systems by binary-searching the address space for the lowest page `mmap` refuses, which is `PAGE_OFFSET` (vmsplit) itself on x86_32 and a lower bound on it elsewhere
+* [mmap_brute_vmsplit.c](../src/components/mmap_brute_vmsplit.c) — locates the user/kernel split (`TASK_SIZE`) on 32-bit systems by binary-searching the address space for the lowest page `mmap` refuses, which is `PAGE_OFFSET` (vmsplit) itself on x86_32, 16 MiB below it on arm32, and a lower bound on it elsewhere
 * [mmap_riscv64_va_bits.c](../src/components/mmap_riscv64_va_bits.c) — distinguishes the riscv64 paging mode from two `MAP_FIXED` probes: the kernel refuses a mapping at or above `TASK_SIZE`, which is `1 << (VA_BITS - 1)` there, so whether the SV39 and SV48 boundaries are mappable separates all three supported modes. That pins `PAGE_OFFSET` exactly under SV48 and SV57. Under SV39 it gives the range holding the four bases kernels have used
 
 ## Weak entropy
