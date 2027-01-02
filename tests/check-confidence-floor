@@ -60,6 +60,10 @@ HEADERS=$ROOT/src/include/kasld
 # Reviewed constraints. Each line records what the review established: what the
 # value rests on, and -- where the rule computes rather than reads it -- why the
 # computation holds across the configurations the arch admits. Keep alphabetical.
+#   arm32_text_low_bits           constant: _text ends in 0x8000, which head.S
+#                                 checks at build time, and PHYS_OFFSET is at least
+#                                 1 MiB-aligned, so the physical base ends the same
+#                                 way. Every second 32 KiB position stays
 #   arm32_text_residue            computed: the image base's residue mod 2 MiB, the
 #                                 alignment the kernel requires of PHYS_OFFSET and
 #                                 every VMSPLIT PAGE_OFFSET has. The base is a
@@ -324,7 +328,8 @@ HEADERS=$ROOT/src/include/kasld
 #                                 keeps every L5 directmap address below the L4
 #                                 floor, and L4 randomization only moves the base
 #                                 up, so the two ranges cannot meet
-ALLOW="arm32_text_residue
+ALLOW="arm32_text_low_bits
+arm32_text_residue
 arm64_va_bits_from_user_width
 arm64_va_bits_from_vmalloc
 riscv64_page_offset_layout

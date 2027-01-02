@@ -690,6 +690,10 @@ On arm64 and s390 the two bases also share their low bits (modulo 2 MiB and
 modulo 2 MiB, from the alignment of its linear map. One base, whether leaked or
 settled by other evidence, gives those bits of the other.
 
+An arm32 kernel does not build unless its text address ends in `0x8000`, so the
+low 16 bits of both bases are known without a leak. `arm32_text_low_bits` states
+them, and the candidates are 64 KiB apart.
+
 RISC-V 64-bit is a special case: its module region is anchored to the kernel
 image (`MODULES_VADDR = _end - 2 GiB`), so module addresses provide an additional
 derivation path that `module_text_bound` exploits to estimate `_end` and bound

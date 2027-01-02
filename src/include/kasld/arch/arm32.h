@@ -124,11 +124,10 @@
 // The alignment _text is GUARANTEED to have. arm32 randomizes nothing, so this
 // is the granularity of the positions a kernel can be LINKED and loaded at, and
 // it is set by TEXT_OFFSET rather than by where the image as a whole is placed:
-// vmlinux.lds.S puts _text at KERNEL_OFFSET + TEXT_OFFSET, and
-// arch/arm/Makefile admits 0x8000, 0x108000, 0x208000 and 0x308000 across the
-// SoC configs. Their greatest common divisor is 0x8000, and no admissible _text
-// is 2 MiB-aligned -- the ordinary one is PAGE_OFFSET + 0x8000. Two of those
-// offsets differ by 0x100000, so a coarser grid cannot even hold both.
+// vmlinux.lds.S puts _text at KERNEL_OFFSET + TEXT_OFFSET, and head.S does not
+// build unless that address ends in 0x8000. So it is a multiple of 32 KiB and
+// of nothing coarser. The other half of the same fact, that the positions are
+// 64 KiB apart, is not an alignment: arm32_text_low_bits states it.
 //
 // Not EFI_PHYS_ALIGN (asm/efi.h), which is max(SZ_2M, TEXT_OFFSET rounded up):
 // that is where the EFI stub places the IMAGE, and _text sits TEXT_OFFSET into
@@ -198,16 +197,14 @@
 #define KASLR_SUPPORTED 0
 
 // _text's residue modulo KASLR_VIRT_ALIGN is 0 on every kernel this header
-// admits: each admissible TEXT_OFFSET is a multiple of IMAGE_ALIGN (0x8000,
-// 0x108000, 0x208000 and 0x308000 -- arch/arm/Makefile textofs-y), and every
-// VMSPLIT PAGE_OFFSET is far coarser than that grid. The residue is not a
-// constant against a coarser one: a multi_v7 build links _stext at PAGE_OFFSET
-// + 0x300000, which is 0x100000 into a 2 MiB granule.
+// admits: TEXT_OFFSET ends in 0x8000 (see IMAGE_ALIGN), and every VMSPLIT
+// PAGE_OFFSET is far coarser than that grid. The residue is not a constant
+// against a coarser one: a multi_v7 build links _stext at PAGE_OFFSET +
+// 0x300000, which is 0x100000 into a 2 MiB granule.
 //
 // Held at 0 even so. The axis licenses rounding an image-base bound onto the
-// grid, whose worth is recovering a randomized base onto the grid it was drawn
-// from, and this architecture randomizes none. The edges it leaves unrounded
-// are at most 32 KiB wide of the last position.
+// grid, and the step that arm32_text_low_bits states already moves each edge to
+// the last position the base can hold.
 #define IMAGE_BASE_RESIDUE_FIXED 0
 
 // The /boot artefact is a boot blob, not an ELF, so its on-disk size never

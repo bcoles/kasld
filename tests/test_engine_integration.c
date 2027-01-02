@@ -3833,8 +3833,11 @@ static void test_full_engine_property_arm32(void) {
   const rule_fn *rules = engine_rules(&nr);
   const verdict_fn *vrules = engine_verdict_rules(&nv);
   const unsigned long splits[] = PAGE_OFFSET_CANDIDATES;
-  /* The offsets arch/arm/Makefile builds with, and the two section sizes. */
-  const unsigned long offs[] = {0x8000ul, 0x108000ul, 0x208000ul, 0x308000ul};
+  /* The offsets arch/arm/Makefile builds with, then those of vendor trees, and
+   * the two section sizes. */
+  const unsigned long offs[] = {
+      0x8000ul,  0x28000ul,  0x108000ul,  0x208000ul,  0x308000ul, 0x18000ul,
+      0x58000ul, 0x608000ul, 0x1008000ul, 0x1208000ul, 0x2008000ul};
   const unsigned long sections[] = {0x100000ul, 0x200000ul};
   const unsigned long ITERS = 2000;
 

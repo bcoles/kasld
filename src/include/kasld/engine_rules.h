@@ -780,6 +780,7 @@ R(arm64_text_residue_to_virt);
 R(arm64_text_residue_to_phys);
 
 /* arm32-specific rules */
+R(arm32_text_low_bits);
 R(arm32_text_residue);
 
 /* riscv64-specific rules */

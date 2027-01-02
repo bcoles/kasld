@@ -6310,6 +6310,35 @@ static void test_riscv64_po_from_vmalloc_vmemmap_no_obs(void) {
 }
 #endif /* __SIZEOF_LONG__ >= 8 (x86_64 vmalloc/vmemmap) */
 
+/* arm32_text_low_bits: both bases end in 0x8000, known without a leak. Every
+ * text offset in mainline's arch/arm/Makefile, and the vendor ones past them,
+ * stays a candidate under every split. */
+static void test_arm32_text_low_bits(void) {
+  const rule_fn rules[] = {rule_arm32_text_low_bits};
+  struct engine e;
+  engine_init(&e);
+  engine_run(&e, rules, 1);
+#if defined(__arm__) && !defined(__aarch64__)
+  static const unsigned long splits[] = PAGE_OFFSET_CANDIDATES;
+  static const unsigned long offsets[] = {
+      0x8000ul,   0x18000ul,  0x28000ul,   0x58000ul,   0x108000ul, 0x208000ul,
+      0x308000ul, 0x608000ul, 0x1008000ul, 0x1208000ul, 0x2008000ul};
+  for (size_t i = 0; i < sizeof(splits) / sizeof(splits[0]); i++)
+    for (size_t k = 0; k < sizeof(offsets) / sizeof(offsets[0]); k++) {
+      const unsigned long text = splits[i] + offsets[k];
+      TH_CHECK(
+          quantity_admits(Q_VIRT_IMAGE_BASE, &e.est[Q_VIRT_IMAGE_BASE], text));
+      TH_CHECK(!quantity_admits(Q_VIRT_IMAGE_BASE, &e.est[Q_VIRT_IMAGE_BASE],
+                                text + 0x8000ul));
+      TH_CHECK(quantity_admits(Q_PHYS_IMAGE_BASE, &e.est[Q_PHYS_IMAGE_BASE],
+                               0x40000000ul + offsets[k]));
+    }
+#else
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].stride == 0);
+  TH_CHECK(e.est[Q_PHYS_IMAGE_BASE].stride == 0);
+#endif
+}
+
 /* arm32_text_residue: an image base leaked on either side pins the other side's
  * stride class to its residue mod 2 MiB. The figures are a stock Debian
  * guest's, whose text offset is 0x208000. */
@@ -12929,6 +12958,7 @@ int main(void) {
 #endif
 
   BEGIN_CATEGORY("arm32-specific rules");
+  RUN(test_arm32_text_low_bits);
   RUN(test_arm32_text_residue_image_base);
   RUN(test_arm32_text_residue_stext_declined);
 
