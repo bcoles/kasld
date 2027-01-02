@@ -140,8 +140,8 @@ static void add_scalar(struct engine *e, enum kasld_scalar_fact f,
   add_scalar_conf(e, f, v, CONF_PARSED);
 }
 
-/* A direct bound on a quantity (the constraint input channel). Used only by the
- * x86_64-gated perf-bracket test. */
+/* A direct bound on a quantity (the constraint input channel). Used only by
+ * tests gated on an architecture. */
 __attribute__((unused)) static void
 add_constraint(struct engine *e, enum kasld_quantity q, enum constraint_op op,
                unsigned long value, enum kasld_confidence conf) {
@@ -3910,10 +3910,24 @@ static void test_full_engine_property_arm32(void) {
       add_scalar(&e, SF_PHYS_MEMTOTAL, ram_end - block);
     prop_top_frame(&r, &e, ram_end, 0x1000ul);
 
+    /* The module area starts this far below the split: 8 MiB in a Thumb-2
+     * kernel, 16 MiB otherwise, and more in some vendor kernels. User space
+     * ends at the area or below it. */
+    const unsigned long areas[] = {0x800000ul, 0x1000000ul, 0x1800000ul,
+                                   0x2000000ul, 0x4000000ul};
+    unsigned long area =
+        areas[prop_rand(&r) % (sizeof(areas) / sizeof(areas[0]))];
+    unsigned long task_size = po - (area > 0x1000000ul ? area : 0x1000000ul);
+    unsigned long mbase = prop_module_region(&r, &e, po - area, po - area, po);
+    if (prop_coin(&r))
+      add_constraint(&e, Q_MODULE_BASE, C_LOWER_BOUND, task_size,
+                     CONF_INFERRED);
+
     struct prop_check chk[] = {
         {Q_VIRT_IMAGE_BASE, virt},
         {Q_PHYS_IMAGE_BASE, phys},
         {Q_PAGE_OFFSET, po},
+        {Q_MODULE_BASE, mbase},
     };
     prop_check_containment(&e, rules, nr, vrules, nv, chk,
                            (int)(sizeof(chk) / sizeof(chk[0])), "arm32", seed);

@@ -2689,6 +2689,13 @@ static void test_module_band_follows_page_offset(void) {
   TH_CHECK(want_hi > want_lo);
   TH_CHECK(band.lo == want_lo);
   TH_CHECK(band.hi == want_hi);
+
+  /* A floor on the module base above the relation's raises the band's. */
+  e.est[Q_MODULE_BASE].lo = want_lo + 0x1000000ul;
+  e.est[Q_MODULE_BASE].hi = want_hi;
+  TH_CHECK(engine_module_band(&e).lo == want_lo + 0x1000000ul);
+  TH_CHECK(engine_module_band(&e).hi == want_hi);
+
   /* It really moved off the compile-time placement — only askable of an arch
    * whose split can move. Where exactly one value is admissible the band IS
    * the compile-time one, and reproducing it faithfully is the property. */

@@ -20,6 +20,9 @@
 //     proves. Where the split is also a build-time choice, the boundary rounded
 //     up to the VMSPLIT stride is added as a best guess at the likely tier.
 //
+// The measurement is a lower bound on the module region as well: modules are
+// kernel addresses on every architecture.
+//
 // Usually the split is at 3 GiB (0xc0000000); embedded and 2G/2G distribution
 // kernels use a lower one.
 //
@@ -156,6 +159,10 @@ int main(void) {
    * hint-placed or gap-derived boundary might be wrong, and a bound that might
    * be wrong has no business in the guaranteed window. */
   if (exact) {
+    /* Modules are kernel addresses, so none lies below the boundary, whatever
+     * the kernel leaves between it and the linear map. */
+    kasld_emit_constraint(Q_MODULE_BASE, C_LOWER_BOUND, addr, CONF_INFERRED);
+
     /* A fixed distance above the boundary, the base is known and there is
      * nothing left to guess. page_offset_from_landmark pins Q_PAGE_OFFSET from
      * it in the guaranteed window. */

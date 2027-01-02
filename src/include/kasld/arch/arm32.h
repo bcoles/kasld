@@ -100,7 +100,7 @@
 
 // arm32 gives modules a dedicated window immediately below the linear map:
 // MODULES_VADDR is PAGE_OFFSET - 16 MiB (8 MiB on a Thumb-2 kernel, whose
-// relocations reach less far, so the 16 MiB floor covers both), and
+// relocations reach less far), and
 // MODULES_END is PAGE_OFFSET, or one PMD below it under CONFIG_HIGHMEM.
 //
 // That window is not the whole story. CONFIG_ARM_MODULE_PLTS -- `default y`,
@@ -121,12 +121,17 @@
 // resolved which split that kernel used.
 // https://elixir.bootlin.com/linux/v7.2/source/arch/arm/include/asm/memory.h
 // https://elixir.bootlin.com/linux/v7.2/source/arch/arm/mm/init.c
-#define MODULES_START_FOR(po) ((po) - 0x01000000ul)
+//
+// Vendor kernels widen the window: 24 MiB on Tegra and Novatek, 64 MiB on
+// Amlogic (CONFIG_AMLOGIC_VMAP). The floor covers the widest of them. On a live
+// run mmap_brute_vmsplit measures where user space ends, and no module lies
+// below that.
+#define MODULES_START_FOR(po) ((po) - 0x04000000ul)
 #define MODULES_END_FOR(po) (KERNEL_VIRT_VAS_END)
 // Where the module band is anchored: a fixed delta from PAGE_OFFSET, so a
 // runtime VMSPLIT moves the band with it.
 #define MODULES_ANCHOR MOD_ANCHOR_PAGE_OFFSET
-#define MODULES_START MODULES_START_FOR(KERNEL_VIRT_VAS_START) // 0x3f000000ul
+#define MODULES_START MODULES_START_FOR(KERNEL_VIRT_VAS_START) // 0x3c000000ul
 #define MODULES_END MODULES_END_FOR(PAGE_OFFSET)
 // Module region is fixed below PAGE_OFFSET; does not shift with KASLR.
 

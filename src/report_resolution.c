@@ -154,6 +154,7 @@ kasld_module_band_of(const struct kasld_resolutions *res) {
     if (have && po_lo && (pinned || default_excluded)) {
       unsigned long lo = MODULES_START_FOR(po_lo);
       unsigned long hi = MODULES_END_FOR(po_hi);
+      unsigned long base_lo = 0;
       /* Reject a wrapped floor; do NOT clamp it to KERNEL_VIRT_VAS_START. On
        * every arch that carves the module band out of vmalloc the band
        * legitimately sits BELOW PAGE_OFFSET, and on those KERNEL_VIRT_VAS_START
@@ -164,6 +165,12 @@ kasld_module_band_of(const struct kasld_resolutions *res) {
       if (kasld_module_band_floor_sane(po_lo, lo) && hi > lo) {
         band.lo = lo;
         band.hi = hi;
+        /* No module lies below the region's base, so a higher floor on the base
+         * is one on the band too. */
+        if (quantity_window(Q_MODULE_BASE, &est[Q_MODULE_BASE], &base_lo,
+                            NULL) &&
+            base_lo > lo && base_lo < hi)
+          band.lo = base_lo;
       }
     }
   }
