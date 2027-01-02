@@ -41,6 +41,42 @@ kasld_edge_conf(enum kasld_confidence edge) {
   return edge == CONF_UNKNOWN ? CONF_PARSED : edge;
 }
 
+/* State that `q` is one of the `n_v` values in `v`, given lowest first: its
+ * floor, its ceiling, and the gap between each two neighbours. Each claim holds
+ * without the others, so a short `out` is safe. Returns the count written. */
+static inline int kasld_emit_one_of(struct constraint *out, int out_max,
+                                    enum kasld_quantity q,
+                                    const unsigned long *v, int n_v,
+                                    enum kasld_confidence conf, uint32_t src,
+                                    const char *origin) {
+  if (n_v < 1 || out_max < 2)
+    return 0;
+
+  struct constraint c;
+  memset(&c, 0, sizeof(c));
+  c.q = q;
+  c.conf = conf;
+  c.derived_from[0] = src;
+  c.lineage_count = src ? 1 : 0;
+  snprintf(c.origin, ORIGIN_LEN, "%s", origin);
+
+  int n = 0;
+  c.op = C_LOWER_BOUND;
+  c.value = v[0];
+  out[n++] = c;
+  c.op = C_UPPER_BOUND;
+  c.value = v[n_v - 1];
+  out[n++] = c;
+  c.op = C_EXCLUDE;
+  for (int i = 1; i < n_v && n < out_max; i++) {
+    c.value = v[i - 1] + 1;
+    c.value2 = v[i] - 1;
+    if (c.value <= c.value2)
+      out[n++] = c;
+  }
+  return n;
+}
+
 /* Shared skeleton for the per-arch `*_coupling_validate` verdict rules. Each
  * such rule emits V_INVALID for every VIRT address observation whose anchor
  * falls outside its region's fixed VA band — the band layout is the only

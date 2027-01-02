@@ -1,6 +1,6 @@
 // This file is part of KASLD - https://github.com/bcoles/kasld
 //
-// Rule: arm64 virt_page_offset from a resolved Q_VA_BITS.
+// Rule: arm64 virt_page_offset from Q_VA_BITS.
 //
 // On arm64 the linear-map virtual base is not randomized — the boot seed shifts
 // memstart_addr, the PHYSICAL anchor of the linear map, not its virtual base —
@@ -20,13 +20,14 @@
 // failure the sound floor exists to prevent.
 //
 // So the sound floor gets both candidates, with the span between them carved
-// out; the modern value is named below the floor, where being wrong on an older
-// kernel costs a worse guess rather than an unsound window. The kernel config
-// can settle the layout: CONFIG_ARM64_VA_BITS_52 was added on top of the flip,
-// so a config that names it, set or not, leaves the modern value alone. A
-// directmap or vmemmap observation pins the base outright on either layout, and
-// the meet collapses this pair to that pin, so nothing is lost where a leak
-// exists.
+// out, and the candidates of each width where several are still possible. With
+// a single width, the modern value is named below the floor, where being wrong
+// on an older kernel costs a worse guess rather than an unsound window. The
+// kernel config can settle the layout: CONFIG_ARM64_VA_BITS_52 was added on top
+// of the flip, so a config that names it, set or not, leaves the modern values
+// alone. A directmap or vmemmap observation pins the base outright on either
+// layout, and the meet collapses the candidates to that pin, so nothing is lost
+// where a leak exists.
 //
 // arm64_va_bits_from_directmap / arm64_va_bits_from_vmemmap already pin
 // virt_page_offset as a side effect of a DIRECTMAP or VMEMMAP leak. This rule
@@ -38,7 +39,7 @@
 // from Q_PAGE_OFFSET). At VA_BITS=52 the lower edge is the architectural VAS
 // floor and a no-op.
 //
-// arm64 only; inert when Q_VA_BITS has not narrowed to a single candidate.
+// arm64 only.
 // ---
 // <bcoles@gmail.com>
 
@@ -51,27 +52,10 @@ int rule_arm64_page_offset_from_va_bits(const struct evidence_set *ev,
                                         const struct estimate *est,
                                         struct constraint *out, int out_max) {
 #if defined(__aarch64__)
-  if (out_max < 2)
-    return 0;
-
+  const struct estimate *va = &est[Q_VA_BITS];
+  /* The width, where a single one is left. */
   unsigned long va_bits = 0;
-  if (!estimate_finset_value(&quantities[Q_VA_BITS], &est[Q_VA_BITS], &va_bits))
-    return 0;
-  if (va_bits == 0 || va_bits >= sizeof(unsigned long) * 8)
-    return 0;
-
-  const unsigned long po = arm64_page_offset_for(va_bits);
-  /* The base the OLD layout placed at this width -- except at 52, which it
-   * never placed at all. Pre-flip, the only way to present a 52-bit USER VA was
-   * CONFIG_ARM64_USER_VA_BITS_52, and that option left the kernel at 48:
-   * arch/arm64/Kconfig set `default 48 if ARM64_VA_BITS_48 ||
-   * ARM64_USER_VA_BITS_52`. So the pre-flip partner of a measured 52 is the
-   * 48-bit base. Deriving it from the measured width instead would name
-   * -(1 << 51), a base no kernel has ever used, and -- because the true one
-   * sits ABOVE it -- would leave the truth outside the window rather than
-   * merely mis-describing the alternative. */
-  const unsigned long po_old =
-      arm64_page_offset_preflip_for(va_bits == 52ul ? 48ul : va_bits);
+  (void)estimate_finset_value(&quantities[Q_VA_BITS], va, &va_bits);
 
   /* A measured WIDTH does not say which layout produced it. Before the VA-space
    * flip the same VA_BITS put the linear map one canonical bit higher, so a
@@ -102,53 +86,44 @@ int rule_arm64_page_offset_from_va_bits(const struct evidence_set *ev,
     one_layout = (ps != 0 && ps != 64ul * 1024);
   }
 
-  int n = 0;
-  if (n < out_max) {
-    struct constraint *c = &out[n++];
-    memset(c, 0, sizeof(*c));
-    c->q = Q_PAGE_OFFSET;
-    c->op = C_LOWER_BOUND;
-    c->value = po;
-    /* Exact given the width, but no more trustworthy than the derivation that
-     * resolved Q_VA_BITS; cap at the sound-band floor. */
-    c->conf = CONF_INFERRED;
-    snprintf(c->origin, ORIGIN_LEN, "arm64_page_offset_from_va_bits");
+  /* Both layouts put the base at minus a power of two, so the bases possible
+   * are a set of exponents.
+   *
+   * The OLD layout's exponent is one less than its width -- except at 52, a
+   * width it never placed at all. Pre-flip, the only way to present a 52-bit
+   * USER VA was CONFIG_ARM64_USER_VA_BITS_52, and that option left the kernel
+   * at 48: arch/arm64/Kconfig set `default 48 if ARM64_VA_BITS_48 ||
+   * ARM64_USER_VA_BITS_52`. So the pre-flip partner of a measured 52 is the
+   * 48-bit base. Deriving it from the measured width instead would name
+   * -(1 << 51), a base no kernel has ever used, and -- because the true one
+   * sits ABOVE it -- would leave the truth outside the window rather than
+   * merely mis-describing the alternative. */
+  static const unsigned long widths[] = VA_BITS_CANDIDATES;
+  unsigned long exponents = 0;
+  for (size_t i = 0; i < sizeof(widths) / sizeof(widths[0]); i++) {
+    if (!quantity_admits(Q_VA_BITS, va, widths[i]))
+      continue;
+    exponents |= 1ul << widths[i];
+    if (!one_layout)
+      exponents |= 1ul << ((widths[i] == 52ul ? 48ul : widths[i]) - 1);
   }
-  if (n < out_max) {
-    struct constraint *c = &out[n++];
-    memset(c, 0, sizeof(*c));
-    c->q = Q_PAGE_OFFSET;
-    c->op = C_UPPER_BOUND;
-    c->value = one_layout ? po : po_old;
-    /* This edge is what collapses the pair to a pin, and where it does so it
-     * rests on what proved the layout as well as the width -- so it is no
-     * better than the weaker of the two. The lower edge needs no such cap: po
-     * is the lowest base either layout admits. */
-    c->conf =
-        one_layout ? kasld_conf_min(CONF_INFERRED, one_conf) : CONF_INFERRED;
-    if (one_layout && one_src) {
-      c->derived_from[0] = one_src;
-      c->lineage_count = 1;
-    }
-    snprintf(c->origin, ORIGIN_LEN, "arm64_page_offset_from_va_bits");
-  }
-  if (one_layout)
-    return n;
+  unsigned long bases[2 * sizeof(widths) / sizeof(widths[0])];
+  int n_bases = 0;
+  for (unsigned long e = 52; e > 0; e--)
+    if (exponents & (1ul << e))
+      bases[n_bases++] = arm64_page_offset_for(e);
 
-  /* Two bases, not the interval between them: carve the span so the estimate
-   * reads as the two candidates it actually is. Without this the linear-map
-   * base would report a half-address-space window where only two values are
-   * possible. */
-  if (n < out_max && po_old > po + 1) {
-    struct constraint *c = &out[n++];
-    memset(c, 0, sizeof(*c));
-    c->q = Q_PAGE_OFFSET;
-    c->op = C_EXCLUDE;
-    c->value = po + 1;
-    c->value2 = po_old - 1;
-    c->conf = CONF_INFERRED;
-    snprintf(c->origin, ORIGIN_LEN, "arm64_page_offset_from_va_bits");
-  }
+  /* No more trustworthy than what resolved the width, or than what proved the
+   * layout. */
+  enum kasld_confidence conf =
+      kasld_conf_min(kasld_edge_conf(va->lo_conf), CONF_INFERRED);
+  if (one_layout)
+    conf = kasld_conf_min(conf, one_conf);
+  int n = kasld_emit_one_of(out, out_max, Q_PAGE_OFFSET, bases, n_bases, conf,
+                            one_layout ? one_src : va->lo_binding,
+                            "arm64_page_offset_from_va_bits");
+  if (one_layout || va_bits == 0)
+    return n;
 
   /* Below the sound floor, name the modern base outright. Every kernel still
    * receiving fixes carries the flipped layout, so this is the answer a reader
@@ -159,7 +134,7 @@ int rule_arm64_page_offset_from_va_bits(const struct evidence_set *ev,
     memset(c, 0, sizeof(*c));
     c->q = Q_PAGE_OFFSET;
     c->op = C_EQUALS;
-    c->value = po;
+    c->value = arm64_page_offset_for(va_bits);
     c->conf = CONF_HEURISTIC;
     snprintf(c->origin, ORIGIN_LEN, "arm64_page_offset_from_va_bits");
   }

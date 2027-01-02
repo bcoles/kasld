@@ -109,7 +109,9 @@ HEADERS=$ROOT/src/include/kasld
 #                                 -(1<<va) on the flipped layout and
 #                                 -(1<<(va-1)) on the older one -- so the
 #                                 at-floor emission carves only the span BETWEEN
-#                                 them and pins neither. The C_EQUALS naming the
+#                                 them and pins neither, and with several widths
+#                                 possible keeps the bases of each. Capped at the
+#                                 width's own confidence. The C_EQUALS naming the
 #                                 flipped base is CONF_HEURISTIC, likely window
 #                                 only. VA_BITS=52 postdates the flip as a KERNEL
 #                                 width, but the probe reads the USER address
@@ -257,9 +259,9 @@ HEADERS=$ROOT/src/include/kasld
 #                                 the sound floor: meminfo is container-fakeable.
 #                                 A config without the option gives a ceiling,
 #                                 no more trusted than inferred.
-#                                 For SV48 and SV57 the base follows from the
-#                                 resolved width: each has had one, and it is
-#                                 stated at the width's own confidence
+#                                 Which bases are possible, and the gaps between
+#                                 them, follow from the width: stated at its own
+#                                 confidence, no more trusted than inferred
 #   riscv64_text_base             the exact value is gated on a KASLR-disabled
 #                                 signal. Every claim is capped at the PAGE_OFFSET
 #                                 edge that shows which layout the kernel has

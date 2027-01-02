@@ -1833,7 +1833,17 @@ static void test_full_engine_riscv64_kernels_sound(void) {
         const struct estimate *po = &e.est[Q_PAGE_OFFSET];
         const struct estimate *vt = &e.est[Q_VIRT_IMAGE_BASE];
         const struct estimate *va = &e.est[Q_VA_BITS];
-        const int sound = quantity_admits(Q_PAGE_OFFSET, po, k[i].po) &&
+        /* The bases left, each an address of its own. */
+        struct range rs[8];
+        const int n_po = quantity_ranges(Q_PAGE_OFFSET, po,
+                                         likely ? CONF_BRUTE : CONF_INFERRED,
+                                         e.constraints, e.n_constraints, rs, 8);
+        int has_po = 0, single = 1;
+        for (int r = 0; r < n_po; r++) {
+          has_po |= rs[r].lo <= k[i].po && k[i].po <= rs[r].hi;
+          single &= rs[r].lo == rs[r].hi;
+        }
+        const int sound = has_po && single &&
                           quantity_admits(Q_VIRT_IMAGE_BASE, vt, text) &&
                           quantity_admits(Q_VA_BITS, va, k[i].bits);
         if (!sound)
@@ -1862,12 +1872,20 @@ static void test_full_engine_riscv64_kernels_sound(void) {
         /* Otherwise the 1 GiB the slide covers, and not the linear map. */
         if (newer)
           TH_CHECK((vt->lo >= (unsigned long)KERNEL_LINK_ADDR) == known);
-        /* A newer SV39 kernel has one of two bases. Only a config without
-         * CONFIG_PAGE_OFFSET settles which. */
+        /* A newer SV39 kernel has one of two bases. A config without
+         * CONFIG_PAGE_OFFSET settles which, and so does the vmemmap line where
+         * it is the upper one. The vmalloc line alone shows the highest base of
+         * all, being above the rest. */
+        const int top = k[i].po == (unsigned long)RISCV_SV39_PAGE_OFFSET_MAX;
+        const int upper =
+            k[i].po == (unsigned long)RISCV_RUNTIME_PAGE_OFFSET_MAX;
         if (!newer || k[i].bits != 39)
-          TH_CHECK(po_exact == known);
+          TH_CHECK(po_exact == (known || (layout && top)));
         else
-          TH_CHECK(po_exact == (config && !k[i].config_po));
+          TH_CHECK(po_exact ==
+                   ((config && !k[i].config_po) || (known && layout && upper)));
+        /* Nothing leaves more than the bases of the modes still possible. */
+        TH_CHECK(n_po <= (k[i].line == 48 && !probe ? 5 : 4));
       }
 #endif
 }

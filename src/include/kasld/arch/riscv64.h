@@ -45,15 +45,6 @@
 // https://elixir.bootlin.com/linux/v6.12/source/arch/riscv/include/asm/page.h
 #define PAGE_OFFSET 0xff60000000000000ul
 
-// Derived from the paging mode AND the kernel version, with no enumerable
-// set: SV57/SV48/SV39 each have a base, SV39 has had two since the base became
-// a runtime value, and kernels up to v5.16 add two more, of which
-// MAXPHYSMEM_2GB puts PAGE_OFFSET at 0xffffffff80000000 — above every other
-// value. The bracket is therefore the
-// whole kernel VAS. Narrowing it to the values enumerated in the comment above
-// excludes that 2 GiB build, which is a guaranteed-window soundness bug, not a
-// precision gain. What the paging mode does prove is carried by Q_VA_BITS and
-// applied by the coupling rule.
 // Admissible kernel page sizes on this architecture. PAGE_SIZE_KNOWN_AT_BUILD
 // is derived from the pair in vocabulary.h and gates pfn_to_phys(); a
 // page-frame number may only be converted with a compile-time constant where
@@ -64,6 +55,12 @@
 #define PAGE_SIZE_MIN 0x1000ul
 #define PAGE_SIZE_MAX 0x1000ul
 
+// Derived from the paging mode AND the kernel version: SV57/SV48/SV39 each have
+// a base, SV39 has had two since the base became a runtime value, and kernels
+// up to v5.16 add two more, of which MAXPHYSMEM_2GB puts PAGE_OFFSET at
+// 0xffffffff80000000 -- above every other value. The bracket is the whole
+// kernel VAS, since no evidence can widen a bracket. riscv64_page_offset_layout
+// says which bases are possible, and stronger evidence can overrule a rule.
 #define PAGE_OFFSET_MIN KERNEL_VIRT_VAS_START
 #define PAGE_OFFSET_MAX KERNEL_VIRT_VAS_END
 
@@ -97,9 +94,8 @@
 // by a load offset matches none of them.
 //
 // This checks a reconstructed base. It is not the set of bases a kernel may
-// have, and must not narrow Q_PAGE_OFFSET: older kernels use others, and SV39
-// has already moved once. A base missing from it costs an answer, never a
-// wrong one.
+// have, and must not narrow Q_PAGE_OFFSET: older kernels use others. A base
+// missing from it costs an answer, never a wrong one.
 // arch/riscv/include/asm/page.h
 #define LINEAR_MAP_ANCHOR LM_ANCHOR_DRAM_BASE
 // The PMD_MASK above. Kernels that anchor without it agree wherever RAM starts
@@ -267,9 +263,8 @@
 // chosen that way, in any mode, is at or below RISCV_RUNTIME_PAGE_OFFSET_MAX.
 // The last two are CONFIG_PAGE_OFFSET, and RISCV_LEGACY_PAGE_OFFSET is the
 // lower. SV39 alone does not say which kind of kernel is running, so the mode
-// proves no more than the range from RISCV_SV39_PAGE_OFFSET_MIN to
-// RISCV_SV39_PAGE_OFFSET_MAX. riscv64_page_offset_layout tells the two kinds
-// apart.
+// proves no more than that the base is one of the four.
+// riscv64_page_offset_layout tells the two kinds apart.
 //
 // A base below RISCV_LEGACY_PAGE_OFFSET means a kernel whose text is at
 // KERNEL_LINK_ADDR. One at or above it means a kernel whose text may still be

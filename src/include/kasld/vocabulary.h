@@ -834,7 +834,7 @@ __extension__ _Static_assert(!TEXT_TRACKS_DIRECTMAP ||
  *   DERIVED — arm64 and riscv64 compute it from the paging mode, which
  *     Q_VA_BITS already models as a finite set. A second list there would be
  *     two declarations obliged to agree, and riscv64's would additionally have
- *     to track kernel version (SV39 alone has had two bases). The coupling
+ *     to track kernel version (SV39 alone has had four bases). The coupling
  *     rule that maps one to the other is the single source of truth instead.
  *
  *   CONTINUOUS — x86_64 randomizes it (RANDOMIZE_MEMORY) and s390 shifts it;

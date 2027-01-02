@@ -7528,13 +7528,86 @@ static void resolve_finset(struct estimate *e, unsigned long value) {
       e->lo = 1ul << i;
 }
 
+/* Do the `n` constraints at `conf` or better leave exactly the values in `v`,
+ * lowest first? Looks at each value, and at the addresses around it and
+ * half-way to the next. */
+__attribute__((unused)) static int
+leaves_only(const struct constraint *c, int n, enum kasld_confidence conf,
+            const unsigned long *v, int n_v) {
+  for (int i = 0; i < n_v; i++) {
+    const unsigned long next = i + 1 < n_v ? v[i + 1] : ULONG_MAX;
+    const unsigned long at[] = {v[i], v[i] - 1, v[i] + 1,
+                                v[i] + (next - v[i]) / 2};
+    for (size_t a = 0; a < sizeof(at) / sizeof(at[0]); a++) {
+      int admitted = 1;
+      for (int k = 0; k < n; k++)
+        if (c[k].conf >= conf &&
+            ((c[k].op == C_LOWER_BOUND && at[a] < c[k].value) ||
+             (c[k].op == C_UPPER_BOUND && at[a] > c[k].value) ||
+             (c[k].op == C_EQUALS && at[a] != c[k].value) ||
+             (c[k].op == C_EXCLUDE && at[a] >= c[k].value &&
+              at[a] <= c[k].value2)))
+          admitted = 0;
+      if (admitted != (a == 0))
+        return 0;
+    }
+  }
+  return 1;
+}
+
+/* kasld_emit_one_of: a list of values becomes a floor, a ceiling and the gaps
+ * between them. */
+static void test_emit_one_of(void) {
+  const unsigned long v[] = {0x1000ul, 0x5000ul, 0x5001ul, 0x90000000ul};
+  struct constraint out[8];
+  /* Neighbours with nothing between them have no gap to state. */
+  const int counts[] = {0, 2, 3, 3, 4};
+  for (int n_v = 0; n_v <= 4; n_v++) {
+    const int n = kasld_emit_one_of(out, 8, Q_PAGE_OFFSET, v, n_v,
+                                    CONF_INFERRED, 7, "one_of");
+    TH_CHECK(n == counts[n_v]);
+    for (int i = 0; i < n; i++) {
+      TH_CHECK(out[i].q == Q_PAGE_OFFSET && out[i].conf == CONF_INFERRED);
+      TH_CHECK(out[i].lineage_count == 1 && out[i].derived_from[0] == 7);
+      TH_CHECK(strcmp(out[i].origin, "one_of") == 0);
+      for (int k = 0; k < n_v; k++) /* no value is ever ruled out */
+        TH_CHECK(out[i].op == C_LOWER_BOUND ? v[k] >= out[i].value
+                 : out[i].op == C_UPPER_BOUND
+                     ? v[k] <= out[i].value
+                     : v[k] < out[i].value || v[k] > out[i].value2);
+    }
+  }
+  TH_CHECK(leaves_only(out, 2, CONF_INFERRED, v, 1) == 0);
+  TH_CHECK(kasld_emit_one_of(out, 8, Q_PAGE_OFFSET, v, 2, CONF_INFERRED, 0,
+                             "one_of") == 3);
+  TH_CHECK(leaves_only(out, 3, CONF_INFERRED, v, 2));
+  TH_CHECK(out[0].lineage_count == 0);
+  /* Short of room, the bounds come first. */
+  TH_CHECK(kasld_emit_one_of(out, 2, Q_PAGE_OFFSET, v, 4, CONF_INFERRED, 0,
+                             "one_of") == 2);
+  TH_CHECK(out[0].value == v[0] && out[1].value == v[3]);
+  TH_CHECK(kasld_emit_one_of(out, 1, Q_PAGE_OFFSET, v, 4, CONF_INFERRED, 0,
+                             "one_of") == 0);
+}
+
 static void test_arm64_page_offset_from_va_bits(void) {
   struct engine e;
   engine_init(&e);
-  struct constraint out[4];
+  struct constraint out[16];
 
-  /* Unresolved Q_VA_BITS (honest top, all candidates live) -> nothing. */
-  TH_CHECK(rule_arm64_page_offset_from_va_bits(&e.ev, e.est, out, 4) == 0);
+  /* No width known: the base of every width in either layout, and no more. */
+  int top = rule_arm64_page_offset_from_va_bits(&e.ev, e.est, out, 16);
+#if defined(__aarch64__)
+  const unsigned long every[] = {0xfff0000000000000ul, 0xffff000000000000ul,
+                                 0xffff800000000000ul, 0xffffc00000000000ul,
+                                 0xfffffc0000000000ul, 0xfffffe0000000000ul,
+                                 0xffffff8000000000ul, 0xffffffc000000000ul,
+                                 0xfffffff000000000ul, 0xfffffff800000000ul};
+  TH_CHECK(top == 11);
+  TH_CHECK(leaves_only(out, top, CONF_INFERRED, every, 10));
+#else
+  TH_CHECK(top == 0);
+#endif
 
   /* Resolve Q_VA_BITS by a leak-free path (no directmap observation). */
   resolve_finset(&e.est[Q_VA_BITS], 48);
@@ -12408,8 +12481,10 @@ __attribute__((unused)) static void test_riscv64_text_base_confidence(void) {
  * direct-map base, and with what confidence. */
 __attribute__((unused)) static void test_riscv64_page_offset_layout(void) {
   struct engine e;
-  struct constraint out[8];
+  struct constraint out[16];
 #if defined(__riscv) && __riscv_xlen == 64
+  /* What the rule says of any riscv64 kernel, before the rest. */
+  const int unknown = 7;
   const unsigned long top = 0xffffffd800000000ul;
   const struct {
     enum kasld_scalar_fact fact;
@@ -12463,17 +12538,18 @@ __attribute__((unused)) static void test_riscv64_page_offset_layout(void) {
     struct observation o =
         mk_scalar(cases[i].fact, cases[i].value, cases[i].conf);
     evidence_add(&e.ev, &o);
-    int n = rule_riscv64_page_offset_layout(&e.ev, e.est, out, 8);
-    TH_CHECK(n == cases[i].n);
-    if (n < 1)
+    int n = rule_riscv64_page_offset_layout(&e.ev, e.est, out, 16);
+    TH_CHECK(n == unknown + cases[i].n);
+    if (cases[i].n < 1)
       continue;
     TH_CHECK(out[n - 1].q == Q_PAGE_OFFSET);
     TH_CHECK(out[n - 1].op == cases[i].op);
     TH_CHECK(out[n - 1].value == cases[i].bound);
     TH_CHECK(out[n - 1].conf == cases[i].said);
     TH_CHECK(out[n - 1].lineage_count == 1);
-    if (n == 2) {
-      TH_CHECK(out[0].op == C_LOWER_BOUND && out[0].value == cases[i].value);
+    if (cases[i].n == 2) {
+      TH_CHECK(out[n - 2].op == C_LOWER_BOUND);
+      TH_CHECK(out[n - 2].value == cases[i].value);
       /* One slot takes the lower bound, never an exact value. */
       TH_CHECK(rule_riscv64_page_offset_layout(&e.ev, e.est, out, 1) == 1);
       TH_CHECK(out[0].op == C_LOWER_BOUND);
@@ -12481,30 +12557,55 @@ __attribute__((unused)) static void test_riscv64_page_offset_layout(void) {
     TH_CHECK(rule_riscv64_page_offset_layout(&e.ev, e.est, out, 0) == 0);
   }
 
-  /* The paging mode: one base each for SV48 and SV57, as trusted as the width
-   * and never above inferred. SV39 has had four and states none. */
+  /* The paging mode: one base each for SV48 and SV57 and four for SV39, as
+   * trusted as the width and never above inferred. */
   static const struct {
-    unsigned long bits, base;
-  } modes[] = {{48ul, 0xffffaf8000000000ul}, {57ul, 0xff60000000000000ul}};
+    unsigned long bits;
+    int n_bases;
+    unsigned long bases[4];
+  } modes[] = {{48ul, 1, {0xffffaf8000000000ul}},
+               {57ul, 1, {0xff60000000000000ul}},
+               {39ul,
+                4,
+                {0xffffffd600000000ul, 0xffffffd800000000ul,
+                 0xffffffe000000000ul, 0xffffffff80000000ul}}};
   for (size_t i = 0; i < sizeof(modes) / sizeof(modes[0]); i++)
     for (int weak = 0; weak < 2; weak++) {
       engine_init(&e);
       resolve_finset(&e.est[Q_VA_BITS], modes[i].bits);
       e.est[Q_VA_BITS].lo_conf = weak ? CONF_HEURISTIC : CONF_PARSED;
       e.est[Q_VA_BITS].lo_binding = 55;
-      TH_CHECK(rule_riscv64_page_offset_layout(&e.ev, e.est, out, 8) == 1);
-      TH_CHECK(out[0].q == Q_PAGE_OFFSET && out[0].op == C_EQUALS);
-      TH_CHECK(out[0].value == modes[i].base);
-      TH_CHECK(out[0].conf == (weak ? CONF_HEURISTIC : CONF_INFERRED));
-      TH_CHECK(out[0].lineage_count == 1 && out[0].derived_from[0] == 55);
+      const enum kasld_confidence said = weak ? CONF_HEURISTIC : CONF_INFERRED;
+      const int n = rule_riscv64_page_offset_layout(&e.ev, e.est, out, 16);
+      TH_CHECK(n == modes[i].n_bases + 1);
+      TH_CHECK(leaves_only(out, n, said, modes[i].bases, modes[i].n_bases));
+      for (int k = 0; k < n; k++) {
+        TH_CHECK(out[k].q == Q_PAGE_OFFSET && out[k].conf == said);
+        TH_CHECK(out[k].lineage_count == 1 && out[k].derived_from[0] == 55);
+      }
       TH_CHECK(rule_riscv64_page_offset_layout(&e.ev, e.est, out, 0) == 0);
     }
+  /* No width known: one of the six. */
+  const unsigned long every[] = {0xff60000000000000ul, 0xffffaf8000000000ul,
+                                 0xffffffd600000000ul, 0xffffffd800000000ul,
+                                 0xffffffe000000000ul, 0xffffffff80000000ul};
   engine_init(&e);
-  resolve_finset(&e.est[Q_VA_BITS], 39);
-  TH_CHECK(rule_riscv64_page_offset_layout(&e.ev, e.est, out, 8) == 0);
+  TH_CHECK(rule_riscv64_page_offset_layout(&e.ev, e.est, out, 16) == unknown);
+  TH_CHECK(leaves_only(out, unknown, CONF_INFERRED, every, 6));
+  /* A base that is not one of them, where the config states it. */
+  const rule_fn rules[] = {rule_riscv64_page_offset_layout};
+  const unsigned long unlisted = 0xffffffe800000000ul;
+  engine_init(&e);
+  struct observation o =
+      mk_scalar(SF_VIRT_CONFIG_PAGE_OFFSET, unlisted, CONF_PARSED);
+  evidence_add(&e.ev, &o);
+  engine_run_full_floored(&e, CONF_INFERRED, rules, 1, NULL, 0);
+  TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == unlisted);
+  TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == unlisted);
+#else
+  engine_init(&e);
+  TH_CHECK(rule_riscv64_page_offset_layout(&e.ev, e.est, out, 16) == 0);
 #endif
-  engine_init(&e);
-  TH_CHECK(rule_riscv64_page_offset_layout(&e.ev, e.est, out, 8) == 0);
 }
 
 /* rule_page_offset_from_landmark: cover the two branches the pin tests miss.
@@ -12880,6 +12981,7 @@ int main(void) {
   RUN(test_va_bits_arm64_va47_image_in_linear_map);
   RUN(test_va_bits_arm64_va47_no_witness);
   RUN(test_va_bits_arm64_unambiguous_va48_pins);
+  RUN(test_emit_one_of);
   RUN(test_arm64_page_offset_from_va_bits);
   RUN(test_arm64_page_offset_admits_preflip_base);
   RUN(test_arm64_text_band_union_admits_both_layouts);

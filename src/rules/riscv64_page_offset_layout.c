@@ -5,8 +5,12 @@
 // Up to v5.16 PAGE_OFFSET is CONFIG_PAGE_OFFSET, 0xffffffe000000000 or
 // 0xffffffff80000000. From v5.17 it is chosen at boot along with the paging
 // mode, and no choice is above 0xffffffd800000000. SV48 came with that change
-// and SV57 one release later. Each has had one base, so a resolved width of 48
-// or 57 states the base, with the confidence of the width.
+// and SV57 one release later. Each has had one base, and SV39 has had four, two
+// from each kind of kernel.
+//
+// The base is therefore one of those used with a paging mode still possible,
+// and no address between two of them. This is as trusted as the width is, and
+// never above CONF_INFERRED. With a width of 48 or 57 it is the base itself.
 //
 // An SV39 kernel can be of either kind, and which one decides where its text
 // can be (riscv64_text_base). Four things tell them apart, none of them a
@@ -38,6 +42,10 @@
 // have its base cut off by the upper bound. So would one that dropped the
 // option and kept the SV39 base from before v6.11.
 //
+// ASSUMPTION: no kernel uses a base that is not listed. CONFIG_PAGE_OFFSET has
+// no prompt, so another one takes a change to the source, and it has to be
+// added here. A config that states it outranks the list.
+//
 // arch/riscv/Kconfig; arch/riscv/include/asm/pgtable.h; arch/riscv/mm/init.c
 //
 // riscv64 only; inert elsewhere.
@@ -63,6 +71,15 @@ static int state(struct constraint *c, enum constraint_op op,
   snprintf(c->origin, ORIGIN_LEN, "riscv64_page_offset_layout");
   return 1;
 }
+
+/* Every base a kernel has used and the width it ran with, lowest first. */
+static const struct {
+  unsigned long va_bits, base;
+} used[] = {
+    {57, RISCV_SV57_PAGE_OFFSET},     {48, RISCV_SV48_PAGE_OFFSET},
+    {39, RISCV_SV39_PAGE_OFFSET_MIN}, {39, RISCV_RUNTIME_PAGE_OFFSET_MAX},
+    {39, RISCV_LEGACY_PAGE_OFFSET},   {39, RISCV_SV39_PAGE_OFFSET_MAX},
+};
 #endif
 
 int rule_riscv64_page_offset_layout(const struct evidence_set *ev,
@@ -73,15 +90,17 @@ int rule_riscv64_page_offset_layout(const struct evidence_set *ev,
   enum kasld_confidence conf = CONF_UNKNOWN;
   uint32_t src = 0;
 
+  /* The bases of the widths still possible. */
   const struct estimate *va = &est[Q_VA_BITS];
-  unsigned long va_bits = 0;
-  if (estimate_finset_value(&quantities[Q_VA_BITS], va, &va_bits) &&
-      (va_bits == 48ul || va_bits == 57ul) && n < out_max)
-    n +=
-        state(&out[n], C_EQUALS,
-              va_bits == 48ul ? RISCV_SV48_PAGE_OFFSET : RISCV_SV57_PAGE_OFFSET,
-              kasld_conf_min(kasld_edge_conf(va->lo_conf), CONF_INFERRED),
-              va->lo_binding);
+  unsigned long bases[sizeof(used) / sizeof(used[0])];
+  int n_bases = 0;
+  for (size_t i = 0; i < sizeof(used) / sizeof(used[0]); i++)
+    if (quantity_admits(Q_VA_BITS, va, used[i].va_bits))
+      bases[n_bases++] = used[i].base;
+  n += kasld_emit_one_of(
+      out, out_max, Q_PAGE_OFFSET, bases, n_bases,
+      kasld_conf_min(kasld_edge_conf(va->lo_conf), CONF_INFERRED),
+      va->lo_binding, "riscv64_page_offset_layout");
 
   /* A no-MMU kernel's value is a physical address, which says nothing here. */
   const unsigned long config =
