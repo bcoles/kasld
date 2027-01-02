@@ -66,8 +66,6 @@ int rule_ram_map_nonram_conflict(const struct evidence_set *ev,
     if (phys_kernel_forbidden_reason(o->region) != FORBIDDEN_NEVER_RAM)
       continue;
     unsigned long a = obs_anchor(o);
-    if (a == 0)
-      continue;
 
     /* Does some System RAM extent contain the address? One extent is enough:
      * the claim being falsified is about this address alone, so no map needs

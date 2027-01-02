@@ -196,12 +196,12 @@ int main(void) {
   if (unreadable) {
     kasld_info("a memory block cannot be read; withholding the highest end and "
                "the block runs");
-  } else if (hi && !unrepresentable) {
-    kasld_found("highest memory block end:   0x%016lx", hi);
-    kasld_result_top(KASLD_TYPE_PHYS, REGION_RAM, hi, NULL, CONF_PARSED);
   } else if (unrepresentable) {
     kasld_info("a memory block lies above this build's address word; "
                "withholding the highest end and the block runs");
+  } else {
+    kasld_found("highest memory block end:   0x%016lx", hi);
+    kasld_result_top(KASLD_TYPE_PHYS, REGION_RAM, hi, NULL, CONF_PARSED);
   }
 
   /* Per-region extents for ram_map_phys_exclude. Merge contiguous online blocks

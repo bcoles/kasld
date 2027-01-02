@@ -70,18 +70,22 @@ KASLD_META("method:parsed\n"
            "config:CONFIG_OF\n"
            "config:CONFIG_BLK_DEV_INITRD\n");
 
-/* Read a big-endian value of 4 or 8 bytes into unsigned long. Returns 0 for an
- * unsupported length, and for a value wider than this build's address word: a
- * refused start declines the read, a refused end leaves the base alone. */
-static unsigned long read_addr(const unsigned char *buf, int len) {
-  if (len == 8) {
-    uint64_t v = ((uint64_t)kasld_dt_be32(buf) << 32) | kasld_dt_be32(buf + 4);
-    return kasld_addr_fits(v) ? (unsigned long)v : 0;
-  }
-  if (len == 4) {
-    return (unsigned long)kasld_dt_be32(buf);
-  }
-  return 0;
+/* Read a big-endian value of 4 or 8 bytes into *out. Returns 0, leaving *out
+ * alone, for an unsupported length and for a value wider than this build's
+ * address word: a refused start declines the read, a refused end leaves the
+ * base alone. */
+static int read_addr(const unsigned char *buf, int len, unsigned long *out) {
+  uint64_t v;
+  if (len == 8)
+    v = ((uint64_t)kasld_dt_be32(buf) << 32) | kasld_dt_be32(buf + 4);
+  else if (len == 4)
+    v = kasld_dt_be32(buf);
+  else
+    return 0;
+  if (!kasld_addr_fits(v))
+    return 0;
+  *out = (unsigned long)v;
+  return 1;
 }
 
 int main(void) {
@@ -122,24 +126,28 @@ int main(void) {
     return 0;
   }
 
-  unsigned long start = read_addr(buf, n);
+  unsigned long start;
+  if (!read_addr(buf, n, &start)) {
+    kasld_err("initrd-start is wider than this build's word; not emitted");
+    return 0;
+  }
 
   /* Read linux,initrd-end */
   snprintf(path, sizeof(path), "%s/linux,initrd-end", chosen);
   n = kasld_dt_read_blob(path, buf, sizeof(buf));
   unsigned long end = 0;
-  if (n == 4 || n == 8) {
-    end = read_addr(buf, n);
-  }
+  (void)read_addr(buf, n, &end);
 
-  if (!start) {
-    kasld_err("initrd-start is zero");
+  /* A boot loader with no initrd can leave both properties at 0. An initrd that
+   * lies at 0 has an end above it. */
+  if (start == 0 && end == 0) {
+    kasld_err("initrd-start and initrd-end name no initrd");
     return 0;
   }
 
   kasld_found("initrd physical start: 0x%016lx", start);
 
-  if (end && end > start) {
+  if (end > start) {
     /* `linux,initrd-end` names the byte after the initrd — the kernel takes
      * the size as end - start — while an extent is stored inclusive. */
     end--;

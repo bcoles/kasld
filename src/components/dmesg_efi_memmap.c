@@ -152,10 +152,9 @@ static void add_entry(struct efi_ctx *e, const char *entry, const char *range) {
 
   /* An entry that may be a device is no evidence of RAM, but it may be RAM all
    * the same, so it counts towards the top. */
-  if (kind != EFI_OTHER && lo && (!r->lo || lo < r->lo))
-    r->lo = lo;
-  if (hi > r->hi)
-    r->hi = hi;
+  if (kind != EFI_OTHER)
+    addr_range_lower(r, lo);
+  addr_range_raise(r, hi);
   if (kind == EFI_CONVENTIONAL)
     e->conventional = 1;
 }
@@ -188,10 +187,10 @@ int main(void) {
   if (ds < 0)
     return KASLD_EXIT_NOPERM;
 
-  if (!e.ram.hi && !e.mmio.hi)
+  if (!e.ram.has_hi && !e.mmio.has_hi)
     dmesg_search("efi: mem", on_efi_x86, &e);
 
-  if (!e.ram.hi && !e.mmio.hi) {
+  if (!e.ram.has_hi && !e.mmio.has_hi) {
     kasld_err("EFI memory map not found in dmesg");
     kasld_info("    (requires efi=debug kernel boot parameter)");
     return 0;
@@ -199,7 +198,7 @@ int main(void) {
 
   /* A sample, not the base of RAM: RAM can begin in an entry below this one
    * whose type does not show it, such as the firmware's own reservation. */
-  if (e.ram.lo) {
+  if (e.ram.has_lo) {
     kasld_found("lowest EFI RAM address:  0x%016lx", e.ram.lo);
     kasld_result_sample(KASLD_TYPE_PHYS, REGION_RAM, e.ram.lo, NULL,
                         CONF_PARSED);
@@ -216,7 +215,7 @@ int main(void) {
     kasld_result_top(KASLD_TYPE_PHYS, REGION_RAM, e.ram.hi, NULL, CONF_PARSED);
   }
 
-  if (e.mmio.lo) {
+  if (e.mmio.has_lo) {
     kasld_found("lowest EFI MMIO address:  0x%016lx", e.mmio.lo);
     kasld_found("highest EFI MMIO address: 0x%016lx", e.mmio.hi);
 

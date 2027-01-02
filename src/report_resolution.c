@@ -222,18 +222,21 @@ select_anchor(enum kasld_addr_type type, enum kasld_region region,
 /* The reported text base is the IMAGE BASE (_text). A KERNEL_IMAGE anchor is
  * the image base directly; a KERNEL_TEXT anchor is _stext, normalized down by
  * the head gap the arch declares in STEXT_OFFSET (a no-op where that is 0).
- * Returns 0 when no kernel-image/text base anchor exists.
+ * Writes it to *out; returns 0 when no kernel-image/text base anchor exists.
  */
-static unsigned long
-anchor_image_base(enum kasld_addr_type type,
-                  const struct kasld_module_band *modules) {
+static int anchor_image_base(enum kasld_addr_type type,
+                             const struct kasld_module_band *modules,
+                             unsigned long *out) {
   const struct result *r = select_anchor(type, REGION_KERNEL_IMAGE, modules);
   int is_stext = 0;
   if (!r) {
     r = select_anchor(type, REGION_KERNEL_TEXT, modules);
     is_stext = 1;
   }
-  return kasld_image_base_from(anchor_addr(r), is_stext);
+  if (!r)
+    return 0;
+  *out = kasld_image_base_from(anchor_addr(r), is_stext);
+  return 1;
 }
 
 /* _stext, where it was OBSERVED. Zero otherwise. select_anchor() does not serve
@@ -279,16 +282,16 @@ observed_stext_base(enum kasld_addr_type type,
  */
 
 /* The image base (_text) on one axis: the one a component reported, reconciled
- * with the resolutions. 0 where none was located.
+ * with the resolutions. Written to *out; returns 0 where none was located.
  *
  * The scan for a reported base reads the records and not the evidence, so it
  * is blind to the rulings made on them; reconciling keeps the headline base
  * from being one a ruling rejected. The engine's pinned singleton wins, and a
  * reported base outside the all-signals window is dropped. */
-static unsigned long
-located_image_base(enum kasld_addr_type type,
-                   const struct kasld_resolutions *res,
-                   const struct kasld_module_band *modules) {
+static int located_image_base(enum kasld_addr_type type,
+                              const struct kasld_resolutions *res,
+                              const struct kasld_module_band *modules,
+                              unsigned long *out) {
   /* Stands in where no likely resolution exists; its edges are not read then.
    */
   static const struct estimate no_likely;
@@ -298,9 +301,12 @@ located_image_base(enum kasld_addr_type type,
   const struct estimate *likely =
       res->likely.est ? &res->likely.est[q] : &no_likely;
 
-  return kasld_reconcile_concrete_base(
-      anchor_image_base(type, modules), proven->lo, proven->hi,
-      res->likely.est != NULL, likely->lo, likely->hi);
+  unsigned long reported = 0;
+  int have_reported = anchor_image_base(type, modules, &reported);
+
+  return kasld_reconcile_concrete_base(have_reported, reported, proven->lo,
+                                       proven->hi, res->likely.est != NULL,
+                                       likely->lo, likely->hi, out);
 }
 
 /* One image base: where it was located, and the address the image was linked
@@ -314,8 +320,7 @@ static void set_image_base(enum kasld_addr_type type,
   struct kasld_report_point *pt = &pts[q];
   enum kasld_confidence conf;
 
-  pt->value = located_image_base(type, res, modules);
-  pt->present = pt->value != 0;
+  pt->present = located_image_base(type, res, modules, &pt->value);
   if (pt->present)
     pt->stext = observed_stext_base(type, modules);
   pt->has_link = kasld_image_link_base(res->ev, q, pt->value, &pt->link, &conf);

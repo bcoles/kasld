@@ -107,8 +107,6 @@ int main(void) {
     if (sscanf(buf, "0x%llx", &addr) != 1)
       continue;
 
-    if (!addr)
-      continue;
     count++;
 
     if (!kasld_addr_fits(addr)) {
@@ -150,7 +148,7 @@ int main(void) {
   closedir(d);
 
   if (!count) {
-    kasld_err("no CBMEM entries with non-zero addresses found in %s", base);
+    kasld_err("no CBMEM entry addresses found in %s", base);
     return KASLD_EXIT_UNAVAILABLE;
   }
 

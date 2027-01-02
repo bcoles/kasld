@@ -80,11 +80,11 @@ static int on_mapped(const char *line, void *ctx) {
    * what is excluded rather than widening it, and the aggregate stays sound. */
   const char *endptr;
   unsigned long start;
-  if (!kasld_addr_parse(p + 5, 16, &start, &endptr) || !start || *endptr != '-')
+  if (!kasld_addr_parse(p + 5, 16, &start, &endptr) || *endptr != '-')
     return 1;
 
   unsigned long end;
-  if (!kasld_addr_parse(endptr + 1, 16, &end, &endptr) || !end)
+  if (!kasld_addr_parse(endptr + 1, 16, &end, &endptr))
     return 1;
 
   /* The pool's end is recorded as start + bytes, so the printed figure is the
@@ -93,10 +93,7 @@ static int on_mapped(const char *line, void *ctx) {
     return 1;
   end--;
 
-  if (!r->lo || start < r->lo)
-    r->lo = start;
-  if (end > r->hi)
-    r->hi = end;
+  addr_range_add(r, start, end);
 
   return 0; /* stop after first match */
 }
@@ -111,7 +108,7 @@ static int on_placing(const char *line, void *ctx) {
 
   const char *endptr;
   unsigned long start;
-  if (!kasld_addr_parse(p + 8, 16, &start, &endptr) || !start)
+  if (!kasld_addr_parse(p + 8, 16, &start, &endptr))
     return 1;
 
   const char *q = strstr(endptr, "and ");
@@ -119,7 +116,7 @@ static int on_placing(const char *line, void *ctx) {
     return 1;
 
   unsigned long end;
-  if (!kasld_addr_parse(q + 4, 16, &end, &endptr) || !end)
+  if (!kasld_addr_parse(q + 4, 16, &end, &endptr))
     return 1;
 
   /* Same convention as the modern line: one past the last byte. */
@@ -127,16 +124,13 @@ static int on_placing(const char *line, void *ctx) {
     return 1;
   end--;
 
-  if (!r->lo || start < r->lo)
-    r->lo = start;
-  if (end > r->hi)
-    r->hi = end;
+  addr_range_add(r, start, end);
 
   return 0; /* stop after first match */
 }
 
 int main(void) {
-  struct range_ctx r = {0, 0, 0};
+  struct range_ctx r = {0};
 
   kasld_info("searching dmesg for SWIOTLB bounce buffer info ...");
 
@@ -146,10 +140,10 @@ int main(void) {
     return KASLD_EXIT_NOPERM;
 
   /* Fall back to older format */
-  if (!r.lo)
+  if (!r.has_lo)
     dmesg_search("Placing software IO TLB between", on_placing, &r);
 
-  if (!r.lo) {
+  if (!r.has_lo) {
     kasld_err("SWIOTLB not found in dmesg (may not be enabled)");
     return 0;
   }
@@ -162,7 +156,7 @@ int main(void) {
    * of disconnected interior points cannot drive. Not a covering — this lone
    * reservation says nothing about the surrounding RAM, so range, not extent.
    */
-  if (r.hi && r.hi > r.lo) {
+  if (r.hi > r.lo) {
     kasld_found("SWIOTLB end:   0x%016lx", r.hi);
     kasld_result_range(KASLD_TYPE_PHYS, REGION_SWIOTLB, r.lo, r.hi, NULL,
                        CONF_PARSED);

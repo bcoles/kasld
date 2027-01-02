@@ -26,6 +26,7 @@ To report a security vulnerability in this project, use the private process in
   - [Position vs. confidence](#position-vs-confidence)
   - [Regions](#regions)
   - [Confidence](#confidence)
+  - [Address 0](#address-0)
   - [Emitter API](#emitter-api)
   - [Diagnostics and options](#diagnostics-and-options)
   - [Exit code convention](#exit-code-convention)
@@ -188,6 +189,28 @@ Emitting a guess at `CONF_INFERRED` or above puts it in the guaranteed window,
 where a wrong guess excludes the truth on a legitimate non-default kernel — the
 one thing that window must never do. A value not computed from an observation is
 a guess; when in doubt, emit it below the floor.
+
+### Address 0
+
+Physical address 0 is an address. RAM begins there on many arm64, riscv64 and
+x86 machines, and a reservation, a device or the kernel image can lie there too.
+A reader that takes 0 to mean "nothing found" drops what is there. Where it
+reads the start of RAM it does worse, because the next range up then stands as
+the base and can put the guaranteed window above the kernel.
+
+- **Whether an address was read is a separate question.** It is answered by a
+  flag, a return value or an exit from the loop, never by the address. A reader
+  that keeps the lowest and highest of several uses `struct addr_range` and its
+  `has_lo` and `has_hi`.
+- **An empty range is one whose size is 0,** or whose end is below its start. Its
+  start says nothing.
+- **0 is refused only where the source says 0 for "none"**: a kernel virtual
+  address hidden by `kptr_restrict`, an unused PCI window, a boot header field
+  the boot loader left alone.
+
+`tests/check-zero-address` asks about every test of an address against 0 in a
+component or rule that handles physical addresses. One the source justifies goes
+on its reviewed list with the reason.
 
 ### Emitter API
 

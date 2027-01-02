@@ -125,10 +125,6 @@ int main(void) {
   }
 
   uint64_t mmap_phys = read_be64(buf);
-  if (!mmap_phys) {
-    kasld_err("linux,uefi-mmap-start is zero");
-    return 0;
-  }
   if (!kasld_addr_fits(mmap_phys)) {
     kasld_err("linux,uefi-mmap-start is wider than this build's word "
               "(0x%016llx); nothing emitted",

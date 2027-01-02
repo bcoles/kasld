@@ -150,11 +150,15 @@ int main(void) {
   if (n >= 16) {
     uint64_t ehdr_addr = read_be64(buf);
     uint64_t ehdr_size = read_be64(buf + 8);
-    if (ehdr_addr && !kasld_addr_fits(ehdr_addr)) {
+    /* A size of 0 is how the kernel reads "no header here"; the address says
+     * nothing either way, since a header can lie at 0. */
+    if (!ehdr_size) {
+      kasld_info("linux,elfcorehdr has a size of 0; not emitted");
+    } else if (!kasld_addr_fits(ehdr_addr)) {
       kasld_err("linux,elfcorehdr is wider than this build's word (0x%016llx); "
                 "not emitted",
                 (unsigned long long)ehdr_addr);
-    } else if (ehdr_addr) {
+    } else {
       kasld_found("linux,elfcorehdr address: 0x%016llx  size: 0x%llx",
                   (unsigned long long)ehdr_addr, (unsigned long long)ehdr_size);
       /* REGION_DRAM_CARVEOUT, not REGION_CRASHKERNEL. The address is a fixed
@@ -166,7 +170,7 @@ int main(void) {
        * establishes nothing about where the image is not. (CMA's equivalent
        * guard is distinguishable because a printed dmesg line proves the
        * reservation succeeded; nothing here does.) */
-      if (ehdr_size && kasld_addr_fits(ehdr_size)) {
+      if (kasld_addr_fits(ehdr_size)) {
         kasld_result_sized(KASLD_TYPE_PHYS, REGION_DRAM_CARVEOUT,
                            (unsigned long)ehdr_addr, (unsigned long)ehdr_size,
                            "elfcorehdr", CONF_PARSED);
@@ -189,9 +193,12 @@ int main(void) {
     for (int i = 0; i < npairs && i * 16 + 15 < n; i++) {
       uint64_t base = read_be64(buf + i * 16);
       uint64_t size = read_be64(buf + i * 16 + 8);
-      if (!base)
+      /* A range with a size of 0 is unused. One that starts at 0 is not: it is
+       * the lowest RAM there is, and skipping it would leave a higher range
+       * standing as where RAM begins. */
+      if (!size)
         continue;
-      if (!kasld_addr_fits(base) || (size && !kasld_addr_fits(size))) {
+      if (!kasld_addr_fits(base) || !kasld_addr_fits(size)) {
         kasld_err("linux,usable-memory-range[%d] is wider than this build's "
                   "word; not emitted",
                   i);
@@ -205,13 +212,8 @@ int main(void) {
        * crash kernel's physical base lies inside this range; tagging it as a
        * region the image cannot occupy would make phys_reservation_exclude
        * carve out the true base. */
-      if (size) {
-        kasld_result_sized(KASLD_TYPE_PHYS, REGION_RAM, (unsigned long)base,
-                           (unsigned long)size, "usable-memory", CONF_PARSED);
-      } else {
-        kasld_result_sample(KASLD_TYPE_PHYS, REGION_RAM, (unsigned long)base,
-                            "usable-memory", CONF_PARSED);
-      }
+      kasld_result_sized(KASLD_TYPE_PHYS, REGION_RAM, (unsigned long)base,
+                         (unsigned long)size, "usable-memory", CONF_PARSED);
       count++;
     }
   } else if (n > 0) {

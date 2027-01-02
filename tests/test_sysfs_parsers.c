@@ -259,7 +259,10 @@ static void check_above_4g(const char *source, const char *record) {
 static void test_acpi_mrrm_base(void) {
   stage_text("/sys/firmware/acpi/memory_ranges/range0/base", "0x40000000\n");
   stage_text("/sys/firmware/acpi/memory_ranges/range1/base", "0x150000000\n");
+  stage_text("/sys/firmware/acpi/memory_ranges/range2/base", "0x0\n");
   run_capture(acpi_main);
+  TH_CHECK(strstr(cap, "P ram:range2 pos=interior conf=parsed sample=0x0\n") !=
+           NULL);
   TH_CHECK(strstr(cap, "P ram:range0 pos=interior conf=parsed "
                        "sample=0x40000000\n") != NULL);
   check_above_4g("range1", "P ram:range1 pos=interior conf=parsed "
@@ -278,7 +281,11 @@ static void test_cbmem_address(void) {
   stage_text("/sys/bus/coreboot/devices/cbmem-00000fed/address",
              "0xffff0000\n");
   stage_text("/sys/bus/coreboot/devices/cbmem-00000fed/size", "0x20000\n");
+  stage_text("/sys/bus/coreboot/devices/cbmem-00000000/address", "0x0\n");
+  stage_text("/sys/bus/coreboot/devices/cbmem-00000000/size", "0x1000\n");
   run_capture(cbmem_main);
+  TH_CHECK(strstr(cap, "dram_carveout:cbmem-00000000 pos=base conf=parsed "
+                       "lo=0x0 hi=0xfff\n") != NULL);
   TH_CHECK(strstr(cap, "dram_carveout:cbmem-00000abc pos=base conf=parsed "
                        "lo=0x7f000000 hi=0x7f00ffff\n") != NULL);
   check_above_4g("cbmem-00000def",
@@ -301,7 +308,12 @@ static void test_cxl_region(void) {
   stage_text("/sys/bus/cxl/devices/region2/size", "0x10000000\n");
   /* An unallocated region reports 0xff..ff and must be skipped. */
   stage_text("/sys/bus/cxl/devices/region1/resource", "0xffffffffffffffff\n");
+  /* 0 does not mean that. */
+  stage_text("/sys/bus/cxl/devices/region3/resource", "0x0\n");
+  stage_text("/sys/bus/cxl/devices/region3/size", "0x10000000\n");
   run_capture(cxl_main);
+  TH_CHECK(strstr(cap, "pmem:region3 pos=base conf=parsed lo=0x0 "
+                       "hi=0xfffffff\n") != NULL);
   TH_CHECK(strstr(cap, "pmem:region0 pos=base conf=parsed lo=0x40000000 "
                        "hi=0x7fffffff\n") != NULL);
   check_above_4g("region2", "pmem:region2 pos=base conf=parsed lo=0x150000000 "
@@ -319,7 +331,11 @@ static void test_qcom_rmtfs(void) {
   stage_text("/sys/class/rmtfs/qcom_rmtfs_mem2/phys_addr", "0x19c800000\n");
   stage_text("/sys/class/rmtfs/qcom_rmtfs_mem2/size", "0x200000\n");
   stage_text("/sys/class/rmtfs/qcom_rmtfs_mem3/phys_addr", "0x19d000000\n");
+  stage_text("/sys/class/rmtfs/qcom_rmtfs_mem4/phys_addr", "0x00000000\n");
+  stage_text("/sys/class/rmtfs/qcom_rmtfs_mem4/size", "0x200000\n");
   run_capture(qcom_main);
+  TH_CHECK(strstr(cap, "dram_carveout:qcom_rmtfs_mem4 pos=base conf=parsed "
+                       "lo=0x0 hi=0x1fffff\n") != NULL);
   TH_CHECK(strstr(cap, "dram_carveout:qcom_rmtfs_mem0 pos=base conf=parsed "
                        "lo=0x9c800000 hi=0x9c9fffff\n") != NULL);
   /* no size sibling -> base-only sample */
@@ -385,6 +401,43 @@ static void test_devicetree_elfcorehdr(void) {
   run_capture(dt_main);
   check_above_4g("elfcorehdr", "P dram_carveout:elfcorehdr pos=base "
                                "conf=parsed lo=0x190000000 hi=0x19000ffff\n");
+
+  /* The size says whether there is a header, and the address does not. */
+  put_be64(blob + 0, 0);
+  stage("/sys/firmware/devicetree/base/chosen/linux,elfcorehdr", blob,
+        sizeof(blob));
+  run_capture(dt_main);
+  TH_CHECK(strstr(cap, "P dram_carveout:elfcorehdr pos=base conf=parsed lo=0x0 "
+                       "hi=0xffff\n") != NULL);
+  put_be64(blob + 8, 0);
+  stage("/sys/firmware/devicetree/base/chosen/linux,elfcorehdr", blob,
+        sizeof(blob));
+  run_capture(dt_main);
+  TH_CHECK(strstr(cap, "elfcorehdr") == NULL);
+}
+
+/* --- device-tree usable-memory-range: (address, size) pairs, each RAM the
+ * crash kernel may use. The lowest stands as where RAM begins, so a range at
+ * address 0 is stated: without it the next one up is a floor above a kernel
+ * that was placed in the first. ------------------------------------------- */
+static void test_devicetree_usable_memory_range(void) {
+  unsigned char blob[48];
+  put_be64(blob + 0, 0);
+  put_be64(blob + 8, 0x10000000ULL);
+  put_be64(blob + 16, 0x40000000ULL);
+  put_be64(blob + 24, 0x10000000ULL);
+  put_be64(blob + 32, 0); /* a size of 0 is an unused entry */
+  put_be64(blob + 40, 0);
+  stage("/sys/firmware/devicetree/base/chosen/linux,usable-memory-range", blob,
+        sizeof(blob));
+  run_capture(dt_main);
+  TH_CHECK(strstr(cap, "P ram:usable-memory pos=base conf=parsed lo=0x0 "
+                       "hi=0xfffffff\n") != NULL);
+  TH_CHECK(strstr(cap, "P ram:usable-memory pos=base conf=parsed "
+                       "lo=0x40000000 hi=0x4fffffff\n") != NULL);
+  const char *first = strstr(cap, "P ram:usable-memory");
+  const char *second = first ? strstr(first + 1, "P ram:usable-memory") : NULL;
+  TH_CHECK(second != NULL && strstr(second + 1, "P ram:usable-memory") == NULL);
 }
 
 /* --- EFI runtime-map: virt_addr / phys_addr "0x%llx" text; the parser
@@ -560,7 +613,11 @@ static void test_nd_region(void) {
   stage_text("/sys/bus/nd/devices/ndregion0/size", "1073741824\n"); /* 1G */
   stage_text("/sys/bus/nd/devices/ndregion2/resource", "0x4040000000\n");
   stage_text("/sys/bus/nd/devices/ndregion2/size", "137438953472\n"); /* 128G */
+  stage_text("/sys/bus/nd/devices/ndregion4/resource", "0x0\n");
+  stage_text("/sys/bus/nd/devices/ndregion4/size", "268435456\n"); /* 256M */
   run_capture(nd_main);
+  TH_CHECK(strstr(cap, "P pmem:ndregion4 pos=base conf=parsed lo=0x0 "
+                       "hi=0xfffffff\n") != NULL);
   /* 1 GiB: 0x40000000 + 0x40000000 - 1 = 0x7fffffff */
   TH_CHECK(strstr(cap, "P pmem:ndregion0 pos=base conf=parsed lo=0x40000000 "
                        "hi=0x7fffffff\n") != NULL);
@@ -691,6 +748,10 @@ static void test_devicetree_mmio(void) {
   uint32_t uart[] = {0, 0x10000000u, 0, 0x1000u};
   stage_cells(DTB "/soc/uart@10000000/reg", uart, 4);
 
+  /* so is a device at address 0, as flash often is */
+  uint32_t flash[] = {0, 0, 0, 0x4000000u};
+  stage_cells(DTB "/soc/flash@0/reg", flash, 4);
+
   /* i2c controller (own MMIO emitted) with a child in i2c address space */
   uint32_t i2c[] = {0, 0x10010000u, 0, 0x1000u};
   stage_cells(DTB "/soc/i2c@10010000/reg", i2c, 4);
@@ -715,6 +776,8 @@ static void test_devicetree_mmio(void) {
   TH_CHECK(strstr(cap, "P mmio:uart@10000000") != NULL);
   TH_CHECK(strstr(cap, "lo=0x10000000 hi=0x10000fff") != NULL);
   TH_CHECK(strstr(cap, "P mmio:i2c@10010000") != NULL);
+  TH_CHECK(strstr(cap, "P mmio:flash@0 pos=base conf=parsed lo=0x0 "
+                       "hi=0x3ffffff\n") != NULL);
   /* excluded: i2c child, in-DRAM carveout, CPU hartid */
   TH_CHECK(strstr(cap, "eeprom") == NULL);
   TH_CHECK(strstr(cap, "carveout") == NULL);
@@ -736,7 +799,14 @@ static void test_devicetree_reserved_memory(void) {
   stage(RMB "/reserved-memory/ranges", "", 0);
   uint32_t reg[] = {0, 0x80000000u, 0, 0x40000u}; /* base 0x80000000, 256 KiB */
   stage_cells(RMB "/reserved-memory/mmode_resv0@80000000/reg", reg, 4);
+  uint32_t at_zero[] = {0, 0, 0, 0x80000u};
+  stage_cells(RMB "/reserved-memory/mmode_resv1@0/reg", at_zero, 4);
+  uint32_t empty[] = {0, 0, 0, 0};
+  stage_cells(RMB "/reserved-memory/unused@0/reg", empty, 4);
   run_capture(rm_main);
+  TH_CHECK(strstr(cap, "P dram_carveout:mmode_resv1@0 pos=base conf=parsed "
+                       "lo=0x0 hi=0x7ffff\n") != NULL);
+  TH_CHECK(strstr(cap, "unused@0") == NULL);
   /* dram_carveout, not reserved_mem: a node carrying a `reg` names a fixed
    * address the blob chose. memblock_reserve() merges it silently where it
    * overlaps the loaded image, so it bounds DRAM and says nothing about where
@@ -939,6 +1009,7 @@ int main(void) {
   RUN(test_qcom_rmtfs);
   RUN(test_iommu_reserved_regions);
   RUN(test_devicetree_elfcorehdr);
+  RUN(test_devicetree_usable_memory_range);
   RUN(test_efi_runtime_map);
 #if defined(__x86_64__) || defined(__amd64__)
   RUN(test_efi_runtime_region_is_not_directmap);

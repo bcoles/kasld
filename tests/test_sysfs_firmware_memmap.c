@@ -12,9 +12,8 @@
 // the base alone, which a dropped high entry cannot raise.
 //
 // The rest of the surface is the selection rules: only "System RAM" counts, a
-// start of 0 carries no KASLR information and is skipped, and the lowest start
-// and highest end are tracked across every qualifying entry rather than taken
-// from the first.
+// start of 0 is a start like any other, and the lowest start and highest end
+// are tracked across every qualifying entry rather than taken from the first.
 //
 // The component is x86-only (it #errors elsewhere), so the body is gated to
 // x86; on other hosts the suite is a trivial pass.
@@ -99,20 +98,35 @@ static void test_ignores_non_system_ram_types(void) {
   TH_CHECK(strstr(th_cap, "0xefffffff") == NULL);
 }
 
-/* Physical zero is trivially known and carries no KASLR information, so the
- * entry starting there is skipped rather than becoming the lowest start. It is
- * a valid address all the same: skipping it costs the range nothing at the top.
- */
-static void test_skips_the_zero_start_entry(void) {
+/* An entry at address 0 is the lowest start. */
+static void test_zero_start_is_the_lowest(void) {
   clear_entries();
   stage_entry("0", "0x0", "0x9e7ff", "System RAM");
   stage_entry("1", "0x100000", "0x7fffffff", "System RAM");
   int rc;
   TH_RUN_COMPONENT(rc, sysfs_firmware_memmap_main());
   TH_CHECK(rc == 0);
-  TH_CHECK(strstr(th_cap, "lo=0x100000") != NULL);
-  TH_CHECK(strstr(th_cap, "lo=0x0 ") == NULL);
-  TH_CHECK(strstr(th_cap, "hi=0x7fffffff") != NULL);
+  TH_CHECK(strstr(th_cap, "lo=0x0 hi=0x7fffffff\n") != NULL);
+  TH_CHECK(strstr(th_cap, "lo=0x100000") == NULL);
+}
+
+/* The map of a Xen PVH guest started by a boot loader: one RAM entry from
+ * address 0 up to the MMIO hole, which holds the kernel, and the rest of RAM
+ * from 4 GiB. 4 GiB is above the kernel, and stated as the base it would
+ * exclude where the kernel is. A 32-bit build cannot hold the second entry, and
+ * states the base alone. */
+static void test_xen_pvh_map_begins_at_zero(void) {
+  const int wide_word = sizeof(unsigned long) > 4;
+  clear_entries();
+  stage_entry("0", "0x0", "0xfbffffff", "System RAM");
+  stage_entry("1", "0x100000000", "0x143ffffff", "System RAM");
+  int rc;
+  TH_RUN_COMPONENT(rc, sysfs_firmware_memmap_main());
+  TH_CHECK(rc == 0);
+  TH_CHECK(strstr(th_cap, "P ram pos=base conf=parsed lo=0x0") != NULL);
+  TH_CHECK(strstr(th_cap, "lo=0x100000000") == NULL);
+  TH_CHECK((strstr(th_cap, "hi=0x143ffffff\n") != NULL) == wide_word);
+  TH_CHECK((strstr(th_cap, "hi=") != NULL) == wide_word);
 }
 
 /* An entry wider than this build's word: the top of RAM is above anything the
@@ -204,7 +218,8 @@ int main(void) {
   BEGIN_CATEGORY("Extent selection");
   RUN(test_spans_lowest_start_to_highest_end);
   RUN(test_ignores_non_system_ram_types);
-  RUN(test_skips_the_zero_start_entry);
+  RUN(test_zero_start_is_the_lowest);
+  RUN(test_xen_pvh_map_begins_at_zero);
   RUN(test_single_entry_publishes_base_only);
 
   BEGIN_CATEGORY("Width and absence");

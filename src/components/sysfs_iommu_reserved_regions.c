@@ -176,9 +176,6 @@ int main(void) {
       if (sscanf(line, "0x%llx 0x%llx %63[^\n]", &start, &end_addr, type) != 3)
         continue;
 
-      if (!start || !end_addr)
-        continue;
-
       /* Skip "msi" entries — always interrupt-delivery MMIO. The kernel
        * emits the type string in lowercase (IOMMU_RESV_MSI and
        * IOMMU_RESV_SW_MSI both render as "msi"); match case-insensitively

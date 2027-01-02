@@ -233,6 +233,7 @@ note below, and is derived from whether that note exists.
 | `check-image-align` | every captured x86 kernel's own statement of its architectural minimum alignment (`boot_params.hdr.min_alignment`) agrees with the `IMAGE_ALIGN` the matching build carries † |
 | `check-doc-alignment` | the per-capture alignment figures documented in `kaslr.md` — grain and slot count — are what the tool actually reports for those captures † |
 | `check-dram-base` | where physical RAM begins is read only through `evidence_lowest_dram_base()`, never re-scanned in a rule † |
+| `check-zero-address` | no component or engine rule that handles physical addresses takes an address of 0 to mean that there is none, unless its source says 0 for that; each place that tests an address against 0 is on a reviewed allowlist with the reason † |
 | `check-fdt-unflatten` | round-trip test for `tests/fdt-unflatten`: build a known DTB, expand it to the `/proc/device-tree` layout, assert nodes and values survive |
 | `check-ksymoff` | known-answer tests for `extra/ksymoff` |
 | `check-manpages` | the set of long options in each program's `--help` exactly matches the set its man page documents, so a new or removed flag cannot skip its manual entry, and the options block `usage.md` quotes is what the binary prints |
@@ -634,6 +635,22 @@ answer comes from the report's `Q_PAGE_OFFSET`, which has one value only where
 the architecture admits a single base or the evidence settles it. No exceptions
 — a new one means the report lacks something.
 
+**`check-zero-address`** — Physical address 0 is an address: RAM begins there on
+many machines. C makes it easy to forget, because an accumulator starts at 0 and
+`if (!addr)` then reads as "nothing found". A reader written that way drops what
+lies at 0, and where it reads the start of RAM the next range up stands as the
+base, which can lie above the kernel. Whether an address was read is asked of a
+flag or a return value instead; `struct addr_range` keeps one for each edge.
+
+The guard flags every test for 0 on a variable declared with an address-wide
+type, in the components and rules whose code names a physical address. Sizes and
+counts are told apart by name and everything else is taken for an address, so an
+unfamiliar name is asked about rather than passed over. Some sources do say 0 for
+"none", such as a virtual address masked by `kptr_restrict`. Those are on a
+reviewed list, each with the reason 0 is no address there, and an entry nothing
+matches any longer fails. Virtual addresses elsewhere and the report code are out
+of scope: `test_kasld` holds the report to stating a base of 0.
+
 **`check-dram-base`** — Where physical RAM begins is read only through
 `evidence_lowest_dram_base()`, never re-scanned in a rule. On the architectures
 whose kernel sets its physical offset from the base of DRAM that value *is* the
@@ -975,7 +992,7 @@ elsewhere, such as a self-built qemu in a non-standard prefix.
 make test-cross        # or: tests/test-cross
 ```
 
-Compiles forty-one suites — `test_engine`, `test_engine_integration`,
+Compiles forty-two suites — `test_engine`, `test_engine_integration`,
 `test_resolve`, `test_estimate`, `test_report`, `test_kasld`, `test_render`,
 `test_addr_parse`, `test_target_model`, `test_proc_kallsyms`,
 `test_sysfs_devicetree_memory`, `test_sysfs_memory_blocks`,
@@ -988,8 +1005,8 @@ Compiles forty-one suites — `test_engine`, `test_engine_integration`,
 `test_perf_code_address`, `test_zfs_dbgmsg`, `test_proc_stat_wchan`,
 `test_proc_net_sock_ptr`, `test_proc_timer_list`,
 `test_tracefs_available_filter_addrs`, `test_dmesg_ex_handler_msr`,
-`test_dmesg_last_pfn`, `test_proc_cpuinfo`, `test_mmap_va_bits` and
-`test_cmdline_memmap` — with
+`test_dmesg_last_pfn`, `test_proc_cpuinfo`, `test_mmap_va_bits`,
+`test_cmdline_memmap` and `test_zero_address` — with
 each cross toolchain and runs them under qemu-user, so arch-gated rule bodies
 (`#if defined(__aarch64__)` …) execute on their own architecture instead of
 compiling to no-ops on the host. The engine tests are pure, syscall-free C, so

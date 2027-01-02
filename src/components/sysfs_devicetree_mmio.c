@@ -125,7 +125,7 @@ static void emit_node_reg(const char *node, const char *name, int addr_cells,
     if (!kasld_dt_cells(reg + off, addr_cells, &addr) ||
         !kasld_dt_cells(reg + off + addr_cells * 4, size_cells, &size))
       continue; /* wider than this build's word */
-    if (addr == 0 || size == 0)
+    if (size == 0)
       continue;
     unsigned long hi = addr + size - 1;
     if (hi < addr)

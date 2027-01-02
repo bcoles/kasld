@@ -108,19 +108,13 @@ static int on_mem_range(const char *line, void *ctx) {
   if (end <= start)
     return 1; /* genuine parse failure or zero-length range */
 
-  /* r->hi is the uninitialized sentinel (a valid range always has end > 0);
-   * r->lo doubles as a stored value, so checking r->lo == 0 would conflate
-   * "no range seen yet" with "lowest range starts at phys 0". */
-  if (r->hi == 0 || start < r->lo)
-    r->lo = start;
-  if (end > r->hi)
-    r->hi = end;
+  addr_range_add(r, start, end);
 
   return 1; /* continue searching */
 }
 
 int main(void) {
-  struct range_ctx r = {0, 0, 0};
+  struct range_ctx r = {0};
 
   kasld_info("searching dmesg for mm_init physical memory info ...");
 
@@ -136,8 +130,7 @@ int main(void) {
   dmesg_search("  Normal ", on_mem_range, &r);
   dmesg_search("  HighMem ", on_mem_range, &r);
 
-  if (r.hi == 0) {
-    /* r.hi == 0 is the "no valid range seen" sentinel — see on_mem_range. */
+  if (!r.has_lo) {
     kasld_err("no physical memory ranges found in dmesg");
     return 0;
   }
@@ -155,10 +148,10 @@ int main(void) {
   kasld_found("lowest physical address:  0x%016lx", r.lo);
   kasld_result_sample(KASLD_TYPE_PHYS, REGION_RAM, r.lo, NULL, CONF_PARSED);
 
-  if (r.hi && r.hi != r.lo && !r.incomplete) {
+  if (!r.incomplete) {
     kasld_found("highest physical address: 0x%016lx", r.hi);
     kasld_result_top(KASLD_TYPE_PHYS, REGION_RAM, r.hi, NULL, CONF_PARSED);
-  } else if (r.incomplete) {
+  } else {
     kasld_err("a zone range is wider than this build's word; "
               "DRAM ceiling suppressed");
   }

@@ -134,6 +134,30 @@ static void test_degenerate_end_yields_base_only(void) {
   TH_CHECK(strstr(cap, "hi=") == NULL);
 }
 
+/* An initrd can lie at address 0. Both properties at 0 name none. */
+static void test_start_of_zero(void) {
+  write_prop("linux,initrd-start", 0, 1);
+  write_prop("linux,initrd-end", 0x1000ull, 1);
+  run_capture();
+  TH_CHECK(strstr(cap, "initrd pos=base conf=parsed lo=0x0 hi=0xfff\n") !=
+           NULL);
+  write_prop("linux,initrd-end", 0, 1);
+  run_capture();
+  TH_CHECK(cap[0] == '\0');
+}
+
+/* A start wider than the word is refused, not read as one of 0. */
+static void test_start_wider_than_the_word(void) {
+  write_prop("linux,initrd-start", 0x0000000840000000ull, 2);
+  write_prop("linux,initrd-end", 0x1000ull, 2);
+  run_capture();
+  if (sizeof(unsigned long) < 8)
+    TH_CHECK(cap[0] == '\0');
+  else
+    TH_CHECK(strstr(cap, "initrd pos=base conf=parsed lo=0x840000000\n") !=
+             NULL);
+}
+
 int main(void) {
   th_sysroot_init("sysfs_devicetree_initrd");
   th_sysroot_stage_path("/sys/firmware/devicetree/base/chosen", g_chosen,
@@ -147,5 +171,8 @@ int main(void) {
   BEGIN_CATEGORY("absent and degenerate end");
   RUN(test_missing_end_yields_base_only);
   RUN(test_degenerate_end_yields_base_only);
+  BEGIN_CATEGORY("start");
+  RUN(test_start_of_zero);
+  RUN(test_start_wider_than_the_word);
   return TEST_DONE();
 }

@@ -703,11 +703,8 @@ static inline int kasld_emit_text_residue(
      */
     if (o->region == REGION_KERNEL_TEXT && !STEXT_GAP_EXACT)
       continue;
-    unsigned long base = obs_anchor(o);
-    if (base == 0)
-      continue;
     unsigned long img =
-        kasld_image_base_from(base, o->region == REGION_KERNEL_TEXT);
+        kasld_image_base_from(obs_anchor(o), o->region == REGION_KERNEL_TEXT);
     if (!found || img < img_base) {
       img_base = img;
       conf = o->conf;
@@ -718,7 +715,7 @@ static inline int kasld_emit_text_residue(
 
   const struct estimate *settled = &est[src_q];
   unsigned long value = 0;
-  if (quantity_pinned(src_q, settled, &value) && value != 0) {
+  if (quantity_pinned(src_q, settled, &value)) {
     const enum kasld_confidence settled_conf =
         kasld_conf_min(settled->lo_conf, settled->hi_conf);
     if (!found || settled_conf > conf) {

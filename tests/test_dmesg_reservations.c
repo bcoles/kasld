@@ -206,6 +206,55 @@ static void test_cma_size_absent_fallback(void) {
   TH_CHECK(strstr(cap, "lo=0x60000000 hi=") == NULL);
 }
 
+/* --- A reservation at address 0 is stated like any other, and one with no
+ * bytes in it is not stated. ---------------------------------------------- */
+static void test_reservation_at_zero(void) {
+  stage_dmesg("OF: reserved mem: 0x0000000000000000..0x000000000007ffff (512 "
+              "KiB) nomap a@0\n"
+              "OF: reserved mem: 0x0000000088000000..0x0000000087ffffff (0 "
+              "KiB) map b@88000000\n");
+  run_capture(resmem_main);
+  TH_CHECK(strstr(cap, "dram_carveout pos=base conf=parsed lo=0x0 "
+                       "hi=0x7ffff\n") != NULL);
+  TH_CHECK(strstr(cap, "0x88000000") == NULL);
+
+  stage_dmesg("software IO TLB: mapped [mem "
+              "0x0000000000000000-0x0000000004000000] (64MB)\n");
+  run_capture(swiotlb_main);
+  TH_CHECK(strstr(cap, "swiotlb pos=base conf=parsed lo=0x0 hi=0x3ffffff\n") !=
+           NULL);
+
+  stage_dmesg("Placing software IO TLB between 0x0 and 0x4000000\n");
+  run_capture(swiotlb_main);
+  TH_CHECK(strstr(cap, "swiotlb pos=base conf=parsed lo=0x0 hi=0x3ffffff\n") !=
+           NULL);
+
+  /* The older format is read only where the newer one gave nothing. */
+  stage_dmesg(
+      "crashkernel reserved: 0x0000000000000000 - 0x0000000010000000 (256 MB)\n"
+      "Reserving 64MB of memory at 512MB for crashkernel (System RAM: "
+      "1024MB)\n");
+  run_capture(crashkernel_main);
+  TH_CHECK(strstr(cap, "crashkernel pos=base conf=parsed lo=0x0 "
+                       "hi=0xfffffff\n") != NULL);
+  TH_CHECK(strstr(cap, "lo=0x20000000") == NULL);
+
+  stage_dmesg("Reserving 64MB of memory at 0MB for crashkernel (System RAM: "
+              "1024MB)\n");
+  run_capture(crashkernel_main);
+  TH_CHECK(strstr(cap, "crashkernel pos=base conf=parsed lo=0x0 "
+                       "hi=0x3ffffff\n") != NULL);
+
+  stage_dmesg("Reserved memory: created CMA memory pool at 0x0000000000000000, "
+              "size 16 MiB\n"
+              "cma: Reserved 32 MiB at 0x0000000000000000\n");
+  run_capture(cma_main);
+  TH_CHECK(strstr(cap, "dram_carveout pos=base conf=parsed lo=0x0 "
+                       "hi=0xffffff\n") != NULL);
+  TH_CHECK(strstr(cap, "reserved_mem pos=base conf=parsed lo=0x0 "
+                       "hi=0x1ffffff\n") != NULL);
+}
+
 /* --- A scan releases the log it mapped.
  *
  * mmap_syslog() maps the whole kernel log, and dmesg_search() is called once
@@ -283,6 +332,7 @@ int main(void) {
   RUN(test_crashkernel_two_disjoint_bands);
   RUN(test_cma_size_to_range);
   RUN(test_cma_size_absent_fallback);
+  RUN(test_reservation_at_zero);
   RUN(test_scan_releases_its_mapping);
   return TEST_DONE();
 }

@@ -70,13 +70,6 @@ dmesg_acpi_dynamic_ssdt
 dmesg_android_ion_snapshot
 dmesg_check_for_initrd
 dmesg_driver_component_ops
-dmesg_early_init_dt_add_memory_arch
-dmesg_fake_numa_init
-dmesg_free_area_init_node
-dmesg_mmu_idmap
-dmesg_node_data
-dmesg_ramdisk
-dmesg_reserved_mem_opensbi
 dmesg_riscv_relocation
 hibernation_nokaslr
 ioctl_mmio_phys
@@ -91,7 +84,6 @@ proc_pid_syscall
 qemu_tcg_iret
 sidt
 sysfs_devicetree_memory_limit
-sysfs_devicetree_uefi_mmap
 sysfs_module_sections
 sysfs_nf_conntrack
 sysfs_vmcoreinfo

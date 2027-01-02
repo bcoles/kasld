@@ -71,7 +71,7 @@ KASLD_META("method:parsed\n"
            "fallback:/var/log/dmesg\n");
 
 static int on_match(const char *line, void *ctx) {
-  unsigned long *result = ctx;
+  struct addr_range *r = ctx;
   char buf[BUFSIZ];
   char *ptr;
 
@@ -89,8 +89,8 @@ static int on_match(const char *line, void *ctx) {
     if (strncmp(ptr, "0x", 2) != 0)
       continue;
     unsigned long addr;
-    if (kasld_addr_parse(ptr, 16, &addr, NULL) && addr != 0) {
-      *result = addr;
+    if (kasld_addr_parse(ptr, 16, &addr, NULL)) {
+      addr_range_lower(r, addr);
       return 0;
     }
   }
@@ -99,24 +99,24 @@ static int on_match(const char *line, void *ctx) {
 }
 
 int main(void) {
-  unsigned long addr = 0;
+  struct addr_range r = {0};
 
   kasld_info("searching dmesg for ' static identity map for ' ...");
-  int ds = dmesg_search(" static identity map for ", on_match, &addr);
+  int ds = dmesg_search(" static identity map for ", on_match, &r);
 
-  if (!addr) {
+  if (!r.has_lo) {
     if (ds < 0)
       return KASLD_EXIT_NOPERM;
     kasld_err("MMU identity map info not found in dmesg");
     return 0;
   }
 
-  kasld_found("leaked idmap text (physical): %lx", addr);
-  kasld_info("possible physical kernel base: %lx", addr & -KASLR_PHYS_ALIGN);
+  kasld_found("leaked idmap text (physical): %lx", r.lo);
+  kasld_info("possible physical kernel base: %lx", r.lo & -KASLR_PHYS_ALIGN);
   /* The logged address is the PHYSICAL idmap text start (virt_to_phys of
    * __idmap_text, which contains __turn_mmu_on) — an interior point of the
    * kernel image in physical memory, corroborating Q_PHYS_IMAGE_BASE. */
-  kasld_result_sample(KASLD_TYPE_PHYS, REGION_KERNEL_TEXT, addr,
+  kasld_result_sample(KASLD_TYPE_PHYS, REGION_KERNEL_TEXT, r.lo,
                       "__turn_mmu_on", CONF_PARSED);
 
   return 0;

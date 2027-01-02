@@ -78,7 +78,7 @@ static int on_match(const char *line, void *ctx) {
 
   const char *endptr;
   unsigned long start;
-  if (!kasld_addr_parse(p, 16, &start, &endptr) || !start || endptr[0] != '.' ||
+  if (!kasld_addr_parse(p, 16, &start, &endptr) || endptr[0] != '.' ||
       endptr[1] != '.')
     return 1;
 
@@ -88,13 +88,10 @@ static int on_match(const char *line, void *ctx) {
     return 1;
 
   unsigned long end;
-  if (!kasld_addr_parse(q, 16, &end, &endptr) || !end)
+  if (!kasld_addr_parse(q, 16, &end, &endptr) || end < start)
     return 1;
 
-  if (!r->lo || start < r->lo)
-    r->lo = start;
-  if (end > r->hi)
-    r->hi = end;
+  addr_range_add(r, start, end);
 
   /* Each "OF: reserved mem:" line is one contiguous reserved region fully
    * spanning [start, end] (end is the inclusive last address), so emit it as a
@@ -110,12 +107,12 @@ static int on_match(const char *line, void *ctx) {
 }
 
 int main(void) {
-  struct range_ctx r = {0, 0, 0};
+  struct range_ctx r = {0};
 
   kasld_info("searching dmesg for device tree reserved memory regions ...");
   int ds = dmesg_search("OF: reserved mem:", on_match, &r);
 
-  if (!r.lo) {
+  if (!r.has_lo) {
     if (ds < 0)
       return KASLD_EXIT_NOPERM;
     kasld_err("no device tree reserved memory regions found in dmesg");

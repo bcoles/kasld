@@ -104,8 +104,6 @@ int main(void) {
     if (sscanf(buf, "0x%llx", &addr) != 1)
       continue;
 
-    if (!addr)
-      continue;
     count++;
 
     if (!kasld_addr_fits(addr)) {
@@ -134,7 +132,7 @@ int main(void) {
   closedir(d);
 
   if (!count) {
-    kasld_err("no non-zero MRRM memory range entries found in %s", base);
+    kasld_err("no MRRM memory range entries found in %s", base);
     return KASLD_EXIT_UNAVAILABLE;
   }
 

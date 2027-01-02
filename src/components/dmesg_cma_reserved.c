@@ -69,15 +69,6 @@ KASLD_META("method:parsed\n"
            "bypass:CAP_SYSLOG\n"
            "fallback:/var/log/dmesg\n");
 
-static void update_range(struct range_ctx *r, unsigned long addr) {
-  if (!addr)
-    return;
-  if (!r->lo || addr < r->lo)
-    r->lo = addr;
-  if (addr > r->hi)
-    r->hi = addr;
-}
-
 /* Parse a "<num> MiB" size token at `s` to bytes. These kernel messages always
  * print the pool size in MiB (contiguous.c / cma.c hardcode the unit); return 0
  * (size unknown) for any other unit or on overflow, so the caller falls back to
@@ -121,9 +112,7 @@ static unsigned long parse_mib_bytes(const char *s) {
  *     DRAM reaches here, and nothing about where the image is not. */
 static void emit_pool(struct range_ctx *r, enum kasld_region region,
                       unsigned long addr, unsigned long bytes) {
-  if (!addr)
-    return;
-  update_range(r, addr);
+  addr_range_add(r, addr, addr);
 
   unsigned long end;
   if (bytes && !kasld_add_ovf(addr, bytes - 1, &end))
@@ -143,7 +132,7 @@ static int on_reserved_pool(const char *line, void *ctx) {
     return 1;
 
   unsigned long addr;
-  if (!kasld_addr_parse(p + 4, 16, &addr, NULL) || !addr)
+  if (!kasld_addr_parse(p + 4, 16, &addr, NULL))
     return 1;
 
   const char *s = strstr(p, ", size ");
@@ -165,7 +154,7 @@ static int on_cma_reserved(const char *line, void *ctx) {
     return 1;
 
   unsigned long addr;
-  if (!kasld_addr_parse(p + 4, 16, &addr, NULL) || !addr)
+  if (!kasld_addr_parse(p + 4, 16, &addr, NULL))
     return 1;
 
   const char *sz = strstr(line, "Reserved ");
@@ -177,7 +166,7 @@ static int on_cma_reserved(const char *line, void *ctx) {
 }
 
 int main(void) {
-  struct range_ctx r = {0, 0, 0};
+  struct range_ctx r = {0};
 
   kasld_info("searching dmesg for CMA/DMA reserved memory pools ...");
 
@@ -187,7 +176,7 @@ int main(void) {
 
   dmesg_search("cma: Reserved", on_cma_reserved, &r);
 
-  if (!r.lo) {
+  if (!r.has_lo) {
     kasld_err("no CMA/DMA reserved memory pools found in dmesg");
     return 0;
   }
@@ -195,7 +184,7 @@ int main(void) {
   /* CMA pools are firmware/kernel-reserved memory carved out of DRAM —
    * each is emitted as its own RESERVED_MEM band in the parse callbacks. */
   kasld_info("lowest reserved pool:  0x%016lx", r.lo);
-  if (r.hi && r.hi != r.lo)
+  if (r.hi != r.lo)
     kasld_info("highest reserved pool: 0x%016lx", r.hi);
 
   return 0;

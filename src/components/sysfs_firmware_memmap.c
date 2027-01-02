@@ -4,12 +4,12 @@
 // start, end, and type attributes. Entries of type "System RAM" give
 // the physical DRAM ranges reported by the firmware (the E820 table).
 //
-// All attributes are world-readable (0444). The lowest non-zero "System RAM"
-// start address and highest end address are emitted as physical DRAM range
-// hints. Entries with start = 0 are skipped: physical address 0 is trivially
-// known and carries no KASLR information. Both edges take every entry to
-// establish: one that cannot be read may be the lowest or the highest, so
-// nothing is stated then.
+// All attributes are world-readable (0444). The lowest "System RAM" start
+// address and highest end address are emitted as physical DRAM range hints.
+// Both edges take every entry to establish. An entry at address 0 is where RAM
+// begins: without it the next entry would stand as the lowest, and that can be
+// above the kernel. An entry that cannot be read may be the lowest or the
+// highest, so nothing is stated then.
 //
 // Layout:
 //   /sys/firmware/memmap/0/start  -> "0x0"
@@ -62,8 +62,7 @@ KASLD_EXPLAIN(
     "/sys/firmware/memmap/*/start and /sys/firmware/memmap/*/end. These "
     "world-readable files expose E820 memory map entries; only "
     "'System RAM' entries are used, yielding the lowest RAM start and "
-    "highest RAM end as physical DRAM bounds. Entries starting at "
-    "address 0 are skipped (trivially known; no KASLR information). "
+    "highest RAM end as physical DRAM bounds. "
     "x86 only; requires CONFIG_FIRMWARE_MEMMAP.");
 
 KASLD_META("method:parsed\n"
@@ -122,8 +121,6 @@ int main(void) {
       incomplete = 1;
       continue;
     }
-    if (!start)
-      continue;
 
     /* read end */
     snprintf(path, sizeof(path), "%s/%s/end", base, ent->d_name);
@@ -176,7 +173,7 @@ int main(void) {
   if (incomplete)
     kasld_err("a System RAM entry is wider than this build's word; "
               "publishing the base only");
-  if (hi && hi != lo && !incomplete) {
+  if (hi > lo && !incomplete) {
     kasld_found("highest System RAM end:   0x%016lx", hi);
     /* Both edges known: one bounded range (validated lo <= hi at the source).
      */

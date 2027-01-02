@@ -106,18 +106,14 @@ static int on_reserved(const char *line, void *ctx) {
     return 1;
   end--;
 
-  if (start && (!r->lo || start < r->lo))
-    r->lo = start;
-  if (end > r->hi)
-    r->hi = end;
+  addr_range_add(r, start, end);
 
   /* The high and low crashkernel reservations are TWO disjoint regions; emit
    * each line's [start, end] as its own bounded range rather than collapsing
    * to one [min, max] span (which would wrongly forbid the usable RAM in the
    * gap between them). Each band drives phys_reservation_exclude on its own. */
-  if (start)
-    kasld_result_range(KASLD_TYPE_PHYS, REGION_CRASHKERNEL, start, end, NULL,
-                       CONF_PARSED);
+  kasld_result_range(KASLD_TYPE_PHYS, REGION_CRASHKERNEL, start, end, NULL,
+                     CONF_PARSED);
 
   return 1; /* keep scanning for low-memory variant */
 }
@@ -157,22 +153,18 @@ static int on_reserving(const char *line, void *ctx) {
    * size_mb is non-zero above, so the band cannot be empty. */
   end--;
 
-  if (start && (!r->lo || start < r->lo))
-    r->lo = start;
-  if (end > r->hi)
-    r->hi = end;
+  addr_range_add(r, start, end);
 
   /* Per-region band (memory + low-memory variants are disjoint); see
    * on_reserved() for why each line is emitted separately, not collapsed. */
-  if (start)
-    kasld_result_range(KASLD_TYPE_PHYS, REGION_CRASHKERNEL, start, end, NULL,
-                       CONF_PARSED);
+  kasld_result_range(KASLD_TYPE_PHYS, REGION_CRASHKERNEL, start, end, NULL,
+                     CONF_PARSED);
 
   return 1;
 }
 
 int main(void) {
-  struct range_ctx r = {0, 0, 0};
+  struct range_ctx r = {0};
 
   kasld_info("searching dmesg for crashkernel reservation ...");
 
@@ -184,16 +176,16 @@ int main(void) {
   dmesg_search("crashkernel low memory reserved:", on_reserved, &r);
 
   /* Fall back to older MB-only format */
-  if (!r.lo)
+  if (!r.has_lo)
     dmesg_search("for crashkernel", on_reserving, &r);
 
-  if (!r.lo) {
+  if (!r.has_lo) {
     kasld_err("crashkernel reservation not found in dmesg");
     return 0;
   }
 
   kasld_found("crashkernel start: 0x%016lx", r.lo);
-  if (r.hi && r.hi != r.lo)
+  if (r.hi != r.lo)
     kasld_found("crashkernel end:   0x%016lx", r.hi);
 
   /* Per-region forbidden bands are emitted in the parse callbacks. */

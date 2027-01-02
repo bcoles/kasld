@@ -235,6 +235,31 @@ static void test_loader_code_is_only_ram(void) {
   TH_CHECK(strstr(cap, "0x5c2d0000") == NULL);
 }
 
+/* RAM and device memory can each begin at 0. An entry that may be a device
+ * still says nothing of where RAM begins, at 0 or anywhere else. */
+static void test_entry_at_zero(void) {
+  stage_dmesg(TS
+              "efi:   0x000000000000-0x00003fffffff [Conventional |   " ATTR TS
+              "efi:   0x000040000000-0x00007fffffff [Conventional |   " ATTR);
+  run_capture();
+  TH_CHECK(reported(" ram ", "sample=0x0"));
+  TH_CHECK(!reported(" ram ", "sample=0x40000000"));
+
+  stage_dmesg(TS
+              "efi:   0x000000000000-0x000003ffffff [MMIO         |RUN" ATTR TS
+              "efi:   0x000040000000-0x00007fffffff [Conventional |   " ATTR);
+  run_capture();
+  TH_CHECK(reported(" mmio ", "sample=0x0"));
+  TH_CHECK(reported(" ram ", "sample=0x40000000"));
+
+  stage_dmesg(TS
+              "efi:   0x000000000000-0x00000000ffff [Reserved     |   " ATTR TS
+              "efi:   0x000040000000-0x00007fffffff [Conventional |   " ATTR);
+  run_capture();
+  TH_CHECK(!reported(" ram ", "sample=0x0"));
+  TH_CHECK(reported(" ram ", "sample=0x40000000"));
+}
+
 static void test_absent_map(void) {
   stage_dmesg(TS "efi: EFI v2.70 by EDK II\n");
   run_capture();
@@ -255,6 +280,7 @@ int main(void) {
   RUN(test_x86_invalid_entry_is_ignored);
   RUN(test_reserved_is_not_a_ram_sample);
   RUN(test_loader_code_is_only_ram);
+  RUN(test_entry_at_zero);
   BEGIN_CATEGORY("top of RAM");
   RUN(test_runtime_only_map_has_no_top);
   RUN(test_entry_wider_than_the_word);

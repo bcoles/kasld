@@ -1,0 +1,254 @@
+#!/bin/sh
+# This file is part of KASLD - https://github.com/bcoles/kasld
+#
+# check-zero-address — no component or engine rule that handles physical
+# addresses takes an address of 0 to mean that there is none, unless its source
+# says 0 for that; each place that tests an address against 0 is on a reviewed
+# allowlist with the reason
+#
+# -- end of published summary (docs/testing.md) --
+#
+# Physical address 0 is an address. RAM begins there on many machines, and so
+# can a reservation, a device and the kernel image. C makes it easy to forget:
+# an accumulator starts at 0, a parser returns 0 on failure, and `if (!addr)`
+# then reads as "nothing found". A reader written that way drops what lies at 0.
+# Where it reads where RAM begins it does worse: the next range up stands as
+# the base, and the floor taken from it can lie above the kernel.
+#
+# Whether an address was read is a question of its own, and is asked of a flag
+# or a return value: struct addr_range keeps has_lo and has_hi for it.
+#
+# Some sources do say 0 for "none": a kernel virtual address masked by
+# kptr_restrict, a PCI window that was never assigned, a boot header field a
+# loader left alone. Those are what the ALLOW list is for. An entry states why
+# 0 cannot be an address there.
+#
+# What is flagged: a test for 0 (`!x`, `x == 0`, `x != 0`, `x > 0`, or `x` alone
+# as a condition) where x is declared in the same file with an address-wide
+# type, or is one of the shared record fields in FIELDS. Sizes, lengths and
+# counts are told apart by name, and everything else is taken for an address,
+# so an unfamiliar name is asked about rather than passed over. Not seen: a test
+# on the value of a call (`if (!parse(...))`), which asks a return value.
+#
+# Scope: the components and rules whose code names a physical address.
+#
+# Usage: tests/check-zero-address   (also run by `make lint` / `make test`)
+# ---
+# <bcoles@gmail.com>
+
+set -u
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+# shellcheck source=tests/lib/guard-scope.sh
+. "$ROOT/tests/lib/guard-scope.sh"
+# shellcheck source=tests/lib/c-code-grep.sh
+. "$ROOT/tests/lib/c-code-grep.sh"
+
+if [ -t 1 ] || [ -n "${KASLD_COLOR:-}" ]; then
+  RED=$(printf '\033[31m'); GREEN=$(printf '\033[32m'); RESET=$(printf '\033[0m')
+else
+  RED=; GREEN=; RESET=
+fi
+
+# Reviewed tests, one `file:variable` to an entry, each with why 0 is no address
+# there. An entry begins at the left margin and its reason may run on below it.
+# Keep alphabetical.
+ALLOW='
+components/boot_params_e820.c:initrd_start
+    The boot protocol: a boot loader with no initrd leaves ramdisk_image at 0.
+components/cmdline_region.c:ptr
+    The boot protocol: 0 is a boot loader that passed no command line.
+components/dmesg_backtrace.c:cr3
+    Where a page table is. The kernel never hands out the page at 0, so no page
+    table is there.
+components/dmesg_backtrace.c:directmap
+    A kernel virtual address. None is 0.
+components/dmesg_backtrace.c:pc
+    A kernel virtual address, printed as 0 where it is hidden.
+components/dmesg_backtrace.c:pidv
+    A process number, not an address. 0 is the idle task.
+components/dmesg_backtrace.c:ra
+    A kernel virtual address, printed as 0 where it is hidden.
+components/dmesg_backtrace.c:text
+    A kernel virtual address. None is 0.
+components/dmesg_backtrace.c:unnamed
+    A kernel virtual address. None is 0.
+components/dmesg_backtrace.c:v
+    A register word: a kernel virtual address, or the page table root of cr3.
+components/dmesg_e820_memory_map.c:lo
+    The opposite test: a map seen to begin at 0 begins nowhere lower, so 0 is
+    the one start that is certain to be the base.
+components/dmesg_last_pfn.c:pfn
+    The page after the end of RAM. 0 is a machine with no RAM.
+components/ioctl_mmio_phys.c:start
+    The framebuffer and serial drivers leave the field at 0 where the device has
+    no memory to map.
+components/proc_iomem_kernel.c:hi
+    /proc/iomem prints a range it hides as 0-0. Tested together with lo.
+components/proc_iomem_kernel.c:lo
+    /proc/iomem prints a range it hides as 0-0. Tested together with hi.
+components/proc_kcore.c:base
+    A kernel virtual address. None is 0 on the 64-bit kernels this reads.
+components/proc_kcore.c:directmap_base
+    A kernel virtual address, and 0 where the headers settle none.
+components/proc_kcore.c:image_base
+    A kernel virtual address, and 0 where the headers settle none.
+components/proc_kcore.c:p_paddr
+    Kernels that do not fill the field in leave 0 in every header.
+components/proc_kcore.c:pa
+    The same field, p_paddr.
+components/proc_zoneinfo.c:cur_spanned
+    A number of pages, not an address.
+components/sysfs_devicetree_initrd.c:end
+    A boot loader with no initrd can leave both ends at 0. Tested together with
+    start, which alone may be 0.
+components/sysfs_devicetree_initrd.c:start
+    A boot loader with no initrd can leave both ends at 0. Tested together with
+    end, which lies above an initrd that starts at 0.
+components/sysfs_devicetree_kernel_end.c:kend
+    The byte after the image. An image ending before the first byte is none.
+components/sysfs_devicetree_memory_limit.c:limit
+    The kernel says 0 for no limit.
+components/sysfs_nd_region.c:v
+    A size in bytes, not an address.
+components/sysfs_pci_resource.c:end
+    The kernel prints an unused window as three zeroes.
+components/sysfs_pci_resource.c:start
+    The kernel prints an unused window as three zeroes.
+components/sysfs_uio_map.c:addr
+    The driver supplies it and the kernel checks only the size, so a field left
+    unset shows as 0 and cannot be told from an address.
+components/sysfs_vmcoreinfo.c:addr
+    The note is allocated, and the kernel never hands out the page at 0. Where
+    the allocation failed, the address of no note can print as 0.
+rules/initrd_above_kernel.c:upper
+    A computed ceiling. 0 is an initrd with no room for an image beneath it.
+rules/kernel_image_phys_bound.c:virt_gap
+    A distance between two virtual addresses, 0 where it is not known.
+rules/phys_virt_synth.c:v
+    The argument of a bit count, where 0 has no lowest set bit.
+rules/randomize_memory_page_offset.c:a
+    A direct-map virtual address. None is 0 on x86_64.
+'
+
+# Record fields that hold an address and are declared in a shared header.
+FIELDS='lo hi sample p_paddr'
+
+# file:variable, line and source line of each test for 0 in $1.
+zero_tests() {
+  c_code_lines "$1" | kasld_fields=$FIELDS awk -v file="$2" '
+    BEGIN {
+      type = "(unsigned long long|unsigned long|uint64_t|uintptr_t|kasld_addr_t|phys_addr_t|Elf64_Addr)"
+      word = "[A-Za-z_][A-Za-z0-9_]*"
+      size = "(^|_)(k?size|sz|len|bytes|count|cells|pages|mb|mib)(_|$)"
+      n = split(ENVIRON["kasld_fields"], f, " ")
+      for (i = 1; i <= n; i++) address[f[i]] = 1
+    }
+    {
+      colon = index($0, ":")
+      line[NR] = substr($0, 1, colon - 1)
+      code[NR] = substr($0, colon + 1)
+    }
+    # Names declared address-wide, the later ones of `unsigned long a, b` too.
+    {
+      s = code[NR]
+      while (match(s, type "[ *]+" word)) {
+        d = substr(s, RSTART, RLENGTH)
+        s = substr(s, RSTART + RLENGTH)
+        sub("^" type "[ *]+", "", d)
+        address[d] = 1
+        more = s
+        sub(/[;(){}].*/, "", more)
+        while (match(more, ",[ *]*" word)) {
+          d = substr(more, RSTART, RLENGTH)
+          more = substr(more, RSTART + RLENGTH)
+          gsub(/[, *]/, "", d)
+          address[d] = 1
+        }
+      }
+    }
+    END {
+      for (i = 1; i <= NR; i++) {
+        # A condition can run on from the line above.
+        s = code[i]; before = (i > 1 && code[i - 1] ~ /(&&|\|\||[(=]) *$/) ? code[i - 1] " " : ""
+        while (match(s, word)) {
+          name = substr(s, RSTART, RLENGTH)
+          pre = before substr(s, 1, RSTART - 1)
+          post = substr(s, RSTART + RLENGTH)
+          before = pre name; s = post
+          if (!(name in address) || name ~ size) continue
+          # Step back over `p->` and `r.` and a dereference to what is applied
+          # to the whole operand.
+          sub(/([A-Za-z_][A-Za-z0-9_]*(->|\.))+$/, "", pre)
+          sub(/\*+$/, "", pre)
+          closed = post ~ /^ *(\)|&&|\|\||$)/
+          hit = 0
+          if (pre ~ /!$/ && post !~ /^[(]/) hit = 1
+          if (post ~ /^ *(==|!=|>) *0(x0+)?[uUlL]*([^0-9A-Za-z_.]|$)/) hit = 1
+          if (closed && pre ~ /(^|[^A-Za-z0-9_])(if|while) *\($/) hit = 1
+          if (closed && pre ~ /(&&|\|\|) *\(*$/) hit = 1
+          if (post ~ /^ *\?/ && pre ~ /([^=!<>]=|[(,?:]|return) *$/) hit = 1
+          if (hit) {
+            shown = code[i]; sub(/^ +/, "", shown)
+            printf "%s:%s\t%s\t%s\n", file, name, line[i], shown
+          }
+        }
+      }
+    }
+  '
+}
+
+found=
+scanned=0
+for f in "$ROOT"/src/components/*.c "$ROOT"/src/rules/*.c; do
+  [ -f "$f" ] || continue
+  [ -n "$(c_code_grep "$f" '(^|[^A-Za-z0-9_])(KASLD_TYPE_PHYS|p_paddr)([^A-Za-z0-9_]|$)')" ] || continue
+  scanned=$((scanned + 1))
+  found="$found
+$(zero_tests "$f" "${f#"$ROOT"/src/}")"
+done
+guard_scope "check-zero-address" "$scanned" 40
+
+allowed=$(printf '%s\n' "$ALLOW" | awk '/^[^ ]/ { print $1 }')
+tested=$(printf '%s\n' "$found" | awk -F '\t' 'NF { print $1 }' | sort -u)
+
+fail=0
+new=$(printf '%s\n' "$found" | awk -F '\t' -v allowed="$allowed" '
+  BEGIN { n = split(allowed, a, "\n"); for (i = 1; i <= n; i++) ok[a[i]] = 1 }
+  NF && !($1 in ok) {
+    split($1, k, ":")
+    printf "  src/%s:%s: %s: %s\n", k[1], $2, k[2], $3
+  }')
+if [ -n "$new" ]; then
+  fail=1
+  {
+    printf '%scheck-zero-address: FAIL%s — an address is tested against 0:\n' "$RED" "$RESET"
+    printf '%s\n' "$new"
+    printf 'Physical address 0 is an address: RAM can begin there. To tell whether one\n'
+    printf 'was read, use a flag, a return value or struct addr_range. Where the source\n'
+    printf 'itself says 0 for none, add the variable to ALLOW in\n'
+    printf 'tests/check-zero-address with the reason.\n'
+  } >&2
+fi
+
+for a in $allowed; do
+  printf '%s\n' "$tested" | grep -qxF -- "$a" && continue
+  fail=1
+  printf '%scheck-zero-address: FAIL%s — ALLOW lists %s, which is not tested against 0. Remove it.\n' \
+    "$RED" "$RESET" "$a" >&2
+done
+
+# A reason is what an entry is for.
+bare=$(printf '%s\n' "$ALLOW" | awk '
+  function flush() { if (entry != "" && words < 4) print entry }
+  /^[^ ]/ { flush(); entry = $1; words = NF - 1; next }
+  { words += NF }
+  END { flush() }')
+if [ -n "$bare" ]; then
+  fail=1
+  printf '%scheck-zero-address: FAIL%s — ALLOW gives no reason for: %s\n' \
+    "$RED" "$RESET" "$(printf '%s' "$bare" | tr '\n' ' ')" >&2
+fi
+
+[ "$fail" = 0 ] || exit 1
+printf '%scheck-zero-address: OK%s (%s files, %s reviewed)\n' "$GREEN" "$RESET" \
+  "$scanned" "$(printf '%s\n' "$allowed" | grep -c .)"

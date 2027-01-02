@@ -19,6 +19,10 @@
 # post-filter on the raw text — a caller that also wants to exempt preprocessor
 # conditionals just drops those lines from the output.
 #
+# c_code_lines FILE — every line of FILE as `LINENO:CODE`, the comments and the
+# contents of string literals removed. For a caller whose question is about the
+# code itself and is too long for one expression.
+#
 # Deliberately not a full C lexer: no line continuations, no character literals,
 # no raw strings. Those do not occur in this tree's guarded constructs, and the
 # failure mode of the omission is a false POSITIVE, which is noisy rather than
@@ -34,9 +38,17 @@
 # ---
 # <bcoles@gmail.com>
 
-c_code_grep() {
-  kasld_ccg_pat=$2 awk '
-    BEGIN { inblock = 0; pat = ENVIRON["kasld_ccg_pat"] }
+c_code_grep() { _c_code_scan "$1" "$2" source; }
+c_code_lines() { _c_code_scan "$1" '' code; }
+
+# $1=file $2=ERE the code must match $3=what to print: source | code
+_c_code_scan() {
+  kasld_ccg_pat=$2 kasld_ccg_out=$3 awk '
+    BEGIN {
+      inblock = 0
+      pat = ENVIRON["kasld_ccg_pat"]
+      code = ENVIRON["kasld_ccg_out"] == "code"
+    }
     {
       line = $0
       out = ""
@@ -64,7 +76,7 @@ c_code_grep() {
         line = substr(rest, j + 1)
       }
       if (out ~ pat)
-        printf "%d:%s\n", FNR, $0
+        printf "%d:%s\n", FNR, code ? out : $0
     }
   ' "$1"
 }

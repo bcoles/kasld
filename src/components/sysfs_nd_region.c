@@ -155,7 +155,7 @@ int main(void) {
      * can exceed the word on a 32-bit build; a refusal skips the region rather
      * than reporting a truncated one. */
     unsigned long addr;
-    if (!kasld_addr_parse(buf, 0, &addr, NULL) || addr == 0)
+    if (!kasld_addr_parse(buf, 0, &addr, NULL))
       continue;
 
     /* "size" is region_size(nd_region) in decimal, and carries no capability

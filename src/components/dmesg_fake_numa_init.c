@@ -66,7 +66,7 @@ KASLD_META("method:parsed\n"
            "fallback:/var/log/dmesg\n");
 
 static int on_match(const char *line, void *ctx) {
-  unsigned long *result = ctx;
+  struct addr_range *r = ctx;
 
   /* NUMA: Faking a node at [mem 0x0000000080200000-0x00000000bfffffff] */
   const char *p = strstr(line, " [mem ");
@@ -74,21 +74,20 @@ static int on_match(const char *line, void *ctx) {
     return 1;
 
   unsigned long addr;
-  if (kasld_addr_parse(p + 5, 16, &addr, NULL) && addr &&
-      addr < KERNEL_VIRT_VAS_END) {
-    *result = addr;
+  if (kasld_addr_parse(p + 5, 16, &addr, NULL) && addr < KERNEL_VIRT_VAS_END) {
+    addr_range_lower(r, addr);
     return 0;
   }
   return 1;
 }
 
 int main(void) {
-  unsigned long addr = 0;
+  struct addr_range r = {0};
 
   kasld_info("searching dmesg for fake_numa_init() info ...");
-  int ds = dmesg_search("NUMA: Faking a node at", on_match, &addr);
+  int ds = dmesg_search("NUMA: Faking a node at", on_match, &r);
 
-  if (!addr) {
+  if (!r.has_lo) {
     if (ds < 0)
       return KASLD_EXIT_NOPERM;
     kasld_err("fake_numa_init info not found in dmesg");
@@ -98,8 +97,8 @@ int main(void) {
   /* "Faking a node at [mem ...]" prints the start of the synthetic node's
    * memory range — equivalent to the bottom of usable RAM on single-node
    * systems. */
-  kasld_found("leaked faked NUMA NODE #0 physical address: 0x%016lx", addr);
-  kasld_result_base(KASLD_TYPE_PHYS, REGION_RAM, addr, NULL, CONF_PARSED);
+  kasld_found("leaked faked NUMA NODE #0 physical address: 0x%016lx", r.lo);
+  kasld_result_base(KASLD_TYPE_PHYS, REGION_RAM, r.lo, NULL, CONF_PARSED);
 
   return 0;
 }

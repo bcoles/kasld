@@ -76,7 +76,7 @@ KASLD_META("method:parsed\n"
 static const char *needle = "mmode_resv0@";
 
 static int on_match(const char *line, void *ctx) {
-  unsigned long *result = ctx;
+  struct addr_range *r = ctx;
 
   const char *p = strstr(line, needle);
   if (!p)
@@ -84,28 +84,29 @@ static int on_match(const char *line, void *ctx) {
 
   /* mmode_resv0@80000000 */
   unsigned long addr;
-  if (!kasld_addr_parse(p + strlen(needle), 16, &addr, NULL) || addr == 0 ||
+  if (!kasld_addr_parse(p + strlen(needle), 16, &addr, NULL) ||
       addr >= KERNEL_VIRT_VAS_END)
     return 1;
 
   kasld_found("leaked OpenSBI DRAM physical address: 0x%016lx", addr);
-  *result = addr;
+  addr_range_lower(r, addr);
   return 0;
 }
 
 int main(void) {
-  unsigned long phys_addr = 0;
+  struct addr_range r = {0};
 
   kasld_info("searching dmesg for OpenSBI reserved memory regions ...");
-  int ds = dmesg_search("mmode_resv0@", on_match, &phys_addr);
+  int ds = dmesg_search("mmode_resv0@", on_match, &r);
 
-  if (!phys_addr) {
+  if (!r.has_lo) {
     if (ds < 0)
       return KASLD_EXIT_NOPERM;
     kasld_err("OpenSBI reserved memory not found in dmesg");
     return 0;
   }
 
+  unsigned long phys_addr = r.lo;
   kasld_result_sample(KASLD_TYPE_PHYS, REGION_DRAM_CARVEOUT, phys_addr, NULL,
                       CONF_PARSED);
 

@@ -75,7 +75,7 @@ int rule_ram_map_image_conflict(const struct evidence_set *ev,
         o->region != REGION_KERNEL_IMAGE)
       continue;
     unsigned long a = obs_anchor(o);
-    if (a == 0 || !left_out_of_a_map(ev, a))
+    if (!left_out_of_a_map(ev, a))
       continue;
 
     struct verdict *v = &out[n++];

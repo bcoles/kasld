@@ -69,7 +69,7 @@ KASLD_META("method:parsed\n"
            "fallback:/var/log/dmesg\n");
 
 static int on_match(const char *line, void *ctx) {
-  unsigned long *result = ctx;
+  struct addr_range *r = ctx;
 
   /* OF: fdt: Ignoring memory range 0x80000000 - 0x80200000 */
   const char *p = strstr(line, " - ");
@@ -83,30 +83,27 @@ static int on_match(const char *line, void *ctx) {
   if (addr >= KERNEL_VIRT_VAS_END)
     return 1;
 
-  if (addr) {
-    kasld_found("leaked DRAM physical address: 0x%016lx", addr);
-    *result = addr;
-    return 0;
-  }
-  return 1;
+  kasld_found("leaked DRAM physical address: 0x%016lx", addr);
+  addr_range_lower(r, addr);
+  return 0;
 }
 
 int main(void) {
-  unsigned long addr = 0;
+  struct addr_range r = {0};
 
   kasld_info(
       "searching dmesg for early_init_dt_add_memory_arch() ignored memory "
       "ranges ...");
-  int ds = dmesg_search("OF: fdt: Ignoring memory range 0x", on_match, &addr);
+  int ds = dmesg_search("OF: fdt: Ignoring memory range 0x", on_match, &r);
 
-  if (!addr) {
+  if (!r.has_lo) {
     if (ds < 0)
       return KASLD_EXIT_NOPERM;
     kasld_err("early_init_dt_add_memory_arch info not found in dmesg");
     return 0;
   }
 
-  kasld_info("possible PAGE_OFFSET physical address: 0x%016lx", addr);
+  kasld_info("possible PAGE_OFFSET physical address: 0x%016lx", r.lo);
   /* early_init_dt_add_memory_arch() prints "Ignoring memory range LO - HI" for
    * TWO distinct clips, and this parser reads only HI:
    *   low-clip  (base, phys_offset):        HI is the DRAM base — a sound floor
@@ -120,7 +117,7 @@ int main(void) {
    * CONF_HEURISTIC so it only shapes the likely window; the guaranteed DRAM
    * floor is supplied by the unambiguous maps (sysfs device-tree memory,
    * /proc/iomem System RAM). */
-  kasld_result_base(KASLD_TYPE_PHYS, REGION_RAM, addr, NULL, CONF_HEURISTIC);
+  kasld_result_base(KASLD_TYPE_PHYS, REGION_RAM, r.lo, NULL, CONF_HEURISTIC);
 
   return 0;
 }

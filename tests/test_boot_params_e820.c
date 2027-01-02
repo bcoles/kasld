@@ -5,9 +5,10 @@
 // /sys/kernel/boot_params/data — a 4096-byte zero-page whose E820 table is
 // hand-built here. Asserts the covering contract: every E820 type-RAM entry
 // (including one at address 0) is emitted as a pos=extent RAM record, non-RAM
-// entries are not, and the base/top envelope is still emitted alongside. A
-// 32-bit build given RAM above 4 GiB states only what its word holds: neither
-// the map nor the highest end, since both would be wrong.
+// entries are not, and the base/top envelope is emitted alongside, its base at
+// address 0 when RAM begins there. A 32-bit build given RAM above 4 GiB states
+// only what its word holds: neither the map nor the highest end, since both
+// would be wrong.
 //
 // boot_params is x86-only (the component #errors elsewhere), so the body is
 // gated to x86; on other hosts the suite is a trivial pass.
@@ -95,7 +96,7 @@ static void run_capture(int (*fn)(void)) {
 /* Three RAM regions (one at address 0) split by a PCI hole, with a reserved
  * entry in the hole. The covering must list every RAM extent — including the
  * one at address 0 — and must not list the reserved entry; the base/top
- * envelope skips address 0 for its low edge. */
+ * envelope runs from address 0 to the highest RAM end. */
 static void test_boot_params_e820_covering(void) {
   memset(zp, 0, sizeof(zp));
   e820_set(0, 0x0, 0x100000, E820_TYPE_RAM);         /* [0, 0xfffff]        */
@@ -115,9 +116,29 @@ static void test_boot_params_e820_covering(void) {
                        "hi=0xf7ffffff\n") != NULL);
   /* the reserved entry is not part of the RAM map */
   TH_CHECK(strstr(cap, "0xe0000000") == NULL);
-  /* envelope still emitted: lowest non-zero RAM start + highest RAM end */
-  TH_CHECK(strstr(cap, "ram pos=base conf=parsed lo=0x100000") != NULL);
+  /* envelope: lowest RAM start + highest RAM end */
+  TH_CHECK(strstr(cap, "ram pos=base conf=parsed lo=0x0\n") != NULL);
   TH_CHECK(strstr(cap, "ram pos=top conf=parsed hi=0xf7ffffff\n") != NULL);
+}
+
+/* The map of a Xen PVH guest: one RAM entry from address 0 up to the MMIO hole,
+ * which holds the kernel, and the rest of RAM from 4 GiB. The kernel appends
+ * the reserved ISA range. The base is 0; 4 GiB is above the kernel, and stated
+ * as the base it would exclude where the kernel is. */
+static void test_boot_params_e820_xen_pvh(void) {
+  const int wide_word = sizeof(unsigned long) > 4;
+
+  memset(zp, 0, sizeof(zp));
+  e820_set(0, 0x0, 0xfc000000, E820_TYPE_RAM);            /* to 0xfbffffff */
+  e820_set(1, 0x100000000ULL, 0x44000000, E820_TYPE_RAM); /* above 4 GiB   */
+  e820_set(2, 0xa0000, 0x60000, 2u);                      /* reserved      */
+  stage_zeropage(3);
+  run_capture(bpe820_main);
+  TH_CHECK(strstr(cap, "ram pos=base conf=parsed lo=0x0\n") != NULL);
+  TH_CHECK(strstr(cap, "ram pos=base conf=parsed lo=0x100000000") == NULL);
+  TH_CHECK((strstr(cap, "ram pos=top conf=parsed hi=0x143ffffff\n") != NULL) ==
+           wide_word);
+  TH_CHECK((strstr(cap, "ram pos=extent") != NULL) == wide_word);
 }
 
 /* RAM above 4 GiB, as an entry of its own and as one that starts below. A
@@ -221,6 +242,7 @@ int main(void) {
   TEST_SUITE("test_boot_params_e820");
   BEGIN_CATEGORY("boot_params E820 map and initrd");
   RUN(test_boot_params_e820_covering);
+  RUN(test_boot_params_e820_xen_pvh);
   RUN(test_boot_params_e820_above_4g);
   RUN(test_boot_params_e820_initrd);
   RUN(test_boot_params_e820_full_table);

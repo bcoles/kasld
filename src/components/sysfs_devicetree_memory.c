@@ -307,7 +307,7 @@ int main(void) {
   kasld_info("device tree: %d memory region(s)", count);
 
   kasld_found("lowest DRAM start:  0x%016lx", lo);
-  if (hi && hi != lo && !unrepresentable) {
+  if (hi > lo && !unrepresentable) {
     kasld_found("highest DRAM end:   0x%016lx", hi);
     /* Both edges known: one bounded range (validated lo <= hi at the source).
      */

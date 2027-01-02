@@ -844,8 +844,20 @@ resolutions_from(const struct engine *e, const struct estimate *likely) {
   };
 }
 
-/* An engine that resolved nothing and holds no evidence. */
-static const struct engine unresolved;
+/* Make `e` an engine that resolved nothing and holds no evidence: every
+ * quantity at its top. A zeroed estimate is not that. It is a window holding
+ * one address, 0. */
+static void start_unresolved(struct engine *e) {
+  memset(e, 0, sizeof(*e));
+  for (int q = 0; q < Q__COUNT; q++)
+    quantities[q].init_top(&e->est[q]);
+}
+
+static const struct engine *unresolved(void) {
+  static struct engine e;
+  start_unresolved(&e);
+  return &e;
+}
 
 static void report_from(const struct engine *e, const struct estimate *likely,
                         struct kasld_report *rep) {
@@ -853,10 +865,28 @@ static void report_from(const struct engine *e, const struct estimate *likely,
   kasld_report_resolution_build(&res, &module_band, rep);
 }
 
-/* The virtual image base the records and `e` locate between them. */
-static unsigned long virt_base_from(const struct engine *e) {
+/* Whether the records and `res` locate an image base between them, and whether
+ * they locate it at `want`. */
+static int base_located(enum kasld_addr_type type,
+                        const struct kasld_resolutions *res) {
+  unsigned long base;
+  return located_image_base(type, res, &module_band, &base);
+}
+
+static int base_is(enum kasld_addr_type type,
+                   const struct kasld_resolutions *res, unsigned long want) {
+  unsigned long base;
+  return located_image_base(type, res, &module_band, &base) && base == want;
+}
+
+static int virt_base_located(const struct engine *e) {
   const struct kasld_resolutions res = resolutions_from(e, NULL);
-  return located_image_base(KASLD_TYPE_VIRT, &res, &module_band);
+  return base_located(KASLD_TYPE_VIRT, &res);
+}
+
+static int virt_base_is(const struct engine *e, unsigned long want) {
+  const struct kasld_resolutions res = resolutions_from(e, NULL);
+  return base_is(KASLD_TYPE_VIRT, &res, want);
 }
 
 static struct kasld_module_band engine_module_band(const struct engine *e) {
@@ -874,7 +904,7 @@ static void test_report_resolution_uses_kernel_image_anchor(void) {
   r->lo = FX_WIN_LO + FX_STEP;
   r->set_mask = LO_SET;
 
-  TH_CHECK(virt_base_from(&unresolved) == FX_WIN_LO + FX_STEP);
+  TH_CHECK(virt_base_is(unresolved(), FX_WIN_LO + FX_STEP));
 }
 
 /* A pinned guaranteed estimate wins over the raw anchor scan: the scan reads
@@ -882,7 +912,7 @@ static void test_report_resolution_uses_kernel_image_anchor(void) {
  */
 static void test_report_resolution_engine_pin_overrides_raw_anchor(void) {
   struct engine auth;
-  memset(&auth, 0, sizeof(auth));
+  start_unresolved(&auth);
 
   unsigned long raw = FX_WIN_LO + FX_STEP;
   unsigned long pinned = FX_WIN_LO + 2 * FX_STEP;
@@ -897,12 +927,12 @@ static void test_report_resolution_engine_pin_overrides_raw_anchor(void) {
   r->set_mask = LO_SET;
 
   /* Nothing resolved: the raw pick stands. */
-  TH_CHECK(virt_base_from(&auth) == raw);
+  TH_CHECK(virt_base_is(&auth, raw));
 
   /* A sound pin is authoritative. */
   auth.est[Q_VIRT_IMAGE_BASE].lo = pinned;
   auth.est[Q_VIRT_IMAGE_BASE].hi = pinned;
-  TH_CHECK(virt_base_from(&auth) == pinned);
+  TH_CHECK(virt_base_is(&auth, pinned));
 }
 
 /* The page size the evidence proves is the grain the model counts a
@@ -926,7 +956,7 @@ static void test_report_resolution_page_size_reaches_the_model(void) {
     struct kasld_report rep;
     const struct kasld_report_quantity *it;
 
-    memset(&auth, 0, sizeof(auth));
+    start_unresolved(&auth);
     auth.ev.obs[0].valid = 1;
     auth.ev.obs[0].id = 1;
     auth.ev.obs[0].value_kind = OBS_SCALAR;
@@ -956,7 +986,7 @@ static void test_report_resolution_likely_window_reaches_the_model(void) {
     return; /* arch bracket too narrow to hold a strictly tighter sub-window */
 
   reset_results();
-  memset(&auth, 0, sizeof(auth));
+  start_unresolved(&auth);
   memset(likely, 0, sizeof(likely));
   auth.est[Q_VIRT_IMAGE_BASE].lo = FX_WIN_LO;
   auth.est[Q_VIRT_IMAGE_BASE].hi = FX_WIN_HI;
@@ -1038,7 +1068,7 @@ static void test_report_resolution_falls_back_to_kernel_text(void) {
    * by the head gap (STEXT_OFFSET): 0 on most arches, nonzero on arm64
    * (0x10000) and loongarch64 (0x20000). */
   unsigned long stext = FX_WIN_LO + 2 * FX_STEP;
-  TH_CHECK(virt_base_from(&unresolved) == kasld_image_base_from(stext, 1));
+  TH_CHECK(virt_base_is(unresolved(), kasld_image_base_from(stext, 1)));
 }
 
 /* =========================================================================
@@ -1545,7 +1575,7 @@ static void test_report_resolution_gives_each_base_its_axis(void) {
   struct kasld_report rep;
 
   reset_results();
-  memset(&e, 0, sizeof(e));
+  start_unresolved(&e);
   for (unsigned long i = 0; i < 2; i++) {
     struct result *r = push_result();
     r->type = axes[i].type;
@@ -1559,8 +1589,6 @@ static void test_report_resolution_gives_each_base_its_axis(void) {
   report_from(&e, NULL, &rep);
   for (unsigned long i = 0; i < 2; i++) {
     const struct kasld_report_quantity *it = kasld_report_find(&rep, axes[i].q);
-    if (!axes[i].base) /* 0 stands for no base */
-      continue;
     TH_CHECK(it != NULL && it->has_point && it->point == axes[i].base);
     TH_CHECK(it->has_stext && it->stext == axes[i].base + 0x1000ul * (i + 1));
   }
@@ -1571,11 +1599,11 @@ static void test_report_resolution_gives_each_base_its_axis(void) {
 static void test_report_resolution_weighs_the_likely_window(void) {
   struct estimate likely[Q__COUNT];
   memset(likely, 0, sizeof(likely));
-  const struct kasld_resolutions res = resolutions_from(&unresolved, likely);
+  const struct kasld_resolutions res = resolutions_from(unresolved(), likely);
 
   reset_results();
   likely[Q_VIRT_IMAGE_BASE].lo = likely[Q_VIRT_IMAGE_BASE].hi = FX_TEXT;
-  TH_CHECK(located_image_base(KASLD_TYPE_VIRT, &res, &module_band) == FX_TEXT);
+  TH_CHECK(base_is(KASLD_TYPE_VIRT, &res, FX_TEXT));
 
   struct result *r = push_result();
   r->type = KASLD_TYPE_VIRT;
@@ -1585,10 +1613,45 @@ static void test_report_resolution_weighs_the_likely_window(void) {
   r->lo = FX_TEXT;
   r->set_mask = LO_SET;
   likely[Q_VIRT_IMAGE_BASE].hi = FX_TEXT + FX_STEP;
-  TH_CHECK(located_image_base(KASLD_TYPE_VIRT, &res, &module_band) == FX_TEXT);
+  TH_CHECK(base_is(KASLD_TYPE_VIRT, &res, FX_TEXT));
   likely[Q_VIRT_IMAGE_BASE].lo = FX_TEXT + FX_STEP;
   likely[Q_VIRT_IMAGE_BASE].hi = FX_TEXT + 2 * FX_STEP;
-  TH_CHECK(located_image_base(KASLD_TYPE_VIRT, &res, &module_band) == 0);
+  TH_CHECK(!base_located(KASLD_TYPE_VIRT, &res));
+}
+
+/* An image can be at physical address 0: that is where ppc64 runs its kernel.
+ * It is a located base like any other, whether a resolution pins it or a record
+ * names it, and no base is a different answer. */
+static void test_report_resolution_locates_a_base_at_zero(void) {
+  struct engine e;
+  struct kasld_report rep;
+  const struct kasld_report_quantity *it;
+
+  reset_results();
+  start_unresolved(&e);
+  const struct kasld_resolutions res = resolutions_from(&e, NULL);
+  e.est[Q_PHYS_IMAGE_BASE].lo = 0;
+  e.est[Q_PHYS_IMAGE_BASE].hi = 0x4000000ul;
+  TH_CHECK(!base_located(KASLD_TYPE_PHYS, &res));
+  report_from(&e, NULL, &rep);
+  it = kasld_report_find(&rep, Q_PHYS_IMAGE_BASE);
+  TH_CHECK(it != NULL && !it->has_point);
+
+  struct result *r = push_result();
+  r->type = KASLD_TYPE_PHYS;
+  r->region = REGION_KERNEL_IMAGE;
+  r->pos = POS_BASE;
+  r->conf = CONF_PARSED;
+  r->lo = 0;
+  r->set_mask = LO_SET;
+  TH_CHECK(base_is(KASLD_TYPE_PHYS, &res, 0));
+
+  reset_results();
+  e.est[Q_PHYS_IMAGE_BASE].hi = 0;
+  TH_CHECK(base_is(KASLD_TYPE_PHYS, &res, 0));
+  report_from(&e, NULL, &rep);
+  it = kasld_report_find(&rep, Q_PHYS_IMAGE_BASE);
+  TH_CHECK(it != NULL && it->has_point && it->point == 0);
 }
 
 static void add_scalar(struct engine *e, enum kasld_scalar_fact fact,
@@ -1624,7 +1687,7 @@ static void test_report_resolution_slide_is_from_the_link_address(void) {
     struct engine e;
     struct kasld_report rep;
     const struct kasld_report_quantity *it;
-    memset(&e, 0, sizeof(e));
+    start_unresolved(&e);
 #if IMAGE_LINK_BASE == LINK_BASE_LOAD_PHYSICAL_ADDR
     add_scalar(&e, SF_PHYSICAL_START, link, confs[i]);
     add_scalar(&e, SF_PHYS_KERNEL_ALIGN, 0x200000ul, CONF_PARSED);
@@ -1693,7 +1756,7 @@ static void test_report_resolution_gives_the_kaslr_state(void) {
 
   reset_results();
   num_scalar_facts = 0;
-  report_from(&unresolved, NULL, &rep);
+  report_from(unresolved(), NULL, &rep);
   TH_CHECK(rep.posture ==
            (KASLR_SUPPORTED ? RPOSTURE_RANDOMIZED : RPOSTURE_UNSUPPORTED));
   TH_CHECK(rep.replay == 1);
@@ -1703,7 +1766,7 @@ static void test_report_resolution_gives_the_kaslr_state(void) {
   scalar_facts[0].value = 1;
   scalar_facts[0].conf = CONF_PARSED;
   num_scalar_facts = 1;
-  report_from(&unresolved, NULL, &rep);
+  report_from(unresolved(), NULL, &rep);
   TH_CHECK(rep.posture ==
            (KASLR_SUPPORTED ? RPOSTURE_DISABLED : RPOSTURE_UNSUPPORTED));
   num_scalar_facts = 0;
@@ -1715,7 +1778,7 @@ static void test_report_resolution_gives_the_kaslr_state(void) {
 
 static void test_report_resolution_locates_no_base_without_a_record(void) {
   reset_results();
-  TH_CHECK(virt_base_from(&unresolved) == 0);
+  TH_CHECK(!virt_base_located(unresolved()));
 }
 
 /* =========================================================================
@@ -2162,8 +2225,8 @@ static void test_report_resolution_notes_physical_only(void) {
   r->set_mask = LO_SET;
 
   struct kasld_report rep;
-  TH_CHECK(virt_base_from(&unresolved) == 0);
-  report_from(&unresolved, NULL, &rep);
+  TH_CHECK(!virt_base_located(unresolved()));
+  report_from(unresolved(), NULL, &rep);
   TH_CHECK(rep.phys_only == 1);
 }
 
@@ -2173,7 +2236,7 @@ static void test_report_resolution_notes_a_physical_base_alone(void) {
   struct kasld_report rep;
 
   reset_results();
-  memset(&e, 0, sizeof(e));
+  start_unresolved(&e);
   e.est[Q_PHYS_IMAGE_BASE].lo = e.est[Q_PHYS_IMAGE_BASE].hi = 0x4000000ul;
   report_from(&e, NULL, &rep);
   TH_CHECK(rep.phys_only == 1);
@@ -2199,8 +2262,8 @@ static void test_report_resolution_no_note_when_virtual_base_located(void) {
   v->set_mask = LO_SET;
 
   struct kasld_report rep;
-  TH_CHECK(virt_base_from(&unresolved) != 0);
-  report_from(&unresolved, NULL, &rep);
+  TH_CHECK(virt_base_located(unresolved()));
+  report_from(unresolved(), NULL, &rep);
   TH_CHECK(rep.phys_only == 0);
 }
 
@@ -2209,7 +2272,7 @@ static void test_report_resolution_no_note_without_phys_landmark(void) {
   /* No phys leaks at all — note shouldn't fire (there's nothing to
    * explain). */
   struct kasld_report rep;
-  report_from(&unresolved, NULL, &rep);
+  report_from(unresolved(), NULL, &rep);
   TH_CHECK(rep.phys_only == 0);
 }
 #endif /* !TEXT_TRACKS_DIRECTMAP */
@@ -2224,7 +2287,7 @@ static void test_report_resolution_no_note_without_phys_landmark(void) {
 static void test_report_resolution_windows_reach_the_model(void) {
   struct kasld_report rep;
   struct engine e;
-  memset(&e, 0, sizeof(e));
+  start_unresolved(&e);
 
   /* Synthetic resolved windows — distinct, recognizable values per quantity so
    * a mis-wired field (writing the wrong source) is caught, not just a missing
@@ -2319,7 +2382,7 @@ static void test_report_resolution_counts_reach_the_model(void) {
    * coarser of the two, so a finer step here would go unread on some. */
   const unsigned long step = 0x800000ul;
   struct engine e;
-  memset(&e, 0, sizeof(e));
+  start_unresolved(&e);
 
   e.est[Q_VIRT_IMAGE_BASE].lo = FX_TEXT;
   e.est[Q_VIRT_IMAGE_BASE].hi = FX_TEXT + 0x0e000000ul;
@@ -5149,6 +5212,7 @@ int main(void) {
   RUN(test_report_resolution_falls_back_to_kernel_text);
   RUN(test_report_resolution_gives_each_base_its_axis);
   RUN(test_report_resolution_weighs_the_likely_window);
+  RUN(test_report_resolution_locates_a_base_at_zero);
   RUN(test_report_resolution_slide_is_from_the_link_address);
   RUN(test_report_resolution_region_tops_follow_the_memory);
   RUN(test_report_resolution_gives_the_kaslr_state);

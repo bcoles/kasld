@@ -202,27 +202,36 @@ kasld_clamp_likely_window(unsigned long l_lo, unsigned long l_hi,
 
 /* Reconcile a raw concrete-base pick (a verdict-blind results[] scan) with the
  * engine's curation-aware resolution, so the displayed headline base can never
- * be one the engine's verdicts rejected. Precedence:
+ * be one the engine's verdicts rejected. Writes the base to *out and returns 1,
+ * or returns 0 where there is none: a base can be 0, so the value cannot say
+ * so. Precedence:
  *   1. a sound (guaranteed) pin wins outright — it is authoritative;
  *   2. else a likely pin (curation-aware speculative base) wins;
  *   3. else keep `raw` only if it lies inside the likely window; a pick the
- *      engine pushed outside that window is suppressed (returns 0).
- * `have_likely` is 0 when no all-signals window was computed (then only the
- * guaranteed pin can override, and `raw` is otherwise kept as-is). A pin is a
- * non-zero singleton window (lo == hi != 0). */
-static inline unsigned long
-kasld_reconcile_concrete_base(unsigned long raw, unsigned long g_lo,
-                              unsigned long g_hi, int have_likely,
-                              unsigned long l_lo, unsigned long l_hi) {
-  if (g_lo == g_hi && g_lo != 0)
-    return g_lo; /* sound pin: authoritative */
-  if (have_likely) {
-    if (l_lo == l_hi && l_lo != 0)
-      return l_lo; /* curation-aware speculative pin */
-    if (raw && (raw < l_lo || raw > l_hi))
-      return 0; /* raw pick the engine's verdicts excluded: don't surface it */
+ *      engine pushed outside that window is suppressed.
+ * `have_raw` is 0 where the scan picked nothing. `have_likely` is 0 when no
+ * all-signals window was computed (then only the guaranteed pin can override,
+ * and `raw` is otherwise kept as-is). A pin is a singleton window (lo == hi).
+ */
+static inline int
+kasld_reconcile_concrete_base(int have_raw, unsigned long raw,
+                              unsigned long g_lo, unsigned long g_hi,
+                              int have_likely, unsigned long l_lo,
+                              unsigned long l_hi, unsigned long *out) {
+  if (g_lo == g_hi) {
+    *out = g_lo; /* sound pin: authoritative */
+    return 1;
   }
-  return raw;
+  if (have_likely && l_lo == l_hi) {
+    *out = l_lo; /* curation-aware speculative pin */
+    return 1;
+  }
+  if (!have_raw)
+    return 0;
+  if (have_likely && (raw < l_lo || raw > l_hi))
+    return 0; /* raw pick the engine's verdicts excluded: don't surface it */
+  *out = raw;
+  return 1;
 }
 
 #endif /* KASLD_ESTIMATE_H */

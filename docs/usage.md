@@ -550,7 +550,6 @@ Physical address space (not to scale):
   0x1b200000 ─┼  [data] kernel_data
   0x19600000 ─┼  [text] kernel
      0x20000 ─┼  [dram] cmdline
-      0x1000 ─┼  [dram] ram
          0x0 ─┘
 ```
 

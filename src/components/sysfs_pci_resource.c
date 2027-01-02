@@ -179,7 +179,7 @@ int main(void) {
 
   /* Per-BAR forbidden bands are emitted in the scan loop above. */
   kasld_found("lowest PCI MMIO start:  0x%016llx", lo_mmio);
-  if (hi_mmio && hi_mmio != lo_mmio)
+  if (hi_mmio != lo_mmio)
     kasld_found("highest PCI MMIO end:   0x%016llx", hi_mmio);
 
   return 0;

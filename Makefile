@@ -1300,6 +1300,21 @@ $(TEST_DMESG_RESV_BIN): $(TEST_DIR)/test_dmesg_reservations.c $(TEST_DMESG_RESV_
 	$(call ccv,CCLD,$@)
 	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_dmesg_reservations.c -o $@
 
+# Physical address 0: the readers with no suite of their own #included (main
+# renamed) and driven over a staged KASLD_SYSROOT that puts 0 in what they read.
+TEST_ZEROADDR_SRCS := $(SRC_DIR)/components/dmesg_fake_numa_init.c \
+	$(SRC_DIR)/components/dmesg_early_init_dt_add_memory_arch.c \
+	$(SRC_DIR)/components/dmesg_free_area_init_node.c \
+	$(SRC_DIR)/components/dmesg_mmu_idmap.c \
+	$(SRC_DIR)/components/dmesg_node_data.c \
+	$(SRC_DIR)/components/dmesg_ramdisk.c \
+	$(SRC_DIR)/components/dmesg_reserved_mem_opensbi.c \
+	$(SRC_DIR)/components/sysfs_devicetree_uefi_mmap.c
+TEST_ZEROADDR_BIN := $(TEST_OBJ_DIR)/test_zero_address
+$(TEST_ZEROADDR_BIN): $(TEST_DIR)/test_zero_address.c $(TEST_ZEROADDR_SRCS) $(HDRS) | $(TEST_OBJ_DIR)
+	$(call ccv,CCLD,$@)
+	$(Q)$(CC) $(TEST_ALL_CFLAGS) $(ALL_LDFLAGS) -I$(SRC_DIR) $(TEST_DIR)/test_zero_address.c -o $@
+
 # boot_params_e820 RAM-covering test: the component #included (main renamed) and
 # driven over a staged KASLD_SYSROOT zero-page; asserts the per-RAM-entry extents.
 TEST_BPE820_BIN := $(TEST_OBJ_DIR)/test_boot_params_e820
@@ -1428,6 +1443,7 @@ TEST_ALL_BINS := $(TEST_BIN) \
   $(TEST_AVAILFILTER_BIN) \
   $(TEST_BTF_BIN) \
   $(TEST_DMESG_RESV_BIN) \
+  $(TEST_ZEROADDR_BIN) \
   $(TEST_BPE820_BIN) \
   $(TEST_BPFACTS_BIN) \
   $(TEST_PARSERS_BIN) \
@@ -1546,6 +1562,7 @@ lint :
 	    $(TEST_DIR)/check-image-align \
 	    $(TEST_DIR)/check-doc-alignment \
 	    $(TEST_DIR)/check-dram-base \
+	    $(TEST_DIR)/check-zero-address \
 	    $(TEST_DIR)/check-fdt-unflatten \
 	    $(TEST_DIR)/check-ksymoff \
 	    $(TEST_DIR)/check-manpages \
@@ -1626,6 +1643,10 @@ test-btf : $(TEST_BTF_BIN)
 .PHONY: test-dmesg-reservations
 test-dmesg-reservations : $(TEST_DMESG_RESV_BIN)
 	$(TEST_DMESG_RESV_BIN)
+
+.PHONY: test-zero-address
+test-zero-address : $(TEST_ZEROADDR_BIN)
+	$(TEST_ZEROADDR_BIN)
 
 .PHONY: test-boot-params-e820
 test-boot-params-e820 : $(TEST_BPE820_BIN)

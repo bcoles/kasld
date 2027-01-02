@@ -59,7 +59,7 @@ static struct module_range get_addr_proc_modules(void) {
   size_t size = 0;
   const char *path = "/proc/modules";
   unsigned long module_addr = 0;
-  struct module_range range = {0, 0, 0};
+  struct module_range range = {0};
 
   kasld_info("reading %s ...", path);
 
@@ -78,12 +78,8 @@ static struct module_range get_addr_proc_modules(void) {
     if (!kasld_addr_parse(addr_buf, 16, &module_addr, NULL) || !module_addr)
       continue;
 
-    if (kasld_addr_is_module_band(module_addr)) {
-      if (!range.lo || module_addr < range.lo)
-        range.lo = module_addr;
-      if (module_addr > range.hi)
-        range.hi = module_addr;
-    }
+    if (kasld_addr_is_module_band(module_addr))
+      addr_range_add(&range, module_addr, module_addr);
   }
 
   free(line);
@@ -100,7 +96,7 @@ int main(void) {
                                                : KASLD_EXIT_UNAVAILABLE;
 
   struct module_range range = get_addr_proc_modules();
-  if (!range.lo) {
+  if (!range.has_lo) {
     kasld_err("no kernel address found in /proc/modules");
     return 0;
   }

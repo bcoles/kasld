@@ -66,22 +66,17 @@ KASLD_META("method:parsed\n"
            "fallback:/var/log/dmesg\n"
            "config:CONFIG_BLK_DEV_INITRD\n");
 
-/* Parse "[mem 0x<start>-0x<end>]" and return start address, or 0 on failure */
-static unsigned long parse_mem_range(const char *p) {
+/* Parse the start of "[mem 0x<start>-0x<end>]" into *addr. Returns 0 where
+ * there is none. */
+static int parse_mem_range(const char *p, unsigned long *addr) {
   const char *tag = strstr(p, "[mem 0x");
-  if (!tag)
-    return 0;
-
-  unsigned long addr;
-  if (!kasld_addr_parse(tag + 5, 16, &addr, NULL) || addr == 0)
-    return 0;
-
-  return addr;
+  return tag && kasld_addr_parse(tag + 5, 16, addr, NULL);
 }
 
 static int on_match(const char *line, void *ctx) {
   (void)ctx;
-  unsigned long addr;
+  unsigned long addr = 0;
+  int have;
 
   /*
    * Three possible formats, all from arch/x86/kernel/setup.c:
@@ -100,16 +95,13 @@ static int on_match(const char *line, void *ctx) {
     if (!first)
       return 1;
     const char *second = strstr(first + 1, "[mem 0x");
-    if (second)
-      addr = parse_mem_range(second);
-    else
-      addr = parse_mem_range(first);
+    have = parse_mem_range(second ? second : first, &addr);
   } else {
     /* "RAMDISK: [mem ...]" or "Allocated new RAMDISK: [mem ...]" */
-    addr = parse_mem_range(line);
+    have = parse_mem_range(line, &addr);
   }
 
-  if (!addr)
+  if (!have)
     return 1;
 
   kasld_found("leaked RAMDISK physical address: 0x%016lx", addr);

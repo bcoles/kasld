@@ -74,13 +74,6 @@ KASLD_META("method:parsed\n"
            "bypass:CAP_SYSLOG\n"
            "fallback:/var/log/dmesg\n");
 
-struct e820_ctx {
-  unsigned long lo; /* lowest start address of usable RAM */
-  unsigned long hi; /* highest end address of usable RAM */
-  int found;        /* an entry was read, so lo and hi hold addresses */
-  int incomplete;   /* an entry could not be represented; see main() */
-};
-
 /* Whether the text after an entry's range names usable RAM. The name is matched
  * from its start, because "unusable" is a type of its own. */
 static int is_usable_type(const char *range) {
@@ -93,7 +86,7 @@ static int is_usable_type(const char *range) {
 }
 
 static int on_match(const char *line, void *ctx) {
-  struct e820_ctx *e = ctx;
+  struct addr_range *e = ctx;
 
   const char *p = strstr(line, "[mem ");
   if (!p || !is_usable_type(p))
@@ -122,22 +115,18 @@ static int on_match(const char *line, void *ctx) {
     }
   }
 
-  if (!e->found || start < e->lo)
-    e->lo = start;
-  e->found = 1;
-  if (end > e->hi)
-    e->hi = end;
+  addr_range_add(e, start, end);
 
   return 1; /* continue scanning all entries */
 }
 
 int main(void) {
-  struct e820_ctx e = {0, 0, 0, 0};
+  struct addr_range e = {0};
 
   kasld_info("searching dmesg for e820 physical memory map ...");
   int ds = dmesg_search("BIOS-e820:", on_match, &e);
 
-  if (!e.found) {
+  if (!e.has_lo) {
     if (ds < 0)
       return KASLD_EXIT_NOPERM;
     kasld_err("e820 memory map not found in dmesg");
@@ -158,10 +147,10 @@ int main(void) {
    * publishing hi anyway would assert that RAM ends lower than it does — the
    * ceiling rules take a REGION_RAM top as an upper bound. Suppress it, and
    * keep the low edge, which an unread high entry cannot lower. */
-  if (e.hi && !e.incomplete) {
+  if (!e.incomplete) {
     kasld_found("leaked e820 DRAM high: 0x%016lx", e.hi);
     kasld_result_top(KASLD_TYPE_PHYS, REGION_RAM, e.hi, NULL, CONF_PARSED);
-  } else if (e.incomplete) {
+  } else {
     kasld_err("e820 map has an entry wider than this build's word; "
               "DRAM ceiling suppressed");
   }

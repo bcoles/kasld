@@ -108,7 +108,7 @@ int main(void) {
       continue;
 
     /* -1ULL indicates no active allocation */
-    if (addr == ~0ULL || !addr)
+    if (addr == ~0ULL)
       continue;
     count++;
 

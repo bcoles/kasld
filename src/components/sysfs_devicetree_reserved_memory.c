@@ -184,7 +184,7 @@ int main(void) {
       unsigned long base_addr, size;
       if (!kasld_dt_cells(buf + offset, addr_cells, &base_addr) ||
           !kasld_dt_cells(buf + offset + addr_cells * 4, size_cells, &size) ||
-          !base_addr || !size) {
+          !size) {
         offset += entry_bytes;
         continue;
       }

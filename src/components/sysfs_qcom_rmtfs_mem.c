@@ -108,8 +108,6 @@ int main(void) {
     if (sscanf(buf, "0x%llx", &addr) != 1)
       continue;
 
-    if (!addr)
-      continue;
     count++;
 
     if (!kasld_addr_fits(addr)) {

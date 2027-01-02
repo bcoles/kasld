@@ -1663,18 +1663,45 @@ static inline int kasld_addr_parse(const char *s, int base, kasld_addr_t *out,
   return 1;
 }
 
-/* Generic [lo, hi] half-open or inclusive range; semantics decided by the
- * caller. Used by component-side region accumulators (dmesg_* parsers,
- * sysfs walkers) that aggregate per-line spans before emitting a result. */
+/* The lowest and highest address read so far. Used by components that aggregate
+ * per-line spans before emitting a result; whether `hi` is the last byte or the
+ * one after it is the caller's.
+ *
+ * 0 is an address like any other: RAM begins there on many machines. An edge's
+ * value therefore cannot say whether one was read. has_lo and has_hi do, and
+ * are to be tested before lo and hi are used. Start from {0}. */
 struct addr_range {
   unsigned long lo;
   unsigned long hi;
+  int has_lo;
+  int has_hi;
   /* Set when a span could not be represented in the word and was dropped. The
    * aggregate is then partial in a known direction — an unrepresentable span
    * lies above every representable one — so `lo` remains a sound floor while
    * `hi` understates the top and must not be published as a ceiling. */
   int incomplete;
 };
+
+/* Count `addr` towards the lower edge. */
+static inline void addr_range_lower(struct addr_range *r, unsigned long addr) {
+  if (!r->has_lo || addr < r->lo)
+    r->lo = addr;
+  r->has_lo = 1;
+}
+
+/* Count `addr` towards the upper edge. */
+static inline void addr_range_raise(struct addr_range *r, unsigned long addr) {
+  if (!r->has_hi || addr > r->hi)
+    r->hi = addr;
+  r->has_hi = 1;
+}
+
+/* Count the span [lo, hi] towards both. */
+static inline void addr_range_add(struct addr_range *r, unsigned long lo,
+                                  unsigned long hi) {
+  addr_range_lower(r, lo);
+  addr_range_raise(r, hi);
+}
 
 /* MIPS64 XKPHYS: a 64-bit virtual address with bits [63:62] == 0b10 is a
  * hardware direct physical mapping. Bits [61:59] are the Cache Coherency

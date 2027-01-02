@@ -55,8 +55,6 @@ int rule_page_offset_from_landmark(const struct evidence_set *ev,
     if (o->type != KASLD_TYPE_VIRT || o->region != REGION_PAGE_OFFSET)
       continue;
     unsigned long val = obs_anchor(o);
-    if (val == 0)
-      continue;
 
     /* Two distinct edges are a window, not a base: the component knows which
      * values are possible, not which one the kernel uses. Each edge is a bound

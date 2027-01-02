@@ -1030,23 +1030,44 @@ static void test_clamp_likely_window(void) {
 /* #3: the displayed concrete base is reconciled with the engine, so it can
  * never be a base the engine's verdicts rejected. */
 static void test_reconcile_concrete_base(void) {
-  /* A sound (guaranteed) pin wins outright, even over a divergent raw pick. */
-  TH_CHECK(kasld_reconcile_concrete_base(0xdead, 0x1000, 0x1000, 1, 0x1000,
-                                         0x1000) == 0x1000);
-  /* No sound pin, but likely pinned -> use the curation-aware likely pin. */
-  TH_CHECK(kasld_reconcile_concrete_base(0xdead, 0x1000, 0x9000, 1, 0x2000,
-                                         0x2000) == 0x2000);
-  /* likely is a range and the raw pick lies inside -> kept (speculative base).
-   */
-  TH_CHECK(kasld_reconcile_concrete_base(0x3000, 0x1000, 0x9000, 1, 0x2000,
-                                         0x5000) == 0x3000);
-  /* likely is a range and the raw pick is OUTSIDE it -> the engine excluded it;
-   * suppress rather than surface a rejected base. */
-  TH_CHECK(kasld_reconcile_concrete_base(0x8000, 0x1000, 0x9000, 1, 0x2000,
-                                         0x5000) == 0);
-  /* No likely window computed -> raw kept (only a sound pin could override). */
-  TH_CHECK(kasld_reconcile_concrete_base(0x8000, 0x1000, 0x9000, 0, 0, 0) ==
-           0x8000);
+  static const struct {
+    int have_raw;
+    unsigned long raw, g_lo, g_hi;
+    int have_likely;
+    unsigned long l_lo, l_hi;
+    int found;
+    unsigned long base;
+  } cases[] = {
+      /* A sound (guaranteed) pin wins outright, even over a divergent raw pick.
+       */
+      {1, 0xdead, 0x1000, 0x1000, 1, 0x1000, 0x1000, 1, 0x1000},
+      /* No sound pin, but likely pinned -> use the curation-aware likely pin.
+       */
+      {1, 0xdead, 0x1000, 0x9000, 1, 0x2000, 0x2000, 1, 0x2000},
+      /* likely is a range and the raw pick lies inside -> kept (speculative
+       * base). */
+      {1, 0x3000, 0x1000, 0x9000, 1, 0x2000, 0x5000, 1, 0x3000},
+      /* likely is a range and the raw pick is OUTSIDE it -> the engine excluded
+       * it; suppress rather than surface a rejected base. */
+      {1, 0x8000, 0x1000, 0x9000, 1, 0x2000, 0x5000, 0, 0},
+      /* No likely window computed -> raw kept (only a sound pin could
+       * override). */
+      {1, 0x8000, 0x1000, 0x9000, 0, 0, 0, 1, 0x8000},
+      /* No raw pick and no pin -> no base, which is not a base of 0. */
+      {0, 0, 0, 0x9000, 1, 0, 0x5000, 0, 0},
+      /* A base of 0, from each of the three. */
+      {1, 0xdead, 0, 0, 1, 0, 0, 1, 0},
+      {1, 0xdead, 0, 0x9000, 1, 0, 0, 1, 0},
+      {1, 0, 0, 0x9000, 1, 0, 0x5000, 1, 0},
+  };
+  for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+    unsigned long base = 0xbad;
+    TH_CHECK(kasld_reconcile_concrete_base(
+                 cases[i].have_raw, cases[i].raw, cases[i].g_lo, cases[i].g_hi,
+                 cases[i].have_likely, cases[i].l_lo, cases[i].l_hi,
+                 &base) == cases[i].found);
+    TH_CHECK(base == (cases[i].found ? cases[i].base : 0xbad));
+  }
 }
 
 /* A test-local constraint rule that LIES about its emission count: it fills
@@ -2019,6 +2040,23 @@ static void test_page_offset_pin(void) {
   engine_run(&e, rules, 1);
   TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == val);
   TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == val);
+}
+
+/* The base can be 0: an s390 kernel that does not randomize its identity
+ * mapping has it there. */
+static void test_page_offset_pin_at_zero(void) {
+#if defined(__s390x__)
+  struct engine e;
+  engine_init(&e);
+  struct observation o = mk_obs(KASLD_TYPE_VIRT, REGION_PAGE_OFFSET, 0, LO_SET,
+                                POS_BASE, CONF_PARSED);
+  evidence_add(&e.ev, &o);
+
+  const rule_fn rules[] = {rule_page_offset_from_landmark};
+  engine_run(&e, rules, 1);
+  TH_CHECK(po_lo(&e.est[Q_PAGE_OFFSET]) == 0);
+  TH_CHECK(po_hi(&e.est[Q_PAGE_OFFSET]) == 0);
+#endif
 }
 
 /* Conflicting landmarks: the stronger-confidence one wins; the contradicting
@@ -5425,6 +5463,23 @@ static void test_text_residue_from_settled_base(void) {
     TH_CHECK(e.est[dst].stride_offset == residue);
     TH_CHECK(e.est[dst].stride_conf == CONF_PARSED);
   }
+#if defined(__aarch64__)
+  /* RAM can begin at 0 and hold the image there: a residue of 0, from the
+   * settled base and from a leak alike. */
+  struct engine e;
+  engine_init(&e);
+  residue_run(&e, Q_PHYS_IMAGE_BASE, 0, 0, CONF_PARSED);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].stride == RESIDUE_MODULUS);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].stride_offset == 0);
+  engine_init(&e);
+  struct observation leak = mk_obs(KASLD_TYPE_PHYS, REGION_KERNEL_IMAGE, 0,
+                                   LO_SET, POS_BASE, CONF_PARSED);
+  evidence_add(&e.ev, &leak);
+  const rule_fn rules[] = {RESIDUE_RULES};
+  engine_run(&e, rules, (int)(sizeof(rules) / sizeof(rules[0])));
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].stride == RESIDUE_MODULUS);
+  TH_CHECK(e.est[Q_VIRT_IMAGE_BASE].stride_offset == 0);
+#endif
 #endif
 }
 
@@ -10457,6 +10512,27 @@ static void test_ram_map_nonram_conflict(void) {
   }
 }
 
+/* Address 0 is tested like any other: a device claimed there is dropped where
+ * RAM begins at 0, and kept where RAM begins above it. */
+static void test_ram_map_nonram_conflict_at_zero(void) {
+  const verdict_fn vrules[] = {rule_ram_map_nonram_conflict};
+  const unsigned long ram_lo[] = {0, 0x40000000ul};
+  for (size_t i = 0; i < 2; i++) {
+    struct engine e;
+    engine_init(&e);
+    add_ram_covering(&e.ev, ram_lo[i], 0xbffffffful, FROM_A);
+    struct observation o =
+        mk_obs(KASLD_TYPE_PHYS, REGION_MMIO, 0, LO_SET, POS_BASE, CONF_PARSED);
+    o.hi = 0x3fffffful;
+    o.set_mask |= HI_SET;
+    uint32_t id = evidence_add(&e.ev, &o);
+    engine_run_full(&e, NULL, 0, vrules, 1);
+    for (int j = 0; j < e.ev.n_obs; j++)
+      if (e.ev.obs[j].id == id)
+        TH_CHECK(e.ev.obs[j].valid == (ram_lo[i] != 0));
+  }
+}
+
 /* Inert without a map. The contradiction needs a RAM extent to test against,
  * and an observation must never be dropped for want of evidence. */
 static void test_ram_map_nonram_conflict_no_map(void) {
@@ -12984,11 +13060,13 @@ int main(void) {
   RUN(test_kaslr_randomized_conflict);
   RUN(test_kaslr_randomized_conflict_below_floor_is_gated);
   RUN(test_ram_map_nonram_conflict);
+  RUN(test_ram_map_nonram_conflict_at_zero);
   RUN(test_ram_map_nonram_conflict_no_map);
   RUN(test_ram_map_nonram_conflict_below_floor_is_gated);
 
   BEGIN_CATEGORY("virt_page_offset rules");
   RUN(test_page_offset_pin);
+  RUN(test_page_offset_pin_at_zero);
   RUN(test_page_offset_conflict);
   RUN(test_page_offset_none);
   RUN(test_page_offset_invariant_pin);

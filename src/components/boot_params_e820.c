@@ -233,8 +233,10 @@ int main(void) {
       /* Each edge counts only where the word holds it: the low half of a wider
        * one is another address. RAM past the word also leaves the highest end
        * and the map incomplete, and a map missing an entry shows a gap where
-       * there is RAM. Physical address 0 is trivially known. */
-      if (start != 0 && kasld_addr_fits(start) && start < lo)
+       * there is RAM. An entry at address 0 is where RAM begins: without it the
+       * next entry would stand as the lowest, and that can be above the kernel.
+       */
+      if (kasld_addr_fits(start) && start < lo)
         lo = (unsigned long)start;
       if (!kasld_addr_fits(end))
         wide = 1;
@@ -255,7 +257,7 @@ int main(void) {
       } else if (wide) {
         kasld_info("RAM continues past this build's address word; withholding "
                    "the highest end and the RAM map");
-      } else if (hi) {
+      } else {
         kasld_found("leaked E820 DRAM high: 0x%016lx", hi);
         kasld_result_top(KASLD_TYPE_PHYS, REGION_RAM, hi, NULL, CONF_PARSED);
       }
